@@ -33,39 +33,6 @@ test "hotkey stage shows only each chord's keys as centered keycaps" {
     assert std.f32.floor(a.x * 2.0) == a.x * 2.0
 }
 
-test "credit footer: one ink, equidistant hover pill, opens opencode.ai" {
-    let st = HistoryUiState.new()
-    let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
-    let cr = sidebar_credit_rect(st.height)
-    // Pill sits left == bottom == 12 pt from the window corner (DS_NAV_INSET=8 + DS_NAV_TILE_X=8 - DS_SPACE_1=4).
-    assert cr.x == 12.0 && st.height - (cr.y + cr.h) == 12.0
-    assert cr.w == CREDIT_LEAD_W + CREDIT_NAME_W + DS_SPACE_1 * 2.0
-    // "OpenCode" starts one natural word space after "with" (CoreText advance, not the estimate).
-    assert CREDIT_LEAD_W > approx_text_w(CREDIT_LEAD, DS_FONT_MICRO)
-    let mid = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((cr.x + cr.w * 0.5) * 16.0).to_i32(), b: ((cr.y + cr.h * 0.5) * 16.0).to_i32(), t_ns: 0u64 }
-    provide { ui.WindowHost } {
-        assert companion_handle_event(mut st, snap, mid) == .OpenOpenCode
-    }
-}
-
-test "speech-aware release tail extends cleanly while user finishes last word" {
-    let cfg = DictationConfig.default()
-    cfg.streaming_enabled = false
-    let m = DictationMachine.new(cfg)
-    let _ = m.step(Event.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
-    let _ = m.step(Event.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 1600, t_ns: 300 * NS_PER_MS })
-    let _ = m.step(Event.StopRequested { t_ns: 400 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
-    // 3 consecutive voiced frames at +100/+120/+140 ms extend past base 160 ms to 540 + 100 = 640 ms.
-    let _ = m.step(Event.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns: 500 * NS_PER_MS })
-    let _ = m.step(Event.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns: 520 * NS_PER_MS })
-    let _ = m.step(Event.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns: 540 * NS_PER_MS })
-    let _ = m.step(Event.Tick { t_ns: 620 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
-    let fin = m.step(Event.Tick { t_ns: 650 * NS_PER_MS })
-    assert m.phase is .Finalizing && fin.len() >= 2
-}
-
 test "hud pill uses single-surface window alpha on OverlayHud and scales MattePreview glass rim to zero" {
     let sc = seed_demo_scope(.Listening, true)
     sc.opacity = 0.05

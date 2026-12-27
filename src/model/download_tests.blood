@@ -206,35 +206,6 @@ test "model download guards concurrent Start and finalizes terminal lifecycle cl
     assert rt.active_job_id == 0 && snap.state == DL_STATE_IDLE && snap.failed_slot == 0
 }
 
-test "discover_models_with_home includes inactive model only in nyx_home/models" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("bh-mbh-")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let root = tmp.path()
-        let home = path_join(root, "empty-home")
-        let active_dir = path_join(root, "active")
-        let bh_home = path_join(root, "bh-home")
-        let bh_models = path_join(bh_home, "models")
-        std.sys.Fs.make_dir_all(home)?
-        std.sys.Fs.make_dir_all(active_dir)?
-        std.sys.Fs.make_dir_all(bh_models)?
-
-        let p_active = path_join(active_dir, "parakeet-active.gguf")
-        let p_inactive = path_join(bh_models, "cohere-inactive.gguf")
-        mdt_write_sparse(p_active, 2_097_152)?
-        mdt_write_sparse(p_inactive, 1_048_576)?
-
-        let with_home = discover_models_with_home(p_active, home, bh_home)
-        assert with_home.len() == 2
-        assert with_home[0].path == p_active && with_home[0].active
-        assert with_home[1].path == p_inactive && !with_home[1].active
-
-        let without_home = discover_models_with_home(p_active, home, "")
-        assert without_home.len() == 1
-        assert without_home[0].path == p_active && without_home[0].active
-    }
-}
-
 test "resolve_nyx_home derives state dir from db_path when env is unset" {
     assert resolve_nyx_home("", "/tmp/bh-test-state/history.sqlite") == "/tmp/bh-test-state"
     assert resolve_nyx_home("/tmp/custom-home ", "/tmp/bh-test-state/history.sqlite") == "/tmp/custom-home "

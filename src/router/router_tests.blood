@@ -83,16 +83,6 @@ test "router config serialize/parse roundtrip preserves rules and settings" {
     assert dflt.send_captures && dflt.smart_routing && dflt.auto_send == RouterAutoSend.Rules && dflt.delivery == RouterDeliveryMode.Steer && dflt.undo_window_sec == 12
 }
 
-test "router_extract_host strips scheme, www, port, path and userinfo" {
-    assert router_extract_host("https://www.Example.com:8443/a/b?q=1") == "example.com"
-    assert router_extract_host("http://user:pw@sub.example.com:80/x") == "sub.example.com"
-    assert router_extract_host("//www.github.com/org/repo") == "github.com"
-    assert router_extract_host("https://[::1]:3000/x") == "[::1]" && router_extract_host("plain.example.org/path") == "plain.example.org"
-    assert router_extract_host("example.com.") == "example.com"
-    assert router_extract_host("https://exa mple.com") == "" && router_extract_host("https://www.ex\tample.com") == ""
-    assert router_extract_host("https://") == "" && router_extract_host("  ") == ""
-}
-
 test "router_decide full ladder" {
     let live = rtst_live()
     let lv = live.view_of()

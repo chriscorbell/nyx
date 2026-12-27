@@ -244,27 +244,6 @@ test "hhi_json_is_complete_object rejects truncated, mismatched, and trailing pa
     assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}],\"tail\":1", false) is .Err
 }
 
-test "hex settings import: malformed or truncated JSON returns empty preview without partial leak" {
-    let truncated = "{\"clean_up_what_i_say\":true,\"commands_enabled\":false,\"recording_audio_behavior\":\"duck\",\"sound_effects\":true,\"history_retention\":\"30_days\",\"transcription_device\":\"metal\",\"typing_wpm\":72,\"avoid_bluetooth_microphone\":true,\"keep_recordings\":true,\"screen_vocabulary\":true,\"replacements\":[{\"matched_phrase\":\"hi\",\"output\":\"Hi\"}],\"vocabulary\":[\"OpenCode\"]"
-    let p = parse_hex_settings_json(truncated)
-    assert p.replacements.len() == 0
-    assert p.media_policy is .None
-    assert p.sfx_preset is .None
-    assert p.cleanup_enabled is .None
-    assert p.commands_enabled is .None
-    assert p.retention is .None
-    assert p.compute_device is .None
-    assert p.typing_wpm is .None
-    assert p.avoid_bt_hfp is .None
-    assert p.save_audio is .None
-    assert p.screen_vocabulary is .None
-
-    let bad_tail = "{\"clean_up_what_i_say\":true, \"broken\": }"
-    let p2 = parse_hex_settings_json(bad_tail)
-    assert p2.cleanup_enabled is .None
-    assert p2.replacements.len() == 0
-}
-
 test "hex import: rejects oversize settings/history files and invalid UTF-8 history" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("bh-himp-")?

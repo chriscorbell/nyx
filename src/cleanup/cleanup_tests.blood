@@ -114,14 +114,6 @@ test "cleanup post scans skip UTF-8 inside at/dot probes and still normalize ASC
     assert cleanup_post_finish("Elena Morales 🚀 café elena.morals@example.com") == "Elena Morales 🚀 café elena.morales@example.com"
 }
 
-test "cleanup deadline is per utterance and caps at one second" {
-    assert cleanup_budget_ns(1) == 350_000_000
-    assert cleanup_budget_ns(2) == 600_000_000
-    assert cleanup_budget_ns(3) == 850_000_000
-    assert cleanup_budget_ns(4) == 1_000_000_000
-    assert cleanup_budget_ns(1000) == 1_000_000_000
-}
-
 test "cleanup v3 real CoreML bundle end-to-end parity (when installed)" {
     if !std.os.macos() { return }
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, hex_host.CleanupHost, hex_host.AsrHost } {

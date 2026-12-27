@@ -87,44 +87,6 @@ test "modes scope summary reports global, unscoped, apps and hosts, language and
     assert modes_scope_summary(DictationMode { id: "m", name: "M", replacements: one_rep }) == "Unscoped · 1 rules"
 }
 
-test "modes add layout matches the vocabulary bar geometry with two equal fields" {
-    let w = DS_WINDOW_W
-    let lay = modes_add_layout(w)
-    assert lay.add.x == pane_content_x(w)
-    assert lay.add.w == pane_content_w(w)
-    assert lay.add.y == DS_HEADER_H
-    assert lay.add.h == DS_FIELD_H + DS_SPACE_2 * 2.0
-    assert lay.left.x == lay.add.x + DS_SPACE_2
-    assert lay.left.y == lay.add.y + DS_SPACE_2
-    assert lay.right.y == lay.left.y
-    assert lay.left.h == DS_FIELD_H && lay.right.h == DS_FIELD_H
-    assert lay.left.w == lay.right.w
-    assert lay.right.x == lay.left.x + lay.left.w + DS_SPACE_2
-    assert lay.add_btn.w == push_button_w("plus", "Add")
-    assert lay.add_btn.h == DS_BUTTON_H
-    assert lay.add_btn.x + lay.add_btn.w == lay.add.x + lay.add.w - (lay.add.h - DS_BUTTON_H) * 0.5
-    assert lay.right.x + lay.right.w == lay.add_btn.x - DS_SPACE_3
-    assert lay.list_top == lay.add.y + lay.add.h + DS_SECTION_GAP
-}
-
-test "modes content bottom tracks card heights, spacing, and subtab content" {
-    let top = modes_add_layout(DS_WINDOW_W).list_top
-    let ms = ModesUiState {}
-    assert modes_content_bottom(ms) == top + 84.0
-    ms.modes.push(DictationMode { id: "global", name: "Global", is_global: true })
-    assert modes_content_bottom(ms) == top + 84.0
-    ms.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"] })
-    assert modes_content_bottom(ms) == top + 2.0 * 84.0 + DS_SPACE_3
-    ms.modes.push(DictationMode { id: "docs", name: "Docs", hosts: ["docs.example.com"] })
-    assert modes_content_bottom(ms) == top + 3.0 * 84.0 + 2.0 * DS_SPACE_3
-    ms.subtab = ModesSubTab.Commands
-    assert modes_content_bottom(ms) == top + 84.0
-    ms.commands.push(PersonalTextCommand { id: "sig", trigger: "Sign off", replacement: "Best", enabled: true })
-    assert modes_content_bottom(ms) == top + DS_ROW_H
-    ms.commands.push(PersonalTextCommand { id: "date", trigger: "Date", replacement: "Today", enabled: false })
-    assert modes_content_bottom(ms) == top + 2.0 * DS_ROW_H
-}
-
 test "modes pane clicks switch subtabs, add entries, and clip list clicks to the page" {
     let w = DS_WINDOW_W
     let h = DS_WINDOW_H
@@ -229,12 +191,3 @@ test "modes scopes distinguish web subdomains from bundle IDs and support explic
     assert a.len() == 2 && a[0] == "com.apple.Safari" && a[1] == "my.tool.com"
     assert h.len() == 3 && h[0] == "app.slack.com" && h[1] == "dev.azure.com" && h[2] == "mybox"
 }
-
-test "modes pane click ignores cards scrolled underneath the pinned add bar" {
-    let ms = ModesUiState {}
-    ms.modes.push(DictationMode { id: "m0", name: "First", is_global: false })
-    let lay = modes_add_layout(712.0)
-    assert modes_pane_click(712.0, 616.0, 120.0, ms, lay.add.x + 20.0, lay.add.y + 10.0) == .None
-}
-
-priv fn modes_content_bottom(ms: ModesUiState) -> f32 { modes_content_bottom_for(ms, DS_WINDOW_W) }

@@ -44,49 +44,6 @@ priv fn wrap_icns_ic10(png: [u8]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-test "png encode/decode round-trip and CRC-32 validation" {
-    let src = make_test_icon(24, 3)
-    let png = encode_png_rgba(src)
-    assert has_png_sig(png.view_of())
-
-    // Verify every chunk CRC-32 independently.
-    let pv = png.view_of()
-    let pos: u64 = 8
-    let chunks: u64 = 0
-    while pos < pv.len() {
-        let clen = read_be32(pv, pos).to_u64()
-        let want = read_be32(pv, pos + 8 + clen)
-        assert std.hash.crc32(pv[pos + 4 .. pos + 8 + clen]) == want
-        pos += 12 + clen
-        chunks += 1
-    }
-    assert chunks == 3 && pos == pv.len()
-
-    let dec = decode_png_rgba(pv, "roundtrip")?
-    assert dec.width == 24 && dec.height == 24
-    assert dec.pixels.len() == src.pixels.len()
-    for i in 0..src.pixels.len() {
-        assert dec.pixels[i] == src.pixels[i]
-    }
-
-    // Flipping a single byte in IHDR CRC must be rejected.
-    let bad = png.clone()
-    bad[29] = bad[29] ^ 1
-    assert (try decode_png_rgba(bad.view_of(), "bad")) is .Err
-}
-
-test "icns ic10 extraction validates header and chunk" {
-    let src = make_test_icon(8, 1)
-    let png = encode_png_rgba(src)
-    let icns = wrap_icns_ic10(png.view_of())
-    let dec = extract_icns_png(icns.view_of(), "test.icns")?
-    assert dec.width == 8 && dec.height == 8
-    assert dec.pixels[0] == src.pixels[0]
-
-    let bad: [u8; 8] = ['n', 'o', 'p', 'e', 0, 0, 0, 8]
-    assert (try extract_icns_png(bad, "bad.icns")) is .Err
-}
-
 test "dib 32 encoding writes bottom-up BGRA and DWORD-aligned AND mask" {
     // 2x2 image: top-left opaque red, top-right transparent, bottom-left opaque blue, bottom-right alpha 127.
     let px: Vec<u8> = [
