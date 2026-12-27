@@ -84,8 +84,9 @@ a pure-Blood PNG icon loader and premultiplied resizer (`linux_icon.blood`, serv
 non-interlaced color types 0/2/4/6 with CRC-32 + `std.compress.deflate.inflate_zlib` and no-symlink bounded reads),
 and 77 macOS-only capability stubs (`linux_stubs.blood`).
 
-Only four C11 files remain under `libs/hex_host/linux/` (`audio_linux.c`, `hotkey_linux.c`, `runtime_linux.c`,
-and `util_linux.c`) for PipeWire/Pulse/ALSA audio, X11/evdev hotkeys, clocks/UI wake, the Blood state anchor,
+Only five C11 files remain under `libs/hex_host/linux/` (`audio_linux.c`, `media_linux.c`, `hotkey_linux.c`,
+`runtime_linux.c`, and `util_linux.c`) for PipeWire/Pulse/ALSA audio, pausing media players through `playerctl`,
+X11/evdev hotkeys, clocks/UI wake, the Blood state anchor,
 and optional `dlopen` bridges (`libX11`, `libXtst`, and variadic `libdbus-1` StatusNotifierItem). They compile
 with standard `clang` or `gcc` (C11, `-D_GNU_SOURCE -Wall -Wextra -Werror -pthread`) and zero exotic `-dev` headers.
 

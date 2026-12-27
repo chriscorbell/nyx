@@ -1,5 +1,5 @@
 // Linux audio capture (PipeWire/PulseAudio via dlopen, ALSA via dlopen, pw-record/parec fallback),
-// system-audio .monitor capture for meetings, PCM playback, volume/mute/media, and ffmpeg decode.
+// system-audio .monitor capture for meetings, PCM playback, volume/mute, and ffmpeg decode.
 #include "linux_util.h"
 #include <ctype.h>
 #include <dlfcn.h>
@@ -707,14 +707,6 @@ uint64_t hex_mac_output_is_running_somewhere(void) {
     if (hx_spawn_capture(argv, buf, sizeof(buf), 800) > 0) return strstr(buf, "RUNNING") ? 1u : 0u;
     return 0u;
 }
-
-uint64_t hex_mac_media_send_play_pause(void) {
-    if (!hx_has_cmd("playerctl")) return 0;
-    char *argv[] = { "playerctl", "play-pause", NULL };
-    return hx_spawn_wait(argv, 1000) == 0 ? 1u : 0u;
-}
-uint64_t hex_mac_media_pause(void)  { return hex_mac_media_send_play_pause(); }
-uint64_t hex_mac_media_resume(void) { return hex_mac_output_is_running_somewhere() ? 0u : hex_mac_media_send_play_pause(); }
 
 uint64_t hex_mac_muffle_start(void)    { return 0u; }
 uint64_t hex_mac_muffle_stop(void)     { return 0u; }

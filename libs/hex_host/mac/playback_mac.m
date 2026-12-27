@@ -4,6 +4,7 @@
 // rendering and hotkey-to-paste latency are NEVER blocked by CoreAudio HAL device startup.
 #import "hex_host.h"
 #import "audio_processes.h"
+#import "now_playing.h"
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudio/CoreAudio.h>
@@ -465,7 +466,10 @@ uint64_t hex_mac_output_is_running_somewhere(void) {
     return running ? 1u : 0u;
 }
 
-// ---- Explicit per-player media pause/resume (matches Hex 3.9.1) ----
+// ---- Explicit media pause/resume ----
+// now_playing.h covers every app. Asking Music, Spotify and VLC one by one is the fallback for when
+// macOS won't say what is playing.
+//
 // Never synthesize NX_KEYTYPE_PLAY: macOS routes it through com.apple.rcd as
 // TogglePlayPause, which launches Apple Music when nothing is running (#4507)
 // and starts already-paused media (#4505). Instead, query only already-running
@@ -574,11 +578,10 @@ static uint32_t hex_media_running_players_mask(void) {
     }
 }
 
-static NSString *hex_media_run_osascript(NSString *script) {
-    if (!script || script.length == 0) return nil;
+static NSString *hex_media_run_osa(NSArray<NSString *> *arguments) {
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
-    task.arguments = @[ @"-e", script ];
+    task.arguments = arguments;
     NSPipe *out_pipe = [NSPipe pipe];
     task.standardInput = [NSFileHandle fileHandleWithNullDevice];
     task.standardOutput = out_pipe;
@@ -613,14 +616,25 @@ static NSString *hex_media_run_osascript(NSString *script) {
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
 }
 
+static NSString *hex_media_run_osascript(NSString *script) {
+    if (!script || script.length == 0) return nil;
+    return hex_media_run_osa(@[ @"-e", script ]);
+}
+
+static NSString *hex_media_run_jxa(NSString *script) {
+    return hex_media_run_osa(@[ @"-l", @"JavaScript", @"-e", script ]);
+}
+
 typedef struct {
     uint32_t (*running_mask)(void);
     NSString *(*run_script)(NSString *script);
+    NSString *(*run_jxa)(NSString *script);
 } HexMediaOps;
 
 static HexMediaOps g_media_ops = {
     .running_mask = hex_media_running_players_mask,
     .run_script = hex_media_run_osascript,
+    .run_jxa = hex_media_run_jxa,
 };
 
 typedef struct {
@@ -628,6 +642,7 @@ typedef struct {
     uint64_t        gen;
     bool            want_paused;
     uint32_t        paused_mask; // owned exclusively by media_queue()
+    pid_t           paused_pid;  // the player now_playing.h paused; owned exclusively by media_queue()
 } HexMediaState;
 
 static HexMediaState g_media = {
@@ -635,6 +650,7 @@ static HexMediaState g_media = {
     .gen = 0u,
     .want_paused = false,
     .paused_mask = 0u,
+    .paused_pid = 0,
 };
 
 static dispatch_queue_t media_queue(void) {
@@ -648,13 +664,19 @@ static dispatch_queue_t media_queue(void) {
     return q;
 }
 
-static void hex_media_pause_on_queue(uint64_t my_gen, uint32_t running_mask) {
+static void hex_media_pause_on_queue(uint64_t my_gen) {
     @autoreleasepool {
         pthread_mutex_lock(&g_media.mu);
         bool active = g_media.want_paused && g_media.gen == my_gen;
         pthread_mutex_unlock(&g_media.mu);
         if (!active) return;
 
+        pid_t pid = 0;
+        HexNowPlaying now = hex_now_playing_parse(g_media_ops.run_jxa(hex_now_playing_pause_script()), &pid);
+        if (now == HEX_NOW_PLAYING_PAUSED) g_media.paused_pid = pid;
+        if (now != HEX_NOW_PLAYING_UNKNOWN) return;
+
+        uint32_t running_mask = g_media_ops.running_mask();
         NSString *script = hex_media_pause_script(running_mask);
         if (!script) return;
         NSString *out = g_media_ops.run_script(script);
@@ -672,6 +694,10 @@ static void hex_media_resume_on_queue(void) {
         // playback is not blipped on between back-to-back dictations.
         if (still_want_paused) return;
 
+        pid_t pid = g_media.paused_pid;
+        g_media.paused_pid = 0;
+        if (pid > 0) (void)g_media_ops.run_jxa(hex_now_playing_resume_script(pid));
+
         uint32_t to_resume = g_media.paused_mask;
         g_media.paused_mask = 0u;
         if (to_resume == 0u) return;
@@ -684,13 +710,11 @@ static void hex_media_resume_on_queue(void) {
 }
 
 uint64_t hex_mac_media_pause(void) {
-    uint32_t running = g_media_ops.running_mask();
-    if (running == 0u) return 0u;
     pthread_mutex_lock(&g_media.mu);
     uint64_t my_gen = ++g_media.gen;
     g_media.want_paused = true;
     dispatch_async(media_queue(), ^{
-        hex_media_pause_on_queue(my_gen, running);
+        hex_media_pause_on_queue(my_gen);
     });
     pthread_mutex_unlock(&g_media.mu);
     return 1u;

@@ -41,7 +41,7 @@ $(cache)/annot_overlay_tests: $(mac)/tests/annot_overlay_tests.m $(mac)/tests/an
 $(cache)/ax_url_tests: $(mac)/tests/ax_url_tests.m $(mac)/ax_mac.m $(mac)/hex_host.h | $(cache)
 	clang $(flags) $(mac)/tests/ax_url_tests.m -framework ApplicationServices -framework Carbon -framework Foundation -o $@
 
-$(cache)/playback_media_tests: $(mac)/tests/playback_media_tests.m $(mac)/playback_mac.m $(mac)/audio_processes.h $(mac)/hex_host.h | $(cache)
+$(cache)/playback_media_tests: $(mac)/tests/playback_media_tests.m $(mac)/playback_mac.m $(mac)/now_playing.h $(mac)/audio_processes.h $(mac)/hex_host.h | $(cache)
 	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/playback_media_tests.m -framework AppKit -framework AudioToolbox -framework CoreAudio -framework Foundation -o $@
 
 $(cache)/slack_speakers_tests: $(mac)/tests/slack_speakers_tests.m $(mac)/slack_speakers_mac.m $(mac)/hex_host.h | $(cache)

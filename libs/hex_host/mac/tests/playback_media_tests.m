@@ -8,6 +8,8 @@ static pthread_mutex_t g_fake_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t g_fake_running = 0u;
 static NSString *g_fake_next_output = nil;
 static NSMutableArray<NSString *> *g_fake_scripts = nil;
+static NSString *g_fake_now_playing = nil;
+static NSMutableArray<NSString *> *g_fake_jxa = nil;
 static dispatch_semaphore_t g_fake_entered = nil;
 static dispatch_semaphore_t g_fake_release = nil;
 
@@ -35,6 +37,14 @@ static NSString *fake_run_script(NSString *script) {
     return out;
 }
 
+static NSString *fake_run_jxa(NSString *script) {
+    pthread_mutex_lock(&g_fake_mu);
+    [g_fake_jxa addObject:[script copy]];
+    NSString *out = g_fake_now_playing;
+    pthread_mutex_unlock(&g_fake_mu);
+    return out;
+}
+
 static void drain_media_queue(void) {
     dispatch_sync(media_queue(), ^{});
 }
@@ -47,16 +57,20 @@ static void reset_fake(uint32_t running, NSString *next_output) {
     pthread_mutex_unlock(&g_media.mu);
     dispatch_sync(media_queue(), ^{
         g_media.paused_mask = 0u;
+        g_media.paused_pid = 0;
     });
     pthread_mutex_lock(&g_fake_mu);
     g_fake_running = running;
     g_fake_next_output = next_output;
     g_fake_scripts = [NSMutableArray array];
+    g_fake_now_playing = @"unknown\n"; // Sends a test down the per-player fallback unless it says otherwise.
+    g_fake_jxa = [NSMutableArray array];
     g_fake_entered = nil;
     g_fake_release = nil;
     pthread_mutex_unlock(&g_fake_mu);
     g_media_ops.running_mask = fake_running_mask;
     g_media_ops.run_script = fake_run_script;
+    g_media_ops.run_jxa = fake_run_jxa;
 }
 
 static void set_fake_running(uint32_t running) {
@@ -140,7 +154,7 @@ static void test_parse_paused_mask(void) {
 static void test_nothing_running_does_nothing(void) {
     reset_fake(0u, @"");
     assert(hex_mac_media_send_play_pause() == 0u);
-    assert(hex_mac_media_pause() == 0u);
+    assert(hex_mac_media_pause() == 1u);
     drain_media_queue();
     assert(copy_fake_scripts().count == 0u);
 
@@ -283,6 +297,75 @@ static void test_back_to_back_dictation_keeps_paused_mask(void) {
     assert(g_media.paused_mask == 0u);
 }
 
+static void set_fake_now_playing(NSString *said) {
+    pthread_mutex_lock(&g_fake_mu);
+    g_fake_now_playing = said;
+    pthread_mutex_unlock(&g_fake_mu);
+}
+
+static NSArray<NSString *> *copy_fake_jxa(void) {
+    pthread_mutex_lock(&g_fake_mu);
+    NSArray<NSString *> *snap = [g_fake_jxa copy];
+    pthread_mutex_unlock(&g_fake_mu);
+    return snap;
+}
+
+static void test_now_playing_parse(void) {
+    pid_t pid = 9;
+    assert(hex_now_playing_parse(nil, &pid) == HEX_NOW_PLAYING_UNKNOWN && pid == 0);
+    assert(hex_now_playing_parse(@"", &pid) == HEX_NOW_PLAYING_UNKNOWN);
+    assert(hex_now_playing_parse(@"unknown\n", &pid) == HEX_NOW_PLAYING_UNKNOWN);
+    assert(hex_now_playing_parse(@"idle\n", &pid) == HEX_NOW_PLAYING_IDLE && pid == 0);
+    assert(hex_now_playing_parse(@"paused 4263\n", &pid) == HEX_NOW_PLAYING_PAUSED && pid == 4263);
+}
+
+// Music was open but paused, and holding the shortcut started it.
+static void test_media_already_paused_stays_paused(void) {
+    reset_fake(HEX_MEDIA_PLAYER_MUSIC, @"Music\n");
+    set_fake_now_playing(@"idle\n");
+    assert(hex_mac_media_pause() == 1u);
+    drain_media_queue();
+    assert(hex_mac_media_resume() == 1u);
+    drain_media_queue();
+    assert(copy_fake_jxa().count == 1u);
+    assert(copy_fake_scripts().count == 0u);
+}
+
+static void test_playing_app_is_paused_and_only_it_is_resumed_once(void) {
+    reset_fake(HEX_MEDIA_PLAYER_MUSIC, @"Music\n");
+    set_fake_now_playing(@"paused 4263\n");
+    assert(hex_mac_media_pause() == 1u);
+    drain_media_queue();
+    assert(hex_mac_media_resume() == 1u);
+    assert(hex_mac_media_resume() == 1u);
+    drain_media_queue();
+    NSArray<NSString *> *jxa = copy_fake_jxa();
+    assert(jxa.count == 2u);
+    assert([jxa[1] isEqualToString:hex_now_playing_resume_script(4263)]);
+    assert([jxa[1] containsString:@"player() !== 4263"]);
+    assert(copy_fake_scripts().count == 0u);
+}
+
+static void test_second_dictation_still_resumes_what_the_first_paused(void) {
+    reset_fake(0u, @"");
+    set_fake_now_playing(@"paused 4263\n");
+    assert(hex_mac_media_pause() == 1u);
+    drain_media_queue();
+    dispatch_semaphore_t gate = dispatch_semaphore_create(0);
+    dispatch_async(media_queue(), ^{
+        assert(dispatch_semaphore_wait(gate, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    });
+    set_fake_now_playing(@"idle\n");
+    assert(hex_mac_media_resume() == 1u);
+    assert(hex_mac_media_pause() == 1u);
+    dispatch_semaphore_signal(gate);
+    drain_media_queue();
+    assert(copy_fake_jxa().count == 2u);
+    assert(hex_mac_media_resume() == 1u);
+    drain_media_queue();
+    assert([copy_fake_jxa().lastObject isEqualToString:hex_now_playing_resume_script(4263)]);
+}
+
 int main(void) {
     @autoreleasepool {
         test_pause_script_only_names_running_players();
@@ -296,7 +379,11 @@ int main(void) {
         test_cancel_before_pause_runs_skips_script();
         test_resume_while_pause_in_flight_resumes_after_pause();
         test_back_to_back_dictation_keeps_paused_mask();
-        printf("playback_media_tests: 11/11 passed\n");
+        test_now_playing_parse();
+        test_media_already_paused_stays_paused();
+        test_playing_app_is_paused_and_only_it_is_resumed_once();
+        test_second_dictation_still_resumes_what_the_first_paused();
+        printf("playback_media_tests: 15/15 passed\n");
     }
     return 0;
 }
