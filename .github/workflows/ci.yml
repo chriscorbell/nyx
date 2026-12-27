@@ -447,11 +447,10 @@ jobs:
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing packaged file: $f" }
           }
 
-          $vsRoots = @("${env:ProgramFiles}\Microsoft Visual Studio", "${env:ProgramFiles(x86)}\Microsoft Visual Studio") |
-            Where-Object { Test-Path -LiteralPath $_ }
-          $dumpbin = Get-ChildItem -Path $vsRoots -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match 'Hostx64\\x64' } |
-            Select-Object -First 1
+          # Ask vswhere where Visual Studio is. Searching its whole folder for dumpbin takes 30 to 60 seconds.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' |
+            Select-Object -Last 1 | Get-Item
           if (-not $dumpbin) { throw 'dumpbin.exe (Hostx64\x64) not found' }
 
           $exeHdr = (& $dumpbin.FullName /headers $exe) -join "`n"
