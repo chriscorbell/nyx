@@ -6,7 +6,7 @@ hex_is_windows() {
   esac
 }
 
-BLOOD_VER="${BLOOD_VER:-0.0.23}"
+BLOOD_VER="${BLOOD_VER:-0.0.25}"
 if [ -n "${NYX_BLOOD:-}" ]; then
   BLOOD="$NYX_BLOOD"
 elif [ -s "$ROOT/.toolchain/blood-$BLOOD_VER.path" ]; then

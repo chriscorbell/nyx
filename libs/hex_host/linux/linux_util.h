@@ -28,10 +28,15 @@ void     hex_mac_linux_anchor_lock(void);
 void     hex_mac_linux_anchor_unlock(void);
 uint64_t hex_mac_linux_anchor_get(void);
 void     hex_mac_linux_anchor_set(uint64_t id);
+bool     hx_linux_is_kde_desktop(const char *xdg_desktop, const char *kde_full);
+uint64_t hex_mac_linux_kde_active_window(uint8_t *app_out, uint64_t app_cap,
+                                         uint8_t *title_out, uint64_t title_cap,
+                                         int64_t *meta_out, uint64_t meta_cap);
 uint64_t hex_mac_linux_x11_active_window(uint8_t *app_out, uint64_t app_cap,
                                          uint8_t *title_out, uint64_t title_cap,
                                          int64_t *meta_out, uint64_t meta_cap);
 uint64_t hex_mac_linux_xtest_chord(uint64_t ctrl, uint64_t shift, uint64_t keysym);
+uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_len);
 
 // Pure hotkey helpers exposed for unit tests.
 // Matches mac/hotkey_mac.m: emit MiddleDrag (1) once when dx^2 + dy^2 >= 16 while held.
