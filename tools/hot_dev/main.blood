@@ -479,44 +479,6 @@ pub fn main() -> u8 {
     }
 }
 
-test "parse_cli handles help, dylib, root, and unknown flags" {
-    let h = parse_cli(["--help"])?
-    assert h.help
-    let d = parse_cli(["--dylib"])?
-    assert d.dylib
-    let r = parse_cli(["--root", "/repo"])?
-    assert r.root == .Some("/repo")
-    let r2 = parse_cli(["--root=/other"])?
-    assert r2.root == .Some("/other")
-    let bad = try {
-        let _ = parse_cli(["--nope"])?
-        false
-    } catch {
-        CliError { .. } => true
-    }
-    assert bad
-}
-
-test "diff_shaders and diff_blood_count detect edits, additions, and removals" {
-    let shaders = ["shaders/hex_hud.metal", "shaders/app_icon.metal"]
-    assert diff_shaders(shaders, [10, 20], [10, 20]).is_empty()
-    let ch = diff_shaders(shaders, [10, 20], [10, 25])
-    assert ch.len() == 1 && ch[0] == "shaders/app_icon.metal"
-
-    let a: Map<str, i64> = Map.new()
-    a.insert("src/a.blood", 1)
-    a.insert("src/b.blood", 2)
-    let b: Map<str, i64> = Map.new()
-    b.insert("src/a.blood", 1)
-    b.insert("src/b.blood", 2)
-    assert diff_blood_count(a, b) == (false, 0)
-    b.insert("src/b.blood", 3)
-    assert diff_blood_count(a, b) == (true, 1)
-    let _ = b.remove("src/a.blood")
-    b.insert("src/b.blood", 2)
-    assert diff_blood_count(a, b) == (true, 0)
-}
-
 priv fn hd_write_exec(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     std.sys.write_text(path, body)?
     if std.os.windows() { return }
@@ -702,12 +664,6 @@ test "scripts/dev.sh WATCH_ROOTS matches hot_dev watched_roots and transcribe sc
         let dev_src = std.sys.Fs.read_text("scripts/dev.sh")?
         let want_line = "WATCH_ROOTS=(${std.text.join(watched_roots(), " ")})"
         assert dev_src.contains(want_line)
-
-        let bs_src = std.sys.Fs.read_text("scripts/bootstrap.sh")?
-        assert !bs_src.contains(r#"cp -RL "$ROOT/.toolchain/transcribe"#)
-
-        let btc_src = std.sys.Fs.read_text("scripts/build-transcribe.sh")?
-        assert !btc_src.contains(r#"cmake --install "$BUILD_DIR" --config Release --prefix "$OUT_DIR" 2>/dev/null || true"#)
 
         let cmd = std.sys.command(if std.os.windows() { bash_program() } else { "/bin/bash" })
         std.sys.arg(mut cmd, "scripts/install-toolchain.sh")

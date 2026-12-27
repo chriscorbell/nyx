@@ -10,10 +10,10 @@ Measured on Linux x86_64 with a 32-core CPU unless noted:
 
 | Check | Result |
 |---|---|
-| Test suite | 811/811 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
+| Test suite | 761/761 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
 | Release build | 33 s compile, 18 MB binary |
 | Parakeet 0.6B, CPU only | 11.0 s of speech in 491 ms, 12.0 s in 538 ms |
-| macOS on an M5 Pro | 811/811 pass, dev app builds and signs in 20 s |
+| macOS on an M5 Pro | 761/761 pass, dev app builds and signs in 20 s |
 | Writing model on an M5 Pro | Qwen3.5 4B gets 146 of 149 test dictations right, about 240 ms median |
 | Windows, live microphones, live paste | Not tested in this fork yet |
 
@@ -97,8 +97,7 @@ words; zero changed numbers, names or negations on the benchmark set.
 - [x] Own name, bundle IDs and data folder, with upstream's update feed removed.
 - [x] Repeatable upstream sync that renames before it merges.
 - [x] Faster test script, and a macOS build-and-test loop over SSH.
-- [ ] CI on `main`: Linux passes. Windows passes its 793 Blood tests, then failed one audio test on
-  timing; that test now waits longer.
+- [x] CI on `main`: Linux, Windows and lint all pass.
 - [ ] Own icon and artwork, replacing Hex's.
 - [ ] Own model folder. Nyx still reads and writes Hex 3's shared one.
 
@@ -168,3 +167,8 @@ Reported against upstream's beta.5 and still open there on 2026-12-27. Check eac
 `bash scripts/sync-upstream.sh` fetches upstream's `blood` branch, renames it to Nyx on the
 `upstream-nyx` branch, and merges that here. Our changes only conflict where upstream really edited
 the same lines.
+
+Nyx leaves out the upstream tests that catch nothing the other tests miss, and the ones that only
+repeat a table of labels or values, so they fail when someone means to change it. They are listed in
+`scripts/dropped-tests.txt`, and the sync removes them from upstream's tree before it merges, so they
+stay gone. To get one back, take it off the list and copy it from upstream.

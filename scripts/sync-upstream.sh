@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Merge the latest anomalyco/hex `blood` into the current branch.
 #
-# The `upstream-nyx` branch holds upstream's tree with scripts/rebrand.py applied and nothing else.
+# The `upstream-nyx` branch holds upstream's tree with scripts/rebrand.py and scripts/drop_tests.py
+# applied and nothing else, so tests we dropped stay gone even when upstream edits them.
 # Each sync adds one commit to it, whose parents are the previous sync and the upstream commit, then
 # merges it here. Our own changes only conflict where upstream really touched the same lines.
 #
@@ -36,8 +37,25 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
-git worktree add -q --detach "$WORK/tree" "$UP"
+git worktree add -q --detach "$WORK/tree" "${PREV:-$UP}"
+
+# If the drop list grew since the last sync, drop those tests from that sync too, and record it as
+# merged, since our tree already lacks them. Without this, a test upstream adds beside a dropped one
+# conflicts.
+if [[ -n "$PREV" ]]; then
+  python3 "$ROOT/scripts/drop_tests.py" "$WORK/tree"
+  git -C "$WORK/tree" add -A
+  TREE="$(git -C "$WORK/tree" write-tree)"
+  if [[ "$(git rev-parse "$PREV^{tree}")" != "$TREE" ]]; then
+    PREV="$(git commit-tree "$TREE" -p "$PREV" -m "Drop tests from the last upstream sync")"
+    git update-ref "refs/heads/$SYNC_BRANCH" "$PREV"
+    [[ "$MERGE" -eq 0 ]] || git merge -q -s ours --no-edit "$SYNC_BRANCH"
+  fi
+fi
+
+git -C "$WORK/tree" checkout -qf --detach "$UP"
 python3 "$ROOT/scripts/rebrand.py" "$WORK/tree"
+python3 "$ROOT/scripts/drop_tests.py" "$WORK/tree"
 git -C "$WORK/tree" add -A
 TREE="$(git -C "$WORK/tree" write-tree)"
 

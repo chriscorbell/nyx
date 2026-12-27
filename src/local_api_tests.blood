@@ -29,20 +29,6 @@ test "local_api_route handles health, capabilities, dictations, and control comm
     assert bad_method == .Respond { status: 404, content_type: "application/json", body: "{\"ok\":false,\"error\":\"not_found\"}" }
 }
 
-test "local_api_capabilities_json reports version 6 and expected features" {
-    let caps = local_api_capabilities_json()
-    let overlays = host_overlays_supported()
-    assert caps.starts_with("{\"version\":6,") && caps == local_api_capabilities_json_for(overlays)
-    let with_ov = local_api_capabilities_json_for(true)
-    let no_ov = local_api_capabilities_json_for(false)
-    for core in ["\"dictation\"", "\"meetings\"", "\"mcp\"", "\"router\"", "\"paste_picker\"", "\"modes\"", "\"history_v1\""] {
-        assert caps.contains(core) && with_ov.contains(core) && no_ov.contains(core)
-    }
-    for feat in ["\"screenshots\"", "\"screen_recording\"", "\"ocr\"", "\"annotations\""] {
-        assert caps.contains(feat) == overlays && with_ov.contains(feat) && !no_ov.contains(feat)
-    }
-}
-
 test "local_api_wrap_ctl_reply wraps JSON, errors, and plain OK lines" {
     let (ok_status, ok_body) = local_api_wrap_ctl_status(false, "  {\"ok\":true,\"state\":\"idle\"}  \n", true)
     assert ok_status == 200

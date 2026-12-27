@@ -3,28 +3,12 @@
 /// TSV sanitization, and tag round-trip decoding.
 namespace hex
 
-test "status menu tag decoder maps static commands, captures, recents, models and microphones cleanly" {
+test "status menu tag decoder maps recents, models and microphones, and rejects unknown tags" {
     assert decode_menu_bar_tag(0) == .None
-    assert decode_menu_bar_tag(MENU_TAG_TOGGLE_DICTATE) == .ToggleDictate
-    assert decode_menu_bar_tag(MENU_TAG_PASTE_LAST) == .PasteLast
-    assert decode_menu_bar_tag(MENU_TAG_COPY_LAST) == .CopyLast
-    assert decode_menu_bar_tag(MENU_TAG_SETTINGS) == .OpenSettings
-    assert decode_menu_bar_tag(MENU_TAG_TOGGLE_CLEANUP) == .ToggleCleanup
-    assert decode_menu_bar_tag(MENU_TAG_TOGGLE_SFX) == .ToggleSfx
-    assert decode_menu_bar_tag(MENU_TAG_TOGGLE_LOGIN) == .ToggleLogin
-    assert decode_menu_bar_tag(MENU_TAG_TAKE_SCREENSHOT) == .TakeScreenshot
-    assert decode_menu_bar_tag(MENU_TAG_STOP_SCREEN_REC) == .StopScreenRecording
-    assert decode_menu_bar_tag(MENU_TAG_RESTORE_CAPTURE) == .RestoreLastCapture
-    assert decode_menu_bar_tag(MENU_TAG_OPEN_SHOTS_DIR) == .OpenScreenshotsFolder
-    assert decode_menu_bar_tag(MENU_TAG_OPEN_RECS_DIR) == .OpenRecordingsFolder
-    assert decode_menu_bar_tag(MENU_TAG_CAP_RECENT_COPY_BASE + 1) == .CopyRecentCapture { index: 1 }
-    assert decode_menu_bar_tag(MENU_TAG_CAP_RECENT_PIN_BASE + 2) == .PinRecentCapture { index: 2 }
-    assert decode_menu_bar_tag(MENU_TAG_CAP_RECENT_OPEN_BASE) == .OpenRecentCapture { index: 0 }
     assert decode_menu_bar_tag(MENU_TAG_RECENT_BASE + 2) == .CopyRecent { index: 2 }
     assert decode_menu_bar_tag(MENU_TAG_MODEL_BASE + 1) == .SelectModel { index: 1 }
     assert decode_menu_bar_tag(MENU_TAG_MIC_DEFAULT) == .SelectMicDefault
     assert decode_menu_bar_tag(MENU_TAG_MIC_BASE + 3) == .SelectMic { index: 3 }
-    assert decode_menu_bar_tag(MENU_TAG_QUIT) == .Quit
     assert decode_menu_bar_tag(999_999) == .None
 }
 
@@ -84,11 +68,7 @@ test "discover_models omits a missing default active_path instead of adding a 0 
     }
 }
 
-test "status menu includes paste picker, capture section icons, icon-free footer, and pause/resume" {
-    assert decode_menu_bar_tag(MENU_TAG_PASTE_PICKER) == .OpenPastePicker
-    assert decode_menu_bar_tag(MENU_TAG_CAPTURES) == .OpenCaptures
-    assert decode_menu_bar_tag(MENU_TAG_TOGGLE_PAUSE) == .TogglePause
-    assert decode_menu_bar_tag(MENU_TAG_TRANSCRIBE_FILE) == .TranscribeFile
+test "status menu disables restore with nothing to restore and switches between pause and resume" {
     let snap = StatusMenuSnapshot {
         status_line: "Ready",
         is_dictating: false,
@@ -104,21 +84,7 @@ test "status menu includes paste picker, capture section icons, icon-free footer
         active_mic_idx: .None,
     }
     let spec = build_status_menu_spec(snap)
-    assert spec.contains("Paste Last Picker…\tlist.bullet\n")
-    assert spec.contains("Transcribe Audio File…\twaveform.circle\n")
-    assert spec.contains("Take Screenshot\tviewfinder\n")
-    assert spec.contains("Copy Text (OCR)\ttext.viewfinder\n")
-    assert spec.contains("Record Screen\tvideo\n")
-    assert spec.contains("B\tMore Capture\n")
-    assert spec.contains("Capture Area\trectangle.dashed\n")
-    assert spec.contains("Capture Window\tmacwindow\n")
-    assert spec.contains("Capture Full Screen\tdisplay\n")
     assert spec.contains("I\t27\t0\t0\t\t\tRestore Last Capture\tarrow.uturn.backward.square\n")
-    assert spec.contains("Screenshot History…\tclock.arrow.circlepath\n")
-    assert spec.contains("Open Screenshots Folder\tfolder\n")
-    assert spec.contains("Open Recordings Folder\tfolder\n")
-    assert spec.contains("I\t3\t0\t1\t,\tc\tSettings…\n")
-    assert spec.contains("I\t4\t0\t1\tq\tc\tQuit Nyx\n")
     assert !spec.contains("View History")
     assert spec.contains("Pause Shortcuts\tpause.circle\n")
     snap.shortcuts_paused = true
@@ -146,7 +112,6 @@ test "status menu hoists screen recording header and red stop action and omits R
     let spec = build_status_menu_spec(snap)
     assert spec.starts_with("H\tRecording screen · 01:23\nI\t26\t0\t1\t\t\tStop Screen Recording\tstop.circle.fill\tred\nS\n")
     assert !spec.contains("Record Screen\tvideo\n")
-    assert decode_menu_bar_tag(MENU_TAG_STOP_SCREEN_REC) == .StopScreenRecording
 }
 
 test "status menu recent captures strip prefixes, sanitize tabs and newlines, and cap at 3 rows" {

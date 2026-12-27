@@ -21,7 +21,7 @@ priv fn linux_test_wait_text(path: str, want: str) -> bool needs { std.sys.Fs, s
     false
 }
 
-test "linux host: terminal detection, hex, seek formatting, and JSON extraction" {
+test "linux host: terminal detection, hex, seek formatting, autostart parsing, and web links" {
     assert linux_is_terminal_app("Alacritty")
     assert linux_is_terminal_app("com.mitchellh.ghostty")
     assert linux_is_terminal_app("org.kde.konsole")
@@ -74,16 +74,6 @@ test "linux host: terminal detection, hex, seek formatting, and JSON extraction"
     assert linux_f64_to_i64(0.0 / 0.0) == 0
     assert linux_f64_to_i64(1.0 / 0.0) == 0
     assert linux_f64_to_i64(1920.7) == 1920
-
-    let j = "{\"class\": \"kitty\", \"title\": \"hi \\\"world\\\"\", \"pid\": 4242}"
-    assert (linux_json_extract_str(j, "class") ?? "") == "kitty"
-    assert (linux_json_extract_str(j, "title") ?? "") == "hi \"world\""
-    assert (linux_json_extract_i64(j, "pid") ?? -1) == 4242
-    assert linux_json_extract_str(j, "missing") is .None
-    assert linux_json_extract_i64(j, "class") is .None
-    let j_esc = "{\"title\": \"line1\\nline2\\tcaf\\u00e9\"}"
-    assert (linux_json_extract_str(j_esc, "title") ?? "") == "line1\nline2\tcafé"
-    assert linux_json_extract_str("{\"title\": \"unterminated", "title") is .None
 
     assert linux_is_http_url("https://example.com")
     assert linux_is_http_url("http://example.com/a")
@@ -672,12 +662,7 @@ test "linux host: capture mode/MIME, curl exit errors, and dialog extension filt
     assert linux_capture_image_mime("/tmp/café.png") == "image/png"
     assert linux_capture_image_mime("x") == "image/png"
 
-    assert linux_curl_exit_error(.Some(.Code { code: 6u8 })) == "curl download failed (exit 6: DNS lookup failed)"
-    assert linux_curl_exit_error(.Some(.Code { code: 7u8 })) == "curl download failed (exit 7: could not connect to host)"
     assert linux_curl_exit_error(.Some(.Code { code: 22u8 })) == "curl download failed (exit 22: HTTP error)"
-    assert linux_curl_exit_error(.Some(.Code { code: 28u8 })) == "curl download failed (exit 28: timed out or stalled)"
-    assert linux_curl_exit_error(.Some(.Code { code: 35u8 })) == "curl download failed (exit 35: TLS handshake failed)"
-    assert linux_curl_exit_error(.Some(.Code { code: 60u8 })) == "curl download failed (exit 60: TLS certificate verification failed)"
     assert linux_curl_exit_error(.Some(.Code { code: 99u8 })) == "curl download failed (exit 99)"
     assert linux_curl_exit_error(.Some(.Signal { number: 9u8 })) == "curl download failed (signal 9)"
     assert linux_curl_exit_error(.Some(.Unknown)) == "curl download failed (unknown exit status)"

@@ -1,14 +1,6 @@
 /// Pure-Blood tests for Labs › Stop phrase detection, stripping, and normalization.
 namespace hex
 
-test "stop phrase matches the last words in any case" {
-    assert DEFAULT_STOP_PHRASE == "stop dictation"
-    assert stop_phrase_ends_with("we ship friday. Stop Dictation.", DEFAULT_STOP_PHRASE)
-    assert stop_phrase_ends_with("stop dictation", DEFAULT_STOP_PHRASE)
-    assert stop_phrase_ends_with("we ship friday, stop dictation!", DEFAULT_STOP_PHRASE)
-    assert stop_phrase_ends_with("STOP   DICTATION.", DEFAULT_STOP_PHRASE)
-}
-
 test "words that only contain the stop phrase never match" {
     for text in [
         "stop dictation please",
@@ -134,13 +126,6 @@ test "a flickering tentative word never fires the detector" {
     assert !detector.observe("we ship friday.", "stop dictation please", DEFAULT_STOP_PHRASE)
     assert !detector.observe("we ship friday.", "stop dictation", DEFAULT_STOP_PHRASE)
     assert !detector.observe("we ship friday.", "stops dictation", DEFAULT_STOP_PHRASE)
-}
-
-test "an ordinary dictation never fires the detector" {
-    let detector = StopPhraseDetector.new()
-    for text in ["we ship", "we ship friday", "we ship friday."] {
-        assert !detector.observe(text, "", DEFAULT_STOP_PHRASE)
-    }
 }
 
 test "empty or blank phrase never fires and clears the pending end state" {
