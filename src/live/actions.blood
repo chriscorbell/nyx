@@ -8,7 +8,7 @@ priv fn set_binding(nb: HotkeyBinding, active: bool, mut ls: LiveSettings, mut h
     ls.shortcut_key_down = false
     ls.binding = nb
     ls.matcher = HotkeyMatcher.synced(nb, active)
-    ls.matcher.cancel_any_mode = ls.labs.cancel_any_mode
+    sync_matcher_flags(mut ls)
     save_setting_quiet(mut db, "hotkey", nb.slug())
     hist_st.status_note = ""
     hist_st.dirty = true
@@ -109,7 +109,10 @@ priv fn format_hex_import_note(res: HexLiveImportResult) -> str {
     if res.replacements_added > 0 {
         parts.push(plural(res.replacements_added.to_i64(), "replacement", "replacements"))
     }
-    if res.settings_applied > 0 && (res.replacements_added == 0 || res.history.imported > 0) {
+    if res.modes_added > 0 {
+        parts.push(plural(res.modes_added.to_i64(), "mode", "modes"))
+    }
+    if res.settings_applied > 0 && (res.replacements_added == 0 || res.history.imported > 0 || res.modes_added > 0 || res.hotkey_applied) {
         parts.push(plural(res.settings_applied.to_i64(), "setting", "settings"))
     }
     let skip_tail = if skipped > 0 { " (${skipped} skipped)" } else { "" }
@@ -125,6 +128,9 @@ priv fn format_hex_import_note(res: HexLiveImportResult) -> str {
     if res.history_err.len() > 0 {
         base.push(" History skipped: ${res.history_err}.")
     }
+    if res.skipped_items.len() > 0 {
+        base.push(" Skipped unsupported: ${himp_format_skipped(res.skipped_items.view_of(), HIMP_MAX_SKIPPED_NOTE)}.")
+    }
     if res.swap_warn {
         base.push(" Could not switch compute device, so the previous device was kept.")
     }
@@ -132,7 +138,7 @@ priv fn format_hex_import_note(res: HexLiveImportResult) -> str {
 }
 
 priv fn run_ui_import_from_hex(mut app: LiveRuntime, mut db: bsqlite.Database)
-    needs { hex_host.AsrHost, hex_host.AudioHost, std.sys.Fs, std.sys.Stdio }
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
     match import_live_from_hex_dir(mut app, live_hex_data_dir(app.settings), mut db) {
         .Err(.Read(e)) => {
@@ -175,6 +181,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             app.companion.close()
             app.history.window_active = false
             app.history_open = false
+            sync_live_dock_icon(mut app)
         }
         HistoryUiAction.Quit => {
             let _ = request_live_quit(mut app, events.view_of())
@@ -380,6 +387,13 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             toggle_live_login_item(mut app)
             if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
         }
+        HistoryUiAction.ToggleShowDockIcon => {
+            let next = !app.settings.show_dock_icon
+            apply_live_show_dock_icon(mut app, next)
+            save_bool_setting(mut db, "show_dock_icon", next)
+            app.history.dirty = true
+            if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
+        }
         HistoryUiAction.OpenPrivacy { pane } => {
             if pane is .Microphone && host_mic_auth() is .NotDetermined {
                 host_mic_request_auth()
@@ -404,6 +418,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
         }
         HistoryUiAction.TranscribeAudioFile => trigger_pick_audio_file(mut app)
+        HistoryUiAction.CancelDropTranscribe => cancel_live_drop_transcribe(mut app)
         HistoryUiAction.CycleHistoryViewMode => {
             hist_cycle_view_mode(mut app.history)
             if !(app.history.hist_view_mode is .Final) && history_has_unloaded(app.history.entries.view_of()) {
@@ -529,6 +544,9 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
         return
     }
     app.hud.preview_sync_pending = false
+    if app.models.active_handle != 0 && host_asr_ready_state(app.models.active_handle) is .Ready {
+        app.models.active_streams = host_asr_get_caps(app.models.active_handle).supports_streaming
+    }
     if !app.settings.hud_visible || !app.settings.live_preview {
         let old_draft = app.models.take_draft_handle()
         if old_draft != 0 { host_asr_free(old_draft) }
@@ -537,17 +555,19 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
         app.machine.set_stream_mode(if allow { StreamMode.Authoritative } else { StreamMode.Off })
         return
     }
-    if model_family_streams(app.models.active_family) {
+    if app.models.active_streams {
         let old_draft = app.models.take_draft_handle()
         if old_draft != 0 { host_asr_free(old_draft) }
-    } else if app.models.active_handle != 0 && app.models.draft_handle == 0 {
-        // A separate Parakeet worker leaves the final model free for offline chunks.
+    } else if app.models.active_handle != 0 && app.models.draft_handle == 0 && !app.models.draft_failed {
+        // A separate streaming-capable Parakeet worker leaves the final model free for offline chunks.
         if discover_streaming_draft_path_in(live_hex_models_dir(app.settings), app.settings.nyx_home) is .Some(dp) {
-            let dh = host_asr_load_async(dp, app.settings.compute_device.use_gpu(), 0)
-            if dh != 0 {
-                app.models.draft_handle = dh
-                app.models.draft_path = dp
-                app.models.draft_ready = false
+            if !path_eq(dp, app.models.active_path) {
+                let dh = host_asr_load_async(dp, app.settings.compute_device.use_gpu(), 0)
+                if dh != 0 {
+                    app.models.draft_handle = dh
+                    app.models.draft_path = dp
+                    app.models.draft_ready = false
+                }
             }
         }
     }
