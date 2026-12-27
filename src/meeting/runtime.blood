@@ -133,6 +133,7 @@ priv fn meeting_speech_chunk(src: MeetingSource, origin_ms: u64, ch: MeetingChun
         end_ms: origin_ms + meeting_samples_to_ms(ch.start_sample + span.end),
         overlapped: ch.overlap_samples > 0,
         samples: ch.samples.clone(),
+        audio_ms: origin_ms + meeting_samples_to_ms(ch.start_sample),
     })
 }
 
@@ -405,6 +406,8 @@ priv struct PendingMeetingChunk {
     samples: Vec<f32>
     spool_path: str = ""
     retries: u64 = 0
+    /// Where `samples[0]` falls; `start_ms` is where speech begins.
+    audio_ms: u64 = 0
 }
 
 pub struct LiveMeetingRuntime {
@@ -696,7 +699,7 @@ priv fn drive_meeting_asr(mut rt: LiveMeetingRuntime, asr: u64, dictation_active
     rt.decode_error = .None
     if meeting_ensure_front_loaded(mut rt) {
         let id = generation + 1
-        if submit_padded_slice(asr, id, rt.pending_chunks[0].samples.view_of()) {
+        if submit_meeting_chunk(asr, id, rt.pending_chunks[0], rt.speakers.watching_teams && rt.speakers.evidence.len() > 0) {
             generation = id
             rt.in_flight = .Some(id)
             rt.decode_deadline = now_ns + 90_000_000_000
@@ -726,6 +729,7 @@ priv fn on_meeting_asr_result(
         let _ = meeting_hydrate_chunk(mut job)
         if meeting_clean_decoded_chunk(job.source, job.samples.view_of(), job.overlapped, raw_text, mut rt.last_sys_text, mut rt.last_mic_text, rules) is .Some(txt) {
             let line = MeetingLine.new(job.source, job.start_ms, job.end_ms, txt)
+            meeting_keep_word_times(mut rt.speakers, line, job.audio_ms)
             if rt.active_dir.len() > 0 {
                 if append_meeting_rolling_line(rt.active_dir, line) is .Err(e) {
                     rt.capture_warning = .Some(e)

@@ -1,0 +1,177 @@
+/// Unit tests for Microsoft Teams speaker names: reading participant tiles and windows, and a call
+/// whose outline timing was measured on a real one.
+namespace hex
+
+priv fn teams_tile(win: u64, lit: bool, own: bool, written: str, label: str) -> str {
+    let speaking = if lit { "1" } else { "0" }
+    let dom_id = if own { "own" } else { "" }
+    "T\t${win}\t${speaking}\t${dom_id}\t${written}\t${label}\t${label}\n"
+}
+
+priv fn teams_look(mut t: TeamsSpeakers, at_ms: u64, status: str, body: str) -> Vec<TeamsLook> {
+    let raw = "S\t0\t21\t${status}\n${body}"
+    let .Some(snap) = parse_slack_snapshot(raw) else { return [] }
+    t.push(at_ms, snap, raw)
+    t.settled(true)
+}
+
+priv fn look_text(looks: [TeamsLook]) -> str {
+    let out = ""
+    for l in looks {
+        match l.seen {
+            .Active { roster, floor, .. } => {
+                for p in roster {
+                    let name = match p.name {
+                        .Some(n) => n.text.clone()
+                        .None => "?"
+                    }
+                    out.push(if p.is_local { "(${name}) " } else { "${name} " })
+                }
+                out.push("-> ${floor ?? "nobody"}")
+            }
+            .NoCallWindow => out.push("no call")
+            .Untrusted { reason } => out.push(if reason is .WindowHidden { "hidden" } else { "untrusted" })
+        }
+    }
+    out
+}
+
+test "speakers: Teams tiles give each person's name and who is lit" {
+    let t = TeamsSpeakers {}
+    let me = teams_tile(0, false, true, "Robin Vale", "Myself video, Robin Vale, Muted, Has context menu")
+    let ada = teams_tile(0, true, false, "Ada Moss (Guest)", "Ada Moss (Guest), video is on, Context menu is available")
+    let sam = teams_tile(0, false, false, "Okoro, Sam", "Okoro, Sam, Context menu is available")
+    assert look_text(teams_look(mut t, 1_000, "ok", "${me}${ada}${sam}").view_of()) == "(Robin Vale) Ada Moss Okoro, Sam -> Ada Moss (Guest)"
+
+    // The small call window has the labels but no written names. It counts while the main window is minimized.
+    let small_ada = teams_tile(1, false, false, "", "Ada Moss (Guest), Context menu is available")
+    let small_sam = teams_tile(1, true, false, "", "Okoro, Sam, video is on, Context menu is available")
+    let small_me = teams_tile(1, false, true, "", "Myself video, Robin Vale, Has context menu")
+    let both = "${me}${ada}${sam}W\t0\t1\tAXStandardWindow\n${small_me}${small_ada}${small_sam}W\t1\t0\tAXSystemDialog\n"
+    assert look_text(teams_look(mut t, 2_000, "ok", both).view_of()) == "(Robin Vale) Ada Moss Okoro, Sam -> Okoro, Sam"
+
+    // A minimized window keeps its last outline, so nothing is read from it.
+    let away = "${me}${ada}${sam}W\t0\t1\tAXStandardWindow\n"
+    assert look_text(teams_look(mut t, 3_000, "ok", away).view_of()) == "hidden"
+    assert look_text(teams_look(mut t, 4_000, "cut_short", "").view_of()) == "untrusted"
+    assert look_text(teams_look(mut t, 5_000, "ok", "").view_of()) == "no call"
+
+    // Two people at once, or one whose tile couldn't be read, is nobody's line. The user's own voice isn't on the call's track.
+    let sam_too = teams_tile(0, true, false, "Okoro, Sam", "Okoro, Sam, Context menu is available")
+    assert look_text(teams_look(mut t, 6_000, "ok", "${me}${ada}${sam_too}").view_of()) == "(Robin Vale) Ada Moss Okoro, Sam -> nobody"
+    let stranger = teams_tile(0, true, false, "", "Someone New, Context menu is available")
+    assert look_text(teams_look(mut t, 7_000, "ok", "${ada}${stranger}").view_of()) == "Ada Moss -> nobody"
+    let me_lit = teams_tile(0, true, true, "Robin Vale", "Myself video, Robin Vale, Has context menu")
+    assert look_text(teams_look(mut t, 8_000, "ok", "${me_lit}${sam}").view_of()) == "(Robin Vale) Okoro, Sam -> nobody"
+}
+
+/// When each person was lit and when the recognizer heard them, in milliseconds, from a scripted call.
+priv fn measured_lit() -> Vec<(str, u64, u64)> {
+    [
+        ("Ada", 770, 5_720), ("Ben", 5_720, 7_820), ("Mia", 6_680, 9_720), ("Ada", 9_720, 13_660), ("Ben", 13_660, 20_710),
+        ("Mia", 20_710, 24_730), ("Ben", 23_770, 26_850), ("Mia", 26_850, 30_700), ("Ada", 30_700, 37_870),
+        ("Ben", 37_870, 38_790), ("Mia", 38_790, 40_870), ("Ada", 41_810, 47_990),
+    ]
+}
+
+priv fn measured_turns() -> Vec<(str, u64, u64, str)> {
+    [
+        ("Ada", 1_010, 3_970, "Hi, thanks for joining."), ("Ben", 5_630, 6_330, "Morning."), ("Mia", 7_310, 8_330, "Hello, hello."),
+        ("Ada", 9_630, 11_950, "How did the install go?"), ("Ben", 13_590, 19_590, "Mostly fine, one more on Wednesday."),
+        ("Mia", 21_170, 22_770, "Is that covered?"), ("Ben", 24_310, 25_250, "It is."), ("Mia", 26_390, 29_890, "Then I'll order two."),
+        ("Ada", 30_310, 35_830, "Please don't order before Friday."), ("Ben", 37_470, 38_250, "Agreed."),
+        ("Mia", 39_150, 39_850, "Sounds good."), ("Ada", 41_230, 46_170, "Great, talk to you next week."),
+    ]
+}
+
+/// Looks at the call four times a second until `until_ms`, minimized from `away_ms`.
+priv fn measured_evidence(away_ms: u64, until_ms: u64) -> Vec<SpeakerEvidence> {
+    let t = TeamsSpeakers {}
+    let poll = SpeakerPollState.new()
+    let ev: Vec<SpeakerEvidence> = []
+    let at: u64 = 0
+    while at <= until_ms {
+        let body = teams_tile(0, false, true, "Robin Vale", "Myself video, Robin Vale, Has context menu")
+        for who in ["Ada", "Ben", "Mia"] {
+            let lit = for (name, from, to) in measured_lit() {
+                if name == who && at >= from && at < to { break true }
+            } else {
+                false
+            }
+            body.push(teams_tile(0, lit, false, who, "${who}, Context menu is available"))
+        }
+        if at >= away_ms { body.push("W\t0\t1\tAXStandardWindow\n") }
+        let raw = "S\t0\t21\tok\n${body}"
+        if parse_slack_snapshot(raw) is .Some(snap) { t.push(at, snap, raw) }
+        for l in t.settled(at + 250 > until_ms) {
+            for e in poll.observe_timed(l.at_ms, l.took_ms, l.seen) { ev.push(e.clone()) }
+        }
+        at += 250
+    }
+    ev
+}
+
+priv fn spoken_by(speakers: MeetingSpeakers, lines: [MeetingLine]) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        let who: Option<str> = match l.speaker {
+            .Some(id) => speakers.name_of(id)
+            .None => .None
+        }
+        out.push("${who ?? "Them"}: ${l.text}")
+    }
+    out
+}
+
+test "speakers: a Teams call names every turn, even when several share a line" {
+    let turns = measured_turns()
+    let want: Vec<str> = []
+    for (who, _, _, text) in turns { want.push("${who}: ${text}") }
+
+    // The first three turns, then the rest, arrive as two long lines with evenly spread word times.
+    let lines: Vec<MeetingLine> = []
+    let timed: Vec<TimedMeetingLine> = []
+    for (first, last) in [(0u64, 3u64), (3u64, 12u64)] {
+        let text = ""
+        let words: Vec<TranscriptWord> = []
+        for i in first..last {
+            let (_, from, to, said) = turns[i]
+            let parts = std.text.split_whitespace(said)
+            let each = (to - from) / parts.len()
+            for k in 0..parts.len() {
+                words.push(TranscriptWord { t0: from + k * each, t1: from + (k + 1) * each - 60, text: parts[k].clone() })
+            }
+            if text.len() > 0 { text.push(" ") }
+            text.push(said)
+        }
+        let line = MeetingLine.new(.System, turns[first].1, turns[last - 1].2, text)
+        timed.push(TimedMeetingLine { key: MeetingLineKey.of(line), words })
+        lines.push(line)
+    }
+    let whole = lines.clone()
+
+    let speakers = MeetingSpeakers {}
+    let key_map: Vec<SpeakerKeyBinding> = []
+    resolve_split_meeting_speakers(measured_evidence(999_000, 50_000).view_of(), timed.view_of(), mut speakers, mut lines, mut key_map)
+    assert spoken_by(speakers, lines.view_of()) == want
+
+    // Minimized after the first three turns: those keep their names, and the rest is nobody's rather than a guess.
+    let later = MeetingSpeakers {}
+    let later_map: Vec<SpeakerKeyBinding> = []
+    resolve_split_meeting_speakers(measured_evidence(10_000, 50_000).view_of(), timed.view_of(), mut later, mut whole, mut later_map)
+    let got = spoken_by(later, whole.view_of())
+    assert got[0..3] == want[0..3]
+    assert got.len() == 4 && got[3].starts_with("Them: How did the install go?")
+}
+
+test "speakers: the only other person on a Teams call is named only while the call is in view" {
+    let ev: Vec<SpeakerEvidence> = [
+        ev_part(1, .Some("Robin"), true, 0), ev_part(2, .Some("Ada"), false, 0), ev_floor(0, .None, false, 20),
+        ev_floor(500, .None, false, 20), ev_floor(1_000, .None, false, 20), .Untrusted { at_ms: 1_500, reason: .WindowHidden },
+    ]
+    let speakers = MeetingSpeakers {}
+    let key_map: Vec<SpeakerKeyBinding> = []
+    let lines: Vec<MeetingLine> = [MeetingLine.new(.System, 200, 900, "Just us."), MeetingLine.new(.System, 5_000, 6_000, "Hi, I just joined.")]
+    let _ = resolve_meeting_speakers(ev.view_of(), mut speakers, mut lines, mut key_map, true)
+    assert spoken_by(speakers, lines.view_of()) == ["Ada: Just us.", "Them: Hi, I just joined."]
+}

@@ -235,7 +235,7 @@ uint64_t hex_mac_sys_audio_dropped(uint64_t handle);
 uint64_t hex_mac_sys_audio_close(uint64_t handle);
 uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_browser_call_pages(const uint8_t *bundle, uint64_t bundle_len, uint8_t *out, uint64_t out_cap);
-uint64_t hex_mac_slack_speakers_start(void);
+uint64_t hex_mac_slack_speakers_start(uint64_t teams);
 uint64_t hex_mac_slack_speakers_stop(void);
 uint64_t hex_mac_slack_speakers_poll(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_trash_path(const uint8_t *path, uint64_t path_len);

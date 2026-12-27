@@ -96,7 +96,7 @@ pub fn FloorTransitionTracker.observe(mut tr: FloorTransitionTracker, lines: [Sp
 
 // --- Floor Timeline & Resolver ---------------------------------------------------------------
 
-priv struct SpeakerRoster {
+pub struct SpeakerRoster {
     people: Vec<SpeakerParticipant> = []
 }
 
@@ -126,7 +126,7 @@ priv fn SpeakerRoster.person(r: SpeakerRoster, key: ParticipantKey) -> Option<Sp
     .None
 }
 
-priv fn SpeakerRoster.is_remote(r: SpeakerRoster, key: ParticipantKey) -> bool {
+pub fn SpeakerRoster.is_remote(r: SpeakerRoster, key: ParticipantKey) -> bool {
     match r.person(key) {
         .Some(p) => !p.is_local
         .None => false
@@ -263,11 +263,21 @@ priv fn build_floor_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) ->
     spans
 }
 
+/// Whether the call was still in view at some point after `at_ms`. People can join while it isn't,
+/// so being the only other person only counts up to then.
+priv fn seen_until(spans: [FloorSpan], at_ms: u64) -> bool {
+    for sp in spans {
+        if sp.end_ms >= at_ms && !(sp.state is .Untrusted) && !(sp.state is .Unobserved) { return true }
+    }
+    false
+}
+
 priv fn resolve_line_key(
     line: MeetingLine,
     roster: SpeakerRoster,
     spans: [FloorSpan],
     said_corrs: [(SpeakerInterval, Option<ParticipantKey>)],
+    mostly: bool,
 ) -> Option<ParticipantKey> {
     if !(line.source is .System) { return .None }
     let iv = SpeakerInterval.new(line.start_ms, line.end_ms)
@@ -281,7 +291,11 @@ priv fn resolve_line_key(
         }
     }
     if corrected { return corr_by }
-    if roster.only_remote() is .Some(only) { return .Some(only) }
+    if roster.only_remote() is .Some(only) {
+        if !mostly || seen_until(spans, iv.start_ms) { return .Some(only) }
+        return .None
+    }
+    if mostly { return main_speaker(roster, spans, iv) }
     let winner: Option<ParticipantKey> = .None
     let held_ms: u64 = 0
     let covered_ms: u64 = 0
@@ -349,6 +363,7 @@ priv fn resolve_meeting_speakers(
     mut speakers: MeetingSpeakers,
     mut lines: Vec<MeetingLine>,
     mut key_map: Vec<SpeakerKeyBinding>,
+    mostly: bool = false,
 ) -> bool {
     if evidence.len() == 0 { return false }
     let roster = SpeakerRoster.of(evidence)
@@ -366,7 +381,7 @@ priv fn resolve_meeting_speakers(
     let changed = false
     for line in mut lines {
         if !(line.source is .System) { continue }
-        let resolved: Option<SpeakerId> = match resolve_line_key(line, roster, spans.view_of(), said_corrs.view_of()) {
+        let resolved: Option<SpeakerId> = match resolve_line_key(line, roster, spans.view_of(), said_corrs.view_of(), mostly) {
             .None => .None
             .Some(key) => {
                 let .Some(person) = roster.person(key) else { continue }
@@ -473,7 +488,9 @@ priv fn meeting_manifest_for_export(manifest: MeetingManifest, speaker_names: bo
 
 priv struct LiveMeetingSpeakers {
     eligible: bool = false
-    waiting_for_slack: bool = false
+    waiting_for_app: bool = false
+    watching_teams: bool = false
+    teams: TeamsSpeakers = TeamsSpeakers {}
     watcher_running: bool = false
     file_checked: bool = false
     next_probe_ns: u64 = 0
@@ -482,6 +499,9 @@ priv struct LiveMeetingSpeakers {
     transition_ms: Vec<u64> = []
     evidence: Vec<SpeakerEvidence> = []
     key_map: Vec<SpeakerKeyBinding> = []
+    /// Word times of the chunk just decoded, then of every remote line kept so far.
+    timings_tsv: str = ""
+    timed: Vec<TimedMeetingLine> = []
 }
 
 pub fn LiveMeetingSpeakers.new() -> LiveMeetingSpeakers {
@@ -491,13 +511,18 @@ pub fn LiveMeetingSpeakers.new() -> LiveMeetingSpeakers {
 priv fn meeting_speakers_start(mut rt: LiveMeetingRuntime, provider_key: str) needs { hex_host.AudioHost } {
     rt.speakers = LiveMeetingSpeakers.new()
     if !rt.settings.speaker_names { return }
-    if provider_key == SLACK_BUNDLE_ID {
+    if provider_key == SLACK_BUNDLE_ID || provider_key == TEAMS_BUNDLE_ID {
         rt.speakers.eligible = true
-        rt.speakers.watcher_running = host_slack_speakers_start()
+        meeting_speakers_watch(mut rt, provider_key == TEAMS_BUNDLE_ID)
     } else if provider_key.len() == 0 {
         rt.speakers.eligible = true
-        rt.speakers.waiting_for_slack = true
+        rt.speakers.waiting_for_app = true
     }
+}
+
+priv fn meeting_speakers_watch(mut rt: LiveMeetingRuntime, teams: bool) needs { hex_host.AudioHost } {
+    rt.speakers.watching_teams = teams
+    rt.speakers.watcher_running = host_slack_speakers_start(teams)
 }
 
 priv fn meeting_speakers_drain(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, hex_host.AudioHost } {
@@ -506,34 +531,49 @@ priv fn meeting_speakers_drain(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, h
         if raw.len() == 0 { break }
         let .Some(snap) = parse_slack_snapshot(raw) else { continue }
         let at_ms = if snap.sample_ns > rt.started_ns { (snap.sample_ns - rt.started_ns) / 1_000_000 } else { 0 }
-        let obs = observe_slack_snapshot(snap)
-        let added = rt.speakers.poll_state.observe_timed(at_ms, snap.took_ms, obs)
-        if added.len() == 0 { continue }
-        let write_res = if !rt.speakers.file_checked {
-            append_speaker_evidence(rt.active_dir, added.view_of())
+        if rt.speakers.watching_teams {
+            rt.speakers.teams.push(at_ms, snap, raw)
+            let looks = rt.speakers.teams.settled(false)
+            meeting_speakers_keep_looks(mut rt, looks.view_of())
         } else {
-            append_speaker_evidence_impl(rt.active_dir, added.view_of(), false)
+            meeting_speakers_keep(mut rt, at_ms, snap.took_ms, observe_slack_snapshot(snap))
         }
-        if write_res is .Err {
-            rt.speakers.poll_state.mark_unsaved()
-            continue
-        }
-        rt.speakers.file_checked = true
-        let sw = rt.speakers.transitions.observe(added.view_of())
-        for t in sw { rt.speakers.transition_ms.push(t) }
-        for ev in added { rt.speakers.evidence.push(ev.clone()) }
     }
+}
+
+priv fn meeting_speakers_keep_looks(mut rt: LiveMeetingRuntime, looks: [TeamsLook]) needs { std.sys.Fs } {
+    for l in looks { meeting_speakers_keep(mut rt, l.at_ms, l.took_ms, l.seen) }
+}
+
+priv fn meeting_speakers_keep(mut rt: LiveMeetingRuntime, at_ms: u64, took_ms: u64, obs: SpeakerObservation) needs { std.sys.Fs } {
+    let added = rt.speakers.poll_state.observe_timed(at_ms, took_ms, obs)
+    if added.len() == 0 { return }
+    let write_res = if !rt.speakers.file_checked {
+        append_speaker_evidence(rt.active_dir, added.view_of())
+    } else {
+        append_speaker_evidence_impl(rt.active_dir, added.view_of(), false)
+    }
+    if write_res is .Err {
+        rt.speakers.poll_state.mark_unsaved()
+        return
+    }
+    rt.speakers.file_checked = true
+    let sw = rt.speakers.transitions.observe(added.view_of())
+    for t in sw { rt.speakers.transition_ms.push(t) }
+    for ev in added { rt.speakers.evidence.push(ev.clone()) }
 }
 
 priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, hex_host.AudioHost } {
     if rt.speakers.watcher_running {
         if rt.settings.speaker_names && rt.active_dir.len() > 0 {
             meeting_speakers_drain(mut rt)
+            let rest = rt.speakers.teams.settled(true)
+            meeting_speakers_keep_looks(mut rt, rest.view_of())
         }
         host_slack_speakers_stop()
         rt.speakers.watcher_running = false
     }
-    rt.speakers.waiting_for_slack = false
+    rt.speakers.waiting_for_app = false
     rt.speakers.eligible = false
 }
 
@@ -543,18 +583,20 @@ priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { s
         return
     }
     if !rt.speakers.eligible { return }
-    if rt.speakers.waiting_for_slack {
+    if rt.speakers.waiting_for_app {
         if now_ns < rt.speakers.next_probe_ns { return }
         rt.speakers.next_probe_ns = now_ns + SPEAKER_CALL_APP_WAIT_NS
         let apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
-        let has_slack = for a in apps {
-            if a.canonical_key == SLACK_BUNDLE_ID { break true }
+        let teams: Option<bool> = for a in apps {
+            if a.canonical_key == SLACK_BUNDLE_ID || a.canonical_key == TEAMS_BUNDLE_ID {
+                break .Some(a.canonical_key == TEAMS_BUNDLE_ID)
+            }
         } else {
-            false
+            .None
         }
-        if !has_slack { return }
-        rt.speakers.waiting_for_slack = false
-        rt.speakers.watcher_running = host_slack_speakers_start()
+        let .Some(is_teams) = teams else { return }
+        rt.speakers.waiting_for_app = false
+        meeting_speakers_watch(mut rt, is_teams)
     }
     if rt.speakers.watcher_running { meeting_speakers_drain(mut rt) }
 }
@@ -563,7 +605,7 @@ priv fn meeting_speakers_apply_live(mut rt: LiveMeetingRuntime) needs { std.sys.
     if !rt.settings.speaker_names || rt.speakers.evidence.len() == 0 { return }
     let .Some(m) = rt.active_manifest.clone() else { return }
     let prev = m.speakers.clone()
-    let _ = resolve_meeting_speakers(rt.speakers.evidence.view_of(), mut m.speakers, mut rt.live_lines, mut rt.speakers.key_map)
+    let _ = resolve_meeting_speakers(rt.speakers.evidence.view_of(), mut m.speakers, mut rt.live_lines, mut rt.speakers.key_map, rt.speakers.watching_teams)
     if m.speakers != prev {
         if rt.active_dir.len() > 0 && read_meeting_manifest(rt.active_dir) is .Ok(disk_m) {
             merge_user_speaker_renames(mut m.speakers, disk_m.speakers)
@@ -591,7 +633,9 @@ priv fn meeting_speakers_finalize(
     } else {
         read_speaker_evidence(rt.active_dir)
     }
-    if ev.len() > 0 {
+    if ev.len() > 0 && !rt.speakers.watching_teams {
         let _ = resolve_meeting_speakers(ev.view_of(), mut m.speakers, mut lines, mut rt.speakers.key_map)
+    } else if ev.len() > 0 {
+        resolve_split_meeting_speakers(ev.view_of(), rt.speakers.timed.view_of(), mut m.speakers, mut lines, mut rt.speakers.key_map)
     }
 }

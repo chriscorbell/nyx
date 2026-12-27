@@ -412,8 +412,9 @@ priv fn host_browser_call_pages_tsv(bundle: str) -> str needs { hex_host.AudioHo
     }
 }
 
-priv fn host_slack_speakers_start() -> bool needs { hex_host.AudioHost } {
-    hex_host.AudioHost.slack_speakers_start() != 0
+/// Watches one call app at a time: Microsoft Teams, or Slack.
+priv fn host_slack_speakers_start(teams: bool) -> bool needs { hex_host.AudioHost } {
+    hex_host.AudioHost.slack_speakers_start(if teams { 1u64 } else { 0u64 }) != 0
 }
 
 priv fn host_slack_speakers_stop() needs { hex_host.AudioHost } {

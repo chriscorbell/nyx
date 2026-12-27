@@ -1,8 +1,9 @@
 // Bounded, non-blocking macOS Accessibility reader for Slack desktop huddles
-// (`com.tinyspeck.slackmacgap`). Runs strictly on a dedicated background serial
-// queue while explicitly started and `AXIsProcessTrusted()` is already true
-// (never prompts for Accessibility). Zero business logic: emits compact TSV
-// snapshots of matched `p-huddle_peer_tile` `AXCell` nodes for pure Blood.
+// (`com.tinyspeck.slackmacgap`) and Microsoft Teams calls (`com.microsoft.teams2`).
+// Runs strictly on a dedicated background serial queue while explicitly started and
+// `AXIsProcessTrusted()` is already true (never prompts for Accessibility). Zero
+// business logic: emits compact TSV snapshots of matched `p-huddle_peer_tile`
+// `AXCell` nodes (Slack) or participant `AXMenuItem` nodes (Teams) for pure Blood.
 #import "hex_host.h"
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -18,6 +19,18 @@
 #define SLACK_TILE_CLASS         @"p-huddle_peer_tile"
 #define SLACK_NAME_OVERLAY_CLASS @"p-huddle_peer_tile__name_overlay"
 #define SLACK_SPEAKING_CLASS     @"p-huddle_peer_tile__overlay--active_speaker"
+
+#define TEAMS_BUNDLE_ID          @"com.microsoft.teams2"
+// Teams' other class names are generated and change between builds.
+#define TEAMS_NAME_BAR_CLASS     @"vdi-occlusion"
+#define TEAMS_SPEAKING_CLASS     @"vdi-frame-occlusion"
+#define TEAMS_OWN_TILE_CLASS     @"vdi-dynamic-occlusion"
+#define TEAMS_MIN_PAGE_NODES     60u
+#define TEAMS_POLL_MS            250ULL
+// A large window without a call in it, such as the chat window, is left alone for a while.
+#define TEAMS_WINDOW_MAX_NODES   2000u
+#define TEAMS_WINDOW_DEADLINE_NS 250000000ULL
+#define TEAMS_SKIP_WINDOW_NS     15000000000ULL
 
 #define SLACK_MSG_TIMEOUT_SEC    0.25f
 #define SLACK_MAX_STR_UNITS      512u
@@ -53,15 +66,20 @@ static uint32_t              g_ss_head = 0;
 static uint32_t              g_ss_count = 0;
 static atomic_bool           g_ss_running = false;
 static atomic_uint_fast64_t  g_ss_gen = 0;
+static atomic_bool           g_ss_teams = false;
 
 // Owned exclusively by `slack_speakers_queue()`.
 static pid_t                 g_ss_pid = 0;
 static AXUIElementRef        g_ss_app = NULL;
 static CFArrayRef            g_ss_attrs = NULL;
 static bool                  g_ss_web_tree_owed = true;
+static bool                  g_ss_page_asked = false;
+static bool                  g_ss_app_teams = false;
 static AXUIElementRef        g_ss_cache_win = NULL;
 static CFMutableArrayRef     g_ss_cache_tiles = NULL;
 static uint64_t              g_ss_cache_swept_ns = 0;
+static CFMutableArrayRef     g_ss_skipped_wins = NULL;
+static uint64_t              g_ss_skipped_ns = 0;
 
 static dispatch_queue_t slack_speakers_queue(void) {
     static dispatch_queue_t q = NULL;
@@ -172,6 +190,8 @@ static int64_t ss_cf_i64(CFTypeRef val) {
 }
 
 static bool ss_is_tile(NSString *role, CFTypeRef classes_cf) {
+    // Any Teams menu item may be a participant; `ss_read_tile` keeps those with a name bar.
+    if (g_ss_app_teams) return role && [role isEqualToString:@"AXMenuItem"];
     return role && [role isEqualToString:@"AXCell"] && ss_cf_has_class(classes_cf, SLACK_TILE_CLASS);
 }
 
@@ -214,12 +234,14 @@ static void ss_clear_cache(void) {
 
 static void ss_clear_app(void) {
     ss_clear_cache();
+    if (g_ss_skipped_wins) CFArrayRemoveAllValues(g_ss_skipped_wins);
     if (g_ss_app) {
         CFRelease(g_ss_app);
         g_ss_app = NULL;
     }
     g_ss_pid = 0;
     g_ss_web_tree_owed = true;
+    g_ss_page_asked = false;
 }
 
 static CFArrayRef ss_ensure_attrs(void) {
@@ -243,10 +265,12 @@ static bool ss_pid_running(pid_t pid) {
 }
 
 static bool ss_ensure_app(void) {
-    if (g_ss_app && !ss_pid_running(g_ss_pid)) ss_clear_app();
+    bool teams = atomic_load_explicit(&g_ss_teams, memory_order_acquire);
+    if (g_ss_app && (teams != g_ss_app_teams || !ss_pid_running(g_ss_pid))) ss_clear_app();
+    g_ss_app_teams = teams;
     if (!g_ss_app) {
         NSArray<NSRunningApplication *> *apps =
-            [NSRunningApplication runningApplicationsWithBundleIdentifier:SLACK_BUNDLE_ID];
+            [NSRunningApplication runningApplicationsWithBundleIdentifier:teams ? TEAMS_BUNDLE_ID : SLACK_BUNDLE_ID];
         NSRunningApplication *found = nil;
         for (NSRunningApplication *app in apps) {
             if (!app.terminated && app.processIdentifier > 0) {
@@ -276,18 +300,18 @@ static bool ss_ensure_app(void) {
 static bool ss_window_unavailable(AXUIElementRef win) {
     if (!win) return true;
     CFTypeRef role_cf = NULL;
-    if (AXUIElementCopyAttributeValue(win, kAXRoleAttribute, &role_cf) != kAXErrorSuccess || !role_cf) {
-        return true;
-    }
+    if (AXUIElementCopyAttributeValue(win, kAXRoleAttribute, &role_cf) != kAXErrorSuccess || !role_cf) return true;
     bool ok = CFGetTypeID(role_cf) == CFStringGetTypeID();
     CFRelease(role_cf);
     if (!ok) return true;
 
-    CFTypeRef min_cf = NULL;
-    if (AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute, &min_cf) == kAXErrorSuccess && min_cf) {
-        bool minimized = CFGetTypeID(min_cf) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)min_cf);
-        CFRelease(min_cf);
-        if (minimized) return true;
+    // Out of sight, whether minimized or hidden, Teams leaves the outline on whoever spoke last.
+    for (int i = 0; i < (g_ss_app_teams && g_ss_app ? 2 : 1); i++) {
+        CFTypeRef v = NULL;
+        if (AXUIElementCopyAttributeValue(i ? g_ss_app : win, i ? kAXHiddenAttribute : kAXMinimizedAttribute, &v) || !v) continue;
+        bool away = CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)v);
+        CFRelease(v);
+        if (away) return true;
     }
     return false;
 }
@@ -299,6 +323,7 @@ typedef struct {
     uint64_t       deadline_ns;
     bool           cut_short;
     uint32_t       unreadable;
+    bool           name_bar;
     CFMutableSetRef visited;
 } SlackWalkCtx;
 
@@ -348,8 +373,10 @@ static void ss_walk_tile_subtree(
     int64_t num_chars = ss_cf_i64(CFArrayGetValueAtIndex(vals, 5));
     CFTypeRef children_cf = CFArrayGetValueAtIndex(vals, 6);
 
-    if (ss_cf_has_class(classes_cf, SLACK_SPEAKING_CLASS)) *speaking_out = true;
-    bool now_overlay = in_name_overlay || ss_cf_has_class(classes_cf, SLACK_NAME_OVERLAY_CLASS);
+    if (ss_cf_has_class(classes_cf, g_ss_app_teams ? TEAMS_SPEAKING_CLASS : SLACK_SPEAKING_CLASS)) *speaking_out = true;
+    bool now_overlay = in_name_overlay ||
+        ss_cf_has_class(classes_cf, g_ss_app_teams ? TEAMS_NAME_BAR_CLASS : SLACK_NAME_OVERLAY_CLASS);
+    if (now_overlay) ctx->name_bar = true;
 
     if (now_overlay && role && [role isEqualToString:@"AXStaticText"] &&
         names_out.count < SLACK_MAX_OVERLAY_NAMES &&
@@ -401,6 +428,8 @@ static bool ss_read_tile(
     NSString *title = [ss_cf_string(CFArrayGetValueAtIndex(vals, 1)) copy];
     NSString *desc = [ss_cf_string(CFArrayGetValueAtIndex(vals, 2)) copy];
     NSString *dom_id = [ss_cf_string(CFArrayGetValueAtIndex(vals, 3)) copy];
+    if (g_ss_app_teams && ss_cf_has_class(classes_cf, TEAMS_OWN_TILE_CLASS)) dom_id = @"own";
+    ctx->name_bar = false;
     bool speaking = ss_cf_has_class(classes_cf, SLACK_SPEAKING_CLASS);
     bool in_overlay = ss_cf_has_class(classes_cf, SLACK_NAME_OVERLAY_CLASS);
     NSMutableArray<NSString *> *names = [NSMutableArray array];
@@ -418,7 +447,7 @@ static bool ss_read_tile(
         }
     }
     CFRelease(vals);
-    if (ctx->cut_short) return false;
+    if (ctx->cut_short || (g_ss_app_teams && !ctx->name_bar)) return false;
     ss_append_tile_line(lines_out, win_idx, speaking, dom_id, names, title, desc);
     return true;
 }
@@ -514,6 +543,17 @@ static CFMutableArrayRef ss_copy_windows(AXUIElementRef app) {
     return out;
 }
 
+// `W\t<window>\t<minimized>\t<subrole>`: Teams shows a call in up to two windows at once.
+static void ss_append_window_line(NSMutableString *out, uint32_t win_idx, AXUIElementRef win) {
+    CFTypeRef sub_cf = NULL;
+    NSString *sub = @"";
+    if (AXUIElementCopyAttributeValue(win, kAXSubroleAttribute, &sub_cf) == kAXErrorSuccess && sub_cf) {
+        sub = [ss_cf_string(sub_cf) copy] ?: @"";
+        CFRelease(sub_cf);
+    }
+    [out appendFormat:@"W\t%u\t%u\t%@\n", win_idx, ss_window_unavailable(win) ? 1u : 0u, sub];
+}
+
 static void ss_publish_snapshot(uint64_t gen, uint64_t sample_ns, uint64_t took_ms, NSString *status, NSString *body) {
     NSString *full = body.length > 0
         ? [NSString stringWithFormat:@"S\t%llu\t%llu\t%@\n%@",
@@ -568,6 +608,18 @@ static bool ss_try_cached_leaf_poll(uint64_t start_ns, NSMutableString *body_out
     return true;
 }
 
+static bool ss_window_skipped(AXUIElementRef win, uint64_t now_ns) {
+    if (!g_ss_skipped_wins) return false;
+    if (now_ns - g_ss_skipped_ns >= TEAMS_SKIP_WINDOW_NS) CFArrayRemoveAllValues(g_ss_skipped_wins);
+    return CFArrayContainsValue(g_ss_skipped_wins, CFRangeMake(0, CFArrayGetCount(g_ss_skipped_wins)), win);
+}
+
+static void ss_skip_window(AXUIElementRef win, uint64_t now_ns) {
+    if (!g_ss_skipped_wins) g_ss_skipped_wins = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (g_ss_skipped_wins && CFArrayGetCount(g_ss_skipped_wins) == 0) g_ss_skipped_ns = now_ns;
+    if (g_ss_skipped_wins) CFArrayAppendValue(g_ss_skipped_wins, win);
+}
+
 static uint64_t ss_poll_once(uint64_t gen) {
     if (!AXIsProcessTrusted()) {
         ss_clear_app();
@@ -582,7 +634,7 @@ static uint64_t ss_poll_once(uint64_t gen) {
     if (ss_try_cached_leaf_poll(start_ns, body)) {
         uint64_t took_ms = (hex_mac_now_ns() - start_ns) / 1000000ULL;
         ss_publish_snapshot(gen, start_ns, took_ms, @"ok", body);
-        return SLACK_LEAF_POLL_MS;
+        return g_ss_app_teams ? TEAMS_POLL_MS : SLACK_LEAF_POLL_MS;
     }
     ss_clear_cache();
 
@@ -615,18 +667,38 @@ static uint64_t ss_poll_once(uint64_t gen) {
         .visited = visited,
     };
     uint32_t wins_with_tiles = 0;
+    uint32_t all_nodes = 0;
     CFIndex first_tile_win = -1;
     for (CFIndex i = 0; i < win_count && !ctx.cut_short; i++) {
         AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(wins, i);
         uint32_t wcount = 0;
+        if (g_ss_app_teams) {
+            uint64_t now_ns = hex_mac_now_ns();
+            if (ss_window_skipped(win, now_ns)) continue;
+            ctx.nodes = 0;
+            ctx.max_nodes = TEAMS_WINDOW_MAX_NODES;
+            ctx.deadline_ns = now_ns + TEAMS_WINDOW_DEADLINE_NS;
+        }
         ss_walk_window(win, (uint32_t)i, 0u, &ctx, body, matched, &wcount);
+        all_nodes += ctx.nodes;
+        if (g_ss_app_teams && wcount > 0) ss_append_window_line(body, (uint32_t)i, win);
+        if (g_ss_app_teams && wcount == 0 && ctx.cut_short) {
+            ctx.cut_short = false;
+            ss_skip_window(win, hex_mac_now_ns());
+        }
         if (wcount > 0) {
             wins_with_tiles++;
             if (first_tile_win < 0) first_tile_win = i;
         }
     }
+    // A fresh Teams shows only its window frame until something asks for the page. The call may
+    // report an error and still work.
+    if (g_ss_app_teams && !g_ss_page_asked && wins_with_tiles == 0 && all_nodes < TEAMS_MIN_PAGE_NODES) {
+        g_ss_page_asked = true;
+        (void)AXUIElementSetAttributeValue(g_ss_app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+    }
     uint64_t end_ns = hex_mac_now_ns();
-    if (end_ns >= ctx.deadline_ns) ctx.cut_short = true;
+    if (!g_ss_app_teams && end_ns >= ctx.deadline_ns) ctx.cut_short = true;
     uint64_t took_ms = end_ns > start_ns ? (end_ns - start_ns) / 1000000ULL : 0ULL;
 
     if (ctx.cut_short) {
@@ -634,7 +706,8 @@ static uint64_t ss_poll_once(uint64_t gen) {
     } else {
         ss_publish_snapshot(gen, start_ns, took_ms, @"ok", body);
         CFIndex mcount = CFArrayGetCount(matched);
-        if (wins_with_tiles == 1 && first_tile_win >= 0 && mcount > 0 && mcount <= SLACK_MAX_CACHED_TILES) {
+        if (wins_with_tiles == 1 && first_tile_win >= 0 && mcount > 0 && mcount <= SLACK_MAX_CACHED_TILES &&
+            !(g_ss_app_teams && ss_window_unavailable((AXUIElementRef)CFArrayGetValueAtIndex(wins, first_tile_win)))) {
             g_ss_cache_win = (AXUIElementRef)CFRetain(CFArrayGetValueAtIndex(wins, first_tile_win));
             g_ss_cache_tiles = (CFMutableArrayRef)CFRetain(matched);
             g_ss_cache_swept_ns = end_ns;
@@ -645,7 +718,7 @@ static uint64_t ss_poll_once(uint64_t gen) {
     CFRelease(visited);
     CFRelease(wins);
 
-    uint64_t base_ms = g_ss_cache_tiles ? SLACK_LEAF_POLL_MS : SLACK_IDLE_POLL_MS;
+    uint64_t base_ms = !g_ss_cache_tiles ? SLACK_IDLE_POLL_MS : g_ss_app_teams ? TEAMS_POLL_MS : SLACK_LEAF_POLL_MS;
     if (took_ms > 200ULL) {
         uint64_t backoff = took_ms * 2ULL;
         if (backoff > SLACK_MAX_BACKOFF_MS) backoff = SLACK_MAX_BACKOFF_MS;
@@ -675,7 +748,7 @@ static void ss_schedule(uint64_t gen, uint64_t delay_ms) {
     );
 }
 
-uint64_t hex_mac_slack_speakers_start(void) {
+uint64_t hex_mac_slack_speakers_start(uint64_t teams) {
     pthread_mutex_lock(&g_ss_mu);
     if (atomic_load_explicit(&g_ss_running, memory_order_acquire)) {
         pthread_mutex_unlock(&g_ss_mu);
@@ -683,6 +756,7 @@ uint64_t hex_mac_slack_speakers_start(void) {
     }
     ss_ring_clear_locked();
     uint64_t gen = atomic_fetch_add_explicit(&g_ss_gen, 1u, memory_order_acq_rel) + 1u;
+    atomic_store_explicit(&g_ss_teams, teams != 0u, memory_order_release);
     atomic_store_explicit(&g_ss_running, true, memory_order_release);
     pthread_mutex_unlock(&g_ss_mu);
 
