@@ -536,8 +536,8 @@ static ReFrame make_demo_frame(HgGfx *g, uint32_t w, uint32_t h, double t, doubl
 static void render_all(const wchar_t *dir) {
     HgGfx g = { 0 }; CHECK(hg_gfx_ensure(&g));
     ReState st; memset(&st, 0, sizeof(st));
-    st.file_path = re_wdup(L"C:\\example\\Hex Recording 2026-12-26 at 14.22.08.mp4");
-    wcscpy(st.name, L"Hex Recording 2026-12-26 at 14.22.08.mp4");
+    st.file_path = re_wdup(L"C:\\example\\Nyx Recording 2026-12-26 at 14.22.08.mp4");
+    wcscpy(st.name, L"Nyx Recording 2026-12-26 at 14.22.08.mp4");
     st.meta = (ReMediaMeta){ 1920, 1080, 60, 1, 2, 48000, 16, 60.0, 4.5, 3670016ULL, true };
     st.loaded = true; st.rate = 1.0; st.zoom = 1.0;
     st.trim_in = 0.9; st.trim_out = 3.6; st.playhead = 2.2;
@@ -559,7 +559,7 @@ static void render_all(const wchar_t *dir) {
     st.dark = false; _snwprintf(p, MAX_PATH, L"%ls\\rec_editor_light_150.png", dir); render_state_png(p, &st, RE_DEF_W, RE_DEF_H, 144.0f);
 
     st.exporting = true; st.exp_kind = RE_EXP_SAVE_AS; st.exp_prog = 0.64f;
-    wcscpy(st.exp_name, L"Hex Recording-trimmed.mp4");
+    wcscpy(st.exp_name, L"Nyx Recording-trimmed.mp4");
     st.dark = true;  _snwprintf(p, MAX_PATH, L"%ls\\rec_editor_export_dark_150.png", dir);  render_state_png(p, &st, RE_DEF_W, RE_DEF_H, 144.0f);
     st.dark = false; _snwprintf(p, MAX_PATH, L"%ls\\rec_editor_export_light_100.png", dir); render_state_png(p, &st, RE_DEF_W, RE_DEF_H, 96.0f);
 

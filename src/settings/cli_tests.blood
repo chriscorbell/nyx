@@ -123,10 +123,8 @@ test "companion UI parity: General SFX/Media, History ViewMode/Play/Undo & Vocab
     assert history_key(mut st, 100i32, true) == .CycleHistoryViewMode
 
     st.width = DS_WINDOW_W
-    // Vocabulary: Import Hex button & Snippets mode switch + add/delete
+    // Vocabulary: Snippets mode switch + add/delete
     st.tab = WindowTab.Vocabulary
-    let imp = vocab_import_rect(st.width)
-    assert vocab_click(mut st, imp.x + 12.0, imp.y + 10.0) == .ImportFromHex
     let vseg = vocab_mode_rect(st.width)
     assert vocab_click(mut st, vseg.x + vseg.w - 12.0, vseg.y + 10.0) == .SetVocabMode { mode: .Snippets }
     st.vocab_mode = .Snippets
@@ -705,10 +703,10 @@ test "Linux ctl capture, onboarding keyboard, demo history copy, and header/foot
     if std.os.linux() {
         let vm = vocab_mode_rect(DS_WINDOW_W)
         assert pane_header_title_w(pane_content_x(DS_WINDOW_W), vm.x) >= 120.0
-        assert vm.x + vm.w <= vocab_import_rect(DS_WINDOW_W).x
+        assert vm.x + vm.w <= pane_content_x(DS_WINDOW_W) + pane_content_w(DS_WINDOW_W)
         let vm_680 = vocab_mode_rect(680.0)
         assert pane_header_title_w(pane_content_x(680.0), vm_680.x) >= 115.0
-        assert vm_680.x + vm_680.w <= vocab_import_rect(680.0).x
+        assert vm_680.x + vm_680.w <= pane_content_x(680.0) + pane_content_w(680.0)
     }
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []

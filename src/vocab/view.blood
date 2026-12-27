@@ -77,27 +77,14 @@ priv fn vocab_mode_labels() -> Vec<str> {
     ["Terms", "Replacements", "Snippets"]
 }
 
-@budget(max_heap_allocs: 0)
-priv fn vocab_import_label(w_pt: f32) -> str {
-    let compact_w: f32 = if std.os.linux() { 712.0 } else { 680.0 }
-    if w_pt < compact_w { "Import" } else { "Import Hex" }
-}
-
-/// Read-only Import from Hex button on the Vocabulary header trailing rail.
-@budget(max_heap_allocs: 0)
-priv fn vocab_import_rect(w_pt: f32) -> ui.Rect {
-    pane_header_accessory_rect(w_pt, push_button_w("", vocab_import_label(w_pt)), DS_BUTTON_H)
-}
-
 /// Terms | Replacements | Snippets switch beside the page title. It stays put in every mode, and
-/// tucks against Import Hex only when the window is too narrow for both.
+/// stops at the column's right edge when the window is narrow.
 priv fn vocab_mode_rect(w_pt: f32) -> ui.Rect {
-    let imp = vocab_import_rect(w_pt)
     let w = segmented_w(vocab_mode_labels())
-    let gap = if w_pt < 680.0 { DS_SPACE_1 } else { DS_SPACE_2 }
+    let right = pane_content_x(w_pt) + pane_content_w(w_pt)
     // DejaVu Sans Bold 17 pt "Vocabulary" runs ~108 pt wide (plus DS_SPACE_2 header clearance).
     let title_span: f32 = if std.os.linux() { 132.0 } else { 104.0 }
-    ui.Rect.new(min_f32(pane_content_x(w_pt) + title_span, imp.x - gap - w), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
+    ui.Rect.new(min_f32(pane_content_x(w_pt) + title_span, right - w), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
 }
 
 /// Unscrolled bottom of the Vocabulary page (scroll range).
@@ -118,9 +105,6 @@ priv fn vocab_trash_rect(row: ui.Rect) -> ui.Rect {
 }
 
 priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
-    if st.vocab_mode is .Replacements && rect_contains(vocab_import_rect(st.width), x, y) {
-        return if st.leave_vocab_row() { .ImportFromHex } else { .None }
-    }
     if segment_at(slop(vocab_mode_rect(st.width), 2.0), vocab_mode_labels(), x, y) is .Some(mi) {
         let mode = match mi {
             0 => VocabMode.Terms
@@ -226,7 +210,7 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
     if n == 0 {
         let cy = list.y + list.h * 0.5
         let empty_t = if is_terms { "No vocabulary terms yet" } else if is_snip { "No snippets yet" } else { "No replacements yet" }
-        let empty_eg = if is_terms { "Add names and jargon, or import a CSV or .hexwords file." } else if is_snip { "Try “my email” → “name@example.com”" } else { "Try “open code” → “OpenCode”" }
+        let empty_eg = if is_terms { "Add names and jargon, or import a CSV or JSON file." } else if is_snip { "Try “my email” → “name@example.com”" } else { "Try “next js” → “Next.js”" }
         push_text(mut fb, mut tb, text_line(list.x, cy - 10.0, list.w, DS_FONT_BODY), clip, empty_t, DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, pal.label_secondary)
         push_text(mut fb, mut tb, text_line(list.x, cy + 10.0, list.w, DS_FONT_SUB), clip, empty_eg, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_tertiary)
         return
@@ -268,10 +252,6 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
 priv fn draw_vocab_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
     let vm_r = vocab_mode_rect(st.width)
     draw_pane_header_bounded(mut fb, mut tb, st.width, pane_content_x(st.width), vm_r.x, full, WindowTab.Vocabulary, pal)
-    let imp_r = vocab_import_rect(st.width)
-    if st.vocab_mode is .Replacements {
-        draw_push_button(mut fb, mut tb, imp_r, full, "", vocab_import_label(st.width), ButtonTone.Plain, st.pointer.on(imp_r), pal)
-    }
     let v_idx: f32 = match st.vocab_mode {
         VocabMode.Terms => 0.0
         VocabMode.Replacements => 1.0

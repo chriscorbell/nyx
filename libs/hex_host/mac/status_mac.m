@@ -500,14 +500,14 @@ uint64_t hex_mac_status_open(void) {
         ctrl->last_mode = UINT64_MAX;
         ctrl.lastTitle = @"";
         NSStatusItem *item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-        ctrl.idleIcon = load_menubar_icon(@"menubar-idle@2x", @"waveform", @"Hex");
-        ctrl.recordingIcon = load_menubar_icon(@"menubar-recording@2x", @"record.circle.fill", @"Hex is recording");
+        ctrl.idleIcon = load_menubar_icon(@"menubar-idle@2x", @"waveform", @"Nyx");
+        ctrl.recordingIcon = load_menubar_icon(@"menubar-recording@2x", @"record.circle.fill", @"Nyx is recording");
         item.button.font = [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightRegular];
         if (ctrl.idleIcon) {
             item.button.image = ctrl.idleIcon;
             item.button.imagePosition = NSImageLeading;
         } else {
-            item.button.title = @"Hex";
+            item.button.title = @"Nyx";
         }
         item.menu = build_default_menu(ctrl);
         ctrl.item = item;

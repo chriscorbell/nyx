@@ -91,6 +91,8 @@ priv struct LiveSettings {
     save_audio_enabled: bool = false
     avoid_bt_hfp: bool = true
     keep_mic_open: bool = true
+    /// Shows upstream's "Import from Hex" buttons. Nyx never sets it: the import is a command,
+    /// `nyx --import-hex`.
     hex_import_available: bool = false
     screen_vocab_enabled: bool = true
     app_modes_enabled: bool = true
@@ -152,7 +154,7 @@ priv fn load_text_setting(mut db: bsqlite.Database, key: str) -> Option<str> nee
     (try history_get_setting(mut db, key)).ok() ?? .None
 }
 
-/// Loads persisted auto-submit apps (defaults to OpenCode Rune ON when unset).
+/// Loads persisted auto-submit apps (none when unset).
 priv fn load_hud_motion(mut db: bsqlite.Database) -> HudMotionPreset needs { std.sys.Fs } {
     match load_text_setting(mut db, "hud_motion") {
         .Some(s) => HudMotionPreset.from_slug(s) ?? HudMotionPreset.GlassSonar
@@ -354,7 +356,6 @@ priv fn load_live_startup_settings(
         app_modes_enabled: load_bool_setting(mut db, "app_modes_enabled", true),
         typing_wpm: load_typing_wpm(mut db),
     }
-    ls.hex_import_available = hex_import_source_exists(live_hex_data_dir(ls))
     let (labs, labs_texts) = load_labs_settings(mut db)
     ls.labs = labs
     ls.labs_texts = labs_texts
