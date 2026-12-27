@@ -122,12 +122,25 @@ else
 fi
 }
 
+# Given a file that isn't all tests, `blood test` first works out what else in the workspace calls it,
+# which is slow, and adds those tests, which run anyway. Naming the file's tests skips that. Blood
+# refuses a name it can't find, so a test can't go missing here.
+test_targets() {
+  local ns
+  if [[ "$1" == *_tests.blood ]] || grep -qE '^[[:space:]]*@.*[[:space:]]test "' "$1"; then
+    printf '%s\n' "$1"
+    return
+  fi
+  ns="$(sed -nE 's/^namespace ([A-Za-z0-9_.]+).*/\1/p' "$1" | head -n 1)"
+  sed -nE "s/^test \"([^\"]*)\".*/$ns.\1/p" "$1"
+}
+
 # Blood 0.0.23 builds a package's tests as one program, but only up to 512 of them. Past that it builds
 # a program per folder, and each one compiles the app again. src/ alone is past it, so the files go in
 # passes that stay under the limit.
 MAX_TESTS_PER_PASS=450
 run_blood_tests() {
-  local f n rc=0 in_pass=0 pass=()
+  local f n target rc=0 in_pass=0 pass=()
   for f in "${TEST_FILES[@]}"; do
     n="$(grep -c '^test "' "$f" || true)"
     if [ "$in_pass" -gt 0 ] && [ $((in_pass + n)) -gt "$MAX_TESTS_PER_PASS" ]; then
@@ -135,7 +148,9 @@ run_blood_tests() {
       pass=()
       in_pass=0
     fi
-    pass+=("$f")
+    while IFS= read -r target; do
+      pass+=("$target")
+    done < <(test_targets "$f")
     in_pass=$((in_pass + n))
   done
   blood_test "${pass[@]}" || rc=$?
