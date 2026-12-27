@@ -1,4 +1,20 @@
 #pragma once
+
+/// Makes commands in `dir` win over installed ones. Returns the old PATH for path_restore.
+static char *path_put_first(const char *dir) {
+    const char *old_path = getenv("PATH");
+    char *saved_path = old_path ? strdup(old_path) : NULL;
+    char new_path[4096];
+    snprintf(new_path, sizeof(new_path), "%s:%s", dir, saved_path ? saved_path : "/usr/bin:/bin");
+    assert(setenv("PATH", new_path, 1) == 0);
+    return saved_path;
+}
+
+static void path_restore(char *saved_path) {
+    if (saved_path) { assert(setenv("PATH", saved_path, 1) == 0); free(saved_path); }
+    else { assert(unsetenv("PATH") == 0); }
+}
+
 // A stand-in `playerctl` whose players are files holding their status, so no real player is touched.
 
 static void media_set_status(const char *dir, const char *player, const char *status) {
@@ -39,11 +55,7 @@ static void test_media_pauses_what_plays_and_resumes_only_that(void) {
           "esac\n", fp);
     fclose(fp);
     assert(chmod(script, 0700) == 0);
-    const char *old_path = getenv("PATH");
-    char *saved_path = old_path ? strdup(old_path) : NULL;
-    char new_path[4096];
-    snprintf(new_path, sizeof(new_path), "%s:%s", dir, saved_path ? saved_path : "/usr/bin:/bin");
-    assert(setenv("PATH", new_path, 1) == 0);
+    char *saved_path = path_put_first(dir);
 
     // Media that was already paused isn't touched, before or after.
     media_set_status(dir, "music", "Paused");
@@ -66,8 +78,7 @@ static void test_media_pauses_what_plays_and_resumes_only_that(void) {
     assert(hex_mac_media_resume() == 0u);
     assert(media_has_status(dir, "firefox.instance_1_2", "Stopped"));
 
-    if (saved_path) { assert(setenv("PATH", saved_path, 1) == 0); free(saved_path); }
-    else { assert(unsetenv("PATH") == 0); }
+    path_restore(saved_path);
     const char *files[] = { "playerctl", "music.player", "firefox.instance_1_2.player" };
     for (size_t i = 0; i < 3; i++) {
         char path[256];

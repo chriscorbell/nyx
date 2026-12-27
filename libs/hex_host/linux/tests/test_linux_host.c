@@ -479,19 +479,14 @@ static void test_spawn_write_stdin_and_mic_apps(void) {
     fclose(fp);
     assert(chmod(script, 0700) == 0);
 
-    const char *old_path = getenv("PATH");
-    char *saved_path = old_path ? strdup(old_path) : NULL;
-    char new_path[4096];
-    snprintf(new_path, sizeof(new_path), "%s:%s", dir, saved_path ? saved_path : "/usr/bin:/bin");
-    assert(setenv("PATH", new_path, 1) == 0);
+    char *saved_path = path_put_first(dir);
 
     uint8_t out[512] = { 0 };
     uint64_t n = hex_mac_active_mic_apps(out, sizeof(out) - 1);
     out[n] = '\0';
     assert(strcmp((const char *)out, "999999\tFresh App\tFresh App\n") == 0);
 
-    if (saved_path) { assert(setenv("PATH", saved_path, 1) == 0); free(saved_path); }
-    else { assert(unsetenv("PATH") == 0); }
+    path_restore(saved_path);
     assert(unlink(script) == 0);
     assert(rmdir(dir) == 0);
 }
