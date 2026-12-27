@@ -567,19 +567,10 @@ static inline CGImageRef re_make_hex_logo_image(void) CF_RETURNS_RETAINED {
     CGGradientRelease(gr); CGColorSpaceRelease(cs); CGContextRestoreGState(ctx);
     CGContextAddPath(ctx, bg); CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 0.24); CGContextSetLineWidth(ctx, 2.0); CGContextStrokePath(ctx);
     CGPathRelease(bg);
-    const CGFloat radii[3] = {39.0, 26.5, 12.5}, lws[3] = {4.5, 3.6, 0.0}, alphas[3] = {0.95, 0.88, 0.96};
-    for (int k = 0; k < 3; k++) {
-        CGMutablePathRef p = CGPathCreateMutable();
-        for (int i = 0; i < 6; i++) {
-            CGFloat a = (CGFloat)M_PI_2 + (CGFloat)i * (CGFloat)M_PI / 3.0;
-            CGFloat px = 64.0 + radii[k] * cos(a), py = 64.0 + radii[k] * sin(a);
-            if (i == 0) CGPathMoveToPoint(p, NULL, px, py); else CGPathAddLineToPoint(p, NULL, px, py);
-        }
-        CGPathCloseSubpath(p); CGContextAddPath(ctx, p);
-        if (k == 2) { CGContextSetRGBFillColor(ctx, 0.94, 0.94, 0.95, alphas[k]); CGContextFillPath(ctx); }
-        else { CGContextSetRGBStrokeColor(ctx, 0.92, 0.92, 0.94, alphas[k]); CGContextSetLineWidth(ctx, lws[k]); CGContextSetLineJoin(ctx, kCGLineJoinRound); CGContextStrokePath(ctx); }
-        CGPathRelease(p);
-    }
+    // The doorway mark, on the app icon's proportions.
+    CGContextMoveToPoint(ctx, 42.1, 29.7); CGContextAddLineToPoint(ctx, 42.1, 69.1);
+    CGContextAddArc(ctx, 64, 69.1, 21.9, M_PI, 0, 1); CGContextAddLineToPoint(ctx, 85.9, 29.7);
+    CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 1); CGContextSetLineWidth(ctx, 14.6); CGContextStrokePath(ctx);
     CGImageRef img = CGBitmapContextCreateImage(ctx); CGContextRelease(ctx); return img;
 }
 

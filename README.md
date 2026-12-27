@@ -4,7 +4,7 @@
 
 Private voice dictation. Hold a key, talk, let go, and clean text lands in whatever app you're using.
 
-> **Status:** early development. There are no releases yet, and the artwork is a placeholder.
+> **Status:** early development. There are no releases yet.
 
 ## Local only, permanently
 

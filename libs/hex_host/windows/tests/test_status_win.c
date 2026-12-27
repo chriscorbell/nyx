@@ -163,7 +163,8 @@ static void test_icon_rgba(void) {
         }
     }
     CHECK(opaque > 1000 && semi > 50);
-    CHECK(sum_r > sum_g && sum_r > sum_b); // ruby icon is red-dominant (confirms R/B order!)
+    CHECK(sum_r == sum_g && sum_r == sum_b); // the mark is monochrome (the synthetic PNG below checks R/B order)
+    CHECK(buf[(38 * 64 + 22) * 4] > 240 && buf[(38 * 64 + 32) * 4] < 40); // white side, dark doorway
 
     // Also verify unscaled 512x512 decode and straight (non-premultiplied) alpha on synthetic PNG.
     uint8_t *big = (uint8_t *)malloc(512u * 512u * 4u);

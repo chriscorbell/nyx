@@ -98,7 +98,7 @@ words; zero changed numbers, names or negations on the benchmark set.
 - [x] Repeatable upstream sync that renames before it merges.
 - [x] Faster test script, and a macOS build-and-test loop over SSH.
 - [x] CI on `main`: Linux, Windows and lint all pass.
-- [ ] Own icon and artwork, replacing Hex's.
+- [x] Own icon and artwork, replacing Hex's.
 - [ ] Own model folder. Nyx still reads and writes Hex 3's shared one.
 
 ### 1. Benchmark

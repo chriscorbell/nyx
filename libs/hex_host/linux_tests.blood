@@ -511,13 +511,15 @@ test "linux host: icon_rgba rejects bad slugs/bounds/symlinks and decodes PNGs t
                 assert buf64[mid + 3] == 255u8
             }
 
-            // Native 512x512 fast path for ruby.png (crimson center, transparent corner).
+            // Native 512x512 fast path for ruby.png: a white doorway, dark inside, transparent corner.
             let buf512: [u8] = std.slice.new<u8>(512 * 512 * 4, 0u8)
             assert linux_icon_rgba_from_dir("resources/icons", "ruby", 512, mut buf512) == 1
             assert buf512[3] == 0u8
             let mid512: u64 = (256 * 512 + 256) * 4
             assert buf512[mid512 + 3] == 255u8
-            assert buf512[mid512] > buf512[mid512 + 1] && buf512[mid512] > buf512[mid512 + 2]
+            assert buf512[mid512] < 40u8 && buf512[mid512 + 1] < 40u8 && buf512[mid512 + 2] < 40u8
+            let side512: u64 = (300 * 512 + 178) * 4
+            assert buf512[side512] == 255u8 && buf512[side512 + 1] == 255u8 && buf512[side512 + 2] == 255u8
 
             // RGB8 (color type 2) icon decodes with opaque alpha 255.
             assert linux_icon_rgba_from_dir("resources/icons", "jay", 64, mut buf64) == 1

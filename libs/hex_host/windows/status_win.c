@@ -178,17 +178,12 @@ static HICON hx_icon_from_png(const wchar_t *path, int side) {
     return icon;
 }
 
-// ---- Procedural 4x4-supersampled Hex tray icon rasterizer (modes 0..6) ----
-static float hx_sd_hex(float x, float y, float r, float cr) {
-    const float kx = -0.866025404f, ky = 0.5f, kz = 0.577350269f, ri = r - cr;
-    float px = fabsf(y), py = fabsf(x), d = 2.0f * fminf(kx * px + ky * py, 0.0f);
-    px -= d * kx; py -= d * ky;
-    px -= fmaxf(-kz * ri, fminf(kz * ri, px)); py -= ri;
-    return sqrtf(px * px + py * py) * (py < 0.0f ? -1.0f : 1.0f) - cr;
-}
-
-static bool hx_hex_ring(float u, float v, float ro, float co, float ri, float ci) {
-    return hx_sd_hex(u, v, ro, co) <= 0.0f && hx_sd_hex(u, v, ri, ci) >= 0.0f;
+// ---- Procedural 4x4-supersampled Nyx tray icon rasterizer (modes 0..6) ----
+// The doorway mark, `x` and `y` pixels from its center: a round arch over two sides, `ro` and `ri` in half-width.
+static bool hx_door(float x, float y, float ro, float ri) {
+    if (y > ro) return false;
+    const float d = y < 0.0f ? sqrtf(x * x + y * y) : fabsf(x);
+    return d <= ro && d >= ri;
 }
 
 static void hx_render_tray_pbgra(uint64_t mode, bool light, int cx, int cy, uint8_t *out) {
@@ -196,28 +191,24 @@ static void hx_render_tray_pbgra(uint64_t mode, bool light, int cx, int cy, uint
     const float red[3] = { light ? 209.0f : 255.0f, light ? 42.0f : 69.0f, light ? 36.0f : 58.0f };
     const float acc[3] = { light ? 0.0f : 76.0f, light ? 103.0f : 194.0f, light ? 192.0f : 255.0f };
     const float half = 0.5f * (float)(cx < cy ? cx : cy), mx = 0.5f * (float)cx, my = 0.5f * (float)cy;
-    const bool compact = (cx < 22 || cy < 22), rec = (mode == 1u || mode == 4u), call = (mode == 5u);
+    // Whole pixels keep the sides sharp at every tray size.
+    const float ro = roundf(half * 0.8333f), ri = roundf(ro * 0.5333f);
+    const bool rec = (mode == 1u || mode == 4u), call = (mode == 5u);
     for (int y = 0; y < cy; y++) {
         for (int x = 0; x < cx; x++) {
             float sr = 0, sg = 0, sb = 0, sa = 0;
             for (int s = 0; s < 16; s++) {
-                float u = ((float)x + ((float)(s & 3) + 0.5f) * 0.25f - mx) / half;
-                float v = ((float)y + ((float)(s >> 2) + 0.5f) * 0.25f - my) / half;
+                float px = (float)x + ((float)(s & 3) + 0.5f) * 0.25f - mx;
+                float py = (float)y + ((float)(s >> 2) + 0.5f) * 0.25f - my;
+                float u = px / half, v = py / half, d2 = u * u + v * v;
                 const float *c = NULL;
-                if (mode == 3u) {
-                    float dv = v - 0.36f;
-                    if (hx_hex_ring(u, v, 0.79f, 0.09f, 0.60f, 0.05f) ||
-                        (v >= -0.44f && v <= 0.14f && fabsf(u) <= 0.105f) || u * u + dv * dv <= 0.013225f) c = red;
-                } else {
-                    float du = u - 0.49f, dv = v - 0.49f, d2 = du * du + dv * dv;
-                    if ((rec || call) && d2 <= 0.1849f) { // 0.43^2 cutout, 0.29^2 badge, 0.11^2 ring hole
-                        if (d2 <= 0.0841f && (rec || d2 >= 0.0121f)) c = rec ? red : acc;
-                    } else if (compact
-                        ? (hx_hex_ring(u, v, 0.78f, 0.09f, 0.56f, 0.05f) || hx_sd_hex(u, v, 0.31f, 0.04f) <= 0.0f)
-                        : (hx_hex_ring(u, v, 0.79f, 0.08f, 0.65f, 0.05f) ||
-                           hx_hex_ring(u, v, 0.51f, 0.05f, 0.37f, 0.03f) || hx_sd_hex(u, v, 0.23f, 0.03f) <= 0.0f)) {
-                        c = (mode == 6u) ? red : ink;
-                    }
+                if (hx_door(px, py, ro, ri)) {
+                    c = (mode == 3u || mode == 6u) ? red : ink;
+                } else if (mode == 3u) { // "!" standing in the doorway
+                    float dv = v - 0.70f;
+                    if ((v >= -0.24f && v <= 0.44f && fabsf(u) <= 0.115f) || u * u + dv * dv <= 0.0169f) c = red;
+                } else if ((rec || call) && d2 <= 0.0841f && (rec || d2 >= 0.0121f)) { // the dot, or a ring for a call
+                    c = rec ? red : acc;
                 }
                 if (c) { sr += c[0]; sg += c[1]; sb += c[2]; sa += 255.0f; }
             }
