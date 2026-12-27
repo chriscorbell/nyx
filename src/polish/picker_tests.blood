@@ -111,9 +111,14 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
         apply_polish_act(mut app, .Pick { slot }, mut db)
         assert polish_fetches(app) == slot
 
-        // It lands. A link stands in for 1.3 GB.
+        // It lands. An empty file of the right length stands in for the model.
+        let .Some(model) = polish_download_model(MODEL_SLOT_POLISH_2B) else { return }
         std.sys.Fs.make_dir_all(polish_models_dir(home))?
-        std.sys.Fs.symlink("/nowhere", polish_model_path(home, MODEL_SLOT_POLISH_2B))?
+        {
+            let fd = std.sys.Fs.open(polish_model_path(home, MODEL_SLOT_POLISH_2B), .CreateNew)?
+            defer std.sys.close_quiet(move fd)
+            std.sys.Fs.truncate(fd, model.bytes)?
+        }
         polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, DL_STATE_DONE, mut db)
         assert app.settings.polish.chosen == slot && app.settings.polish.wanted is .None && polish_fetches(app) is .None
         assert app.polish.model_path == polish_model_path(home, MODEL_SLOT_POLISH_2B) && app.polish.restart
