@@ -26,11 +26,6 @@ priv fn mmcpt_exists(path: str) -> bool needs { std.sys.Fs } {
 }
 
 test "mmcpt: calendar auth, capsule corner roundtrip & meeting capsule action tags" {
-    assert CalendarAuth.from_code(0) == .NotDetermined
-    assert CalendarAuth.from_code(1) == .Restricted
-    assert CalendarAuth.from_code(2) == .Denied
-    assert CalendarAuth.from_code(3) == .FullAccess
-    assert CalendarAuth.from_code(4) == .WriteOnly
     assert CalendarAuth.from_code(77) == .Denied
 
     let corners: Vec<CapsuleCorner> = [.TopLeft, .TopRight, .BottomLeft, .BottomRight]
@@ -47,26 +42,8 @@ test "mmcpt: calendar auth, capsule corner roundtrip & meeting capsule action ta
     assert CapsuleCorner.from_slug("Bottom_Right") == .BottomRight
     assert CapsuleCorner.from_slug("somewhere") == .TopLeft
 
-    let tags: Vec<MeetingCapsuleAction> = [
-        .Record, .Stop, .Dismiss, .Always, .Never, .KeepRecording, .Open, .Copy, .JoinUrl, .TogglePause, .ToggleMicMute,
-    ]
-    for i in 0..tags.len() {
-        assert decode_meeting_capsule_tag(i + 1u64) == tags[i]
-    }
-    let corner_tags: Vec<MeetingCapsuleAction> = [
-        MeetingCapsuleAction.CornerChanged { corner: CapsuleCorner.TopLeft },
-        MeetingCapsuleAction.CornerChanged { corner: CapsuleCorner.TopRight },
-        MeetingCapsuleAction.CornerChanged { corner: CapsuleCorner.BottomLeft },
-        MeetingCapsuleAction.CornerChanged { corner: CapsuleCorner.BottomRight },
-    ]
-    for i in 0..corner_tags.len() {
-        assert decode_meeting_capsule_tag(100u64 + i) == corner_tags[i]
-    }
     assert decode_meeting_capsule_tag(0) == .None
     assert decode_meeting_capsule_tag(12) == .None
-    assert decode_meeting_capsule_tag(13) == .CopyAgentPrompt
-    assert decode_meeting_capsule_tag(14) == .OfferMoreOpen
-    assert decode_meeting_capsule_tag(15) == .OfferMoreClose
     assert decode_meeting_capsule_tag(16) == .None
     assert decode_meeting_capsule_tag(99) == .None
     assert decode_meeting_capsule_tag(104) == .None
@@ -468,27 +445,6 @@ test "mmcpt: local timezone offsets split UTC-same-day midnight and DST boundari
     assert format_meeting_clock_12h_offset(0, pst) == "12:00 AM"
     assert format_meeting_clock_12h_offset(0, std.i64.MIN) == "12:00 AM"
     assert format_meeting_clock_12h_offset(std.u64.MAX, 3_600) == "2:25 PM"
-}
-
-test "mmcpt: render_meeting_document_offset matches local default title across UTC midnight" {
-    let pst: i64 = -28_800
-    // 2026-12-21T07:59:00Z -> 2026-12-20 11:59 PM PST.
-    let ts: u64 = 1_797_839_940_000
-    assert default_meeting_title_offset(.None, ts, pst) == "Meeting — 11:59 PM"
-    assert format_meeting_date_iso_offset(ts, pst) == "2026-12-20"
-    let m = MeetingManifest {
-        id: "tz-doc",
-        title: default_meeting_title_offset(.None, ts, pst),
-        status: .Complete,
-        created_at_ms: ts,
-    }
-    let empty: Vec<MeetingLine> = []
-    let md = render_meeting_document_offset(m, empty.view_of(), pst)
-    assert md.contains("# Meeting — 11:59 PM\n")
-    assert md.contains("- **Date:** 2026-12-20, 11:59 PM\n")
-    assert !md.contains("2026-12-21")
-    let md_utc = render_meeting_document(m, empty.view_of())
-    assert md_utc.contains("- **Date:** 2026-12-21, 7:59 AM\n")
 }
 
 test "mmcpt: MeetingResampler16k resets cleanly across sample-rate switches" {

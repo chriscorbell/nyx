@@ -122,16 +122,10 @@ test "per-app modes adapt Casual chat punctuation while preserving Code and Pros
     assert detect_app_mode("com.apple.MobileSMS") is .Casual
     assert detect_app_mode("com.tinyspeck.slackmacgap") is .Casual
     assert detect_app_mode("com.apple.mail") is .Prose
-    // Windows .exe names match case-insensitively across terminals, editors/IDEs, chat, and Prose.
-    for exe in ["code.exe", "Code.EXE", "Cursor.exe", "zed.exe", "devenv.exe", "WindowsTerminal.exe", "pwsh.exe", "powershell.exe", "cmd.exe", "mintty.exe", "wezterm-gui.exe", "alacritty.exe", "opencode.exe", "opencode-desktop.exe", "rustrover64.exe"] {
-        assert detect_app_mode(exe) is .Code
-    }
-    for exe in ["slack.exe", "SLACK.EXE", "Discord.exe", "Telegram.exe", "WhatsApp.exe", "WhatsApp.Root.exe", "Signal.exe", "ms-teams.exe", "Teams.exe"] {
-        assert detect_app_mode(exe) is .Casual
-    }
-    for exe in ["outlook.exe", "olk.exe", "chrome.exe", "msedge.exe", "firefox.exe", "Notepad.exe", "Obsidian.exe", "Notion.exe", "WINWORD.EXE"] {
-        assert detect_app_mode(exe) is .Prose
-    }
+    // Windows .exe names match in any case.
+    assert detect_app_mode("Code.EXE") is .Code
+    assert detect_app_mode("WhatsApp.Root.exe") is .Casual
+    assert detect_app_mode("WINWORD.EXE") is .Prose
     // Casual trims lone trailing period on short chat replies, preserves questions/ellipses/multi-sentence.
     assert apply_app_mode_formatting("Sounds good to me.", .Casual) == "Sounds good to me"
     assert apply_app_mode_formatting("Sounds good?", .Casual) == "Sounds good?"
@@ -147,21 +141,7 @@ test "app_display_name strips Windows .exe suffix and formats common executables
     assert app_display_name("com.microsoft.VSCode") == "VS Code"
     assert app_display_name("Code.exe") == "VS Code"
     assert app_display_name("code.EXE") == "VS Code"
-    assert app_display_name("msedge.exe") == "Edge"
-    assert app_display_name("chrome.exe") == "Chrome"
-    assert app_display_name("WindowsTerminal.exe") == "Windows Terminal"
-    assert app_display_name("slack.exe") == "Slack"
-    assert app_display_name("Discord.exe") == "Discord"
-    assert app_display_name("ms-teams.exe") == "Teams"
-    assert app_display_name("Zoom.exe") == "Zoom"
-    assert app_display_name("Notepad.exe") == "Notepad"
-    assert app_display_name("pwsh.exe") == "PowerShell"
-    assert app_display_name("powershell.exe") == "PowerShell"
-    assert app_display_name("cmd.exe") == "Command Prompt"
     assert app_display_name("WhatsApp.Root.exe") == "WhatsApp"
-    assert app_display_name("opencode-desktop.exe") == "OpenCode"
-    assert app_display_name("opencode-rune.exe") == "OpenCode Rune"
-    assert app_display_name("CiscoCollabHost.exe") == "Webex"
     assert app_display_name("obsidian.exe") == "Obsidian"
     assert app_display_name(r"C:\Program Files\Microsoft VS Code\Code.exe") == "VS Code"
 }

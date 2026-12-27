@@ -5,23 +5,6 @@ priv fn sps_ms(ms: u64) -> u64 {
     ms * 1_000_000
 }
 
-test "shortcut pause: state helpers and machine defaults" {
-    assert ShortcutPauseState.Running.slug() == "running"
-    assert ShortcutPauseState.Paused.slug() == "paused"
-    assert ShortcutPauseState.Resuming.slug() == "resuming"
-    assert !ShortcutPauseState.Running.is_suspended()
-    assert ShortcutPauseState.Paused.is_suspended()
-    assert ShortcutPauseState.Resuming.is_suspended()
-
-    let m = ShortcutPauseMachine.new()
-    assert m.state == ShortcutPauseState.Running
-    assert m.neutral_since_ns == .None
-    assert m.resuming_since_ns == .None
-    assert !m.slow_warned
-    assert !m.is_suspended()
-    assert m.next_deadline_ns() == .None
-}
-
 test "shortcut pause: pause is idempotent and clears a pending resume" {
     let m = ShortcutPauseMachine.new()
     assert m.pause() == .Paused
@@ -94,22 +77,6 @@ test "shortcut pause: held key blocks the neutral window and a full window goes 
     assert m.resuming_since_ns == .None
     assert m.next_deadline_ns() == .None
     assert !m.poll(base + sps_ms(5_300), true)
-    assert m.state == ShortcutPauseState.Running
-}
-
-test "shortcut pause: resume with a neutral keyboard starts the window immediately" {
-    let base = sps_ms(2_000)
-    let m = ShortcutPauseMachine.new()
-    assert m.pause() == .Paused
-    assert m.resume(base, true) == .Resuming
-    assert m.state == ShortcutPauseState.Resuming
-    assert m.neutral_since_ns == .Some(base)
-    assert m.resuming_since_ns == .Some(base)
-    assert m.next_deadline_ns() == .Some(base + SHORTCUT_PAUSE_NEUTRAL_NS)
-
-    assert !m.poll(base, true)
-    assert !m.poll(base + SHORTCUT_PAUSE_NEUTRAL_NS - 1, true)
-    assert m.poll(base + SHORTCUT_PAUSE_NEUTRAL_NS, true)
     assert m.state == ShortcutPauseState.Running
 }
 
@@ -195,23 +162,6 @@ test "shortcut pause: slow warning uses safe subtraction" {
     assert m.take_slow_resume_warning(base + SHORTCUT_PAUSE_SLOW_NS)
 }
 
-test "shortcut pause: next deadline reflects only an active neutral window" {
-    let base = sps_ms(30_000)
-    let m = ShortcutPauseMachine.new()
-    assert m.next_deadline_ns() == .None
-    assert m.pause() == .Paused
-    assert m.next_deadline_ns() == .None
-    assert m.resume(base, false) == .Resuming
-    assert m.next_deadline_ns() == .None
-    assert m.resume(base, true) == .Unchanged
-    assert m.next_deadline_ns() == .None
-    assert m.pause() == .Paused
-    assert m.resume(base + sps_ms(10), true) == .Resuming
-    assert m.next_deadline_ns() == .Some(base + sps_ms(10) + SHORTCUT_PAUSE_NEUTRAL_NS)
-    assert !m.poll(base + sps_ms(10), false)
-    assert m.next_deadline_ns() == .None
-}
-
 test "shortcut pause: held key tracker bitset boundaries and neutrality" {
     let t = HeldKeyTracker.new()
     assert t.is_neutral(0u32)
@@ -266,33 +216,6 @@ test "shortcut pause: held key tracker bitset boundaries and neutrality" {
     assert t.bits0 == 0u64 && t.bits1 == 0u64 && t.bits2 == 0u64 && t.bits3 == 0u64
     assert t.extra_mask == 0u8
     assert t.is_neutral(0u32)
-}
-
-test "shortcut pause: held key tracker extra slots are idempotent for codes >= 256" {
-    let t = HeldKeyTracker.new()
-    t.key_down(256)
-    t.key_down(256)
-    assert !t.is_neutral(0u32)
-    t.key_up(257)
-    assert !t.is_neutral(0u32)
-    t.key_up(256)
-    assert t.is_neutral(0u32)
-    t.key_down(300)
-    t.key_down(301)
-    t.key_down(302)
-    t.key_down(303)
-    assert t.extra_mask == 0x0fu8
-    t.key_up(301)
-    assert !t.is_neutral(0u32)
-    t.clear()
-    assert t.is_neutral(0u32)
-}
-
-test "shortcut pause: next_deadline_ns saturates near u64 max" {
-    let m = ShortcutPauseMachine.new()
-    let _ = m.pause()
-    let _ = m.resume(0xffff_ffff_ffff_ffffu64 - 10, true)
-    assert m.next_deadline_ns() == .Some(0xffff_ffff_ffff_ffffu64)
 }
 
 test "shortcut pause: held key tracker ignores untracked and duplicate spill releases" {

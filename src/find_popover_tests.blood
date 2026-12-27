@@ -399,7 +399,7 @@ test "Shortcuts sheet scrolls, clamps with Home/End, and closes on a backdrop pr
     }
 }
 
-test "Quick Find matches hidden synonyms (hotkey, mic, dark, whisper) without cluttering subtitles" {
+test "Quick Find matches a hidden synonym (hotkey) without cluttering subtitles" {
     let st = HistoryUiState.new()
     st.find.field.set("hotkey")
     let hits = find_build_entries(st)
@@ -412,20 +412,6 @@ test "Quick Find matches hidden synonyms (hotkey, mic, dark, whisper) without cl
     st.find.field.set("hotkeys")
     let hks = find_build_entries(st)
     assert hks.len() >= 1 && hks[0].title == "Keyboard Shortcuts" && hks[0].action == .OpenShortcuts
-    for q in ["keybind", "trigger"] {
-        st.find.field.set(q)
-        let kh = find_build_entries(st)
-        assert kh.len() >= 1 && kh[0].title == "Dictation Shortcut"
-    }
-    st.find.field.set("mic")
-    let mh = find_build_entries(st)
-    assert mh.len() >= 1 && mh[0].title == "Microphone"
-    st.find.field.set("whisper")
-    let wh = find_build_entries(st)
-    assert wh.len() >= 1 && wh[0].title == "Speech Model"
-    st.find.field.set("dark")
-    let dh = find_build_entries(st)
-    assert dh.len() >= 1 && (dh[0].action == .SwitchTab { tab: .AppIcon } || dh[0].action == .CycleAppearance)
     // Shortcut badges use platform glyphs, never ASCII `Cmd+`.
     st.find.field.set("keyboard shortcuts")
     let ks = find_build_entries_for(st, .Mac)

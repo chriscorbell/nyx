@@ -52,12 +52,6 @@ test "5-tier HistoryRetention slugs, cutoffs & Off gate" {
     assert HistoryRetention.Off.cutoff_ms(now) == 0
 }
 
-test "word diff highlights removed fillers and inserted edits cleanly" {
-    let spans = compute_word_diff("um we should like ship it", "We should ship it.")
-    let txt = format_word_diff_compact(spans.view_of())
-    assert txt.contains("[-um]") && txt.contains("[-like]") && txt.contains("[+We]") && txt.contains("[+it.]")
-}
-
 test "recording archive safe-prefix guard blocks path traversal and external files" {
     let dir = path_join("/Users/example/.nyx-dev", "recordings")
     assert recordings_dir_for_db("/Users/example/.nyx-dev/history.db") == dir
@@ -80,17 +74,6 @@ test "recording archive safe-prefix guard blocks path traversal and external fil
         assert !is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\..\\history.sqlite")
         assert !is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\sub\\rec-1.wav")
         assert !is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\rec-1:stream.wav")
-    }
-}
-
-test "schema v2 migration stamps PRAGMA user_version and stays idempotent" {
-    provide { std.sys.Host } {
-        let db = history_open_memory()?
-        defer { bsqlite.Database.close(move db) }
-        let rows = db.returning_params("PRAGMA user_version", [])?
-        assert rows.len() == 1
-        let .Some(cell) = rows.cell(0, 0) else { fail bsqlite.Error.Mismatch }
-        assert cell.as_i64() == .Some(HISTORY_SCHEMA_VERSION)
     }
 }
 

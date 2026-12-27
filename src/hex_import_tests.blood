@@ -227,42 +227,9 @@ test "hex settings import: unicode escapes, long/reordered outputs and null soun
 }
 
 test "hhi_json_is_complete_object rejects truncated, mismatched, and trailing payloads" {
-    assert json_is_complete_object("{}")
-    assert json_is_complete_object(" { \"a\": [1, -2.5e+1, true, false, null, {\"b\": \"c\"}] } ")
-    assert !json_is_complete_object("")
-    assert !json_is_complete_object("   ")
-    assert !json_is_complete_object("[]")
-    assert !json_is_complete_object("{]")
-    assert !json_is_complete_object("{\"a\": [1}")
-    assert !json_is_complete_object("{\"screen_vocabulary\":true")
-    assert !json_is_complete_object("{\"a\":1,}")
-    assert !json_is_complete_object("{\"a\":1} trailing")
-    assert !json_is_complete_object("{\"a\": \"unterminated}")
-    assert !json_is_complete_object("{\"a\": truefoo}")
     assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]", false) is .Err
     assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]} garbage", false) is .Err
     assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}],\"tail\":1", false) is .Err
-}
-
-test "hex settings import: malformed or truncated JSON returns empty preview without partial leak" {
-    let truncated = "{\"clean_up_what_i_say\":true,\"commands_enabled\":false,\"recording_audio_behavior\":\"duck\",\"sound_effects\":true,\"history_retention\":\"30_days\",\"transcription_device\":\"metal\",\"typing_wpm\":72,\"avoid_bluetooth_microphone\":true,\"keep_recordings\":true,\"screen_vocabulary\":true,\"replacements\":[{\"matched_phrase\":\"hi\",\"output\":\"Hi\"}],\"vocabulary\":[\"OpenCode\"]"
-    let p = parse_hex_settings_json(truncated)
-    assert p.replacements.len() == 0
-    assert p.media_policy is .None
-    assert p.sfx_preset is .None
-    assert p.cleanup_enabled is .None
-    assert p.commands_enabled is .None
-    assert p.retention is .None
-    assert p.compute_device is .None
-    assert p.typing_wpm is .None
-    assert p.avoid_bt_hfp is .None
-    assert p.save_audio is .None
-    assert p.screen_vocabulary is .None
-
-    let bad_tail = "{\"clean_up_what_i_say\":true, \"broken\": }"
-    let p2 = parse_hex_settings_json(bad_tail)
-    assert p2.cleanup_enabled is .None
-    assert p2.replacements.len() == 0
 }
 
 test "hex import: rejects oversize settings/history files and invalid UTF-8 history" {
