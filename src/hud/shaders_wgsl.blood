@@ -35,9 +35,9 @@ priv fn splice_hud_wgsl(base: str, source: str) -> Option<str> {
     .Some("${with_quad[0..a]}${helpers}${glyph_src}\n${with_quad[b..with_quad.len()]}")
 }
 
-/// Routes the companion icon flags inside `pkg/ui/linux`'s `image_fs`. Computes `dpdx`/`dpdy` of
+/// Routes the companion icon flag inside `pkg/ui/linux`'s `image_fs`. Computes `dpdx`/`dpdy` of
 /// `in.uv` right after the opening brace (uniform control flow, before any clip discard), then
-/// inserts the `IMAGE_ICON_PREVIEW` and `IMAGE_ICON_THUMB` returns after the rounded-clip check.
+/// inserts the `IMAGE_ICON_THUMB` return after the rounded-clip check.
 priv fn splice_icon_image_fs_wgsl(library: str) -> Option<str> {
     let entry = "@fragment\nfn image_fs("
     let sample = "let c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0);"
@@ -51,9 +51,8 @@ priv fn splice_icon_image_fs_wgsl(library: str) -> Option<str> {
     let b = a + off
     let cov = if library[a..b].contains("var clip_cov") { " * clip_cov" } else { "" }
     let derivs = "\n    let hex_uv_dx = dpdx(in.uv);\n    let hex_uv_dy = dpdy(in.uv);"
-    let hero = "if ((m.flags & ${IMAGE_ICON_PREVIEW}u) != 0u) { return hex_mark_glass(in.pt, m.rect, m.uv) * f16x4(m.tint).a${cov}; }"
     let thumb = "if ((m.flags & ${IMAGE_ICON_THUMB}u) != 0u) { return hex_mark_small(in.uv, hex_uv_dx, hex_uv_dy) * f16x4(m.tint).a${cov}; }"
-    .Some("${library[0..open_at]}${derivs}${library[open_at..b]}${hero}\n    ${thumb}\n    ${library[b..library.len()]}")
+    .Some("${library[0..open_at]}${derivs}${library[open_at..b]}${thumb}\n    ${library[b..library.len()]}")
 }
 
 /// Splices the companion keycap and app-icon WGSL shaders into `base` (already spliced with

@@ -274,100 +274,57 @@ test "never-stuck hotkey: a chord that did not start the session stops it" {
     assert tm.step(.ModifiersChanged { mask: 0, t_ns: 80 }, true) is HotkeyAction.Stop
 }
 
-test "App icon picker keeps each choice addressable and restores the original" {
+test "Appearance keeps Theme in its Window card, and Light and Dark share one accent" {
     let st = HistoryUiState.new()
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
+    snap.live_preview = true
     provide { ui.WindowHost } {
         let _ = companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 50, b: 0, t_ns: 0 })
         assert st.tab is .AppIcon
-        assert app_icon_slug(app_icon_index("no-longer-available")) == "ruby"
-        assert app_icon_slug(app_icon_index("systole")) == "ruby"
-        assert app_icon_slug(app_icon_index("vermilion")) == "ruby"
-        assert app_icon_slug(app_icon_index("porcelain")) == "ruby"
         let sr = sidebar_search_rect()
         assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: ((sr.x + 12.0) * 16.0).to_i32(), b: ((sr.y + 12.0) * 16.0).to_i32(), t_ns: 0 }) == .FindOpened
         assert st.find.open && !st.pointer.mouse_down
         st.find.close()
         // Sidebar row boundary is half-open, matching Pointer.on hover.
         assert sidebar_hit(60.0, DS_NAV_TOP + DS_NAV_ROW_H) == .Some(WindowTab.AppIcon)
-        st.page_scroll = appearance_icon_scroll_for(appearance_pill_mode(snap))
+
+        let labels = theme_labels()
+        assert labels == ["Dark", "Light", "System"]
         for width in [620.0f32, DS_WINDOW_W] {
             st.width = width
-            st.height = if width == DS_WINDOW_W { 840.0 } else { DS_WINDOW_H }
-            for i in 0..APP_ICON_COUNT {
-                let card = icon_cell(st, appearance_pill_mode(snap), i)
-                assert card.x >= pane_content_x(width)
-                assert card.x + card.w <= pane_content_x(width) + pane_content_w(width)
-                assert card.y >= DS_PAGE_CLIP_Y && card.y + card.h < st.height
-                assert app_icon_index(app_icon_slug(i)) == i
-                st.app_icon = (i + 1) % APP_ICON_COUNT
-                let click = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: ((card.x + card.w * 0.5) * 16.0).to_i32(), b: ((card.y + card.h * 0.5) * 16.0).to_i32(), t_ns: 0 }
-                assert companion_handle_event(mut st, snap, click) == .SetAppIcon { index: i }
-                let up = click
-                up.kind = ui.engine.EV_UP
-                assert companion_handle_event(mut st, snap, up) == .None
-                st.app_icon = i
-                assert companion_handle_event(mut st, snap, click) == .None
-                assert companion_handle_event(mut st, snap, up) == .None
+            let seg = row_segmented_rect(theme_row(st, appearance_pill_mode(snap)), labels)
+            assert seg.x >= pane_content_x(width) && seg.x + seg.w <= pane_content_x(width) + pane_content_w(width)
+            for i in 0..labels.len() {
+                let x = segment_x(seg, labels, i) + segment_w(labels[i]) * 0.5
+                let click = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).to_i32(), b: ((seg.y + seg.h * 0.5) * 16.0).to_i32(), t_ns: 0 }
+                let mode = ThemeMode.from_index(i)
+                let want = if mode == st.theme_mode { HistoryUiAction.None } else { HistoryUiAction.SetThemeMode { mode } }
+                assert companion_handle_event(mut st, snap, click) == want
             }
         }
-        assert companion_handle_event(mut st, snap, ckey(63235)) == .SetAppIcon { index: 0 }
-        assert companion_handle_event(mut st, snap, ckey(63234)) == .SetAppIcon { index: 3 }
-        let arrow = icon_arrow(st, appearance_pill_mode(snap), true)
-        assert icon_click(st, appearance_pill_mode(snap), arrow.x + 22.0, arrow.y + 22.0) == .SetAppIcon { index: 0 }
-        st.app_icon = 0
-        assert companion_handle_event(mut st, snap, ckey(63234)) == .SetAppIcon { index: 4 }
+        // The arrow keys have nothing left to pick.
+        assert companion_handle_event(mut st, snap, ckey(63235)) == .None
         assert companion_handle_event(mut st, snap, ckey(27)) == .Close
     }
-}
-
-test "Appearance changes the accent independently of the chosen mark and shortcut" {
-    let st = HistoryUiState.new()
-    st.tab = .AppIcon
-    let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
-    // Live Words keeps the Window card above the fold on the default window.
-    snap.live_preview = true
-    let seg = row_segmented_rect(theme_row(st, appearance_pill_mode(snap)), theme_labels())
-    let y = seg.y + seg.h * 0.5
-    assert !st.blood_theme && app_icon_name(st.app_icon) == "Obsidian"
-    assert icon_click(st, appearance_pill_mode(snap), seg.x + 10.0, y) == .None
-    assert icon_click(st, appearance_pill_mode(snap), seg.x + seg.w - 10.0, y) == .SetBloodTheme { enabled: true }
-    st.blood_theme = true
-    assert icon_click(st, appearance_pill_mode(snap), seg.x + 10.0, y) == .SetBloodTheme { enabled: false }
-    provide { ui.WindowHost } {
-        assert companion_handle_event(mut st, snap, ckey(63235)) == .SetAppIcon { index: 1 }
-    }
-    for glass in [false, true] {
-        st.opaque_sidebar = !glass
-        st.blood_theme = false
-        let normal = companion_palette(st)
-        st.blood_theme = true
-        let blood = companion_palette(st)
-        assert normal.accent.b > normal.accent.r && blood.accent.r > blood.accent.b
-        assert normal.accent_ink.b == normal.accent_ink.r && blood.accent_ink.r > blood.accent_ink.b
-        assert normal.control_thumb.r == blood.control_thumb.r
+    for mode in [ThemeMode.Dark, ThemeMode.Light] {
+        st.theme_mode = mode
+        let pal = companion_palette(st)
+        assert pal.accent.b > pal.accent.r && pal.accent_ink.b == pal.accent_ink.r
     }
 }
 
-test "The gallery keeps the committed icon on hover with no dwell or magnification" {
+test "a new Theme choice glides its thumb instead of jumping" {
     let st = HistoryUiState.new()
     st.tab = .AppIcon
-    st.app_icon = 2
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     let dt = 1.0f32 / 120.0
     let _ = st.step_anim(dt, snap)
-    let cell = icon_cell(st, appearance_pill_mode(snap), 3)
-    let over = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0, a: ((cell.x + cell.w * 0.5) * 16.0).to_i32(), b: ((cell.y + cell.h * 0.5) * 16.0).to_i32(), t_ns: 0 }
-    provide { ui.WindowHost } {
-        assert companion_handle_event(mut st, snap, over) == .None
-        for _ in 0..12u64 { let _ = st.step_anim(dt, snap) }
-        assert st.app_icon == 2 && st.app_icon == 2
-        assert st.gallery.shown == 2
-        assert companion_handle_event(mut st, snap, ckey(63235)) == .SetAppIcon { index: 3 }
-    }
-    st.app_icon = 3
-    let _ = st.step_anim(dt, snap)
-    assert st.app_icon == 3 && st.gallery.shown == 3
+    assert st.anim.theme_mode.x == 0.0
+    st.theme_mode = .System
+    assert st.step_anim(dt, snap)
+    assert st.anim.theme_mode.x > 0.0 && st.anim.theme_mode.x < 2.0
+    for _ in 0..240u64 { let _ = st.step_anim(dt, snap) }
+    assert st.anim.theme_mode.x == 2.0
 }
 
 test "tab switches reuse loaded Meetings and Captures lists and keep the Appearance stage seeded" {

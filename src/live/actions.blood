@@ -164,7 +164,6 @@ priv fn run_ui_import_from_hex(mut app: LiveRuntime, mut db: bsqlite.Database)
 priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns: u64, mut db: bsqlite.Database, mut events: Vec<Event>) needs { ui.WindowHost, hex_host.StatusHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_net.LoopbackHttp, hex_net.ServiceDiscovery, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let active = app.machine.is_active()
     let tick = app.hud.haptics_enabled
-    if app.history.tab is .AppIcon && !app.history.icons_loaded { load_icon_shelf(mut app.history, mut app.companion) }
     cancel_hidden_hotkey_recording(mut app)
     match act {
         HistoryUiAction.Close => {
@@ -185,23 +184,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         }
         HistoryUiAction.Quit => {
             let _ = request_live_quit(mut app, events.view_of())
-        }
-        HistoryUiAction.SetBloodTheme { enabled } => {
-            app.history.blood_theme = enabled
-            app.history.dirty = true
-            save_setting_quiet(mut db, "theme", if enabled { "blood" } else { "standard" })
-        }
-        HistoryUiAction.SetAppIcon { index } => {
-            if index >= APP_ICON_COUNT { return }
-            let slug = app_icon_slug(index)
-            if host_apply_app_icon(app.status, slug) {
-                app.history.app_icon = index
-                save_setting_quiet(mut db, "app_icon", slug)
-                app.history.status_note = ""
-            } else {
-                app.history.status_note = "Couldn’t load that icon."
-            }
-            app.history.dirty = true
         }
         HistoryUiAction.QueryChanged => refresh_filter(mut app.history, mut db)
         HistoryUiAction.CopySelected => {
@@ -277,13 +259,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             save_setting_quiet(mut db, "hud_motion", preset.slug())
             // Replay even an already-selected motion so it can be watched again on the stage.
             app.history.appearance.motion_replay_s = 0.001
-            if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
-            app.history.dirty = true
-        }
-        HistoryUiAction.SetLiveWordsRim { rim } => {
-            app.settings.live_words_rim = rim
-            app.hud.live_words_rim = rim
-            save_setting_quiet(mut db, "live_words_rim", rim.slug())
             if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
             app.history.dirty = true
         }

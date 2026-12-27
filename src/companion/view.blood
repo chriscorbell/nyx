@@ -155,13 +155,12 @@ priv fn draw_traffic_light_standins(mut fb: ui.engine.FrameBuffers, full: ui.Rec
 }
 
 /// Windows 11 unified-titlebar caption in the top-left of the 36 pt Mica drag strip: a crisp
-/// 16x16 active app icon (inside the 36x36 HTSYSMENU slot) and a 12 pt app title.
+/// 16x16 app icon (inside the 36x36 HTSYSMENU slot) and a 12 pt app title.
 priv fn draw_win_titlebar_brand(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
     if !std.os.windows() { return }
     let cy = DS_WIN_TITLEBAR_H * 0.5
-    let has_icon = st.app_icon < st.icon_images.len() && !st.icon_images[st.app_icon].is_none()
-    let tx: f32 = if has_icon {
-        draw_app_mark(mut fb, st, st.app_icon, ui.Rect.new(12.0, cy - 8.0, 16.0, 16.0), full)
+    let tx: f32 = if !st.app_mark.is_none() {
+        draw_app_mark(mut fb, st, ui.Rect.new(12.0, cy - 8.0, 16.0, 16.0), full)
         36.0
     } else {
         16.0
@@ -236,7 +235,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     }
     let icon_r = sidebar_icon_rect(h_pt)
     draw_hairline(mut fb, DS_NAV_INSET, icon_r.y - DS_SPACE_2, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, full, pal.split_divider)
-    draw_app_mark(mut fb, st, st.app_icon, icon_r, full)
+    draw_app_mark(mut fb, st, icon_r, full)
     let fx = DS_NAV_INSET + DS_NAV_TILE_X
     let fw = DS_SIDEBAR_W - fx * 2.0
     let cy = h_pt - DS_FOOTER_CY
@@ -337,7 +336,7 @@ priv fn build_companion_frame(
     let page = page_body_rect(st.width, st.height)
     fill_rect(mut fb, page, full, DS_R_BODY, pal.page_bg)
     match st.tab {
-        WindowTab.AppIcon => draw_icon_pane(mut fb, mut tb, st, snap, anim, preview_scope, full, pal)
+        WindowTab.AppIcon => draw_appearance_pane(mut fb, mut tb, st, snap, anim, preview_scope, full, pal)
         WindowTab.General => draw_general_pane(mut fb, mut tb, st, snap, anim, model_label, full, pal)
         WindowTab.Vocabulary => draw_vocab_pane(mut fb, mut tb, st, full, pal)
         WindowTab.History => draw_history_pane(mut fb, mut tb, st, snap, now_ms, full, pal)

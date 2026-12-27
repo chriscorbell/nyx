@@ -217,7 +217,7 @@ test "Live Words: the flash and voice modulate light inside a fixed 38 pt orb" {
                 assert r[2] == 38.0 && r[3] == 38.0
                 assert r[0] + 19.0 == hud.w.to_f32() * 0.5 && r[1] + 19.0 == hud.h.to_f32() - 38.0
                 let sh = std.simd.f16x4.to_array(q.shadow)
-                assert sh[2].to_f32() == 49.0
+                assert sh[2].to_f32() == GLASS_LIVE_WORDS.to_f32()
                 let light = sh[3].to_f32()
                 if frame >= 45 { peak = hex_dsp.f32_max(peak, light) }
                 if frame < 45 && light < low { low = light }
@@ -226,13 +226,6 @@ test "Live Words: the flash and voice modulate light inside a fixed 38 pt orb" {
             assert rims == 1
         }
         assert low < 0.01 && peak > 0.95
-        hud.live_words_rim = .Pearl
-        paint_warm_hud(mut fb, mut tb, hud, scope, scope.motion_pose(), cap)
-        let saw_pearl = false
-        for q in fb.quads {
-            if q.kind == QUAD_INSET_GLASS && std.simd.f16x4.to_array(q.shadow)[2].to_f32() == 27.0 { saw_pearl = true }
-        }
-        assert saw_pearl
     }
 }
 test "Live Words: fast launch, quiet coast, pre-boost syllables and a second impulse into wrap" {
@@ -379,7 +372,7 @@ priv fn paint_hud_content(
                 color_with_alpha(pal.pill_fill, 0.84), ui.Color.clear(), 8.0, 2.5, 0.34, pill_a))
         }
         if hud.shader_ready {
-            let rim = glass_material_orb(uni, full, hud.live_words_rim.material(), body, onset, ang, wo.dock_t, 1.0, pill_a, pal)
+            let rim = glass_material_orb(uni, full, GLASS_LIVE_WORDS, body, onset, ang, wo.dock_t, 1.0, pill_a, pal)
             if main { rim.fill = controls.light() }
             fb.quads.push(rim)
         }

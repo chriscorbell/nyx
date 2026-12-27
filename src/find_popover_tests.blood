@@ -35,11 +35,6 @@ test "ThemeMode roundtrip, Palette.light contrast, and settings validator" {
         assert p.diff_added_fill.a == 1.0 && p.diff_added_fill.g > p.diff_added_fill.r
         assert p.focus_ring.a == 1.0
     }
-    st.blood_theme = true
-    let lbp = companion_palette(st)
-    assert lbp.accent.r > lbp.accent.b
-
-    st.blood_theme = false
     st.theme_mode = .System
     st.system_dark = true
     assert !companion_is_light(st)
@@ -54,15 +49,13 @@ test "Appearance segmented row fits inside default window and returns SetThemeMo
     let words = AppearancePillMode { visible: true, live_preview: true }
     let wave = AppearancePillMode { visible: true, live_preview: false }
     let tr = theme_row(st, words)
-    let ar = appearance_row(st, words)
-    assert ar.y >= tr.y + tr.h
-    assert ar.y + ar.h < DS_WINDOW_H - DS_BOTTOM_MARGIN
-    let seg = row_segmented_rect(ar, appearance_labels())
+    assert tr.y + tr.h < DS_WINDOW_H - DS_BOTTOM_MARGIN
+    let seg = row_segmented_rect(tr, theme_labels())
     let y = seg.y + seg.h * 0.5
-    assert icon_click(st, words, seg.x + seg.w * 0.5, y) == .SetThemeMode { mode: .Light }
-    assert icon_click(st, words, seg.x + seg.w - 6.0, y) == .SetThemeMode { mode: .System }
-    // The waveform's taller stage, one extra row and three styles push the Window card down exactly.
-    let extra = (APPEARANCE_STAGE_WAVE_H - APPEARANCE_STAGE_WORDS_H) + DS_ROW_H + DS_SPACE_4 + DS_TALL_ROW_H * 3.0
+    assert appearance_click(st, words, seg.x + seg.w * 0.5, y) == .SetThemeMode { mode: .Light }
+    assert appearance_click(st, words, seg.x + seg.w - 6.0, y) == .SetThemeMode { mode: .System }
+    // The waveform's taller stage, two extra rows and three styles push the Window card down exactly.
+    let extra = (APPEARANCE_STAGE_WAVE_H - APPEARANCE_STAGE_WORDS_H) + DS_ROW_H * 2.0 + DS_SPACE_4 + DS_TALL_ROW_H * 3.0
     assert theme_row(st, wave).y == tr.y + extra
     st.find.field.set("keep mic ready")
     let km = find_build_entries(st)
@@ -77,9 +70,14 @@ test "Appearance segmented row fits inside default window and returns SetThemeMo
     st.find.field.set("pill position")
     let hits = find_build_entries(st)
     assert hits.len() >= 1 && hits[0].action == .SwitchTab { tab: .AppIcon }
-    st.find.field.set("sanguine")
-    let rim_hits = find_build_entries(st)
-    assert rim_hits.len() >= 1 && rim_hits[0].action == .SwitchTab { tab: .AppIcon }
+    st.find.field.set("theme")
+    let theme_hits = find_build_entries(st)
+    assert theme_hits.len() >= 1 && theme_hits[0].action == .SwitchTab { tab: .AppIcon }
+    // Settings that no longer exist can't be found.
+    for gone in ["pearl", "sanguine", "app icon"] {
+        st.find.field.set(gone)
+        assert find_build_entries(st).len() == 0
+    }
 }
 
 test "Cmd+K Find popover toggles, filters via EV_TEXT, navigates, and executes" {

@@ -160,7 +160,7 @@ priv struct ShotEditorState {
     zoom: f32 = 1.0, zoom_is_100: bool = false, pan_x: f32 = 0.0, pan_y: f32 = 0.0,
     shot_scale: f32 = 1.0, space_down: bool = false,
     win_w: f32 = SE_DEFAULT_W, win_h: f32 = SE_DEFAULT_H,
-    light: bool = false, blood_theme: bool = false,
+    light: bool = false,
     popup: ShotPopupKind = .None, open_picker: ShotPickerKind = .Color,
     popup_scroll: f32 = 0.0, popup_scroll_r: ui.Rect = ui.Rect.zero(), popup_max_scroll: f32 = 0.0,
     slider_track: ui.Rect = ui.Rect.zero(),
@@ -331,9 +331,9 @@ priv fn se_default_styles() -> Vec<ShotStyle> {
     out
 }
 
-priv fn se_state_new(move img: ShotImage, path: str, light: bool, blood_theme: bool) -> ShotEditorState {
+priv fn se_state_new(move img: ShotImage, path: str, light: bool) -> ShotEditorState {
     let scale: f32 = if img.w >= 1800 || img.h >= 1200 { 2.0 } else { 1.0 }
-    ShotEditorState { img: move img, file_path: path.clone(), styles: se_default_styles(), shot_scale: scale, light, blood_theme }
+    ShotEditorState { img: move img, file_path: path.clone(), styles: se_default_styles(), shot_scale: scale, light }
 }
 
 priv fn se_active_tool(st: ShotEditorState) -> ShotTool {
@@ -354,10 +354,9 @@ priv fn se_active_style(st: ShotEditorState) -> ShotStyle {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn se_palette_for(light: bool, blood_theme: bool) -> Palette {
+priv fn se_palette_for(light: bool) -> Palette {
     let pal = if light { Palette.light() } else { Palette.dark() }
-    if blood_theme { pal.accent = pal.garnet }
-    else if light { pal.accent_ink = pal.accent }
+    if light { pal.accent_ink = pal.accent }
     else { pal.accent_ink = ui.Color.mix_srgb(pal.accent, pal.knob, 0.35) }
     pal
 }

@@ -191,16 +191,16 @@ priv fn draw_stage_plate(mut fb: ui.engine.FrameBuffers, stage: ui.Rect, clip: u
     fb.quads.push(ui.engine.quad(stage, clip, ui.engine.QUAD_RECT, 0u32, DS_R_CARD, 0.75, ui.Color.clear(), pal.group_border, 0.0, 0.0, 0.0, 1.0))
 }
 
-/// The real Live Words glass: smoked squircle plate, the selected GPU Liquid Glass rim and
+/// The real Live Words glass: smoked squircle plate, GPU Liquid Glass rim and
 /// the Rich Loupe word lane, centered on the stage.
-priv fn draw_stage_orb(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, stage: ui.Rect, clip: ui.Rect, stage_clip: ui.Rect, rim: LiveWordsRim, dark: Palette) {
+priv fn draw_stage_orb(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, stage: ui.Rect, clip: ui.Rect, stage_clip: ui.Rect, dark: Palette) {
     let uni = unified_orb_capsule_rect(st.appearance.cap, stage.x + stage.w * 0.5, stage.y + stage.h * 0.5, stage.w - 20.0, HudMotionPose {})
     fb.quads.push(ui.engine.quad(uni, stage_clip, ui.engine.QUAD_RECT, ui.engine.QUAD_SQUIRCLE, uni.h * 0.5, 0.0,
         color_with_alpha(dark.pill_fill, 0.88), ui.Color.clear(), 10.0, 3.0, 0.42, 1.0))
     if st.companion_shader_ready {
         let orb = st.appearance.orb
         let (body, onset, ang) = orb.glass_terms(uni, st.appearance.optic_v, st.appearance.optic_pulse)
-        fb.quads.push(glass_material_orb(uni, stage_clip, rim.material(), body, onset, ang, orb.dock_t, 1.0, 1.0, dark))
+        fb.quads.push(glass_material_orb(uni, stage_clip, GLASS_LIVE_WORDS, body, onset, ang, orb.dock_t, 1.0, 1.0, dark))
     } else {
         fb.quads.push(ui.engine.quad(uni, stage_clip, ui.engine.QUAD_RECT, ui.engine.QUAD_SQUIRCLE, uni.h * 0.5, 0.75,
             ui.Color.clear(), dark.pill_rim_active, 0.0, 0.0, 0.0, 1.0))
@@ -240,7 +240,7 @@ priv fn draw_appearance_stage(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, s
     let cy = if live { stage.y + stage.h * 0.5 } else { stage.y + 56.0 }
     draw_stage_plate(mut fb, stage, stage_clip, cy, st.appearance.state, live, dark, pal)
     if live {
-        draw_stage_orb(mut fb, mut tb, st, stage, clip, stage_clip, snap.live_words_rim, dark)
+        draw_stage_orb(mut fb, mut tb, st, stage, clip, stage_clip, dark)
         return
     }
     let pose = scope.motion_pose()

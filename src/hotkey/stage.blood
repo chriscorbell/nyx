@@ -109,20 +109,19 @@ priv fn draw_keycap(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: History
     let dy = (st.pointer.hover_y - cy) / r.h
     let near = if st.pointer.pointer_inside { hex_dsp.f32_max(0.0, 1.0 - dx*dx - dy*dy) } else { 0.0f32 }
     let resin = color_lerp(pal.control_thumb, pal.knob, near * 0.012)
-    let warm = if st.blood_theme { press } else { 0.0f32 }
     if st.companion_shader_ready {
         let pad = 12.0 * scale
         let bounds = ui.Rect.new(r.x - pad, r.y - pad, r.w + 2.0 * pad, r.h + 2.0 * pad)
-        let q = ui.engine.quad(bounds, clip, QUAD_KEYCAP, 0, 0.0, 0.0, resin, pal.accent, 0.0, warm, 0.0, 1.0)
+        let q = ui.engine.quad(bounds, clip, QUAD_KEYCAP, 0, 0.0, 0.0, resin, ui.Color.clear(), 0.0, 0.0, 0.0, 1.0)
         q.border = std.simd.f16x4.from_array([travel.to_f16(), scale.to_f16(), (near * dx * 0.55).to_f16(), (near * dy * 0.4).to_f16()])
         fb.quads.push(q)
     } else {
         // During asynchronous pipeline compilation draw the same silhouette.
         let face = ui.Rect.new(r.x, r.y + travel * scale, r.w, r.h - DS_KEY_TRAVEL * scale)
         fill_rect(mut fb, r, clip, DS_R_KEYCAP, pal.key_rim)
-        fill_rect(mut fb, face, clip, DS_R_KEYCAP, color_lerp(resin, pal.accent, warm * 0.12))
+        fill_rect(mut fb, face, clip, DS_R_KEYCAP, resin)
     }
-    let ink = color_lerp(pal.label_primary, pal.accent_ink, warm * 0.55)
+    let ink = pal.label_primary
     let size = keycap_font(cap) * scale
     let sided = cap.side is .Left || cap.side is .Right
     let center = if sided { face_y - 6.0 * scale } else { face_y }

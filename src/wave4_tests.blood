@@ -72,7 +72,7 @@ test "companion image_fs splice keeps rounded clips" {
         assert spliced.contains("QuadFOut hex_hud(") && spliced.contains("vertex StrokeVOut stroke_vs(")
         assert spliced.contains("fragment float4 color_glyph_fs(") && spliced.contains("float2 cell_max = in.size + ceil(in.frac);")
         let lib = splice_companion_msl(spliced, keys, icons) ?? ""
-        assert lib.contains("hex_keycap(") && lib.contains("hex_mark_glass(") && lib.contains("hex_mark_small(")
+        assert lib.contains("hex_keycap(") && lib.contains("hex_mark_small(")
         for ep in ["quad_vs(", "quad_fs(", "tri_vs(", "tri_fs(", "glyph_vs(", "glyph_fs(", "color_glyph_fs(", "icon_fs(", "stroke_vs(", "stroke_fs(", "image_vs(", "image_fs(", "vs_fullscreen(", "fs_blur(", "vs_frosted(", "fs_frosted("] {
             assert spliced.contains(ep) && lib.contains(ep)
         }
@@ -80,13 +80,11 @@ test "companion image_fs splice keeps rounded clips" {
         assert at > 0
         let image_fs = lib[at..lib.len()]
         let gate: u64 = try { image_fs.find("if ((m.flags & 32u) != 0u)")? } catch { NotFound => 0 }
-        let hero_stmt = "if ((m.flags & 64u) != 0u) return hex_mark_glass(tex, in.pt, m.rect, m.uv) * float(m.tint.a) * clip_cov;"
         let thumb_stmt = "if ((m.flags & 128u) != 0u) return hex_mark_small(tex, in.uv) * float(m.tint.a) * clip_cov;"
-        let hero: u64 = try { image_fs.find(hero_stmt)? } catch { NotFound => 0 }
         let thumb: u64 = try { image_fs.find(thumb_stmt)? } catch { NotFound => 0 }
         let sample_at: u64 = try { image_fs.find("float4 c = tex.sample(s, in.uv);")? } catch { NotFound => 0 }
-        // The rounded-clip discard runs first, both icon returns keep clip_cov, and default sampling stays intact.
-        assert gate > 0 && hero > gate && thumb > hero && sample_at > thumb
+        // The rounded-clip discard runs first, the icon return keeps clip_cov, and default sampling stays intact.
+        assert gate > 0 && thumb > gate && sample_at > thumb
         assert splice_icon_image_fs("fragment float4 image_fs() {}") is .None
         assert splice_icon_image_fs("fragment float4 image_fs() {\n}\nvoid f() { float4 c = tex.sample(s, in.uv); }") is .None
         assert splice_companion_msl("fragment float4 image_fs() {}", keys, icons) is .None
@@ -207,7 +205,7 @@ test "HUD shader reload rejects raw fragments and companion loader prefers in-tr
             assert false
             return
         }
-        assert comp_cwd.contains("hex_keycap(") && comp_cwd.contains("hex_mark_glass(")
+        assert comp_cwd.contains("hex_keycap(") && comp_cwd.contains("hex_mark_small(")
 
         let tmp = std.r#test.TempDir.with_prefix("bh-test-hud-shaders-f2-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -288,7 +286,7 @@ test "hs_build_companion_library returns None instead of raw_base when HUD splic
             assert false
             return
         }
-        assert built.contains("QuadFOut hex_hud(") && built.contains("hex_keycap(") && built.contains("hex_mark_glass(")
+        assert built.contains("QuadFOut hex_hud(") && built.contains("hex_keycap(") && built.contains("hex_mark_small(")
     }
 }
 
@@ -313,13 +311,11 @@ test "HLSL shader splice keeps uniform ddx/ddy, rounded clips, and rejects bad a
     let img = comp_out[at..comp_out.len()]
     let dx_at: u64 = try { img.find("float2 hex_uv_dx = ddx(inp.uv);")? } catch { NotFound => 0 }
     let gate: u64 = try { img.find("if ((m.flags & 32u) != 0u)")? } catch { NotFound => 0 }
-    let hero_stmt = "if ((m.flags & ${IMAGE_ICON_PREVIEW}u) != 0u) return hex_mark_glass(image_tex, inp.pt, m.rect, m.uv) * unpack_f16x4(m.tint).a * clip_cov;"
     let thumb_stmt = "if ((m.flags & ${IMAGE_ICON_THUMB}u) != 0u) return hex_mark_small(image_tex, inp.uv, hex_uv_dx, hex_uv_dy) * unpack_f16x4(m.tint).a * clip_cov;"
-    let hero: u64 = try { img.find(hero_stmt)? } catch { NotFound => 0 }
     let thumb: u64 = try { img.find(thumb_stmt)? } catch { NotFound => 0 }
     let samp: u64 = try { img.find("float4 c = image_tex.SampleLevel(image_samp, inp.uv, 0.0);")? } catch { NotFound => 0 }
-    assert dx_at > 0 && gate > dx_at && hero > gate && thumb > hero && samp > thumb
-    assert comp_out.contains("if ((m.flags & 64u) != 0u)") && comp_out.contains("if ((m.flags & 128u) != 0u)")
+    assert dx_at > 0 && gate > dx_at && thumb > gate && samp > thumb
+    assert comp_out.contains("if ((m.flags & 128u) != 0u)")
     assert comp_out.contains("if (q.kind == 11u) return hex_keycap(q, p, 1.0f / max(1.0f, scale)) * clip_cov;")
 
     let guide_out = splice_guide_hlsl(comp_out, "float4 hex_halo() {}\nfloat4 hex_burn() {}\n") ?? ""
@@ -351,7 +347,7 @@ test "HLSL shader builders splice real pkg/ui/win shaders and support staged res
             return
         }
         assert comp_lib.contains("float4 hex_hud(") && comp_lib.contains("float4 hex_keycap(")
-        assert comp_lib.contains("float4 hex_mark_glass(") && comp_lib.contains("float4 hex_mark_small(")
+        assert comp_lib.contains("float4 hex_mark_sample(") && comp_lib.contains("float4 hex_mark_small(")
         assert comp_lib.contains("float4 hex_halo(") && comp_lib.contains("float4 hex_burn(")
         for ep in ["quad_vs(", "quad_fs(", "vibrancy_fs(", "tri_vs(", "tri_fs(", "glyph_vs(", "glyph_fs(", "stroke_vs(", "stroke_fs(", "image_vs(", "image_fs("] {
             assert hud_lib.contains(ep) && comp_lib.contains(ep)
@@ -382,7 +378,7 @@ test "HLSL shader builders splice real pkg/ui/win shaders and support staged res
             assert false
             return
         }
-        assert staged.contains("float4 hex_hud(") && staged.contains("hex_keycap(") && staged.contains("hex_mark_glass(")
+        assert staged.contains("float4 hex_hud(") && staged.contains("hex_keycap(") && staged.contains("hex_mark_small(")
         let pre = "${res}/prespliced.hlsl"
         assert w4_write_str(pre, hud_lib)
         assert hs_build_hud_library_hlsl(pre, "") == .Some(hud_lib)

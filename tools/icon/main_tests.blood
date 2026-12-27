@@ -155,7 +155,7 @@ test "ico header, entry sizes, DIB vs PNG split, and CLI flags" {
     assert expected_off == iv.len()
 }
 
-test "run_all writes all 6 .ico files into a temp directory" {
+test "run_all writes both .ico files into a temp directory" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
         let tmp = std.r#test.TempDir.with_prefix("win-icons-test")?
         let base = tmp.path()
@@ -175,7 +175,7 @@ test "run_all writes all 6 .ico files into a temp directory" {
 
         let total = run_all(res_dir, out_dir, PAD_FRACTION, DIB_MAX_SIZE)?
         assert total > 0
-        let expected: Vec<str> = ["Nyx", "ruby", "garnet", "capillary", "eclipse", "classic"]
+        let expected: Vec<str> = ["Nyx", "ruby"]
         let sum: u64 = 0
         for name in expected {
             let bytes = std.sys.Fs.read(std.path.join(out_dir, "${name}.ico"))?

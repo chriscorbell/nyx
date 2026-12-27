@@ -33,8 +33,7 @@ static inline float key_lobe(float3 reflected, float3 axis, float sharpness) {
     return exp2(sharpness * (dot(reflected, normalize(axis)) - 1.f));
 }
 
-static inline float4 key_sample(float2 pixel, float2 size, float3 resin, float3 bounce,
-                                float travel, float2 lamp, float warmth) {
+static inline float4 key_sample(float2 pixel, float2 size, float3 resin, float travel, float2 lamp) {
     // Travel is the projected motion of the legend in points.
     float top = 10.5f - travel / kKeySin;
     pixel.y -= 2.f;
@@ -43,7 +42,7 @@ static inline float4 key_sample(float2 pixel, float2 size, float3 resin, float3 
     float cast = key_footprint(floorXY - float2(.07f,.15f)*top, size);
     float shade = .38f * exp2(-max(0.f, footprint) * 1.48f)
                 + .36f * exp2(-max(0.f, cast) / (.42f + top*.16f));
-    float4 floorColor = float4(bounce * warmth * .14f * shade, shade);
+    float4 floorColor = float4(0.f, 0.f, 0.f, shade);
     if (footprint > 4.6f) return floorColor;
 
     float3 view = float3(0.f, kKeySin, kKeyCos);
@@ -77,7 +76,6 @@ static inline float4 key_sample(float2 pixel, float2 size, float3 resin, float3 
              + .164f*spec + .053f*rim
              + .075f*grazing*ao;
     c += .006f * smoothstep(.12f,.95f, n.y) * ao;
-    c += bounce * warmth * (.08f + .39f*saturate(n.y) * ao);
     return float4(c, 1.f);
 }
 
@@ -93,8 +91,7 @@ static inline QuadFOut hex_keycap(device const QuadInst &q, float2 p, float pixe
         if (i == 1) offset = float2(-.375f, .125f);
         if (i == 2) offset = float2(-.125f, -.375f);
         if (i == 3) offset = float2(.375f, -.125f);
-        result += key_sample((p + pixelSize*offset)/scale, size, float3(q.fill.rgb),
-                             float3(q.second_ink.rgb), params.x, params.zw, float(q.shadow.y));
+        result += key_sample((p + pixelSize*offset)/scale, size, float3(q.fill.rgb), params.x, params.zw);
     }
     result *= .25f;
     result.rgb += ign_dither(p / pixelSize) * .42f * result.a;

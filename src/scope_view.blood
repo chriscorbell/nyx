@@ -99,7 +99,7 @@ priv fn appearance_stage_rect(w_pt: f32, top: f32, pm: AppearancePillMode) -> ui
 @budget(max_heap_allocs: 0)
 priv fn appearance_controls_rect(w_pt: f32, top: f32, pm: AppearancePillMode) -> ui.Rect {
     let s = appearance_stage_rect(w_pt, top, pm)
-    let rows: f32 = if !pm.visible { 1.0 } else if pm.live_preview { 3.0 } else { 4.0 }
+    let rows: f32 = if !pm.visible { 1.0 } else if pm.live_preview { 2.0 } else { 4.0 }
     ui.Rect.new(s.x, s.y + s.h + DS_SPACE_4, s.w, DS_ROW_H * rows)
 }
 
@@ -178,30 +178,6 @@ priv fn motion_preset_idx(p: HudMotionPreset) -> u64 {
     0
 }
 
-/// The three Live Words rims the picker offers (Garnet, Flare and Split stay available via CLI).
-priv fn live_words_rim_labels() -> Vec<str> {
-    [LiveWordsRim.Sanguine.label(), LiveWordsRim.Pearl.label(), LiveWordsRim.Prism.label()]
-}
-
-@budget(max_heap_allocs: 0)
-priv fn live_words_rim_at(i: u64) -> LiveWordsRim {
-    match i {
-        0 => LiveWordsRim.Sanguine
-        1 => LiveWordsRim.Pearl
-        _ => LiveWordsRim.Prism
-    }
-}
-
-/// Rim segment for a material (CLI-only Garnet and Flare light Sanguine; Split lights Prism).
-@budget(max_heap_allocs: 0)
-priv fn live_words_rim_idx(r: LiveWordsRim) -> u64 {
-    match r {
-        LiveWordsRim.Sanguine | LiveWordsRim.Garnet | LiveWordsRim.Flare => 0
-        LiveWordsRim.Pearl => 1
-        LiveWordsRim.Prism | LiveWordsRim.Split => 2
-    }
-}
-
 /// Pure click hit-test for the pill section of the Appearance pane (stage switcher and cards).
 priv fn scope_hit_test_at(w_pt: f32, top: f32, pm: AppearancePillMode, x: f32, y: f32) -> HistoryUiAction {
     let stage = appearance_stage_rect(w_pt, top, pm)
@@ -219,13 +195,7 @@ priv fn scope_hit_test_at(w_pt: f32, top: f32, pm: AppearancePillMode, x: f32, y
     if segment_at(row_segmented_rect(group_row_rect(c, 1, DS_ROW_H), anchors), anchors, x, y) is .Some(i) {
         return .SetAnchor { anchor: anchor_at(i) }
     }
-    if pm.live_preview {
-        let rims = live_words_rim_labels()
-        if segment_at(row_segmented_rect(group_row_rect(c, 2, DS_ROW_H), rims), rims, x, y) is .Some(i) {
-            return .SetLiveWordsRim { rim: live_words_rim_at(i) }
-        }
-        return .None
-    }
+    if pm.live_preview { return .None }
     let heights = scope_height_labels()
     if segment_at(row_segmented_rect(group_row_rect(c, 2, DS_ROW_H), heights), heights, x, y) is .Some(i) {
         return .SetHeight { height_pt: scope_height_at(i) }
@@ -325,7 +295,7 @@ priv fn draw_scope_section(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: 
     draw_appearance_stage(mut fb, mut tb, st, snap, anim, preview_scope, appearance_stage_rect(w_pt, top, pm), clip, pal)
 
     let c = appearance_controls_rect(w_pt, top, pm)
-    let rows: u64 = if !pm.visible { 1 } else if pm.live_preview { 3 } else { 4 }
+    let rows: u64 = if !pm.visible { 1 } else if pm.live_preview { 2 } else { 4 }
     draw_group(mut fb, c, clip, pal)
     draw_group_separators(mut fb, c, rows, DS_ROW_H, clip, pal)
     let style_sym = if !pm.visible { "eye.slash" } else if pm.live_preview { "captions.bubble" } else { "waveform" }
@@ -333,7 +303,6 @@ priv fn draw_scope_section(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: 
     if !pm.visible { return }
     draw_seg_row(mut fb, mut tb, group_row_rect(c, 1, DS_ROW_H), ptr, "rectangle.bottomthird.inset.filled", "Position", anchor_labels(), anim.anchor.x, clip, pal)
     if pm.live_preview {
-        draw_seg_row(mut fb, mut tb, group_row_rect(c, 2, DS_ROW_H), ptr, "sun.max", "Rim", live_words_rim_labels(), anim.rim.x, clip, pal)
         if appearance_shows_words_note(pm) {
             draw_card_note(mut fb, mut tb, c, clip, "Live Words requires Parakeet 0.6B (English) installed. Showing the waveform for now.", pal.label_tertiary)
         }

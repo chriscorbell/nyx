@@ -24,7 +24,6 @@ priv struct LiveSettings {
     live_preview: bool = false
     hud_visible: bool = true
     live_words_available: bool = true
-    live_words_rim: LiveWordsRim = LiveWordsRim.Sanguine
     hud_hovering_pill: bool = false
     model_path: str
     model_label: str
@@ -162,13 +161,6 @@ priv fn load_hud_motion(mut db: bsqlite.Database) -> HudMotionPreset needs { std
     }
 }
 
-priv fn load_live_words_rim(mut db: bsqlite.Database) -> LiveWordsRim needs { std.sys.Fs } {
-    match load_text_setting(mut db, "live_words_rim") {
-        .Some(s) => LiveWordsRim.from_slug(s) ?? LiveWordsRim.default()
-        .None => LiveWordsRim.default()
-    }
-}
-
 /// Default `live_preview` when unset in SQLite: on for a fresh install (before a model is
 /// downloaded) and for streaming-capable models; off for `--no-model` or offline-only models.
 priv fn default_live_preview(no_model: bool, model_path: str) -> bool {
@@ -301,7 +293,6 @@ priv fn load_live_startup_settings(
         user_streaming: load_bool_setting(mut db, "streaming", false),
         live_preview: load_bool_setting(mut db, "live_preview", default_live_preview_for_file(no_model, model_path)),
         hud_visible: load_bool_setting(mut db, "hud_visible", true),
-        live_words_rim: load_live_words_rim(mut db),
         model_path: model_path.clone(),
         model_label: path_basename(model_path),
         home_dir: home_dir.clone(),
@@ -368,7 +359,6 @@ priv fn load_live_startup_settings(
         motion_preset: load_hud_motion(mut db),
         pill_height_pt: load_hud_height(mut db),
         live_words_max_width: parse_live_words_width(load_text_setting(mut db, "live_words_max_width") ?? "") ?? LIVE_WORDS_DEFAULT_WIDTH,
-        live_words_rim: ls.live_words_rim,
         anchor_pref: load_anchor_pref(mut db),
         haptics_enabled: load_bool_setting(mut db, "haptics", true),
     }

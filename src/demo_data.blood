@@ -9,7 +9,6 @@ priv struct CompanionDemo {
     picker: GeneralPicker = GeneralPicker.Closed
     banner: bool = false
     recording: bool = false
-    blood: bool = false
     light: bool = false
     /// Named as the release build is.
     release: bool = false
@@ -41,7 +40,7 @@ priv struct CompanionDemo {
     pointer: Pointer = Pointer {}
 }
 
-/// Parses `--demo` tokens: model, mic, banner, recording, blood, custom, confirm, field, edit, empty, loading,
+/// Parses `--demo` tokens: model, mic, banner, recording, custom, confirm, field, edit, empty, loading,
 /// shortcuts, find, find-hotkey, diff, and the Appearance stage's waveform and processing.
 pub fn CompanionDemo.parse(spec: str) -> Result<CompanionDemo, str> {
     let d = CompanionDemo {}
@@ -54,7 +53,6 @@ pub fn CompanionDemo.parse(spec: str) -> Result<CompanionDemo, str> {
             else if tok == "mic" { d.picker = .Mic }
             else if tok == "banner" { d.banner = true }
             else if tok == "recording" { d.recording = true }
-            else if tok == "blood" { d.blood = true }
             else if tok == "light" { d.light = true }
             else if tok == "release" { d.release = true }
             else if tok == "still" { d.still = true }
@@ -77,7 +75,7 @@ pub fn CompanionDemo.parse(spec: str) -> Result<CompanionDemo, str> {
             else if tok == "hex-import" { d.hex_import = true }
             else if tok == "bottom" { d.scroll_end = true }
             else if tok == "processing" { d.preview_state = 1 }
-            else if tok.len() > 0 { return .Err("unknown --demo state '${tok}' (model|polish|mic|banner|recording|blood|light|release|still|small|custom|confirm|field|edit|empty|loading|shortcuts|find|find-hotkey|diff|onboarding[-PAGE[-TWIST]][@SECONDS]|meeting-capsule-STATE|waveform|hud-off|no-stream|hex-import|bottom|processing)") }
+            else if tok.len() > 0 { return .Err("unknown --demo state '${tok}' (model|polish|mic|banner|recording|light|release|still|small|custom|confirm|field|edit|empty|loading|shortcuts|find|find-hotkey|diff|onboarding[-PAGE[-TWIST]][@SECONDS]|meeting-capsule-STATE|waveform|hud-off|no-stream|hex-import|bottom|processing)") }
             start = i + 1
         }
     }
@@ -163,7 +161,6 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
     }
     if demo.edit && st.tab is .Vocabulary { st.edit_vocab_row(1, .Replace) }
     if demo.release { st.app_name = hex_bundle_display_name(UPDATER_BUNDLE_ID) }
-    st.blood_theme = demo.blood
     st.theme_mode = if demo.light { .Light } else { .Dark }
     if !demo.empty && st.modes.modes.len() == 0 {
         st.modes.modes = [
