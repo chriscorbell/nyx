@@ -3,8 +3,8 @@
 #
 # Usage:
 #   scripts/release.sh build VERSION      On a Mac: build, sign, check and pack .build/release/Nyx-VERSION-macos-arm64.zip.
-#   scripts/release.sh publish VERSION    Create the GitHub release from that archive. This makes it public, and
-#                                         .github/workflows/release-feed.yml then offers it to installed copies.
+#   scripts/release.sh publish VERSION    Create the GitHub release from that archive, then offer it to installed
+#                                         copies through .github/workflows/release-feed.yml. Both are public.
 #
 # The signing key stays on the Mac that builds. Installed copies accept an update only if it is signed
 # the way they are, so every release has to use the same certificate: `build` compares the new app with
@@ -68,6 +68,7 @@ case "$1" in
     [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
       || { echo "release.sh: publish from a clean checkout of main as it is on GitHub" >&2; exit 1; }
     gh release create "v$VERSION" "$ZIP" --repo "$REPO" --target "$(git rev-parse HEAD)" --title "Nyx $VERSION" --generate-notes
+    gh workflow run release-feed.yml --repo "$REPO" --ref main
     ;;
   *) usage ;;
 esac

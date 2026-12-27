@@ -10,7 +10,9 @@ Private voice dictation. Hold a key, talk, let go, and clean text lands in whate
 
 Speech recognition, cleanup and rewriting all run on your own computer. Nyx has no account, no
 telemetry and no cloud option, and it won't get one. It uses the network only to download models
-when you ask for them. An app updater will come later and will follow the same rule.
+when you ask for them and, in released builds, to look for a new version of itself every six hours.
+That request carries the app's version and nothing about you or what you dictate, and nothing is
+downloaded until you click Update. A build you make yourself never checks.
 
 ## What it does today
 
