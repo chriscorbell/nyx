@@ -8,7 +8,9 @@ While recording, choose **Stop Meeting Recording** in the menu bar or Stop in Me
 
 ## Find a recording
 
-Search in Meetings, open a result, then copy the Markdown or reveal the files in Finder. **You** comes from the microphone. **Them** covers the system mix, including other apps playing audio. The recorder doesn't identify individual remote speakers.
+Search in Meetings, open a result, then copy the Markdown or reveal the files in Finder. **You** comes from the microphone. **Them** covers the system mix, including other apps playing audio.
+
+In a Slack huddle or a Microsoft Teams call on a Mac, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the active-speaker outline from the call window, so it needs **Accessibility** access, and the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While both are minimized, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
 
 The library lives next to the history database. Development builds use `~/.nyx-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Nyx writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Nyx Meetings/` by default.
 

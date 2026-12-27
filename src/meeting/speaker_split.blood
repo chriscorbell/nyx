@@ -1,0 +1,217 @@
+/// Splits a remote transcript line where the speaker changes, using the recognizer's word times.
+/// Cuts only at pauses and sentence ends, and never changes, moves or drops a word.
+namespace hex
+
+priv const SPLIT_PAUSE_MS: u64 = 240
+/// The recognizer stretches a sentence's last word over the silence after it.
+priv const LAST_WORD_MAX_MS: u64 = 700
+
+/// Word times for one decoded chunk, on the meeting clock.
+priv struct TimedMeetingLine {
+    key: MeetingLineKey
+    words: Vec<TranscriptWord>
+}
+
+/// Reads the recognizer's word times for a chunk whose audio began at `start_ms`.
+priv fn timed_meeting_words(timings_tsv: str, start_ms: u64) -> Vec<TranscriptWord> {
+    let out: Vec<TranscriptWord> = []
+    for w in annot_parse_timings_tsv(timings_tsv).words {
+        let t1 = if ends_sentence(w.text) { std.num.min(w.t1, w.t0 + LAST_WORD_MAX_MS) } else { w.t1 }
+        out.push(TranscriptWord { t0: start_ms + w.t0, t1: start_ms + t1, text: w.text.clone() })
+    }
+    out
+}
+
+/// Decodes the queued chunk, asking for word times when a remote line may need splitting.
+priv fn submit_meeting_chunk(asr: u64, job_id: u64, ch: PendingMeetingChunk, watching: bool) -> bool needs { hex_host.AsrHost } {
+    if !watching || !(ch.source is .System) { return submit_padded_slice(asr, job_id, ch.samples.view_of()) }
+    if ch.samples.len() == 0 { return false }
+    provide { Arena } {
+        let buf: [f32] = std.slice.new<f32>(offline_padded_len(ch.samples.len()), 0.0)
+        let _ = std.slice.copy_from(mut buf, ch.samples.view_of())
+        host_asr_submit_offline_timed(asr, job_id, buf)
+    }
+}
+
+/// Moves the word times of the chunk just decoded next to the line it became.
+priv fn meeting_keep_word_times(mut sp: LiveMeetingSpeakers, line: MeetingLine, audio_ms: u64) {
+    let tsv = std.mem.take(mut sp.timings_tsv)
+    if tsv.len() == 0 || !(line.source is .System) { return }
+    sp.timed.push(TimedMeetingLine { key: MeetingLineKey.of(line), words: timed_meeting_words(tsv, audio_ms) })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ends_sentence(word: str) -> bool {
+    word.ends_with(".") || word.ends_with("?") || word.ends_with("!")
+}
+
+priv fn word_letters(word: str) -> str {
+    let out = ""
+    for t in meeting_echo_tokens(word) { out.push(t) }
+    out
+}
+
+/// For each timed word, its index among the line's words, or `.None` where cleanup changed it.
+priv fn match_words(timed: [TranscriptWord], shown: [str]) -> Vec<Option<u64>> {
+    let a: Vec<str> = []
+    let b: Vec<str> = []
+    for w in timed { a.push(word_letters(w.text)) }
+    for w in shown { b.push(word_letters(w)) }
+    let cols = b.len() + 1
+    // `best[i * cols + j]`: longest common run of words from `a[i..]` and `b[j..]`.
+    let best: Vec<u64> = Vec.with_capacity((a.len() + 1) * cols)
+    for _ in 0..((a.len() + 1) * cols) { best.push(0) }
+    let i = a.len()
+    while i > 0 {
+        i -= 1
+        let j = b.len()
+        while j > 0 {
+            j -= 1
+            best[i * cols + j] = if a[i].len() > 0 && a[i] == b[j] {
+                best[(i + 1) * cols + j + 1] + 1
+            } else {
+                std.num.max(best[(i + 1) * cols + j], best[i * cols + j + 1])
+            }
+        }
+    }
+    let out: Vec<Option<u64>> = []
+    let j: u64 = 0
+    for i in 0..a.len() {
+        while j < b.len() && a[i] != b[j] && best[i * cols + j + 1] == best[i * cols + j] { j += 1 }
+        if j < b.len() && a[i].len() > 0 && a[i] == b[j] {
+            out.push(.Some(j))
+            j += 1
+        } else {
+            out.push(.None)
+        }
+    }
+    out
+}
+
+priv fn join_words(words: [str]) -> str {
+    let out = ""
+    for w in words {
+        if out.len() > 0 { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+/// Cuts `line` at every pause and sentence end whose words on both sides are still in the shown text.
+priv fn split_timed_line(line: MeetingLine, words: [TranscriptWord]) -> Vec<MeetingLine> {
+    let shown = std.text.split_whitespace(line.text)
+    let at = match_words(words, shown.view_of())
+    let out: Vec<MeetingLine> = []
+    let from: u64 = 0
+    let from_ms = if words.len() > 0 { std.num.clamp(words[0].t0, line.start_ms, line.end_ms) } else { line.start_ms }
+    for i in 1..words.len() {
+        let before = words[i - 1]
+        let paused = words[i].t0 >= before.t1 + SPLIT_PAUSE_MS
+        if !paused && !ends_sentence(before.text) { continue }
+        let .Some(last) = at[i - 1] else { continue }
+        if at[i] != .Some(last + 1) || last < from { continue }
+        out.push(MeetingLine.new(line.source, from_ms, std.num.max(from_ms, before.t1), join_words(shown[from..last + 1])))
+        from = last + 1
+        from_ms = std.num.min(words[i].t0, line.end_ms)
+    }
+    if out.len() == 0 { return [line.clone()] }
+    out.push(MeetingLine.new(line.source, from_ms, line.end_ms, join_words(shown[from..shown.len()])))
+    out
+}
+
+/// Puts pieces of the same line back together where the speaker didn't change. A piece nobody could be
+/// matched to joins its neighbors when they are the same person.
+priv fn rejoin_split_lines(pieces: [MeetingLine], parents: [u64]) -> Vec<MeetingLine> {
+    let out: Vec<MeetingLine> = []
+    for i in 0..pieces.len() {
+        let next = pieces[i].clone()
+        if i == 0 || parents[i] != parents[i - 1] {
+            out.push(next)
+            continue
+        }
+        let last = out.len() - 1
+        if next.speaker.is_none() && out[last].speaker.is_some() {
+            let after: Option<SpeakerId> = for k in (i + 1)..pieces.len() {
+                if parents[k] != parents[i] { break .None }
+                if pieces[k].speaker.is_some() { break pieces[k].speaker }
+            } else {
+                .None
+            }
+            if after == out[last].speaker { next.speaker = after }
+        }
+        if next.speaker == out[last].speaker {
+            out[last].text.push(" ")
+            out[last].text.push(next.text)
+            out[last].end_ms = next.end_ms
+        } else {
+            out.push(next)
+        }
+    }
+    out
+}
+
+/// Names each remote line of a Teams call, first splitting lines that hold more than one speaker.
+priv fn resolve_split_meeting_speakers(
+    evidence: [SpeakerEvidence],
+    timed: [TimedMeetingLine],
+    mut speakers: MeetingSpeakers,
+    mut lines: Vec<MeetingLine>,
+    mut key_map: Vec<SpeakerKeyBinding>,
+) {
+    let pieces: Vec<MeetingLine> = []
+    let parents: Vec<u64> = []
+    for i in 0..lines.len() {
+        let parts: Vec<MeetingLine> = for t in timed {
+            if (lines[i].source is .System) && t.key.matches(lines[i]) { break split_timed_line(lines[i], t.words.view_of()) }
+        } else {
+            [lines[i].clone()]
+        }
+        for p in parts {
+            pieces.push(p.clone())
+            parents.push(i)
+        }
+    }
+    let _ = resolve_meeting_speakers(evidence, mut speakers, mut pieces, mut key_map, true)
+    for i in 0..pieces.len() {
+        if i == 0 || parents[i] != parents[i - 1] { pieces[i].start_ms = lines[parents[i]].start_ms }
+    }
+    lines = rejoin_split_lines(pieces.view_of(), parents.view_of())
+    sort_meeting_lines_chronological(mut lines)
+}
+
+test "speakers: the silence after a sentence isn't counted as part of its last word" {
+    let words = timed_meeting_words("K\t4\nS\t0\t3000\tGot it. Fine\nW\t0\t200\tGot\nW\t200\t1800\tit.\nW\t1900\t3000\tFine\n", 5_000)
+    assert words.len() == 3 && words[1].t0 == 5_200 && words[1].t1 == 5_900
+    assert words[2].t0 == 6_900 && words[2].t1 == 8_000
+}
+
+test "speakers: a line with three people splits where they change, and keeps every word" {
+    let tw: fn(u64, u64, str) -> TranscriptWord = { t0, t1, text => TranscriptWord { t0, t1, text: text.clone() } }
+    // "addison" came out as "edison" and was then corrected, so that word has no match.
+    let words = [
+        tw(1_000, 1_400, "Morning."), tw(1_900, 2_200, "Hello,"), tw(2_300, 2_700, "hello."),
+        tw(3_300, 3_600, "Where"), tw(3_600, 3_800, "are"), tw(3_800, 4_000, "we"), tw(4_300, 4_500, "with"),
+        tw(4_500, 5_000, "edison?"), tw(5_050, 5_300, "Good."),
+    ]
+    let line = MeetingLine.new(.System, 900, 5_400, "Morning. Hello, hello. Where are we with Addison? Good.")
+    let parts = split_timed_line(line, words)
+    let texts = parts.map { p => p.text.clone() }
+    assert texts == ["Morning.", "Hello, hello.", "Where are we", "with Addison? Good."]
+    assert parts[0].start_ms == 1_000 && parts[1].start_ms == 1_900 && parts[3].end_ms == 5_400
+
+    // The same person on both sides of a cut reads as one line again, and so does a piece nobody matched between them.
+    let who: fn([MeetingLine], [Option<u32>]) -> Vec<MeetingLine> = { from, ids =>
+        let named: Vec<MeetingLine> = []
+        for i in 0..from.len() {
+            let l = from[i].clone()
+            if ids[i] is .Some(n) { l.speaker = .Some(SpeakerId { num: n }) }
+            named.push(l)
+        }
+        named
+    }
+    let same = rejoin_split_lines(who(parts.view_of(), [.Some(1), .Some(2), .None, .Some(2)]).view_of(), [0, 0, 0, 0])
+    assert same.len() == 2 && same[0].text == "Morning." && same[1].text == "Hello, hello. Where are we with Addison? Good."
+    assert same[1].start_ms == 1_900 && same[1].end_ms == 5_400
+    let unsure = rejoin_split_lines(who(parts.view_of(), [.None, .None, .None, .None]).view_of(), [0, 0, 0, 0])
+    assert unsure.len() == 1 && unsure[0].text == line.text && unsure[0].start_ms == 1_000 && unsure[0].end_ms == line.end_ms
+}

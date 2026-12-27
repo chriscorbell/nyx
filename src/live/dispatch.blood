@@ -116,6 +116,7 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
     while asr_poller_next(mut poller, asr) is .Some(ae) {
         if ae.kind is .OfflineFinal || ae.kind is .OfflineError {
             if app.meetings.in_flight == .Some(ae.job_id) {
+                app.meetings.speakers.timings_tsv = host_asr_take_timings(asr, ae.job_id)
                 on_meeting_asr_result(mut app.meetings, ae.job_id, ae.text, ae.kind is .OfflineFinal, app.machine.replacements.view_of(), host_epoch_ms().to_u64())
                 app.history.meetings.needs_refresh = true
                 continue

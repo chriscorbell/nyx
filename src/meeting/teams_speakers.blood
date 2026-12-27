@@ -1,0 +1,247 @@
+/// Who is speaking in a Microsoft Teams call, read from the outline Teams draws around a tile.
+///
+/// The outline follows the voice loosely: Teams redraws it about once a second, so it appears up to a
+/// second late and stays one to two seconds after the person stops. Looks are held back a few seconds
+/// so that someone who is only finishing doesn't count against the person who took over.
+namespace hex
+
+priv const TEAMS_BUNDLE_ID: str = "com.microsoft.teams2"
+/// Shifts the outline back onto the voice. On two scripted calls, 0.1 to 0.5 seconds never gave a wrong name.
+priv const TEAMS_LAG_MS: u64 = 300
+/// The longest it stays after the person stops.
+priv const TEAMS_LINGER_MS: u64 = 2_300
+priv const TEAMS_SETTLE_MS: u64 = 3_000
+/// A name must own this much of a line, in percent, and nobody else more than the second number.
+priv const TEAMS_OWN_SHARE: u64 = 60
+priv const TEAMS_OTHER_SHARE: u64 = 30
+
+/// One look at the call, on the meeting clock.
+pub struct TeamsLook {
+    at_ms: u64
+    took_ms: u64
+    seen: SpeakerObservation
+}
+
+pub struct TeamsLit {
+    id: str
+    since_ms: u64
+}
+
+pub struct TeamsSample {
+    at_ms: u64
+    took_ms: u64
+    roster: Vec<ObservedParticipant>
+    lit: Vec<TeamsLit>
+    /// Someone Teams didn't name is lit.
+    unknown_lit: bool
+    blocked: Option<SpeakerObservation>
+}
+
+pub struct TeamsSpeakers {
+    /// Names Teams wrote on a tile, which its longer label starts with. Small tiles only have the label.
+    names: Vec<str> = []
+    own_name: str = ""
+    samples: Vec<TeamsSample> = []
+}
+
+/// "Ava Reyes (Guest)" is shown as "Ava Reyes".
+priv fn teams_display_name(raw: str) -> str {
+    let name = raw.trim()
+    for tag in [" (Guest)", " (External)", " (Unverified)"] {
+        if name.ends_with(tag) { return name[0..name.len() - tag.len()].trim().clone() }
+    }
+    name.clone()
+}
+
+priv fn label_starts_with_name(label: str, name: str) -> bool {
+    name.len() > 0 && label.starts_with(name) && (label.len() == name.len() || label.byte(name.len()) == ',')
+}
+
+/// Whose tile this is, and whether it's the user's own.
+priv fn TeamsSpeakers.person(mut t: TeamsSpeakers, tile: SlackTileRecord) -> Option<(str, bool)> {
+    let label = if tile.title.len() > 0 { tile.title.trim() } else { tile.desc.trim() }
+    let own = tile.dom_id == "own"
+    for written in split_byte(tile.overlay_names, 0x1fu8) {
+        let name = written.trim()
+        if name.len() == 0 { continue }
+        if label_starts_with_name(label, name) {
+            if !t.names.contains(name) { t.names.push(name.clone()) }
+            return .Some((name.clone(), own))
+        }
+        // The user's own label says so before the name, in the user's language.
+        if label.contains(", ${name}") {
+            t.own_name = name.clone()
+            return .Some((name.clone(), true))
+        }
+    }
+    let best = ""
+    for name in t.names {
+        if name.len() > best.len() && label_starts_with_name(label, name) { best = name.clone() }
+    }
+    if best.len() > 0 { return .Some((best, own)) }
+    if own || (t.own_name.len() > 0 && label.contains(", ${t.own_name}")) { return .Some((t.own_name.clone(), true)) }
+    .None
+}
+
+/// Window numbers to ignore: minimized ones, and the main window while the small call window shows the call.
+priv fn teams_skipped_windows(raw: str) -> (Vec<u64>, bool) {
+    let hidden: Vec<u64> = []
+    let shown: Vec<(u64, bool)> = []
+    for line in raw.lines() {
+        let cols = split_byte(line, '\t')
+        if cols.len() < 4 || cols[0] != "W" { continue }
+        let .Some(win) = spk_parse_u64(cols[1]) else { continue }
+        if cols[2] == "1" { hidden.push(win) } else { shown.push((win, cols[3] == "AXSystemDialog")) }
+    }
+    let small = for (_, dialog) in shown {
+        if dialog { break true }
+    } else {
+        false
+    }
+    let nothing_left = hidden.len() > 0 && shown.len() == 0
+    if small {
+        for (win, dialog) in shown {
+            if !dialog { hidden.push(win) }
+        }
+    }
+    (hidden, nothing_left)
+}
+
+pub fn TeamsSpeakers.push(mut t: TeamsSpeakers, at_ms: u64, snap: SlackSnapshot, raw: str) {
+    let (skipped, minimized) = teams_skipped_windows(raw)
+    let sample = TeamsSample { at_ms, took_ms: snap.took_ms, roster: [], lit: [], unknown_lit: false, blocked: .None }
+    if snap.cut_short {
+        sample.blocked = .Some(.Untrusted { reason: .CutShort })
+    } else if minimized {
+        sample.blocked = .Some(.Untrusted { reason: .WindowHidden })
+    }
+    for tile in snap.tiles {
+        if skipped.contains(tile.win_idx) { continue }
+        let .Some((id, is_local)) = t.person(tile) else {
+            if tile.speaking { sample.unknown_lit = true }
+            continue
+        }
+        // Someone who left and came back can have two tiles for a while.
+        let known = for p in sample.roster {
+            if p.id == id { break true }
+        } else {
+            false
+        }
+        if !known {
+            sample.roster.push(ObservedParticipant { id: id.clone(), name: SpeakerName.parse(teams_display_name(id)), is_local })
+        }
+        if !tile.speaking || is_local { continue }
+        let already = for l in sample.lit {
+            if l.id == id { break true }
+        } else {
+            false
+        }
+        if already { continue }
+        let since_ms = at_ms
+        if t.samples.len() > 0 {
+            for l in t.samples[t.samples.len() - 1].lit {
+                if l.id == id { since_ms = l.since_ms }
+            }
+        }
+        sample.lit.push(TeamsLit { id: id.clone(), since_ms })
+    }
+    if sample.blocked.is_none() && sample.roster.len() == 0 { sample.blocked = .Some(.NoCallWindow) }
+    t.samples.push(sample)
+}
+
+/// Who is speaking in the first sample, given what the later ones show.
+priv fn TeamsSpeakers.first_floor(t: TeamsSpeakers) -> Option<str> {
+    let lit = t.samples[0].lit.view_of()
+    if lit.len() == 0 || t.samples[0].unknown_lit { return .None }
+    let newest = lit[0].since_ms
+    for l in lit { newest = std.num.max(newest, l.since_ms) }
+    let speaking: Vec<str> = []
+    for l in lit {
+        let finishing = if l.since_ms == newest { false } else {
+            for s in t.samples {
+                if s.at_ms > newest + TEAMS_LINGER_MS { break false }
+                let still = for other in s.lit {
+                    if other.id == l.id { break true }
+                } else {
+                    false
+                }
+                if !still { break true }
+            } else {
+                false
+            }
+        }
+        if !finishing { speaking.push(l.id.clone()) }
+    }
+    if speaking.len() == 1 { .Some(speaking[0].clone()) } else { .None }
+}
+
+/// Takes the oldest look once its speaker can be decided, or right away when the call is over.
+priv fn TeamsSpeakers.next_settled(mut t: TeamsSpeakers, over: bool) -> Option<TeamsLook> {
+    if t.samples.len() == 0 { return .None }
+    if !over && t.samples[t.samples.len() - 1].at_ms < t.samples[0].at_ms + TEAMS_SETTLE_MS { return .None }
+    let floor = t.first_floor()
+    let s = t.samples.remove(0) ?? return .None
+    let seen: SpeakerObservation = match s.blocked {
+        .Some(why) => why
+        .None => .Active { roster: s.roster, floor, local_speaking: false }
+    }
+    let at_ms = if s.at_ms > TEAMS_LAG_MS { s.at_ms - TEAMS_LAG_MS } else { 0 }
+    .Some(TeamsLook { at_ms, took_ms: s.took_ms, seen })
+}
+
+pub fn TeamsSpeakers.settled(mut t: TeamsSpeakers, over: bool) -> Vec<TeamsLook> {
+    let out: Vec<TeamsLook> = []
+    while t.next_settled(over) is .Some(l) { out.push(l) }
+    out
+}
+
+priv fn span_holder(sp: FloorSpan) -> Option<ParticipantKey> {
+    match sp.state {
+        .Held { key } => .Some(key)
+        .Edge { key } => .Some(key)
+        _ => .None
+    }
+}
+
+priv fn add_held(mut held: Vec<(ParticipantKey, u64)>, who: Option<ParticipantKey>, from_ms: u64, to_ms: u64, iv: SpeakerInterval) {
+    let .Some(k) = who else { return }
+    let start = std.num.max(from_ms, iv.start_ms)
+    let end = std.num.min(to_ms, iv.end_ms)
+    if end <= start { return }
+    for h in mut held {
+        if h.0 == k {
+            h.1 += end - start
+            return
+        }
+    }
+    held.push((k, end - start))
+}
+
+/// The person who held most of `iv`. Lines are cut at pauses, while the outline moves in one-second steps,
+/// so a little of the neighbor's turn at either end is expected.
+priv fn main_speaker(roster: SpeakerRoster, spans: [FloorSpan], iv: SpeakerInterval) -> Option<ParticipantKey> {
+    let total = std.num.max(iv.end_ms - iv.start_ms, 1)
+    let held: Vec<(ParticipantKey, u64)> = []
+    for i in 0..spans.len() {
+        let sp = spans[i]
+        if sp.end_ms <= iv.start_ms { continue }
+        if sp.start_ms >= iv.end_ms { break }
+        if sp.state is .Handover {
+            // It changed somewhere between two looks, so each of them gets half.
+            let half = sp.start_ms + (sp.end_ms - sp.start_ms) / 2
+            if i > 0 { add_held(mut held, span_holder(spans[i - 1]), sp.start_ms, half, iv) }
+            if i + 1 < spans.len() { add_held(mut held, span_holder(spans[i + 1]), half, sp.end_ms, iv) }
+        } else {
+            add_held(mut held, span_holder(sp), sp.start_ms, sp.end_ms, iv)
+        }
+    }
+    let best: Option<ParticipantKey> = .None
+    for (k, ms) in held {
+        if ms * 100 >= total * TEAMS_OWN_SHARE && roster.is_remote(k) {
+            best = .Some(k)
+        } else if ms * 100 > total * TEAMS_OTHER_SHARE {
+            return .None
+        }
+    }
+    best
+}
