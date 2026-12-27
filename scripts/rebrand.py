@@ -30,6 +30,10 @@ RULES = [
     (re.compile(r'"Blood Hex", 9\b'), '"Nyx", 3'),
     (re.compile(r'"Blood Hex HUD", 13\b'), '"Nyx HUD", 7'),
     (re.compile(r'rpn == 17 && memcmp\(tbuf, "use Blood Hex now", 17\)'), 'rpn == 11 && memcmp(tbuf, "use Nyx now", 11)'),
+    # The prompt behind "Copy prompt" in Settings, which tells an agent where the app is.
+    (re.compile(r"`/Applications/Hex\.app/Contents/MacOS/hex` \(or `/Applications/Hex\.app/Contents/MacOS/blood-hex`; or"), "`/Applications/Nyx.app/Contents/MacOS/nyx` (or"),
+    (re.compile(r'"/Applications/Hex\.app/Contents/MacOS/hex"\n'), '"/Applications/Nyx.app/Contents/MacOS/nyx"\n'),
+    (re.compile(r"my local Hex dictation history"), "my local Nyx dictation history"),
     (re.compile(r"BLOOD_HEX"), "NYX"),
     (re.compile(r"Blood[ -]Hex|BloodHex"), "Nyx"),
     # `blood hex_dsp` is the compiler acting on a package, not the product name.

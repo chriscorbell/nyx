@@ -15,6 +15,7 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "media_linux_tests.h"
 
 // Minimal transcribe.cpp link stubs so asr_shim.c links without libtranscribe.a.
 static int g_load_calls = 0;
@@ -340,7 +341,7 @@ static void test_asr_hotkey_tray_and_headless_x11(void) {
     assert(hk != 0);
     assert(hex_mac_hotkey_is_active(hk) == hex_mac_hotkey_trusted());
     assert(hex_mac_hotkey_set_wake_filter(hk, 0, 0, 0, 0, 0, 0) == 1);
-    assert(hex_mac_hotkey_set_swallow_chords(hk, 0, 0, 0, 0, 0, 0, 0) == 1);
+    assert(hex_mac_hotkey_set_swallow_chords(hk, 0, 0, 0, 0, 0, 0, 0, 0) == 1);
     assert(hex_mac_hotkey_stop(hk) == 1);
 
     // Deterministic active_tap lifecycle (0 -> 1 on open with no startup race -> 0 on HUP/exit).
@@ -772,6 +773,7 @@ int main(void) {
     test_evdev_per_device_mods_and_hotplug();
     test_sni_mode_mapping_and_dbus();
     test_spawn_write_stdin_and_mic_apps();
+    test_media_pauses_what_plays_and_resumes_only_that();
     printf("ok: all Linux C host unit tests passed\n");
     return 0;
 }

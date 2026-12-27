@@ -18,7 +18,7 @@ bool hx_is_wayland(void);
 bool hx_is_x11(void);
 bool hx_has_cmd(const char *name);
 
-// Safe subprocess helpers (posix_spawnp, never /bin/sh -c; used by audio_linux.c).
+// Safe subprocess helpers (posix_spawnp, never /bin/sh -c; used by audio_linux.c and media_linux.c).
 int     hx_spawn_wait(char *const argv[], int timeout_ms);
 ssize_t hx_spawn_capture(char *const argv[], char *out, size_t out_cap, int timeout_ms);
 bool    hx_spawn_write_stdin(char *const argv[], const uint8_t *data, size_t len, int timeout_ms);
