@@ -10,7 +10,7 @@ Measured on Linux x86_64 with a 32-core CPU:
 
 | Check | Result |
 |---|---|
-| Test suite | 790/790 pass, 0 lint findings. C host tests pass, but without sanitizers (clang's runtime was missing) |
+| Test suite | 790/790 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
 | Release build | 33 s compile, 18 MB binary |
 | Parakeet 0.6B, CPU only | 11.0 s of speech in 491 ms, 12.0 s in 538 ms |
 | macOS, Windows, microphones, live paste | Not tested in this fork yet |
