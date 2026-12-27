@@ -155,7 +155,7 @@ Reported against upstream's beta.5 and still open there on 2026-12-27. Check eac
 ## Risks
 
 - **The language.** The app is about 148,000 lines of Blood plus 74,000 of C and Objective-C. Blood is
-  at 0.0.23 and controlled by upstream. We pin the compiler and packages by checksum, and upgrade
+  at 0.0.25 and controlled by upstream. We pin the compiler and packages by checksum, and upgrade
   on our schedule. It also narrows who can contribute, so the contributor guide matters.
 - **Divergence.** Upstream is moving quickly. New work goes in new modules where possible, and
   `upstream/blood` gets merged regularly.

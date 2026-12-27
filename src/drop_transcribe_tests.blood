@@ -1,5 +1,19 @@
 /// Pure-Blood unit tests for drag-and-drop audio transcription helpers and overlay state.
 namespace hex
+
+priv fn dtt_pcm16_hdr(frames: u64) -> WavHeader {
+    WavHeader {
+        fmt_tag: WAV_FMT_PCM,
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 16,
+        data_off: 44,
+        data_len: frames * 2,
+        frame_bytes: 2,
+        frames,
+    }
+}
+
 test "drop audio path extension support and dotfile edge cases" {
     assert drop_is_supported_audio_path("clip.wav") && drop_is_supported_audio_path("  /tmp/Clip.MP3  ")
     assert drop_is_supported_audio_path("a.m4a") && drop_is_supported_audio_path("a.aac") && drop_is_supported_audio_path("a.flac") && drop_is_supported_audio_path("a.caf")
@@ -113,4 +127,475 @@ test "history transcribe file button sits left of view mode without overlapping 
     st.width = 712.0
     let tf2 = history_transcribe_file_rect(712.0)
     assert history_click(mut st, tf2.x + tf2.w * 0.5, tf2.y + tf2.h * 0.5) == .TranscribeAudioFile
+}
+
+test "drop model gate classifies ready, loading, downloading, reload-idle and missing" {
+    assert drop_model_gate(7, .Ready, false, false, false) == .Ready
+    assert drop_model_gate(7, .Ready, true, true, false) == .Ready
+    assert drop_model_gate(7, .Loading, false, false, false) == .Loading
+    assert drop_model_gate(0, .Failed, true, false, false) == .Loading
+    assert drop_model_gate(7, .Failed, true, false, false) == .Loading
+    assert drop_model_gate(0, .Failed, false, true, false) == .Downloading
+    assert drop_model_gate(7, .Failed, false, true, false) == .Downloading
+    assert drop_model_gate(0, .Failed, false, false, true) == .ReloadIdle
+    assert drop_model_gate(0, .Failed, false, true, true) == .ReloadIdle
+    assert drop_model_gate(7, .Failed, false, true, true) == .Downloading
+    assert drop_model_gate(0, .Failed, false, false, false) == .Missing
+    assert drop_model_gate(7, .Failed, false, false, false) == .Missing
+    assert drop_model_gate(7, .Failed, false, false, true) == .Missing
+    assert drop_wait_for_gate(.Ready) == .None
+    assert drop_wait_for_gate(.ReloadIdle) == .Loading
+    assert drop_wait_for_gate(.Loading) == .Loading
+    assert drop_wait_for_gate(.Downloading) == .Downloading
+    assert drop_wait_for_gate(.Missing) == .Missing
+}
+
+test "drop reload-failure backoff latches until expiry, model change, new drop or clear" {
+    let st = DropTranscribeState {}
+    assert drop_can_retry_reload(st, "/m/a.gguf", 1_000)
+    drop_record_reload_failure(mut st, "/m/a.gguf", 1_000)
+    assert !drop_can_retry_reload(st, "/m/a.gguf", 1_000)
+    assert !drop_can_retry_reload(st, "/m/a.gguf", 1_000 + DROP_RELOAD_BACKOFF_NS - 1)
+    assert drop_can_retry_reload(st, "/m/b.gguf", 1_000)
+    assert drop_can_retry_reload(st, "/m/a.gguf", 1_000 + DROP_RELOAD_BACKOFF_NS)
+
+    // New drop clears backoff immediately; duplicate drop does not.
+    drop_record_reload_failure(mut st, "/m/a.gguf", 10_000)
+    assert drop_enqueue_path(mut st, "/x/one.wav") == .Ok(true)
+    assert drop_can_retry_reload(st, "/m/a.gguf", 10_000)
+    drop_record_reload_failure(mut st, "/m/a.gguf", 10_000)
+    assert drop_enqueue_path(mut st, "/x/one.wav") == .Ok(false)
+    assert !drop_can_retry_reload(st, "/m/a.gguf", 10_000)
+
+    // Clear resets backoff; near-MAX timestamp saturates without overflow.
+    let _ = drop_clear_state(mut st)
+    assert drop_can_retry_reload(st, "/m/a.gguf", 10_000)
+    drop_record_reload_failure(mut st, "/m/a.gguf", std.u64.MAX - 10)
+    assert st.reload_retry_after_ns == std.u64.MAX
+    assert !drop_can_retry_reload(st, "/m/a.gguf", std.u64.MAX - 1)
+    drop_clear_reload_backoff(mut st)
+    assert drop_can_retry_reload(st, "/m/a.gguf", 0)
+}
+
+test "drop while model downloading or loading stays queued without spinning then resumes on ready" {
+    let st = DropTranscribeState {}
+    assert drop_enqueue_path(mut st, "/x/one.wav") == .Ok(true)
+    assert drop_has_work(st) && drop_pending_count(st) == 1
+    assert drop_format_status(st) == "Queued one.wav for transcription…"
+
+    // Speech model downloading: stays queued, clear label, no bg_poll spin, no prefetch.
+    let dl_gate = drop_model_gate(0, .Failed, false, true, false)
+    assert drop_apply_wait(mut st, drop_wait_for_gate(dl_gate))
+    assert !drop_apply_wait(mut st, drop_wait_for_gate(dl_gate))
+    assert st.queue.len() == 1 && st.phase is .Idle
+    assert drop_format_status(st) == "Waiting for model download… (1 queued)"
+    assert !drop_needs_bg_poll(st)
+    assert !drop_should_poll_decode(st)
+    assert !drop_should_prefetch(st, dl_gate, false)
+
+    // Second file dropped while download finishes and model starts warming.
+    assert drop_enqueue_path(mut st, "/x/two.mp3") == .Ok(true)
+    let load_gate = drop_model_gate(0, .Failed, true, false, false)
+    assert drop_apply_wait(mut st, drop_wait_for_gate(load_gate))
+    assert st.queue.len() == 2 && drop_pending_count(st) == 2
+    assert drop_format_status(st) == "Waiting for model… (2 queued)"
+    assert !drop_needs_bg_poll(st)
+
+    // Model becomes ready: wait clears and queue is eligible to start immediately.
+    let ready_gate = drop_model_gate(42, .Ready, false, false, false)
+    assert drop_apply_wait(mut st, drop_wait_for_gate(ready_gate))
+    assert st.wait_reason is .None
+    assert st.queue.len() == 2
+    assert drop_needs_bg_poll(st)
+    assert drop_should_poll_decode(st)
+    assert drop_format_status(st) == "Queued 2 files for transcription…"
+}
+
+test "drop with no model and no download shows clear status and does not spin" {
+    let st = DropTranscribeState {}
+    assert drop_enqueue_path(mut st, "/x/memo.m4a") == .Ok(true)
+    let gate = drop_model_gate(0, .Failed, false, false, false)
+    assert gate == .Missing
+    assert drop_apply_wait(mut st, drop_wait_for_gate(gate))
+    assert !drop_apply_wait(mut st, drop_wait_for_gate(gate))
+    assert drop_format_status(st) == "No speech model — select or download one (1 queued)"
+    assert drop_has_work(st)
+    assert !drop_needs_bg_poll(st)
+    assert !drop_should_poll_decode(st)
+    assert drop_next_deadline_ns(st) is .None
+
+    // Already-decoded file waiting mid-batch also counts in pending total and does not spin.
+    st.active_path = "/x/active.wav"
+    st.active_name = "active.wav"
+    st.temp_wav = "/tmp/active.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(3), 0)
+    assert st.temp_wav == "/tmp/active.wav"
+    assert drop_pending_count(st) == 2
+    assert drop_format_status(st) == "No speech model — select or download one (2 queued)"
+    assert !drop_needs_bg_poll(st)
+}
+
+test "drop clear resets waiting queue and active plus prefetch scratch files" {
+    let st = DropTranscribeState {}
+    assert drop_enqueue_path(mut st, "/x/wait1.wav") == .Ok(true)
+    assert drop_enqueue_path(mut st, "/x/wait2.wav") == .Ok(true)
+    let _ = drop_apply_wait(mut st, .Downloading)
+    let r1 = drop_clear_state(mut st)
+    assert r1.had_work && r1.waiting_only
+    assert r1.active_wav == "" && r1.prefetch_wav == "" && r1.asr_job_id == 0
+    assert !drop_has_work(st) && st.wait_reason is .None && drop_format_status(st) == ""
+    assert !drop_needs_bg_poll(st)
+
+    // Active transcription with an in-flight ASR job and a staged prefetch WAV.
+    st.phase = DropPhase.Transcribing
+    st.active_path = "/x/a.wav"
+    st.active_name = "a.wav"
+    st.temp_wav = "/tmp/active.wav"
+    st.asr_job_id = 99
+    st.asr_deadline_ns = 123_456
+    st.chunk_started_ns = 100
+    st.asr_elapsed_ns = 500
+    st.batch_ok = 1
+    st.batch_err = 1
+    st.last_error = "prev"
+    st.queue.push("/x/b.wav")
+    st.prefetch = DropPrefetch { path: "/x/b.wav", temp_wav: "/tmp/prefetch.wav", job_id: 7, state: 2 }
+    let r2 = drop_clear_state(mut st)
+    assert r2.had_work && !r2.waiting_only
+    assert r2.active_wav == "/tmp/active.wav"
+    assert r2.prefetch_wav == "/tmp/prefetch.wav"
+    assert r2.asr_job_id == 99
+    assert !drop_has_work(st) && st.prefetch.state == 0
+    assert st.batch_ok == 0 && st.batch_err == 0 && st.last_error == ""
+    assert st.asr_elapsed_ns == 0 && st.chunk_started_ns == 0
+}
+
+test "drop back-to-back prefetch is bounded to one file and survives active reset" {
+    let st = DropTranscribeState {}
+    assert drop_enqueue_path(mut st, "/x/two.wav") == .Ok(true)
+    assert drop_enqueue_path(mut st, "/x/three.wav") == .Ok(true)
+    st.active_path = "/x/one.wav"
+    st.active_name = "one.wav"
+    st.temp_wav = "/tmp/one.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(4), 0)
+    assert st.temp_wav == "/tmp/one.wav"
+    st.asr_job_id = 10
+    st.asr_deadline_ns = 5_000_000_000
+
+    // Prefetch allowed only when Ready, decoder idle, and slot empty.
+    assert drop_should_prefetch(st, .Ready, false)
+    assert !drop_should_prefetch(st, .Ready, true)
+    assert !drop_should_prefetch(st, .Loading, false)
+    assert drop_needs_bg_poll(st)
+    assert drop_next_deadline_ns(st) == .Some(5_000_000_000)
+
+    // Start prefetch for file 2; slot is now occupied so file 3 is not prefetched.
+    st.prefetch = DropPrefetch { path: "/x/two.wav", temp_wav: "/tmp/pf2.wav", job_id: 2, state: 1 }
+    assert !drop_should_prefetch(st, .Ready, false)
+    assert drop_needs_bg_poll(st)
+    assert drop_should_poll_decode(st)
+
+    // Unrelated decode job ignored; prefetch job 2 completes without disturbing active file 1.
+    assert drop_record_decode_poll(mut st, 2, 999) is .None
+    assert st.prefetch.state == 1
+    assert drop_record_decode_poll(mut st, 2, 2) is .None
+    assert st.prefetch.state == 2 && st.prefetch.job_id == 0
+    assert st.phase is .Transcribing && st.active_path == "/x/one.wav"
+    // Both ASR in flight and prefetch ready: no 64 ms poll spin needed; deadline stays clamped.
+    assert !drop_needs_bg_poll(st)
+    assert !drop_should_prefetch(st, .Ready, false)
+
+    // File 1 finishes; resetting active preserves file 2's ready prefetch.
+    let out1 = drop_on_asr_chunk_result(mut st, 10, true, " hello world ")
+    assert out1 == .Done { src_path: "/x/one.wav", name: "one.wav", text: "hello world" }
+    assert drop_reset_active_state(mut st) == "/tmp/one.wav"
+    assert st.temp_wav == "" && st.wav_hdr is .None && st.total_frames == 0
+    assert st.phase is .Idle && st.prefetch.state == 2
+    assert drop_finish_batch_msg(mut st, true, "Saved transcript one.txt") == "Saved transcript one.txt"
+    assert st.batch_ok == 1 && st.batch_err == 0
+
+    // Mismatched path leaves prefetch untouched; matching path takes it cleanly.
+    assert drop_take_prefetch_for(mut st, "/x/other.wav") is .None
+    let .Some(pf) = drop_take_prefetch_for(mut st, "/x/two.wav") else {
+        assert false
+        return
+    }
+    assert pf.state == 2 && pf.temp_wav == "/tmp/pf2.wav"
+    assert st.prefetch.state == 0
+}
+
+test "drop error on file 1 preserves queue and reports summary after file 2 finishes" {
+    let st = DropTranscribeState {}
+    assert drop_enqueue_path(mut st, "/x/two.wav") == .Ok(true)
+    st.active_path = "/x/one.wav"
+    st.active_name = "one.wav"
+    st.temp_wav = "/tmp/err1.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(2), 0)
+    st.asr_job_id = 11
+    st.chunk_started_ns = 1_000
+
+    // Stale job id ignored.
+    assert drop_on_asr_chunk_result(mut st, 10, false, "stale") == .Ignore
+    assert st.asr_job_id == 11
+
+    // File 1 fails.
+    let err1 = drop_on_asr_chunk_result(mut st, 11, false, "decode fault")
+    assert err1 == .Failed("Could not transcribe one.wav: decode fault")
+    assert st.chunk_started_ns == 0
+    assert drop_reset_active_state(mut st) == "/tmp/err1.wav"
+    assert st.temp_wav == "" && st.wav_hdr is .None && st.total_frames == 0
+    let m1 = drop_finish_batch_msg(mut st, false, "Could not transcribe one.wav: decode fault")
+    assert m1 == "Could not transcribe one.wav: decode fault"
+    assert st.batch_ok == 0 && st.batch_err == 1
+    assert st.queue.len() == 1 && drop_needs_bg_poll(st)
+
+    // File 2 advances and succeeds.
+    st.queue = []
+    st.active_path = "/x/two.wav"
+    st.active_name = "two.wav"
+    st.temp_wav = "/tmp/ok2.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(2), 0)
+    st.asr_job_id = 12
+    assert drop_on_asr_chunk_result(mut st, 12, true, "second file") == .Done { src_path: "/x/two.wav", name: "two.wav", text: "second file" }
+    assert drop_reset_active_state(mut st) == "/tmp/ok2.wav"
+    let m2 = drop_finish_batch_msg(mut st, true, "Saved transcript two.txt")
+    assert m2 == "Transcribed 1 file(s) (1 failed: Could not transcribe one.wav: decode fault)"
+    assert st.batch_ok == 0 && st.batch_err == 0 && st.last_error == ""
+    assert !drop_has_work(st) && !drop_needs_bg_poll(st)
+}
+
+test "drop multi-chunk progress accumulates ASR-only ETA and formats cleanly" {
+    let st = DropTranscribeState {}
+    st.active_path = "/x/long.wav"
+    st.active_name = "long.wav"
+    st.temp_wav = "/tmp/long.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(48_000), 1000) // 16_000 samples/chunk -> 3 chunks
+    assert st.chunk_total == 3 && st.chunk_idx == 0
+    assert drop_estimate_eta_sec(st) is .None
+
+    st.asr_job_id = 20
+    st.chunk_started_ns = 10_000_000_000
+    assert drop_on_asr_chunk_result(mut st, 20, true, "part one") == .NextChunk
+    drop_settle_chunk_elapsed(mut st, 15_000_000_000) // 5 s for chunk 1 -> ~10 s for 2 left
+    assert st.chunk_started_ns == 0 && st.asr_elapsed_ns == 5_000_000_000
+    assert drop_estimate_eta_sec(st) == .Some(10)
+    assert drop_format_status(st) == "Transcribing long.wav (2/3, ~10s left)…"
+
+    // Calling settle again during a pause does not add idle time.
+    drop_settle_chunk_elapsed(mut st, 99_000_000_000)
+    assert st.asr_elapsed_ns == 5_000_000_000
+
+    assert drop_format_eta(45) == "~45s left"
+    assert drop_format_eta(120) == "~2m left"
+    assert drop_format_eta(135) == "~2m 15s left"
+    assert drop_format_eta(635) == "~11m left"
+    assert drop_decode_error_msg("big.wav", 4) == "big.wav is too long for file transcription (max 4 hours)"
+    assert drop_decode_error_msg("bad.wav", 3) == "Could not decode audio file bad.wav"
+}
+
+test "drop keeps temp_wav while streaming and returns it for unlink on done, error and cancel" {
+    // 1. Completion across 3 chunks: temp_wav stays attached across NextChunk, returned on reset.
+    let st = DropTranscribeState {}
+    st.active_path = "/x/ep.m4a"
+    st.active_name = "ep.m4a"
+    st.temp_wav = "/tmp/ep-dec.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(40_000), 1000) // 16_000/chunk -> 3 chunks (last 8_000)
+    assert st.phase is .Transcribing && st.chunk_total == 3 && st.total_frames == 40_000
+    assert st.temp_wav == "/tmp/ep-dec.wav"
+
+    st.asr_job_id = 1
+    assert drop_on_asr_chunk_result(mut st, 1, true, "one") == .NextChunk
+    assert st.temp_wav == "/tmp/ep-dec.wav" && st.offset == 16_000 && st.chunk_idx == 1
+    st.asr_job_id = 2
+    assert drop_on_asr_chunk_result(mut st, 2, true, "two") == .NextChunk
+    assert st.temp_wav == "/tmp/ep-dec.wav" && st.offset == 32_000 && st.chunk_idx == 2
+    assert drop_chunk_span(st.total_frames, st.offset, st.chunk_samples) == (32_000, 40_000)
+    st.asr_job_id = 3
+    assert drop_on_asr_chunk_result(mut st, 3, true, "three") == .Done { src_path: "/x/ep.m4a", name: "ep.m4a", text: "one two three" }
+    assert drop_reset_active_state(mut st) == "/tmp/ep-dec.wav"
+    assert st.temp_wav == "" && st.wav_hdr is .None && st.total_frames == 0
+
+    // 2. Error mid-stream returns temp_wav for unlink and clears header metadata.
+    st.active_path = "/x/bad.m4a"
+    st.active_name = "bad.m4a"
+    st.temp_wav = "/tmp/bad-dec.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(32_000), 1000)
+    st.asr_job_id = 4
+    assert drop_on_asr_chunk_result(mut st, 4, false, "boom") == .Failed("Could not transcribe bad.m4a: boom")
+    assert st.temp_wav == "/tmp/bad-dec.wav"
+    assert drop_reset_active_state(mut st) == "/tmp/bad-dec.wav"
+    assert st.temp_wav == "" && st.wav_hdr is .None && st.total_frames == 0
+
+    // 3. Cancel/shutdown mid-stream returns both active and prefetched temp_wav paths.
+    st.active_path = "/x/cur.m4a"
+    st.active_name = "cur.m4a"
+    st.temp_wav = "/tmp/cur-dec.wav"
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(32_000), 1000)
+    st.asr_job_id = 5
+    st.prefetch = DropPrefetch { path: "/x/nxt.m4a", temp_wav: "/tmp/nxt-dec.wav", job_id: 0, state: 2 }
+    let rec = drop_clear_state(mut st)
+    assert rec.active_wav == "/tmp/cur-dec.wav" && rec.prefetch_wav == "/tmp/nxt-dec.wav"
+    assert rec.asr_job_id == 5 && rec.had_work
+    assert st.temp_wav == "" && st.wav_hdr is .None && st.total_frames == 0
+}
+
+test "drop long-file chunk counts, cap resync and ETA do not overflow" {
+    // 55 minutes (3_300 s) -> 52_800_000 frames -> 118 chunks of 28 s (448_000).
+    let st = DropTranscribeState {}
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(3_300 * 16_000), 0)
+    assert st.chunk_total == 118 && st.chunk_samples == DROP_DEFAULT_CHUNK_SAMPLES
+
+    // 4 hours (14_400 s) -> 230_400_000 frames -> 515 chunks of 28 s.
+    drop_begin_transcribing(mut st, dtt_pcm16_hdr(DROP_MAX_DURATION_SEC * 16_000), 0)
+    assert st.chunk_total == 515
+    assert DROP_MAX_DECODED_WAV_BYTES == 460_865_536
+    st.asr_job_id = 1
+    st.chunk_started_ns = 1_000_000_000
+    assert drop_on_asr_chunk_result(mut st, 1, true, "a") == .NextChunk
+    drop_settle_chunk_elapsed(mut st, 2_000_000_000) // 1 s/chunk * 514 left = 514 s
+    assert drop_estimate_eta_sec(st) == .Some(514)
+
+    // Resyncing to a smaller model cap recalculates remaining chunks without overflow.
+    dta_sync_chunk_cap(mut st, 16_000) // usable 14_000 ms -> 224_000 samples/chunk
+    let rem = DROP_MAX_DURATION_SEC * 16_000 - 448_000
+    assert st.chunk_total == 1 + drop_ceil_div(rem, 224_000)
+
+    // Overflow-safe ceiling division near u64::MAX.
+    assert drop_ceil_div(0, 448_000) == 0
+    assert drop_ceil_div(10, 0) == 0
+    assert drop_ceil_div(std.u64.MAX, 2) == (std.u64.MAX / 2) + 1
+    assert drop_ceil_div(std.u64.MAX, std.u64.MAX) == 1
+}
+
+test "history drop cancel button sits in footer status strip and fires only while active" {
+    let st = HistoryUiState.new()
+    st.tab = WindowTab.History
+    st.width = 712.0
+    st.height = 540.0
+    let cr = history_drop_cancel_rect(st)
+    let cl = history_clear_rect(st)
+    assert cr.y >= history_card_bottom(st)
+    assert cr.y + cr.h <= cl.y
+    assert cr.x + cr.w <= hist_pane_x(st.width) + hist_pane_w(st.width) + 0.5
+    assert history_click(mut st, cr.x + cr.w * 0.5, cr.y + cr.h * 0.5) == .None
+    st.drop_status = "Waiting for model… (1 queued)"
+    assert history_click(mut st, cr.x + cr.w * 0.5, cr.y + cr.h * 0.5) == .CancelDropTranscribe
+}
+
+priv fn dtt_mtime_ms(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(path)?
+    if st.modified.ns > 0 { (st.modified.ns / 1_000_000).to_u64() } else { 0u64 }
+}
+
+test "drop_sweep_temp_files removes only stale drop artifacts and skips symlinks" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let td = std.r#test.TempDir.with_prefix("bh-drop-sweep-")?
+        defer std.r#test.TempDir.close_quiet(move td)
+
+        // Empty and root paths are safe no-ops.
+        drop_sweep_temp_files("", std.u64.MAX)
+        drop_sweep_temp_files("   ", std.u64.MAX)
+        drop_sweep_temp_files("/", std.u64.MAX)
+
+        let root = "${td.path()}/scratch"
+        std.sys.Fs.make_dir_all(root)?
+        let payload = std.bytes.of_str("RIFF")
+
+        let stale_wav = "${root}/.drop-decode-1-42.wav"
+        let hist_db = "${root}/history.sqlite"
+        let user_wav = "${root}/foo.wav"
+        let wrong_ext = "${root}/.drop-decode-x.txt"
+        let bare_wav = "${root}/.drop-decode-.wav"
+        let wav_dir = "${root}/.drop-decode-2-99.wav"
+        std.sys.Fs.write(stale_wav, payload)?
+        std.sys.Fs.write(hist_db, payload)?
+        std.sys.Fs.write(user_wav, payload)?
+        std.sys.Fs.write(wrong_ext, payload)?
+        std.sys.Fs.write(bare_wav, payload)?
+        std.sys.Fs.make_dir_all(wav_dir)?
+
+        let hd_ok = "${root}/.hexdrop-aaa111"
+        let hd_ok_wav = "${hd_ok}/decoded.wav"
+        let hd_empty = "${root}/.hexdrop-bbb222"
+        let hd_other = "${root}/.hexdrop-ccc333"
+        let hd_other_wav = "${hd_other}/other.wav"
+        let hd_extra = "${root}/.hexdrop-ddd444"
+        let hd_extra_wav = "${hd_extra}/decoded.wav"
+        let hd_extra_txt = "${hd_extra}/extra.txt"
+        let hd_bare = "${root}/.hexdrop-"
+        std.sys.Fs.make_dir_all(hd_ok)?
+        std.sys.Fs.write(hd_ok_wav, payload)?
+        std.sys.Fs.make_dir_all(hd_empty)?
+        std.sys.Fs.make_dir_all(hd_other)?
+        std.sys.Fs.write(hd_other_wav, payload)?
+        std.sys.Fs.make_dir_all(hd_extra)?
+        std.sys.Fs.write(hd_extra_wav, payload)?
+        std.sys.Fs.write(hd_extra_txt, payload)?
+        std.sys.Fs.make_dir_all(hd_bare)?
+
+        let outside = "${td.path()}/outside"
+        let out_keep = "${outside}/keep.wav"
+        let out_dec = "${outside}/decoded.wav"
+        let sym_wav = "${root}/.drop-decode-9-9.wav"
+        let sym_dir = "${root}/.hexdrop-symdir"
+        let hd_sym = "${root}/.hexdrop-symwav"
+        let hd_sym_wav = "${hd_sym}/decoded.wav"
+        let root_link = "${td.path()}/scratch-link"
+        if !std.os.windows() {
+            std.sys.Fs.make_dir_all(outside)?
+            std.sys.Fs.write(out_keep, payload)?
+            std.sys.Fs.write(out_dec, payload)?
+            std.sys.Fs.symlink(out_keep, sym_wav)?
+            std.sys.Fs.symlink(outside, sym_dir)?
+            std.sys.Fs.make_dir_all(hd_sym)?
+            std.sys.Fs.symlink(out_dec, hd_sym_wav)?
+            std.sys.Fs.symlink(root, root_link)?
+        }
+
+        let m_wav = dtt_mtime_ms(stale_wav)?
+        let m_hd = dtt_mtime_ms(hd_ok)?
+        let m_hd_wav = dtt_mtime_ms(hd_ok_wav)?
+        let m_empty = dtt_mtime_ms(hd_empty)?
+        let min_ms = std.num.min(std.num.min(m_wav, m_hd), std.num.min(m_hd_wav, m_empty))
+        let max_ms = std.num.max(std.num.max(m_wav, m_hd), std.num.max(m_hd_wav, m_empty))
+        assert min_ms > 0
+
+        // Fresh entries (and clock skew before mtime) are preserved.
+        drop_sweep_temp_files(root, 0)
+        drop_sweep_temp_files(root, min_ms + DROP_TEMP_MAX_AGE_MS - 1)
+        assert std.sys.Fs.exists(stale_wav)?
+        assert std.sys.Fs.exists(hd_ok_wav)?
+        assert std.sys.Fs.exists(hd_empty)?
+
+        let stale_now = max_ms + DROP_TEMP_MAX_AGE_MS + 1_000
+        if !std.os.windows() {
+            // A symlinked scratch directory is never traversed.
+            drop_sweep_temp_files(root_link, stale_now)
+            assert std.sys.Fs.exists(stale_wav)?
+        }
+
+        // Stale sweep removes matching temp WAV and valid .hexdrop-* dirs only.
+        drop_sweep_temp_files(root, stale_now)
+        assert !std.sys.Fs.exists(stale_wav)?
+        assert !std.sys.Fs.exists(hd_ok)?
+        assert !std.sys.Fs.exists(hd_empty)?
+
+        assert std.sys.Fs.exists(hist_db)?
+        assert std.sys.Fs.exists(user_wav)?
+        assert std.sys.Fs.exists(wrong_ext)?
+        assert std.sys.Fs.exists(bare_wav)?
+        assert std.sys.Fs.exists(wav_dir)?
+        assert std.sys.Fs.exists(hd_other_wav)?
+        assert std.sys.Fs.exists(hd_extra_wav)?
+        assert std.sys.Fs.exists(hd_extra_txt)?
+        assert std.sys.Fs.exists(hd_bare)?
+
+        if !std.os.windows() {
+            assert std.sys.Fs.exists(sym_wav)?
+            assert std.sys.Fs.exists(out_keep)?
+            assert std.sys.Fs.exists(sym_dir)?
+            assert std.sys.Fs.exists(out_dec)?
+            assert std.sys.Fs.exists(hd_sym_wav)?
+        }
+    }
 }

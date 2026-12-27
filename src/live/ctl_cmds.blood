@@ -30,7 +30,7 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
         secure_input: app.settings.secure_input_active,
         hotkey: app.settings.binding.slug(),
         paste_last: format_paste_last_setting(app.settings.paste_last_binding),
-        cancel_hotkey: format_paste_last_setting(app.settings.cancel_binding),
+        cancel_hotkey: format_cancel_hotkey_setting(app.settings.cancel_binding, app.settings.cancel_uses_escape),
         sfx: app.settings.sfx.preset.slug(),
         media: app.settings.media_policy.slug(),
         compute_device: app.settings.compute_device.slug(),
@@ -47,6 +47,7 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
         save_audio: app.settings.save_audio_enabled,
         avoid_bt_hfp: app.settings.avoid_bt_hfp,
         keep_mic_open: app.settings.keep_mic_open,
+        show_dock_icon: app.settings.show_dock_icon,
         hud_visible: app.settings.hud_visible,
         screen_vocab_enabled: app.settings.screen_vocab_enabled,
         app_modes_enabled: app.settings.app_modes_enabled,
@@ -61,7 +62,7 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
 priv fn ctl_get_setting(app: LiveRuntime, key: str, mut db: bsqlite.Database) -> str needs { std.sys.Fs } {
     let v = if key == "hotkey" { app.settings.binding.slug() }
         else if key == "paste_last_hotkey" { format_paste_last_setting(app.settings.paste_last_binding) }
-        else if key == "cancel_hotkey" { format_paste_last_setting(app.settings.cancel_binding) }
+        else if key == "cancel_hotkey" { format_cancel_hotkey_setting(app.settings.cancel_binding, app.settings.cancel_uses_escape) }
         else if key == "sfx_preset" { app.settings.sfx.preset.slug() }
         else if key == "while_dictating_media" { app.settings.media_policy.slug() }
         else if key == "compute_device" { app.settings.compute_device.slug() }
@@ -108,12 +109,15 @@ priv fn ctl_set_setting(
         if HotkeyBinding.from_preset(canon) is .Some(b) {
             app.settings.binding = b
             app.settings.matcher = HotkeyMatcher.synced(b, active)
-            app.settings.matcher.cancel_any_mode = app.settings.labs.cancel_any_mode
+            sync_matcher_flags(mut app.settings)
         }
     } else if key == "paste_last_hotkey" {
         app.settings.paste_last_binding = parse_paste_last_setting(canon)
     } else if key == "cancel_hotkey" {
-        app.settings.cancel_binding = parse_optional_hotkey_setting(canon)
+        let (cb, uses_esc) = parse_cancel_hotkey_setting(.Some(canon.clone()))
+        app.settings.cancel_binding = cb
+        app.settings.cancel_uses_escape = uses_esc
+        sync_matcher_flags(mut app.settings)
     } else if key == "sfx_preset" {
         if SfxPreset.from_slug(canon) is .Some(sp) {
             apply_live_sfx_preset(mut app, sp, SfxApplyOptions { persist: false, preview_cue: true }, mut db)
@@ -145,6 +149,8 @@ priv fn ctl_set_setting(
         apply_live_avoid_bt_hfp(mut app, canon == "1")
     } else if key == "keep_mic_open" {
         apply_live_keep_mic_open(mut app, canon == "1")
+    } else if key == "show_dock_icon" {
+        apply_live_show_dock_icon(mut app, canon == "1")
     } else if key == "dictation_transform" {
         app.settings.dictation_transform = canon.clone()
     } else if key == "stop_phrase_text" {
@@ -319,12 +325,12 @@ priv fn ctl_import_hex(
     dry_run: bool,
     mut db: bsqlite.Database,
     mut reload_rules: bool,
-) -> str needs { hex_host.AsrHost, hex_host.AudioHost, std.sys.Fs, std.sys.Stdio } {
+) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
     let dir = live_hex_data_dir(app.settings)
     if dry_run {
         return match dry_run_hex_import_in(dir) {
             .Err(e) => "err ${e}\n"
-            .Ok((prev, has_hist)) => "ok dry-run replacements=${prev.replacements.len()} cleanup=${prev.cleanup_enabled is .Some} media=${prev.media_policy is .Some} sfx=${prev.sfx_preset is .Some} history=${has_hist}\n"
+            .Ok((prev, has_hist)) => "ok dry-run replacements=${prev.replacements.len()} modes=${prev.modes.len()} hotkey=${prev.hotkey is .Some} cleanup=${prev.cleanup_enabled is .Some} media=${prev.media_policy is .Some} sfx=${prev.sfx_preset is .Some} history=${has_hist}\n"
         }
     }
     match import_live_from_hex_dir(mut app, dir, mut db) {
@@ -338,8 +344,9 @@ priv fn ctl_import_hex(
             if res.replacements_added > 0 { reload_rules = true }
             app.history.status_note = format_hex_import_note(res)
             let skipped = res.history.skipped_duplicate + res.history.skipped_cancelled + res.history.skipped_empty
+            let mnote = if res.modes_added > 0 { " modes=${res.modes_added}" } else { "" }
             let warn = if res.swap_warn { " warning=compute_device_swap_failed" } else if res.history_err.len() > 0 { " warning=history_import_failed" } else { "" }
-            "ok imported replacements=${res.replacements_seen} transcripts=${res.history.imported} skipped=${skipped}${warn}\n"
+            "ok imported replacements=${res.replacements_seen} transcripts=${res.history.imported} skipped=${skipped}${mnote}${warn}\n"
         }
     }
 }

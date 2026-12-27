@@ -64,6 +64,7 @@ pub struct HotkeyMatcher {
     priv last_tap_ns: u64 = 0
     priv locked_hands_free: bool = false
     priv cancel_any_mode: bool = false
+    priv escape_cancels: bool = true
 }
 
 @budget(max_heap_allocs: 0)
@@ -114,12 +115,14 @@ pub fn HotkeyMatcher.clear_lock(mut hm: HotkeyMatcher) {
     hm.locked_hands_free = false
     hm.toggled_on = false
     hm.last_tap_ns = 0
+    hm.press_ns = 0
 }
 @budget(max_heap_allocs: 0)
 pub fn HotkeyMatcher.cancel_active(mut hm: HotkeyMatcher, mask: u32) {
     hm.locked_hands_free = false
     hm.toggled_on = false
     hm.last_tap_ns = 0
+    hm.press_ns = 0
     if hm.binding.key_code is .None {
         hm.dirtied_by_other_key = true
         hm.chord_held = hm.chord_held || (mask != 0)
@@ -136,12 +139,18 @@ priv fn cancel_chord_if_hold(mut hm: HotkeyMatcher, active_session: bool) -> Hot
 @budget(max_heap_allocs: 0)
 pub fn HotkeyMatcher.step(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_session: bool) -> HotkeyAction {
     if ev is RawKeyEvent.KeyDown { code, mask, is_repeat, t_ns } && code == KEY_ESCAPE && active_session {
-        let act = escape_match_action(hm, EscapeKey { mask, is_repeat, active_session, now_ns: t_ns, cancel_any_mode: hm.cancel_any_mode })
+        let act = escape_match_action(hm, EscapeKey { mask, is_repeat, active_session, now_ns: t_ns, cancel_any_mode: hm.cancel_any_mode, escape_cancels: hm.escape_cancels })
         if act is .Cancel {
             hm.toggled_on = false
             hm.locked_hands_free = false
             hm.last_tap_ns = 0
+            hm.press_ns = 0
             hm.dirtied_by_other_key = true
+        } else if !hm.escape_cancels && hm.chord_held && binding_is_bare_modifier(hm.binding)
+            && (hm.binding.mode is .Tap || hm.binding.mode is .DoubleTap)
+        {
+            hm.dirtied_by_other_key = true
+            hm.last_tap_ns = 0
         }
         return act
     }
@@ -154,7 +163,7 @@ pub fn HotkeyMatcher.step(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_session
 priv fn step_bare_modifier(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_session: bool) -> HotkeyAction {
     match ev {
         RawKeyEvent.KeyDown { code, .. } => {
-            if code == CHORD_BREAKER_KEY_CODE || !hm.chord_held { return .None }
+            if code == CHORD_BREAKER_KEY_CODE || (code == KEY_GLOBE && hm.binding.fn_key) || !hm.chord_held { return .None }
             cancel_chord_if_hold(mut hm, active_session)
         }
         RawKeyEvent.KeyUp | RawKeyEvent.PointerDown => .None
@@ -205,8 +214,10 @@ priv fn step_bare_modifier(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_sessio
                 if !all_released && dirty {
                     return .None
                 }
+                let press_ns = hm.press_ns
                 hm.chord_held = false
                 hm.dirtied_by_other_key = false
+                hm.press_ns = 0
                 match hm.binding.mode {
                     HotkeyMode.Hold => if dirty || hm.locked_hands_free { .None } else { .Stop { swallow: false } }
                     HotkeyMode.HoldOrDoubleTap => {
@@ -217,7 +228,7 @@ priv fn step_bare_modifier(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_sessio
                         if hm.locked_hands_free {
                             return .None
                         }
-                        let held_ns = if t_ns >= hm.press_ns { t_ns - hm.press_ns } else { HOLD_THRESHOLD_NS }
+                        let held_ns = if t_ns >= press_ns { t_ns - press_ns } else { HOLD_THRESHOLD_NS }
                         if held_ns < HOLD_THRESHOLD_NS {
                             hm.last_tap_ns = t_ns
                             .Cancel { swallow: false }
@@ -316,12 +327,14 @@ priv fn step_key_chord(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_session: b
         }
         RawKeyEvent.KeyUp { code, t_ns, .. } => {
             if code != target || !hm.chord_held { return .None }
+            let press_ns = hm.press_ns
             hm.chord_held = false
+            hm.press_ns = 0
             match hm.binding.mode {
                 HotkeyMode.Hold => if hm.locked_hands_free { .None } else { .Stop { swallow: true } }
                 HotkeyMode.HoldOrDoubleTap => {
                     if hm.locked_hands_free { return .None }
-                    let held_ns = if t_ns >= hm.press_ns { t_ns - hm.press_ns } else { HOLD_THRESHOLD_NS }
+                    let held_ns = if t_ns >= press_ns { t_ns - press_ns } else { HOLD_THRESHOLD_NS }
                     if held_ns < HOLD_THRESHOLD_NS {
                         hm.last_tap_ns = t_ns
                         .Cancel { swallow: true }
@@ -337,6 +350,7 @@ priv fn step_key_chord(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_session: b
         RawKeyEvent.ModifiersChanged { mask, .. } => {
             if hm.chord_held && (hm.binding.mode is .Hold || hm.binding.mode is .HoldOrDoubleTap) && !binding_mods_match(hm.binding, mask) {
                 hm.chord_held = false
+                hm.press_ns = 0
                 if hm.locked_hands_free { return .None }
                 return .Stop { swallow: false }
             }

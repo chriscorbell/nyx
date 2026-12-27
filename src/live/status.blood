@@ -10,6 +10,7 @@ priv struct RecentCaptureTagSlot {
 priv struct LiveStatusState {
     last_spec: str = ""
     last_title: str = ""
+    visible_applied: Option<bool> = .None
     recording: bool = false
     recording_screen: bool = false
     offer: bool = false
@@ -253,6 +254,28 @@ priv fn reconcile_login_item(mut ls: LiveSettings, mut menu: LiveStatusState, mu
     }
 }
 
+@budget(max_heap_allocs: 0)
+priv fn live_recording_screen(app: LiveRuntime) -> bool {
+    app.capture.phase is .Recording || app.capture.phase is .Paused || app.annot.phase is .Recording
+}
+
+/// Applies `NSStatusItem.visible` on macOS only when it differs from the last applied value,
+/// keeping the status item installed so `app.status != 0` remains true for `dock_icon_visible`.
+priv fn set_status_visibility(status: u64, want: bool, mut st: LiveStatusState) needs { hex_host.StatusHost } {
+    if status == 0 || !hide_menu_bar_icon_supported() { return }
+    if st.visible_applied == .Some(want) { return }
+    if host_status_set_visible(status, want) {
+        st.visible_applied = .Some(want)
+    }
+}
+
+/// Reconciles `NSStatusItem.visible` with `hide_menu_bar_icon` and active meeting/screen recording.
+priv fn sync_live_status_visibility(mut app: LiveRuntime) needs { hex_host.StatusHost } {
+    let active = status_icon_activity_active(app.meetings.menu_state, live_recording_screen(app))
+    let want = status_icon_shown(app.settings.labs.hide_menu_bar_icon, active)
+    set_status_visibility(app.status, want, mut app.menu)
+}
+
 /// Rebuilds the native macOS menu bar dropdown only when its declarative spec actually changes.
 priv fn sync_live_status_menu(
     status: u64,
@@ -394,7 +417,13 @@ priv fn sync_live_status_menu(
     } else {
         AsrReadyState.Failed
     }
-    let m_name = if ls.model_label.len() > 0 { model_display_name(ls.model_label) } else { "" }
+    let m_name = if st.active_model_idx is .Some(ai) && ai < st.model_names.len() {
+        st.model_names[ai].clone()
+    } else if ls.model_label.len() > 0 {
+        model_display_name(ls.model_label)
+    } else {
+        ""
+    }
     let warming = if swap.is_warming() {
         model_display_name(swap.staging_path)
     } else if asr_state is .Loading && m_name.len() > 0 {
