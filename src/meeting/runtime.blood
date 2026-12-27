@@ -638,6 +638,7 @@ priv fn step_live_meeting(
         let apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
         meeting_enrich_browser_apps(mut rt, mut apps, now_ms)
         let is_rec = rt.menu_state is .Recording
+        meeting_link_manual_recording(mut rt, apps.view_of(), now_ns)
         match rt.detector.observe(apps.view_of(), rt.settings, is_rec, now_ms) {
             MeetingDetectEvent.Offer { candidate, .. } => meeting_set_offer(mut rt, candidate, now_ns)
             MeetingDetectEvent.OfferWithdrawn => meeting_clear_offer(mut rt)

@@ -324,6 +324,44 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
     }
 }
 
+/// How soon after a recording is started by hand a call may still claim it (Record first, then Join).
+priv const MEETING_LINK_WINDOW_NS: u64 = 60_000_000_000
+
+/// Ties a recording started by hand to the call on the microphone, so it takes the call's name and
+/// ends with it, as one started from an offer does. A web page only counts when it is a known call site.
+priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveMicApp], now_ns: u64) needs { std.sys.Fs } {
+    if rt.detector.rec_watch_key.len() > 0 || now_ns > meeting_sat_add_u64(rt.started_ns, MEETING_LINK_WINDOW_NS) { return }
+    let MeetingMenuState.Recording { id, title, started_at_ms, warning, stopping, .. } = rt.menu_state.clone() else { return }
+    let .Some(call) = first_known_call(apps) else { return }
+    rt.detector.begin_recording_watch(call.canonical_key, call.display_name)
+    let app: Option<str> = .Some(call.display_name.clone())
+    if rt.active_manifest.clone() is .Some(m) {
+        meeting_name_after_call(mut m, app, rt.active_tz_offset_secs)
+        title = m.title.clone()
+        rt.active_manifest = .Some(m)
+        if rt.active_dir.len() > 0 && read_meeting_manifest(rt.active_dir) is .Ok(saved) {
+            meeting_name_after_call(mut saved, app, rt.active_tz_offset_secs)
+            let _ = write_meeting_manifest(rt.active_dir, saved)
+        }
+    }
+    rt.menu_state = MeetingMenuState.Recording { id, title, started_at_ms, app, warning, stopping }
+}
+
+priv fn first_known_call(apps: [ActiveMicApp]) -> Option<ActiveMicApp> {
+    for a in apps {
+        if !a.is_browser { return .Some(a.clone()) }
+    }
+    .None
+}
+
+/// Keeps a title the user typed; only the default one takes the call's name.
+priv fn meeting_name_after_call(mut m: MeetingManifest, app: Option<str>, tz_offset_secs: i64) {
+    m.app = app.clone()
+    if !((m.title_source ?? .Default) is .Default) { return }
+    m.title = default_meeting_title_offset(app, m.created_at_ms, tz_offset_secs)
+    m.title_source = .Some(.Call)
+}
+
 /// Builds `(flags, headline, provider_label, icon_hint)` for `host_meeting_capsule_update` kind `2`.
 priv fn meeting_offer_capsule_payload(rt: LiveMeetingRuntime, c: MeetingCandidate) -> (u64, str, str, str) {
     let on_web = meeting_is_web_candidate(c)
@@ -432,4 +470,59 @@ test "meeting_detect & offer: Windows .exe call apps, browsers, and self-exclusi
     assert meeting_is_web_candidate(win_raw_unknown) && !meeting_offer_can_always_record(win_raw_unknown)
     assert !meeting_is_web_candidate(win_slack) && meeting_offer_can_always_record(win_slack)
     assert win_slack.offer_headline() == "Slack huddle detected"
+}
+
+test "meeting_offer: a recording started by hand joins the call on the microphone and ends with it" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let teams = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\n")
+        let page = parse_active_mic_apps_tsv("8\tcom.brave.Browser\tBrave\n")
+        let quiet: Vec<ActiveMicApp> = []
+        let by_hand: fn(str, TitleSource) -> LiveMeetingRuntime = { title, source =>
+            let rt = LiveMeetingRuntime {}
+            rt.settings.enabled = true
+            rt.settings.stop_when_call_ends = true
+            rt.started_ns = 1_000_000_000
+            rt.active_manifest = .Some(MeetingManifest { id: "m1", title: title.clone(), created_at_ms: 60_000, title_source: .Some(source) })
+            rt.menu_state = MeetingMenuState.Recording { id: "m1", title: title.clone(), started_at_ms: 60_000, app: .None, warning: .None, stopping: false }
+            rt
+        }
+
+        let rt = by_hand("Meeting — 12:01 AM", .Default)
+        rt.active_dir = "/meetings/m1"
+        std.sys.Fs.make_dir_all(rt.active_dir)?
+        if rt.active_manifest.clone() is .Some(before) { assert write_meeting_manifest(rt.active_dir, before) is .Ok }
+        meeting_link_manual_recording(mut rt, quiet.view_of(), 2_000_000_000)
+        meeting_link_manual_recording(mut rt, page.view_of(), 2_000_000_000)
+        assert rt.detector.rec_watch_key == ""
+        meeting_link_manual_recording(mut rt, teams.view_of(), 3_000_000_000)
+        assert rt.detector.rec_watch_key == "com.microsoft.teams2"
+        let .Ok(saved) = read_meeting_manifest(rt.active_dir) else {
+            assert false
+            return
+        }
+        assert saved.app == .Some("Microsoft Teams") && saved.title == "Microsoft Teams call — 12:01 AM"
+        assert rt.active_manifest is .Some(live) && live.title == saved.title
+        assert rt.menu_state == MeetingMenuState.Recording {
+            id: "m1", title: saved.title, started_at_ms: 60_000, app: .Some("Microsoft Teams"), warning: .None, stopping: false,
+        }
+
+        // Hanging up starts the countdown an accepted offer gets, and it stops the recording.
+        assert rt.detector.observe(teams.view_of(), rt.settings, true, 100_000) is .None
+        assert rt.detector.observe(quiet.view_of(), rt.settings, true, 101_000) is .None
+        assert rt.detector.observe(quiet.view_of(), rt.settings, true, 104_100) is MeetingDetectEvent.CallEnded
+        let stopped = false
+        for sec in 105..136u64 {
+            if rt.detector.observe(quiet.view_of(), rt.settings, true, sec * 1_000) is .AutoStopDue { stopped = true }
+        }
+        assert stopped
+
+        // A typed title stays, and a call that starts long after an in-person recording never claims it.
+        let named = by_hand("Budget review", .User)
+        meeting_link_manual_recording(mut named, teams.view_of(), 2_000_000_000)
+        assert named.detector.rec_watch_key == "com.microsoft.teams2"
+        assert named.active_manifest is .Some(kept) && kept.title == "Budget review"
+        let room = by_hand("Meeting — 12:01 AM", .Default)
+        meeting_link_manual_recording(mut room, teams.view_of(), 1_000_000_001 + MEETING_LINK_WINDOW_NS)
+        assert room.detector.rec_watch_key == ""
+    }
 }

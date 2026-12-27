@@ -2,6 +2,8 @@
 
 Open **Meetings…** in the Nyx menu bar. Allow **Microphone** for your side and **System audio** for the other side. **Record Now** starts a single recording. **Enable Meetings** also lets Nyx detect calls. It asks before recording by default. You can change that choice per app.
 
+A recording you start yourself during a call, or up to a minute before one, takes the name of the call app and ends with the call too.
+
 While recording, choose **Stop Meeting Recording** in the menu bar or Stop in Meetings. You can dictate during a call. Dictation takes priority on the recognizer while both meeting tracks continue recording.
 
 ## Find a recording
