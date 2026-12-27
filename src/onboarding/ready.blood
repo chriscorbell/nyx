@@ -112,7 +112,7 @@ priv fn draw_login(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas
     onb_text_mid(mut fb, mut tb, p, v.w * 0.5, lay.ask_y + NEXT_LOGIN_LINE, lay.login.aside(verb), ONB_SMALL, c.faint)
 }
 
-/// "Hex is ready". The mark grows out of `from`, the meter it was a moment ago, or else drops in.
+/// "Hex is ready". The mark grows out of `from`, the meter it was a moment ago, or else writes itself.
 /// `login_on` is how long ago launching at login was switched on, and `later` what is still coming.
 priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas, lay: OnbReady, brand: str, labels: [str], verb: str, from: Option<ui.Rect>, login_on: f32, later: str) {
     let p = v.p
@@ -120,7 +120,7 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
     let cx = v.w * 0.5
     let mark = onb_mark(fb)
     let my = lay.mark_y + LOGO_BOX * 0.5
-    onb_hex_logo(mut fb, p, cx, my, LOGO, if v.still { ONB_LOGO_SECS } else { v.now })
+    onb_door_logo(mut fb, p, cx, my, LOGO, if v.still || !(from is .None) { ONB_LOGO_SECS } else { v.now })
     if from is .Some(r) && !v.still {
         let u = onb_spring(v.now, 0.42, 0.0)
         onb_settle(mut fb, mark, OnbPose { ox: cx, oy: my, scale: onb_mix(r.w / LOGO, 1.0, u), dx: (r.x + r.w * 0.5 - cx) * (1.0 - u), dy: (r.y + r.h * 0.5 - my) * (1.0 - u) })
@@ -135,7 +135,7 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
     let r = lay.home
     onb_lift(mut fb, p, r, 15.0, .Raised, c.bg_deep)
     onb_box(mut fb, p, r, 15.0, c.surface_raised, 0.5, c.border_weak)
-    onb_hex_meter(mut fb, p, r.x + 12.0, r.y + 8.0, 14.0, 1.0)
+    onb_door_meter(mut fb, p, r.x + 12.0, r.y + 8.0, 14.0, 1.0)
     onb_fill(mut fb, p, ui.Rect.new(r.x + 36.0, r.y + 9.0, 0.5, 12.0), 0.0, c.hairline(c.surface_raised, 0.063))
     onb_text(mut fb, mut tb, p, r.x + 46.5, r.y + 9.0, onb_home_label(), ONB_SMALL, c.muted)
     onb_settle(mut fb, home, v.rise(2.0, 8.0))

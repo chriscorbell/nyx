@@ -484,8 +484,8 @@ uint64_t hex_mac_status_set_icon(uint64_t handle, const uint8_t *name, uint64_t 
         NSBundle *b = [NSBundle mainBundle];
         BOOL isDefaultRuby = (len == 4 && memcmp(name, "ruby", 4) == 0);
         BOOL hasCompiledIcon = [b.bundlePath hasSuffix:@".app"] && [b URLForResource:@"Assets" withExtension:@"car"] != nil;
-        // Preserve the native compiled Liquid Glass bundle icon for the default Ruby mark;
-        // keep the idle menu bar item as the crisp monochrome Hex logo template.
+        // Preserve the native compiled Liquid Glass bundle icon for the default finish;
+        // keep the idle menu bar item as the crisp monochrome Nyx mark.
         NSApp.applicationIconImage = (isDefaultRuby && hasCompiledIcon) ? nil : image;
         return 1;
     }

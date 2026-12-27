@@ -1,0 +1,60 @@
+/// The Nyx mark: a doorway that reads as a lowercase n. `tools/icon/render.py` draws the same shape
+/// for the app icon. Here it is also the download meter, written like the letter in one stroke.
+namespace hex
+
+/// The mark's proportions, one point tall: half its width, the thickness of its sides, and how far
+/// they stand before the arch springs.
+priv const DOOR_HALF: f32 = 92.0 / 216.0
+priv const DOOR_SIDE: f32 = 46.0 / 216.0
+priv const DOOR_SPRING: f32 = 124.0 / 216.0
+/// Each side's share of the stroke's length. The arch between them is the rest.
+priv const DOOR_SHARE: f32 = 0.267
+
+/// The whole doorway, `size` tall and centered on (`cx`, `cy`).
+priv fn onb_door(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, size: f32, ink: ui.Color) {
+    let half = size * DOOR_HALF
+    let top = cy - size * 0.5
+    // One rounded frame that runs on below the ground, where the cut ends both sides square. The
+    // cut clears the other edges by a point.
+    let cut = onb_clipped(mut fb, p, ui.Rect.new(cx - half - 1.0, top - 1.0, half * 2.0 + 2.0, size + 1.0), 0.0)
+    let frame = ui.Rect.new(cx - half, top, half * 2.0, size + half * 2.0)
+    onb_box(mut fb, OnbPaint { soft: false, ..cut }, frame, half, ui.Color.clear(), size * DOOR_SIDE, ink)
+}
+
+/// The first `drawn` (0 to 1) of the stroke: up the left side, over the arch and down the right.
+priv fn onb_door_stroke(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, size: f32, drawn: f32, ink: ui.Color) {
+    if drawn >= 1.0 { return onb_door(mut fb, p, cx, cy, size, ink) }
+    let half = size * DOOR_HALF
+    let side = size * DOOR_SIDE
+    let leg = size * DOOR_SPRING
+    let ground = cy + size * 0.5
+    let spring = ground - leg
+    let up = leg * ui.clamp01(drawn / DOOR_SHARE)
+    let over = ui.clamp01((drawn - DOOR_SHARE) / (1.0 - 2.0 * DOOR_SHARE))
+    let down = leg * ui.clamp01((drawn - 1.0 + DOOR_SHARE) / DOOR_SHARE)
+    // Where a side meets the arch they overlap by half a point, so no seam shows.
+    let lap: f32 = if over > 0.0 { 0.5 } else { 0.0 }
+    if up > 0.0 { onb_fill(mut fb, p, ui.Rect.new(cx - half, ground - up - lap, side, up + lap), 0.0, ink) }
+    if over > 0.0 {
+        let radius = half - side * 0.5
+        let from = ONB_TAU * 0.5
+        let sweep = from * over
+        fb.strokes.push(ui.engine.stroke_inst(cx, spring, from, from + sweep, radius, 0.0, side * 0.5, sweep * radius, 0.0, 1.0, 0.0, 0.0, 0, ui.engine.STROKE_ARC, 0, ink, 1.0, p.clip).with_band(p.band))
+    }
+    if down > 0.0 { onb_fill(mut fb, p, ui.Rect.new(cx + half - side, spring - lap, side, down + lap), 0.0, ink) }
+}
+
+/// The download meter in the `size` square at (`x`, `y`), written as `progress` goes from 0 to 1.
+priv fn onb_door_meter(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, size: f32, progress: f32) {
+    let half = size * 0.5
+    let track = if p.c.dark { color_with_alpha(p.c.text, 0.12) } else { color_with_alpha(p.c.text, 0.265) }
+    if progress < 1.0 { onb_door(mut fb, p, x + half, y + half, size * 0.88, track) }
+    onb_door_stroke(mut fb, p.up(1), x + half, y + half, size * 0.88, progress, p.c.text)
+}
+
+priv const ONB_LOGO_SECS: f32 = 0.84
+
+/// The mark, centered on (`cx`, `cy`), written over `age` seconds.
+priv fn onb_door_logo(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, size: f32, age: f32) {
+    onb_door_stroke(mut fb, p, cx, cy, size, if age >= ONB_LOGO_SECS { 1.0 } else { onb_spring(age, 0.6, 0.0) }, p.c.text)
+}

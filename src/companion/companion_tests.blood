@@ -280,10 +280,10 @@ test "App icon picker keeps each choice addressable and restores the original" {
     provide { ui.WindowHost } {
         let _ = companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 50, b: 0, t_ns: 0 })
         assert st.tab is .AppIcon
-        assert app_icon_name(app_icon_index("no-longer-available")) == "Ruby"
-        assert app_icon_name(app_icon_index("systole")) == "Ruby"
-        assert app_icon_name(app_icon_index("vermilion")) == "Ruby"
-        assert app_icon_name(app_icon_index("porcelain")) == "Ruby"
+        assert app_icon_slug(app_icon_index("no-longer-available")) == "ruby"
+        assert app_icon_slug(app_icon_index("systole")) == "ruby"
+        assert app_icon_slug(app_icon_index("vermilion")) == "ruby"
+        assert app_icon_slug(app_icon_index("porcelain")) == "ruby"
         let sr = sidebar_search_rect()
         assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: ((sr.x + 12.0) * 16.0).to_i32(), b: ((sr.y + 12.0) * 16.0).to_i32(), t_ns: 0 }) == .FindOpened
         assert st.find.open && !st.pointer.mouse_down
@@ -329,7 +329,7 @@ test "Appearance changes the accent independently of the chosen mark and shortcu
     snap.live_preview = true
     let seg = row_segmented_rect(theme_row(st, appearance_pill_mode(snap)), theme_labels())
     let y = seg.y + seg.h * 0.5
-    assert !st.blood_theme && app_icon_name(st.app_icon) == "Ruby"
+    assert !st.blood_theme && app_icon_name(st.app_icon) == "Obsidian"
     assert icon_click(st, appearance_pill_mode(snap), seg.x + 10.0, y) == .None
     assert icon_click(st, appearance_pill_mode(snap), seg.x + seg.w - 10.0, y) == .SetBloodTheme { enabled: true }
     st.blood_theme = true

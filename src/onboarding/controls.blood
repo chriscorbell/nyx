@@ -1,5 +1,5 @@
 /// The first-run guide's controls: line icons, keycaps and their tray, push buttons, the word chip,
-/// the hexagon meter and logo, and the live voice pill, all drawn from `onboarding_kit`.
+/// and the live voice pill, all drawn from `onboarding_kit`.
 namespace hex
 
 // --- Icons -----------------------------------------------------------------------------------
@@ -273,97 +273,6 @@ priv fn onb_badge(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, 
     let w = 8.0 + onb_text_w(copy, ONB_SMALL_MEDIUM)
     onb_box(mut fb, p, ui.Rect.new(right - w, y, w, 16.0), 2.0, p.c.layer_02, 0.5, p.c.hairline(p.c.layer_02, 0.102))
     onb_text(mut fb, mut tb, p, right - w + 4.0, y + 2.0, copy, ONB_SMALL_MEDIUM, p.c.muted)
-}
-
-// --- Hexagons --------------------------------------------------------------------------------
-
-/// Corner `i` of a hexagon standing on its point, clockwise from the top.
-@budget(max_heap_allocs: 0)
-priv fn onb_hex_corner(i: u64, cx: f32, cy: f32, radius: f32) -> (f32, f32) {
-    let a = ((i % 6).to_f32() / 6.0 - 0.25) * ONB_TAU
-    (cx + radius * std.f32.cos(a), cy + radius * std.f32.sin(a))
-}
-
-/// The download meter: a hexagon outline that `lit` fills clockwise from the top as `progress`
-/// goes from 0 to 1.
-priv fn onb_hex_meter(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, size: f32, progress: f32) {
-    let done = ui.clamp01(progress)
-    let half = size * 0.5
-    let pen = onb_mix(1.2, 2.2, ui.clamp01((size - 16.0) / 120.0))
-    let track = if p.c.dark { color_with_alpha(p.c.text, 0.05) } else { color_with_alpha(p.c.text, 0.265) }
-    for i in 0..6u64 {
-        let (x0, y0) = onb_hex_corner(i, x + half, y + half, half * 0.88)
-        let (x1, y1) = onb_hex_corner(i + 1, x + half, y + half, half * 0.88)
-        if done < 1.0 { onb_line(mut fb, p, x0, y0, x1, y1, pen, track) }
-        let part = ui.clamp01(done * 6.0 - i.to_f32())
-        if part <= 0.0 { continue }
-        let tx = onb_mix(x0, x1, part)
-        let ty = onb_mix(y0, y1, part)
-        onb_line(mut fb, p.up(1), x0, y0, tx, ty, pen, p.c.text)
-        if part < 1.0 && size >= 36.0 { onb_dot(mut fb, p.up(1), tx, ty, pen * 1.15, p.c.text) }
-    }
-}
-
-/// A closed hexagon outline with its corners rounded by `corner`.
-priv fn onb_round_hex(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, radius: f32, corner: f32, pen: f32, ink: ui.Color) {
-    let cut = min_f32(corner / hex_dsp.f32_max(radius, 0.01), 0.4)
-    for i in 0..6u64 {
-        let (px, py) = onb_hex_corner(i + 5, cx, cy, radius)
-        let (x, y) = onb_hex_corner(i, cx, cy, radius)
-        let (nx, ny) = onb_hex_corner(i + 1, cx, cy, radius)
-        let ax = onb_mix(x, px, cut)
-        let ay = onb_mix(y, py, cut)
-        let bx = onb_mix(x, nx, cut)
-        let by = onb_mix(y, ny, cut)
-        onb_curve(mut fb, p, ax, ay, x, y, bx, by, pen, ink)
-        onb_line(mut fb, p, bx, by, onb_mix(nx, x, cut), onb_mix(ny, y, cut), pen, ink)
-    }
-}
-
-priv const ONB_LOGO_SECS: f32 = 0.84
-
-/// The Hex mark, centered on (`cx`, `cy`): an outline, a ring and a solid core that drop in one
-/// after another over `age` seconds.
-priv fn onb_hex_logo(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, size: f32, age: f32) {
-    let half = size * 0.5
-    let pen = 0.109 * half
-    let reach: [f32; 3] = [0.965, 0.617, 0.305]
-    let travel: [f32; 3] = [0.12, 0.22, 0.45]
-    let corner: [f32; 3] = [0.9, 0.8, 0.75]
-    for i in 0..3u64 {
-        let t = age - i.to_f32() * 0.15
-        let ink = color_with_alpha(p.c.text, ui.clamp01(t / 0.08))
-        let radius = reach[i] * half * (1.0 + travel[i] * (1.0 - onb_spring(t, 0.36, 0.12)))
-        if ink.a <= 0.0 { continue }
-        if i < 2 {
-            onb_round_hex(mut fb, p, cx, cy, radius, pen * corner[i], pen, ink)
-            continue
-        }
-        onb_solid_hex(mut fb, p, cx, cy, radius, pen * corner[i], ink)
-    }
-}
-
-/// A filled hexagon with its corners rounded by `corner`: a fan of triangles from the middle.
-priv fn onb_solid_hex(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, radius: f32, corner: f32, ink: ui.Color) {
-    let cut = min_f32(corner / hex_dsp.f32_max(radius, 0.01), 0.4)
-    let steps: u64 = 6
-    let (lx, ly) = onb_hex_corner(5, cx, cy, radius)
-    let (sx, sy) = onb_hex_corner(0, cx, cy, radius)
-    let at_x = onb_mix(lx, sx, cut)
-    let at_y = onb_mix(ly, sy, cut)
-    for i in 0..6u64 {
-        let (px, py) = onb_hex_corner(i + 5, cx, cy, radius)
-        let (x, y) = onb_hex_corner(i, cx, cy, radius)
-        let (nx, ny) = onb_hex_corner(i + 1, cx, cy, radius)
-        for step in 0..=steps {
-            let u = step.to_f32() / steps.to_f32()
-            let to_x = onb_mix(onb_mix(onb_mix(x, px, cut), x, u), onb_mix(x, onb_mix(x, nx, cut), u), u)
-            let to_y = onb_mix(onb_mix(onb_mix(y, py, cut), y, u), onb_mix(y, onb_mix(y, ny, cut), u), u)
-            fb.tris.push(ui.engine.tri_solid(cx, cy, at_x, at_y, to_x, to_y, ink, 1.0, p.clip, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA).with_band(p.band))
-            at_x = to_x
-            at_y = to_y
-        }
-    }
 }
 
 // --- The voice pill --------------------------------------------------------------------------
