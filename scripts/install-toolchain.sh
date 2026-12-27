@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download, SHA-256-verify, and unpack the Blood Hex toolchain
+# Download, SHA-256-verify, and unpack the Nyx toolchain
 # (macOS arm64, Linux x86_64, Linux arm64, Windows x86_64):
 #   - pinned Blood 0.0.23 compiler + bundled std-store from public anomalyco/blood (v0.0.23)
 #   - pinned upstream pkg/{abi,objc,ui,bsqlite,verify,image} from public anomalyco/blood
@@ -7,12 +7,12 @@
 #     from 8a9d5c0f0e6086107a55d0ee80148af695d5c8e8 and scripts/patches/blood-pkg-ui-win2.patch),
 #     verified against pinned SHA-256 tree digests (no GH_TOKEN required)
 #   - (on macOS arm64 and Windows x86_64) pinned transcribe.cpp sidecar static libs, downloaded
-#     and SHA-256-verified from BLOOD_HEX_TOOLCHAIN_URL or BLOOD_HEX_TOOLCHAIN_REPO
-#     (+ BLOOD_HEX_TOOLCHAIN_TAG, default blood-toolchain) when set; on Windows, falls back to
+#     and SHA-256-verified from NYX_TOOLCHAIN_URL or NYX_TOOLCHAIN_REPO
+#     (+ NYX_TOOLCHAIN_TAG, default blood-toolchain) when set; on Windows, falls back to
 #     building from public anomalyco/transcribe.cpp via scripts/build-transcribe.sh when
-#     VULKAN_SDK and cmake are available (skip with BLOOD_HEX_SKIP_TRANSCRIBE=1)
+#     VULKAN_SDK and cmake are available (skip with NYX_SKIP_TRANSCRIBE=1)
 #   - (on Linux) pinned wgpu-native v29.0.1.1 headers + lib from gfx-rs/wgpu-native (skip with
-#     BLOOD_HEX_SKIP_WGPU=1) into .toolchain/wgpu-native-v29.0.1.1/
+#     NYX_SKIP_WGPU=1) into .toolchain/wgpu-native-v29.0.1.1/
 # into .toolchain/live-f3fc22cb0/ and (on macOS arm64 and Windows x86_64) libs/hex_host/vendor/transcribe/.
 # The `release` auto-updater package is vendored directly in vendor/release/.
 #
@@ -35,10 +35,10 @@ PKG_TREE_SHA256="fd52f72c4d96fcbb208f5dad9dc7b31b6d39a4f16832797de2784091c75342e
 IMAGE_TREE_SHA256="b945b7a6820a9c9524a345fee280c6ef2f4cb726c4810015c76fcc40dc2acfd8"
 
 # Prebuilt transcribe.cpp tarball source (defaults to the public anomalyco/transcribe.cpp release).
-# Override with BLOOD_HEX_TOOLCHAIN_URL (base URL) or BLOOD_HEX_TOOLCHAIN_REPO + BLOOD_HEX_TOOLCHAIN_TAG.
-TOOLCHAIN_URL="${BLOOD_HEX_TOOLCHAIN_URL:-https://github.com/anomalyco/transcribe.cpp/releases/download/hex-prebuilt-20261226}"
-TOOLCHAIN_REPO="${BLOOD_HEX_TOOLCHAIN_REPO:-}"
-TOOLCHAIN_TAG="${BLOOD_HEX_TOOLCHAIN_TAG:-blood-toolchain}"
+# Override with NYX_TOOLCHAIN_URL (base URL) or NYX_TOOLCHAIN_REPO + NYX_TOOLCHAIN_TAG.
+TOOLCHAIN_URL="${NYX_TOOLCHAIN_URL:-https://github.com/anomalyco/transcribe.cpp/releases/download/hex-prebuilt-20261226}"
+TOOLCHAIN_REPO="${NYX_TOOLCHAIN_REPO:-}"
+TOOLCHAIN_TAG="${NYX_TOOLCHAIN_TAG:-blood-toolchain}"
 
 TRANSCRIBE_REV="7547c1c"
 # Reachable public anomalyco/transcribe.cpp commit for Linux/Windows source builds.
@@ -211,7 +211,7 @@ download_toolchain_asset() {
   local out="$dest_dir/$asset"
   if [[ -n "$TOOLCHAIN_URL" ]]; then
     command -v curl >/dev/null 2>&1 || {
-      printf 'install-toolchain.sh: curl is required to fetch %s from BLOOD_HEX_TOOLCHAIN_URL.\n' "$asset" >&2
+      printf 'install-toolchain.sh: curl is required to fetch %s from NYX_TOOLCHAIN_URL.\n' "$asset" >&2
       exit 1
     }
     local base="${TOOLCHAIN_URL%/}"
@@ -399,8 +399,8 @@ install_transcribe_pkg() {
       fi
     fi
   fi
-  if [[ "${BLOOD_HEX_SKIP_TRANSCRIBE:-0}" == "1" ]]; then
-    printf 'install-toolchain.sh: skipping transcribe.cpp install (BLOOD_HEX_SKIP_TRANSCRIBE=1).\n' >&2
+  if [[ "${NYX_SKIP_TRANSCRIBE:-0}" == "1" ]]; then
+    printf 'install-toolchain.sh: skipping transcribe.cpp install (NYX_SKIP_TRANSCRIBE=1).\n' >&2
     return 0
   fi
   if [[ -z "$TOOLCHAIN_URL" && -z "$TOOLCHAIN_REPO" ]]; then
@@ -413,16 +413,16 @@ install_transcribe_pkg() {
       printf 'install-toolchain.sh: no prebuilt transcribe.cpp source configured for windows-x86_64.\n' >&2
       printf '  Either install CMake + the Vulkan SDK (set VULKAN_SDK) and run:\n' >&2
       printf '    ./scripts/build-transcribe.sh windows-x86_64 --vulkan --install\n' >&2
-      printf '  or set BLOOD_HEX_TOOLCHAIN_URL (or BLOOD_HEX_TOOLCHAIN_REPO + BLOOD_HEX_TOOLCHAIN_TAG) for %s,\n' "$tc_tar" >&2
-      printf '  or pass BLOOD_HEX_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
+      printf '  or set NYX_TOOLCHAIN_URL (or NYX_TOOLCHAIN_REPO + NYX_TOOLCHAIN_TAG) for %s,\n' "$tc_tar" >&2
+      printf '  or pass NYX_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
       exit 1
     fi
     printf 'install-toolchain.sh: no prebuilt transcribe.cpp source configured for macos-arm64.\n' >&2
     printf '  The macOS build requires %s (Parakeet Mel/decoder hooks + pruned .metallibs, SHA-256 %s).\n' "$tc_tar" "$tc_sha" >&2
-    printf '  Set BLOOD_HEX_TOOLCHAIN_URL (or BLOOD_HEX_TOOLCHAIN_REPO + BLOOD_HEX_TOOLCHAIN_TAG),\n' >&2
+    printf '  Set NYX_TOOLCHAIN_URL (or NYX_TOOLCHAIN_REPO + NYX_TOOLCHAIN_TAG),\n' >&2
     printf '  build from a transcribe.cpp checkout containing those hooks via:\n' >&2
     printf '    ./scripts/build-transcribe.sh macos-arm64 --src <dir> --install\n' >&2
-    printf '  or pass BLOOD_HEX_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
+    printf '  or pass NYX_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
     exit 1
   fi
   # Unpack in a subshell with an EXIT trap (safe under bash 3.2 set -u) and never mutate $DEST,
@@ -456,7 +456,7 @@ install_wgpu_native() {
   if [[ "$HOST_OS" != "Linux" || -z "$WGPU_ZIP_NAME" ]]; then
     return 0
   fi
-  if [[ "${BLOOD_HEX_SKIP_WGPU:-0}" == "1" ]]; then
+  if [[ "${NYX_SKIP_WGPU:-0}" == "1" ]]; then
     return 0
   fi
   local wgpu_dest="$ROOT/.toolchain/wgpu-native-${WGPU_VER}"
@@ -522,7 +522,7 @@ fi
 
 TMP_BASE="$(resolve_tmp_base)"
 mkdir -p "$TMP_BASE" "$DEST"
-TMP_DL="$(mktemp -d "$TMP_BASE/blood-hex-tc.XXXXXX")"
+TMP_DL="$(mktemp -d "$TMP_BASE/nyx-tc.XXXXXX")"
 trap 'rm_tree_writable "$TMP_DL"; rm_tree_writable "$COMPILER_DIR.new"' EXIT
 
 TAR_PATH="$TMP_DL/$TAR_NAME"
@@ -569,4 +569,4 @@ mv -f "$STAMP.tmp" "$STAMP"
 install_pkg_bundle
 install_transcribe_pkg
 install_wgpu_native
-printf 'Installed Blood Hex toolchain (Blood %s, pkg %s) into %s\n' "$BLOOD_VER" "$REV" "$DEST" >&2
+printf 'Installed Nyx toolchain (Blood %s, pkg %s) into %s\n' "$BLOOD_VER" "$REV" "$DEST" >&2

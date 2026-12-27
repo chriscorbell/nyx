@@ -9,7 +9,7 @@
 #include <limits.h>
 #include <stdio.h>
 
-#define PIN_CLASS L"BloodHexShotPinWnd"
+#define PIN_CLASS L"NyxShotPinWnd"
 enum {
     PIN_MAX_OPEN = 12,
     PIN_PATH_CAP = 4096u,
@@ -584,7 +584,7 @@ static bool pin_open_ui(PinOpenMsg *m) {
     POINT cur = { 0, 0 }; (void)GetCursorPos(&cur);
     RECT wa; hg_win_work_area(cur, &wa);
     HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, PIN_CLASS,
-                             L"Blood Hex Pinned Screenshot", WS_POPUP,
+                             L"Nyx Pinned Screenshot", WS_POPUP,
                              wa.left, wa.top, 160, 120, NULL, NULL, GetModuleHandleW(NULL), NULL);
     if (!h) return false;
     hg_win_apply_layered(h, true);

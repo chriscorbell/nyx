@@ -538,7 +538,7 @@ priv fn apply_imported_hex_routing(mut cfg: RouterConfig, imp: HexImportedRoutin
     count
 }
 
-/// Writes imported Rust Hex routing rules into Blood Hex's `annotation-router/config.json`.
+/// Writes imported Rust Hex routing rules into Nyx's `annotation-router/config.json`.
 /// Never reads or writes the source Hex directory.
 priv fn import_hex_routing_to_dir(rdir: str, imp: HexImportedRouting, home_dir: str) -> Result<u64, str> needs { std.sys.Fs } {
     if !imp.present { return .Ok(0u64) }
@@ -769,9 +769,9 @@ priv fn sync_live_hex_import_preview(
             swap_warn = true
         }
     }
-    if preview.routing.present && app.settings.blood_hex_home.len() > 0 {
+    if preview.routing.present && app.settings.nyx_home.len() > 0 {
         let rres: Result<u64, str> = try {
-            import_hex_routing_for_db(mut db, app.settings.blood_hex_home, preview.routing, app.settings.home_dir)?
+            import_hex_routing_for_db(mut db, app.settings.nyx_home, preview.routing, app.settings.home_dir)?
         } catch {
             e => .Err(bsqlite.error_text(e))
         }

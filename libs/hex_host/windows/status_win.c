@@ -15,8 +15,8 @@
 #include <string.h>
 #include <wchar.h>
 
-#define HX_TRAY_CLASS      L"BloodHexStatusTrayClass"
-#define HX_HUD_TITLE       L"Blood Hex HUD"
+#define HX_TRAY_CLASS      L"NyxStatusTrayClass"
+#define HX_HUD_TITLE       L"Nyx HUD"
 #define HX_WM_TRAY         (WM_APP + 42)
 #define HX_RING_CAP        32u
 #define HX_MENU_MAX_DEPTH  8u
@@ -27,7 +27,7 @@ static const wchar_t k_default_menu_tsv[] =
     L"I\t1\t0\t1\t\t\tToggle Dictation\nS\nI\t5\t0\t1\tV\tos\tPaste Last Transcript\n"
     L"I\t6\t0\t1\t\t\tCopy Last Transcript\nS\nI\t2\t0\t1\t\t\tHistory\n"
     L"I\t7\t0\t1\t\t\tVocabulary\nI\t8\t0\t1\t\t\tAppearance\n"
-    L"I\t3\t0\t1\t,\tc\tSettings\u2026\nS\nI\t4\t0\t1\tq\tc\tQuit Blood Hex\n";
+    L"I\t3\t0\t1\t,\tc\tSettings\u2026\nS\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
 
 typedef struct { uint64_t tags[HX_CMD_MAP_MAX]; size_t count; } HxCmdMap;
 typedef struct { float hx, hy, hw, hh, end_w; uint64_t interactive; } HxHudHit;
@@ -352,7 +352,7 @@ static void hx_format_tip(const HxStatus *st, wchar_t out[128]) {
     while (*t == L' ' || *t == L'\t') t++;
     size_t tl = wcslen(t);
     while (tl && (t[tl - 1u] == L' ' || t[tl - 1u] == L'\t')) tl--;
-    size_t p = hx_wpush(out, 128, 0, L"Blood Hex", 9, false);
+    size_t p = hx_wpush(out, 128, 0, L"Nyx", 3, false);
     if (tl) p = hx_wpush(out, 128, hx_wpush(out, 128, p, L" - ", 3, false), t, tl, false);
     if (st->status_hdr[0])
         (void)hx_wpush(out, 128, hx_wpush(out, 128, p, L"\n", 1, false), st->status_hdr, wcslen(st->status_hdr), false);
@@ -557,7 +557,7 @@ uint64_t hex_mac_status_open(void) {
     st->menu_spec = _wcsdup(k_default_menu_tsv);
     // Hidden top-level WS_POPUP (not HWND_MESSAGE) so TaskbarCreated and WM_SETTINGCHANGE arrive.
     st->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HX_TRAY_CLASS,
-                               L"Blood Hex Tray", WS_POPUP, 0, 0, 0, 0, NULL, NULL, hi, st);
+                               L"Nyx Tray", WS_POPUP, 0, 0, 0, 0, NULL, NULL, hi, st);
     if (!st->hwnd) { free(st->menu_spec); free(st); return 0; }
     hx_win_note_ui_thread(st->hwnd);
     hx_set_menu_mode(1); // AllowDark so native dialogs follow the app theme

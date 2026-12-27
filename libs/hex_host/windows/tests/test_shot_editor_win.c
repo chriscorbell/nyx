@@ -605,7 +605,7 @@ int main(int argc, char **argv) {
     test_tools_crop_and_export(tdir, png_w, png_u8);
     test_regressions(png_u8);
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
-    if (GetFileAttributesW(L"resources\\windows\\BloodHex.ico") != INVALID_FILE_ATTRIBUTES) wcscpy_s(g_stub_ico_path, MAX_PATH, L"resources\\windows\\BloodHex.ico");
+    if (GetFileAttributesW(L"resources\\windows\\Nyx.ico") != INVALID_FILE_ATTRIBUTES) wcscpy_s(g_stub_ico_path, MAX_PATH, L"resources\\windows\\Nyx.ico");
 #endif
     test_handle_leaks(png_u8);
     if (out_dir) { make_synthetic_shot(png_w, 1280, 800, false); render_all(out_dir, png_w, png_u8); }

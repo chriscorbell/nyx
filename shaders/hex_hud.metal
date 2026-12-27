@@ -1,4 +1,4 @@
-// Blood Hex custom Metal optics:
+// Nyx custom Metal optics:
 //   - QUAD_SIRI_CAUSTIC (6): voice optics. vtype 0..2 = crossing prism waves (legacy lab),
 //     3 = Whisper Optical Horizon (slender dispersed ribbon), 4 = Liquid Mercury (monochrome thread),
 //     5..7 = clear lab ribbon, harmonic pair and focal iris.

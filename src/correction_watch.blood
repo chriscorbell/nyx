@@ -1,6 +1,6 @@
 /// Passive post-paste correction detector ("Learn from your corrections").
 /// ~4.5 seconds after a dictation lands, an off-thread AX snapshot compares the user's text against
-/// what Blood Hex pasted. If the user fixed 1–2 contiguous words (e.g. `"blood hacks"` -> `"Blood Hex"`),
+/// what Nyx pasted. If the user fixed 1–2 contiguous words (e.g. `"blood hacks"` -> `"Nyx"`),
 /// surfaces a quiet one-click "Add to Vocabulary" suggestion in History. Zero OS imports.
 namespace hex
 
@@ -112,7 +112,7 @@ priv fn detect_single_correction(pasted: str, current_text: str, existing: [Repl
 
     for start in 0..cn {
         // Count exact-case prefix matches from `start` so casing fixes ("dotscope" -> "DotScope",
-        // "blood hacks" -> "Blood Hex") naturally stay inside the changed span.
+        // "blood hacks" -> "Nyx") naturally stay inside the changed span.
         let pref: u64 = 0
         while pref < pn && start + pref < cn && pw[pref] == cw[start + pref] {
             pref += 1
@@ -154,7 +154,7 @@ priv fn detect_single_correction(pasted: str, current_text: str, existing: [Repl
     }
 
     if !found { return .None }
-    // Pull in an immediately adjacent word whose capitalization was also corrected (e.g. "blood hacks" -> "Blood Hex").
+    // Pull in an immediately adjacent word whose capitalization was also corrected (e.g. "blood hacks" -> "Nyx").
     let span_p0 = best_pref
     let span_p1 = pn - best_suff
     let span_c0 = best_start + best_pref

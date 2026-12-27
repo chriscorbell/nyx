@@ -300,22 +300,22 @@ static void test_asr_hotkey_tray_and_headless_x11(void) {
     g_succeed_backend = -1;
     g_reported_backend = "";
 
-    unsetenv("BLOOD_HEX_BUF_LEFT_MS");
-    unsetenv("BLOOD_HEX_BUF_CHUNK_MS");
-    unsetenv("BLOOD_HEX_BUF_RIGHT_MS");
+    unsetenv("NYX_BUF_LEFT_MS");
+    unsetenv("NYX_BUF_CHUNK_MS");
+    unsetenv("NYX_BUF_RIGHT_MS");
     int32_t geom[3] = { 0 };
     hex_asr_shim_buf_geometry(geom, 3);
     assert(geom[0] == -1 && geom[1] == 640 && geom[2] == -1);
-    setenv("BLOOD_HEX_BUF_LEFT_MS", "2400", 1);
+    setenv("NYX_BUF_LEFT_MS", "2400", 1);
     hex_asr_shim_buf_geometry(geom, 3);
     assert(geom[0] == 2400 && geom[1] == 640 && geom[2] == -1);
-    setenv("BLOOD_HEX_BUF_CHUNK_MS", "160", 1);
-    setenv("BLOOD_HEX_BUF_RIGHT_MS", "240", 1);
+    setenv("NYX_BUF_CHUNK_MS", "160", 1);
+    setenv("NYX_BUF_RIGHT_MS", "240", 1);
     hex_asr_shim_buf_geometry(geom, 3);
     assert(geom[0] == 2400 && geom[1] == 160 && geom[2] == 240);
-    unsetenv("BLOOD_HEX_BUF_LEFT_MS");
-    unsetenv("BLOOD_HEX_BUF_CHUNK_MS");
-    unsetenv("BLOOD_HEX_BUF_RIGHT_MS");
+    unsetenv("NYX_BUF_LEFT_MS");
+    unsetenv("NYX_BUF_CHUNK_MS");
+    unsetenv("NYX_BUF_RIGHT_MS");
 
     // evdev permission warning predicate: only when 0 devices opened and >=1 hit EACCES/EPERM.
     assert(!hx_evdev_should_warn_perm(0, 0, 0));
@@ -598,7 +598,7 @@ static void test_evdev_per_device_mods_and_hotplug(void) {
     assert(hex_mac_hotkey_stop(hk2) == 1);
 
     // 3. inotify watch opens with IN_NONBLOCK | IN_CLOEXEC and sees IN_CREATE + IN_ATTRIB.
-    assert(hx_evdev_watch_open("/nonexistent/blood-hex-evdev-dir") == -1);
+    assert(hx_evdev_watch_open("/nonexistent/nyx-evdev-dir") == -1);
     char tmpl[] = "/tmp/bh-ino-XXXXXX";
     char *dir = mkdtemp(tmpl);
     assert(dir != NULL);
@@ -648,17 +648,17 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(strcmp(hx_sni_mode_icon(6), "media-record") == 0);
     assert(strcmp(hx_sni_mode_icon(99), "audio-input-microphone") == 0);
 
-    assert(strcmp(hx_sni_mode_title(0), "Blood Hex") == 0);
-    assert(strcmp(hx_sni_mode_title(1), "Blood Hex (Listening)") == 0);
-    assert(strcmp(hx_sni_mode_title(2), "Blood Hex (Processing)") == 0);
-    assert(strcmp(hx_sni_mode_title(3), "Blood Hex (Error)") == 0);
-    assert(strcmp(hx_sni_mode_title(4), "Blood Hex (Recording)") == 0);
-    assert(strcmp(hx_sni_mode_title(5), "Blood Hex (Call Detected)") == 0);
-    assert(strcmp(hx_sni_mode_title(6), "Blood Hex (Recording Screen)") == 0);
-    assert(strcmp(hx_sni_mode_title(99), "Blood Hex") == 0);
+    assert(strcmp(hx_sni_mode_title(0), "Nyx") == 0);
+    assert(strcmp(hx_sni_mode_title(1), "Nyx (Listening)") == 0);
+    assert(strcmp(hx_sni_mode_title(2), "Nyx (Processing)") == 0);
+    assert(strcmp(hx_sni_mode_title(3), "Nyx (Error)") == 0);
+    assert(strcmp(hx_sni_mode_title(4), "Nyx (Recording)") == 0);
+    assert(strcmp(hx_sni_mode_title(5), "Nyx (Call Detected)") == 0);
+    assert(strcmp(hx_sni_mode_title(6), "Nyx (Recording Screen)") == 0);
+    assert(strcmp(hx_sni_mode_title(99), "Nyx") == 0);
 
     // Optional live smoke test against a caller-supplied private dbus-daemon --session.
-    const char *run_dbus = getenv("BLOOD_HEX_TEST_SNI_DBUS");
+    const char *run_dbus = getenv("NYX_TEST_SNI_DBUS");
     if (!run_dbus || strcmp(run_dbus, "1") != 0) return;
     assert(getenv("DBUS_SESSION_BUS_ADDRESS") != NULL);
 
@@ -723,7 +723,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(new_icon == 1 && new_title == 1);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.GetAll",
                          "string:org.kde.StatusNotifierItem", NULL, buf, sizeof(buf)));
-    assert(strstr(buf, "media-record") != NULL && strstr(buf, "Blood Hex (Listening)") != NULL);
+    assert(strstr(buf, "media-record") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
 
     // 1 -> 4 (Recording): same IconName (media-record), new Title -> only NewTitle fires.
     assert(hex_mac_status_set_mode(tray, 4u) == 1u);
@@ -739,7 +739,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(new_icon == 1 && new_title == 2);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
                          "string:org.kde.StatusNotifierItem", "string:Title", buf, sizeof(buf)));
-    assert(strstr(buf, "Blood Hex (Recording)") != NULL);
+    assert(strstr(buf, "Nyx (Recording)") != NULL);
 
     // 4 -> 0 (Idle): both IconName and Title change back.
     assert(hex_mac_status_set_mode(tray, 0u) == 1u);

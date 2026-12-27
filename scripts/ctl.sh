@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-CUA control client for Blood Hex headless daemon or live dev app.
+# Zero-CUA control client for Nyx headless daemon or live dev app.
 # Usage: ./scripts/ctl.sh [--socket PATH] <state|mode M|level F|scope STYLE|screenshot PNG|transcribe WAV|history [Q]|delete ID|toggle|reload-shaders MSL|shader-status|take-48k [off]|quit>
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,14 +10,14 @@ if hex_is_windows; then
   IS_WIN=1
 fi
 
-if [ -n "${BLOOD_HEX_SOCKET:-}" ]; then
-  SOCK="$BLOOD_HEX_SOCKET"
-elif [ "$IS_WIN" -eq 1 ] && [ -f "$HOME/.blood-hex-dev/ctl.sock" ] && [ ! -L "$HOME/.blood-hex-dev/ctl.sock" ]; then
-  SOCK="$HOME/.blood-hex-dev/ctl.sock"
-elif [ "$IS_WIN" -eq 0 ] && [ -S "$HOME/.blood-hex-dev/ctl.sock" ]; then
-  SOCK="$HOME/.blood-hex-dev/ctl.sock"
+if [ -n "${NYX_SOCKET:-}" ]; then
+  SOCK="$NYX_SOCKET"
+elif [ "$IS_WIN" -eq 1 ] && [ -f "$HOME/.nyx-dev/ctl.sock" ] && [ ! -L "$HOME/.nyx-dev/ctl.sock" ]; then
+  SOCK="$HOME/.nyx-dev/ctl.sock"
+elif [ "$IS_WIN" -eq 0 ] && [ -S "$HOME/.nyx-dev/ctl.sock" ]; then
+  SOCK="$HOME/.nyx-dev/ctl.sock"
 else
-  SOCK="$HOME/.blood-hex/ctl.sock"
+  SOCK="$HOME/.nyx/ctl.sock"
 fi
 if [ "${1:-}" = "--socket" ] && [ $# -ge 2 ]; then
   SOCK="$2"
@@ -40,7 +40,7 @@ if [ "$1" = reload-shaders ] && [ $# -eq 2 ]; then
   fi
 fi
 
-TIMEOUT_S="${BLOOD_HEX_CTL_TIMEOUT:-10}"
+TIMEOUT_S="${NYX_CTL_TIMEOUT:-10}"
 case "$TIMEOUT_S" in
   ''|0|*[!0-9]*) TIMEOUT_S=10 ;;
 esac
@@ -73,7 +73,7 @@ ctl_shader_status_ok() {
   return 0
 }
 
-# Reads a Windows `blood-hex-ctl 1` endpoint file and exchanges one authenticated command over
+# Reads a Windows `nyx-ctl 1` endpoint file and exchanges one authenticated command over
 # loopback TCP via bash `/dev/tcp` (raw bytes, no CRLF translation). The token is piped over stdin
 # so it never appears on a child process command line.
 ctl_send_win_tcp() {
@@ -109,7 +109,7 @@ ctl_send_win_tcp() {
   } < "$sock"
 
   local ep_port="" ep_pid="" ep_token=""
-  if [ "$parsed" -eq 1 ] && [ "$hdr" = "blood-hex-ctl 1" ] \
+  if [ "$parsed" -eq 1 ] && [ "$hdr" = "nyx-ctl 1" ] \
     && [[ "$port_line" =~ ^port=([1-9][0-9]{0,4})$ ]]; then
     ep_port="${BASH_REMATCH[1]}"
   else
@@ -182,13 +182,13 @@ tmp_base="${TMPDIR:-/tmp}"
 if [ "$IS_WIN" -eq 1 ] && command -v cygpath >/dev/null 2>&1; then
   tmp_base="$(cygpath -u "$tmp_base")"
 fi
-out_file="$(mktemp "$tmp_base/blood-hex-ctl.XXXXXX")"
-err_file="$(mktemp "$tmp_base/blood-hex-ctl.XXXXXX")"
+out_file="$(mktemp "$tmp_base/nyx-ctl.XXXXXX")"
+err_file="$(mktemp "$tmp_base/nyx-ctl.XXXXXX")"
 trap 'rm -f "$out_file" "$err_file"' EXIT
 
 t0="$(hex_now_ms)"
 use_nc=1
-if [ "$IS_WIN" -eq 1 ] && [ -z "${BLOOD_HEX_CTL_NC:-}" ]; then
+if [ "$IS_WIN" -eq 1 ] && [ -z "${NYX_CTL_NC:-}" ]; then
   if [ -e "$SOCK" ] || [ -L "$SOCK" ] || ! command -v nc >/dev/null 2>&1; then
     use_nc=0
   fi

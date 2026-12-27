@@ -1,5 +1,5 @@
 /*
- * stamp_res.c - Post-link Win32 PE resource stamper for Blood Hex.
+ * stamp_res.c - Post-link Win32 PE resource stamper for Nyx.
  *
  * Blood 0.0.23 rejects .rc/.res in package.blood and auto-embeds default
  * RT_VERSION and RT_MANIFEST resources with no icon. This tool parses a

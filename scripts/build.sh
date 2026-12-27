@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build isolated Blood Hex Dev.app (or release .app) with persistent code signing.
+# Build isolated Nyx Dev.app (or release .app) with persistent code signing.
 # Stages the Mach-O binary OUTSIDE .app/Contents/MacOS/ so Blood's .publish.lock never breaks codesign.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +9,7 @@ source "$ROOT/scripts/lib.sh"
 RELEASE_MODE=0
 FAST_MODE=0
 CDYLIB_ONLY=0
-UNSIGNED="${BLOOD_HEX_UNSIGNED:-0}"
+UNSIGNED="${NYX_UNSIGNED:-0}"
 NAME_OVERRIDE=""
 ID_OVERRIDE=""
 VERSION_OVERRIDE=""
@@ -321,7 +321,7 @@ pick_linux_clang() {
     fi
   done
   if command -v clang >/dev/null 2>&1; then
-    echo "build.sh: warning — clang $(clang -dumpversion 2>/dev/null || echo unknown) is older than 19; pkg/ui/linux wgpu shaders require Clang 19+ for C23 #embed (set BLOOD_HEX_NO_WGPU=1 for a headless-test-only build)." >&2
+    echo "build.sh: warning — clang $(clang -dumpversion 2>/dev/null || echo unknown) is older than 19; pkg/ui/linux wgpu shaders require Clang 19+ for C23 #embed (set NYX_NO_WGPU=1 for a headless-test-only build)." >&2
     command -v clang
     return 0
   fi
@@ -337,7 +337,7 @@ setup_linux_wgpu_cc() {
   fi
   local wgpu_ver="" wgpu_prefix="" use_wgpu=0 has_ggml_vulkan=0
   local real_cc wrapper tmp_wrapper q_cc q_prefix
-  if [ "${BLOOD_HEX_NO_WGPU:-0}" != "1" ]; then
+  if [ "${NYX_NO_WGPU:-0}" != "1" ]; then
     wgpu_ver="$(bash "$ROOT/scripts/install-toolchain.sh" --print-wgpu-version)"
     wgpu_prefix="$ROOT/.toolchain/wgpu-native-${wgpu_ver}"
     if [ -d "$wgpu_prefix/include/webgpu" ]; then
@@ -432,10 +432,10 @@ if [ "$FAST_MODE" != "1" ]; then
 fi
 
 mkdir -p "$ROOT/.build"
-STAGED_BIN="$ROOT/.build/blood-hex"
+STAGED_BIN="$ROOT/.build/nyx"
 if hex_is_windows; then
   mkdir -p "$ROOT/.build/stage"
-  STAGED_BIN="$ROOT/.build/stage/blood-hex.exe"
+  STAGED_BIN="$ROOT/.build/stage/nyx.exe"
 fi
 
 # Blood 0.0.23 auto-syncs disk edits on check/test/build; only load when the store is absent.
@@ -504,7 +504,7 @@ fi
 T0="$(hex_now_ms)"
 if hex_is_windows; then
   # Blood 0.0.23 does not yet allowlist -Wl,/DELAYLOAD: in package.blood ld_flags.
-  # Scope _LINK_ strictly to blood-hex.exe so hex_dsp.dll and helper tools do not warn.
+  # Scope _LINK_ strictly to nyx.exe so hex_dsp.dll and helper tools do not warn.
   (
     export _LINK_="/DELAYLOAD:vulkan-1.dll"
     export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}_LINK_"
@@ -546,11 +546,11 @@ SHORT_VER="$(sed -nE 's/^(pub |priv )?const HEX_VERSION: str = "([0-9]+\.[0-9]+\
 SHORT_VER="${VERSION_OVERRIDE:-${SHORT_VER:-0.1.0}}"
 
 if [ "$RELEASE_MODE" = "1" ]; then
-  APP_NAME="${NAME_OVERRIDE:-Blood Hex}"
-  BUNDLE_ID="${ID_OVERRIDE:-com.kitlangton.blood-hex}"
+  APP_NAME="${NAME_OVERRIDE:-Nyx}"
+  BUNDLE_ID="${ID_OVERRIDE:-com.chriscorbell.nyx}"
 else
-  APP_NAME="${NAME_OVERRIDE:-Blood Hex Dev}"
-  BUNDLE_ID="${ID_OVERRIDE:-com.kitlangton.blood-hex.dev}"
+  APP_NAME="${NAME_OVERRIDE:-Nyx Dev}"
+  BUNDLE_ID="${ID_OVERRIDE:-com.chriscorbell.nyx.dev}"
 fi
 # A CI or remote-signing unsigned build must not overwrite a local signed bundle.
 OUT_DIR="$ROOT/.build"
@@ -584,7 +584,7 @@ if hex_is_windows; then
     -Wall -Wextra -Werror -fuse-ld=lld -fms-runtime-lib=static
   )
   STAMP_BIN="$ROOT/.build/stamp_res.exe"
-  SHIM_BIN="$ROOT/.build/stage/blood-hex.com"
+  SHIM_BIN="$ROOT/.build/stage/nyx.com"
   "$CC_RESOLVED" "${WIN_TOOL_CFLAGS[@]}" "$ROOT/tools/win/stamp_res.c" -o "$STAMP_BIN"
   "$CC_RESOLVED" "${WIN_TOOL_CFLAGS[@]}" "$ROOT/tools/win/cli_shim.c" -o "$SHIM_BIN"
 
@@ -632,7 +632,7 @@ if hex_is_windows; then
   done
   RC_VER_STR="${SHORT_VER//\\/\\\\}"; RC_VER_STR="${RC_VER_STR//\"/\\\"}"
   RC_PROD_NAME="${APP_NAME//\\/\\\\}"; RC_PROD_NAME="${RC_PROD_NAME//\"/\\\"}"
-  RES_OUT="$ROOT/.build/blood_hex.res"
+  RES_OUT="$ROOT/.build/nyx.res"
   rm -f "$RES_OUT"
   PATH="$CC_DIR:$PATH" MSYS2_ARG_CONV_EXCL='*' "$RC_BIN" /nologo \
     /I "$(cygpath -m "$ROOT/resources/windows")" \
@@ -644,22 +644,22 @@ if hex_is_windows; then
     /D "HEX_VER_BUILD=$VER_BUILD" \
     /D "HEX_VER_STR=\"$RC_VER_STR\"" \
     /D "HEX_PRODUCT_NAME=\"$RC_PROD_NAME\"" \
-    /D "HEX_ORIGINAL_FILENAME=\"blood-hex.exe\"" \
+    /D "HEX_ORIGINAL_FILENAME=\"nyx.exe\"" \
     /FO "$(cygpath -m "$RES_OUT")" \
-    "$(cygpath -m "$ROOT/resources/windows/blood_hex.rc")"
+    "$(cygpath -m "$ROOT/resources/windows/nyx.rc")"
 
   if [ "$RELEASE_MODE" = "1" ]; then
-    STAGE_NAME="blood-hex-windows-$ARCH"
+    STAGE_NAME="nyx-windows-$ARCH"
   else
-    STAGE_NAME="blood-hex-dev-windows-$ARCH"
+    STAGE_NAME="nyx-dev-windows-$ARCH"
   fi
   STAGE_DIR="$OUT_DIR/$STAGE_NAME"
   rm -rf "$STAGE_DIR"
   mkdir -p "$STAGE_DIR/resources/windows" "$STAGE_DIR/resources/shaders"
 
-  cp -f "$STAGED_BIN" "$STAGE_DIR/blood-hex.exe"
-  "$STAMP_BIN" --verify "$(cygpath -w "$STAGE_DIR/blood-hex.exe")" "$(cygpath -w "$RES_OUT")"
-  cp -f "$SHIM_BIN" "$STAGE_DIR/blood-hex.com"
+  cp -f "$STAGED_BIN" "$STAGE_DIR/nyx.exe"
+  "$STAMP_BIN" --verify "$(cygpath -w "$STAGE_DIR/nyx.exe")" "$(cygpath -w "$RES_OUT")"
+  cp -f "$SHIM_BIN" "$STAGE_DIR/nyx.com"
   cp -f "$DSP_OUT" "$STAGE_DIR/hex_dsp.dll"
   cp -R "$ROOT/resources/icons" "$STAGE_DIR/resources/icons"
   if [ -d "$ROOT/resources/sounds" ]; then
@@ -713,8 +713,8 @@ if [ -d "$ROOT/libs/hex_host/vendor/transcribe/metallib" ]; then
     cp -f "$mtl" "$APP_DIR/Contents/Resources/"
   done
 fi
-cp -f "$STAGED_BIN" "$APP_DIR/Contents/MacOS/blood-hex"
-ICON_FILE="BloodHex.icns"
+cp -f "$STAGED_BIN" "$APP_DIR/Contents/MacOS/nyx"
+ICON_FILE="Nyx.icns"
 ICON_NAME_XML=""
 if [ -n "$ACTOOL_PID" ]; then
   if ! wait "$ACTOOL_PID"; then
@@ -729,12 +729,12 @@ if [ -n "$ACTOOL_PID" ]; then
   ICON_FILE="AppIcon"
   ICON_NAME_XML=$'\n  <key>CFBundleIconName</key><string>AppIcon</string>'
 else
-  cp -f "$ROOT/resources/BloodHex.icns" "$APP_DIR/Contents/Resources/BloodHex.icns"
+  cp -f "$ROOT/resources/Nyx.icns" "$APP_DIR/Contents/Resources/Nyx.icns"
 fi
 cp -R "$ROOT/resources/icons" "$APP_DIR/Contents/Resources/icons"
-chmod +x "$APP_DIR/Contents/MacOS/blood-hex"
+chmod +x "$APP_DIR/Contents/MacOS/nyx"
 # Keep Contents/MacOS/hex for existing CLI symlinks and MCP configs replacing Rust Hex.
-ln -sfn blood-hex "$APP_DIR/Contents/MacOS/hex"
+ln -sfn nyx "$APP_DIR/Contents/MacOS/hex"
 if [ -f "$DSP_OUT" ]; then
   cp -f "$DSP_OUT" "$APP_DIR/Contents/Frameworks/libhex_dsp.dylib"
 fi
@@ -750,7 +750,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleExecutable</key><string>blood-hex</string>
+  <key>CFBundleExecutable</key><string>nyx</string>
   <key>CFBundleIconFile</key><string>${ICON_FILE}</string>${ICON_NAME_XML}
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -776,11 +776,11 @@ PLIST
 plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null
 
 if [ "$UNSIGNED" != "1" ]; then
-  SIGN_ID="${BLOOD_HEX_CODESIGN_ID:-${BLOOD_HEX_SIGN_IDENTITY:-${CODESIGN_IDENTITY:-}}}"
+  SIGN_ID="${NYX_CODESIGN_ID:-${NYX_SIGN_IDENTITY:-${CODESIGN_IDENTITY:-}}}"
   if [ -z "$SIGN_ID" ]; then
     IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
     for cand in \
-      "Blood Hex Local Dev" \
+      "Nyx Local Dev" \
       "Developer ID Application:"; do
       if grep -Fq "$cand" <<< "$IDENTITIES"; then
         SIGN_ID="$(printf '%s\n' "$IDENTITIES" | grep -F "$cand" | head -n 1 | sed -n 's/.*"\(.*\)".*/\1/p')"
@@ -789,7 +789,7 @@ if [ "$UNSIGNED" != "1" ]; then
     done
   fi
   if [ -z "$SIGN_ID" ]; then
-    echo "build.sh: refusing ad-hoc sign (TCC grants would re-prompt). Set BLOOD_HEX_CODESIGN_ID (or create a \"Blood Hex Local Dev\" certificate), or pass --unsigned only for non-launched CI artifacts." >&2
+    echo "build.sh: refusing ad-hoc sign (TCC grants would re-prompt). Set NYX_CODESIGN_ID (or create a \"Nyx Local Dev\" certificate), or pass --unsigned only for non-launched CI artifacts." >&2
     exit 1
   fi
   if [ "$RELEASE_MODE" = "1" ]; then

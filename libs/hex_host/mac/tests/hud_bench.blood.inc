@@ -7,7 +7,7 @@ pub fn run_main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.Windo
         let surface = if reveal {
             ui.SurfaceMode.OverlayHud { start_hidden: true, ignores_mouse: true }
         } else { ui.SurfaceMode.Headless {} }
-        let sh = ui.Window.open(w.to_f32(), h.to_f32(), "Blood Hex HUD", ui.tokens.Theme.Dark, surface)
+        let sh = ui.Window.open(w.to_f32(), h.to_f32(), "Nyx HUD", ui.tokens.Theme.Dark, surface)
         if !sh.is_open() { return 1u8 }
         defer { sh.close() }
         if !reload_hud_shader(mut sh, "hex_hud.metal", ".") || !await_hud_shader(sh) { return 2u8 }

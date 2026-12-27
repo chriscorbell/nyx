@@ -2,7 +2,7 @@
 ///
 ///     blood run win_icons.main -- [--out-dir DIR] [--pad FLOAT] [--dib-max INT] [--root DIR]
 ///
-/// Reads the 1024x1024 `ic10` PNG chunk from `resources/BloodHex.icns` for `BloodHex.ico` and the
+/// Reads the 1024x1024 `ic10` PNG chunk from `resources/Nyx.icns` for `Nyx.ico` and the
 /// five 512x512 variant PNGs in `resources/icons/` for `{ruby,garnet,capillary,eclipse,classic}.ico`.
 ///
 /// Each master carries a ~10% macOS transparent margin around its centered opaque squircle face
@@ -397,7 +397,7 @@ priv fn print_help() needs { std.sys.Stdio } {
     out_line("  --out-dir DIR   Output directory (default: <root>/resources/windows)")
     out_line("  --pad FLOAT     Padding fraction per side in [0.0, 0.25] (default: 0.04)")
     out_line("  --dib-max INT   Largest side encoded as 32bpp DIB instead of PNG (default: 64)")
-    out_line("  --root DIR      Repository root (default: BLOOD_HEX_ROOT or current directory)")
+    out_line("  --root DIR      Repository root (default: NYX_ROOT or current directory)")
     out_line("  -h, --help      Show this help and exit")
 }
 
@@ -468,11 +468,11 @@ priv fn run_all(
     pad: f64,
     dib_max: u64,
 ) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { IconError, std.sys.IoError } {
-    let icns_path = std.path.join(resources_dir, "BloodHex.icns")
+    let icns_path = std.path.join(resources_dir, "Nyx.icns")
     let icns_bytes = std.sys.Fs.read(icns_path)?
     let main_img = extract_icns_png(icns_bytes.view_of(), icns_path)?
 
-    let names: Vec<str> = ["BloodHex"]
+    let names: Vec<str> = ["Nyx"]
     let imgs: Vec<RgbaImage> = [move main_img]
     let icons_dir = std.path.join(resources_dir, "icons")
     for slug in variants() {
@@ -515,7 +515,7 @@ pub fn main() -> u8 {
             print_help()
             return 0
         }
-        let root = opts.root ?? (std.sys.Env.var_non_empty("BLOOD_HEX_ROOT") ?? ".")
+        let root = opts.root ?? (std.sys.Env.var_non_empty("NYX_ROOT") ?? ".")
         let resources_dir = std.path.join(root, "resources")
         let out_dir = opts.out_dir ?? std.path.join(resources_dir, "windows")
         let ok = try {

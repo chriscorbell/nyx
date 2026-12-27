@@ -112,7 +112,7 @@ priv fn init_live_paste_picker(mut db: bsqlite.Database) -> LivePastePickerRunti
         .Some(raw) => ppa_parse_commands(raw)
         .None => []
     }
-    let use_blood_ui = std.os.linux() || env_or("BLOOD_HEX_BLOOD_PASTE_PICKER", "") == "1"
+    let use_blood_ui = std.os.linux() || env_or("NYX_BLOOD_PASTE_PICKER", "") == "1"
     LivePastePickerRuntime { use_blood_ui, modes, custom_modes: custom, commands }
 }
 
@@ -678,7 +678,7 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
             println("commands=${cmds.len()}")
             return 0u8
         }
-        std.sys.Stdio.eprintln("usage: blood-hex vocab <export-csv|import-csv|export-hexwords|import-hexwords|add|add-cmd>")
+        std.sys.Stdio.eprintln("usage: nyx vocab <export-csv|import-csv|export-hexwords|import-hexwords|add|add-cmd>")
         return 2u8
     }
     let (modes, _) = ppa_load_modes(mut db)
@@ -727,6 +727,6 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
         println(apply_dictation_style(args[2], st, true))
         return 0u8
     }
-    std.sys.Stdio.eprintln("usage: blood-hex modes <list|match|set-style|cycle-style|preview>")
+    std.sys.Stdio.eprintln("usage: nyx modes <list|match|set-style|cycle-style|preview>")
     2u8
 }

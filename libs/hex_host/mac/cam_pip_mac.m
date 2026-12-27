@@ -28,7 +28,7 @@ static uint64_t g_cam_session_gen = 0;
 static dispatch_queue_t hex_cam_session_queue(void) {
     static dispatch_queue_t q;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ q = dispatch_queue_create("com.bloodhex.cam_pip.session", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.nyx.cam_pip.session", DISPATCH_QUEUE_SERIAL); });
     return q;
 }
 

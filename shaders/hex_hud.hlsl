@@ -1,4 +1,4 @@
-// Blood Hex custom HLSL optics (D3D12 SM 5.1 / SM 6.0 port of shaders/hex_hud.metal):
+// Nyx custom HLSL optics (D3D12 SM 5.1 / SM 6.0 port of shaders/hex_hud.metal):
 //   - QUAD_SIRI_CAUSTIC (6): unused legacy lab kind; discarded so it never falls through to a rect.
 //   - QUAD_INSET_GLASS  (7): Liquid Glass rim and orb optics.
 //       shadow = (alpha, strength, material, voice)

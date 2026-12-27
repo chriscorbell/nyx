@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch isolated Blood Hex Dev without disturbing daily-driver Hex (anomaly.hex).
+# Launch isolated Nyx Dev without disturbing daily-driver Hex (anomaly.hex).
 # Explicitly forwards --db, --socket, --hotkey (and optional --model) because
 # macOS LaunchServices (`open -a`) does not inherit arbitrary shell environment variables.
 set -euo pipefail
@@ -7,11 +7,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/lib.sh"
 
 if hex_is_windows; then
-  APP_DIR="$ROOT/.build/blood-hex-dev-windows-x86_64"
-  EXE="$APP_DIR/blood-hex.exe"
+  APP_DIR="$ROOT/.build/nyx-dev-windows-x86_64"
+  EXE="$APP_DIR/nyx.exe"
   [ -f "$EXE" ] || "$ROOT/scripts/build.sh" --dev --fast
 
-  HOME_DIR="${BLOOD_HEX_HOME:-$HOME/.blood-hex-dev}"
+  HOME_DIR="${NYX_HOME:-$HOME/.nyx-dev}"
   case "$HOME_DIR" in
     [A-Za-z]:*|*\\*) HOME_DIR="$(cygpath -u "$HOME_DIR")" ;;
   esac
@@ -26,14 +26,14 @@ if hex_is_windows; then
   fi
 
   # Wait for (and if needed stop) ONLY a prior process whose exact ExecutablePath matches
-  # this staged blood-hex.exe. Never match hex.exe or bare blood-hex.exe.
+  # this staged nyx.exe. Never match hex.exe or bare nyx.exe.
   PS_BIN="$(command -v pwsh 2>/dev/null || command -v powershell.exe 2>/dev/null || true)"
   if [ -n "$PS_BIN" ]; then
     HEX_TARGET_EXE="$(cygpath -w "$EXE")" "$PS_BIN" -NoProfile -NonInteractive -Command '
       $target = $env:HEX_TARGET_EXE
       if (-not $target) { exit 0 }
       function Get-ExactDevProcs {
-        Get-CimInstance Win32_Process -Filter "Name = '\''blood-hex.exe'\''" -ErrorAction SilentlyContinue |
+        Get-CimInstance Win32_Process -Filter "Name = '\''nyx.exe'\''" -ErrorAction SilentlyContinue |
           Where-Object { $_.ExecutablePath -and [string]::Equals($_.ExecutablePath, $target, [System.StringComparison]::OrdinalIgnoreCase) }
       }
       for ($i = 0; $i -lt 65; $i++) {
@@ -46,23 +46,23 @@ if hex_is_windows; then
   rm -f "$SOCK"
 
   HOME_DIR_M="$(cygpath -m "$HOME_DIR")"
-  ARGS=(--socket "$(cygpath -m "$SOCK")" --db "$(cygpath -m "$DB_PATH")" --hotkey "${BLOOD_HEX_DEV_HOTKEY:-custom:ctrl+shift}")
-  if [ -n "${BLOOD_HEX_MODEL:-}" ]; then
-    ARGS+=(--model "$(cygpath -m "$BLOOD_HEX_MODEL")")
+  ARGS=(--socket "$(cygpath -m "$SOCK")" --db "$(cygpath -m "$DB_PATH")" --hotkey "${NYX_DEV_HOTKEY:-custom:ctrl+shift}")
+  if [ -n "${NYX_MODEL:-}" ]; then
+    ARGS+=(--model "$(cygpath -m "$NYX_MODEL")")
   fi
-  BLOOD_HEX_HOME="$HOME_DIR_M" nohup "$EXE" "${ARGS[@]}" "$@" </dev/null >>"$LOG_PATH" 2>&1 &
+  NYX_HOME="$HOME_DIR_M" nohup "$EXE" "${ARGS[@]}" "$@" </dev/null >>"$LOG_PATH" 2>&1 &
   disown 2>/dev/null || true
   exit 0
 fi
 
 if [ "$(uname -s)" = "Linux" ]; then
-  BIN="$ROOT/.build/blood-hex"
+  BIN="$ROOT/.build/nyx"
   if [ ! -x "$BIN" ]; then
     echo "run.sh: $BIN not found (or not executable); run ./scripts/build.sh --dev --fast first" >&2
     exit 1
   fi
 
-  HOME_DIR="${BLOOD_HEX_HOME:-$HOME/.blood-hex-dev}"
+  HOME_DIR="${NYX_HOME:-$HOME/.nyx-dev}"
   SOCK="$HOME_DIR/ctl.sock"
   DB_PATH="$HOME_DIR/history.sqlite"
   LOG_PATH="$HOME_DIR/live.log"
@@ -75,7 +75,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   BIN_REAL="$(readlink -f "$BIN" 2>/dev/null || printf '%s' "$BIN")"
   for _ in $(seq 1 65); do
     running=0
-    for pid in $(pgrep -x blood-hex 2>/dev/null || true); do
+    for pid in $(pgrep -x nyx 2>/dev/null || true); do
       exe_link="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
       if [ "$exe_link" = "$BIN_REAL" ] || [ "$exe_link" = "$BIN_REAL (deleted)" ]; then
         running=1
@@ -85,7 +85,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     [ "$running" -eq 0 ] && break
     sleep 0.15
   done
-  for pid in $(pgrep -x blood-hex 2>/dev/null || true); do
+  for pid in $(pgrep -x nyx 2>/dev/null || true); do
     exe_link="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
     if [ "$exe_link" = "$BIN_REAL" ] || [ "$exe_link" = "$BIN_REAL (deleted)" ]; then
       kill -KILL "$pid" 2>/dev/null || true
@@ -93,19 +93,19 @@ if [ "$(uname -s)" = "Linux" ]; then
   done
   rm -f "$SOCK"
 
-  ARGS=(--socket "$SOCK" --db "$DB_PATH" --hotkey "${BLOOD_HEX_DEV_HOTKEY:-custom:ctrl+shift}")
-  if [ -n "${BLOOD_HEX_MODEL:-}" ]; then
-    ARGS+=(--model "$BLOOD_HEX_MODEL")
+  ARGS=(--socket "$SOCK" --db "$DB_PATH" --hotkey "${NYX_DEV_HOTKEY:-custom:ctrl+shift}")
+  if [ -n "${NYX_MODEL:-}" ]; then
+    ARGS+=(--model "$NYX_MODEL")
   fi
-  BLOOD_HEX_HOME="$HOME_DIR" nohup "$BIN" "${ARGS[@]}" "$@" </dev/null >>"$LOG_PATH" 2>&1 &
+  NYX_HOME="$HOME_DIR" nohup "$BIN" "${ARGS[@]}" "$@" </dev/null >>"$LOG_PATH" 2>&1 &
   disown 2>/dev/null || true
   exit 0
 fi
 
-APP_DIR="$ROOT/.build/Blood Hex Dev.app"
+APP_DIR="$ROOT/.build/Nyx Dev.app"
 [ -d "$APP_DIR" ] || "$ROOT/scripts/build.sh" --dev --fast
 
-HOME_DIR="${BLOOD_HEX_HOME:-$HOME/.blood-hex-dev}"
+HOME_DIR="${NYX_HOME:-$HOME/.nyx-dev}"
 SOCK="$HOME_DIR/ctl.sock"
 DB_PATH="$HOME_DIR/history.sqlite"
 mkdir -p "$HOME_DIR"
@@ -115,15 +115,15 @@ if [ -S "$SOCK" ]; then
   "$ROOT/scripts/ctl.sh" --socket "$SOCK" quit >/dev/null 2>&1 || true
 fi
 for _ in $(seq 1 65); do
-  pgrep -f "Blood Hex Dev.app/Contents/MacOS/blood-hex" >/dev/null 2>&1 || break
+  pgrep -f "Nyx Dev.app/Contents/MacOS/nyx" >/dev/null 2>&1 || break
   sleep 0.15
 done
-pkill -9 -f "Blood Hex Dev.app/Contents/MacOS/blood-hex" >/dev/null 2>&1 || true
+pkill -9 -f "Nyx Dev.app/Contents/MacOS/nyx" >/dev/null 2>&1 || true
 rm -f "$SOCK"
 
-ARGS=(--socket "$SOCK" --db "$DB_PATH" --hotkey "${BLOOD_HEX_DEV_HOTKEY:-cmd-shift}")
-if [ -n "${BLOOD_HEX_MODEL:-}" ]; then
-  ARGS+=(--model "$BLOOD_HEX_MODEL")
+ARGS=(--socket "$SOCK" --db "$DB_PATH" --hotkey "${NYX_DEV_HOTKEY:-cmd-shift}")
+if [ -n "${NYX_MODEL:-}" ]; then
+  ARGS+=(--model "$NYX_MODEL")
 fi
 LOG_PATH="$HOME_DIR/live.log"
 open -n -a "$APP_DIR" --stderr "$LOG_PATH" --args "${ARGS[@]}" "$@"

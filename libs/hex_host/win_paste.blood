@@ -18,7 +18,7 @@ priv fn win_is_shift_paste_terminal(app_id: str) -> bool {
 }
 
 /// Resolves whether to send `Ctrl+Shift+V` (`true`) or `Ctrl+V` (`false`), honoring an explicit
-/// `BLOOD_HEX_PASTE_SHIFT=0|1` override.
+/// `NYX_PASTE_SHIFT=0|1` override.
 priv fn win_paste_uses_shift(app_id: str, override_env: Option<str>) -> bool {
     if override_env is .Some(ov) {
         if !ov.is_empty() {
@@ -182,7 +182,7 @@ pub fn win_send_cmd_v() -> u64 {
     provide { std.sys.SystemEnv, WinShim, Win32Api } {
         let info = win_frontmost_info(false)
         if info.ok && (info.is_elevated || info.is_shell_desktop) { return 0 }
-        let ov = std.sys.Env.var_non_empty("BLOOD_HEX_PASTE_SHIFT")
+        let ov = std.sys.Env.var_non_empty("NYX_PASTE_SHIFT")
         let shift = win_paste_uses_shift(if info.ok { info.id } else { "" }, ov)
         let shift_flag: u64 = if shift { 1 } else { 0 }
         // `hex_mac_win_send_chord` in `paste_win.c` handles the 400 ms RDP pre-paste delay.

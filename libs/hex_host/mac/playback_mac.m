@@ -50,7 +50,7 @@ static dispatch_queue_t play_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
-        q = dispatch_queue_create("com.kitlangton.blood-hex.playback", attr);
+        q = dispatch_queue_create("com.chriscorbell.nyx.playback", attr);
     });
     return q;
 }
@@ -308,7 +308,7 @@ static dispatch_queue_t vol_ramp_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
-        q = dispatch_queue_create("com.kitlangton.blood-hex.vol-ramp", attr);
+        q = dispatch_queue_create("com.chriscorbell.nyx.vol-ramp", attr);
     });
     return q;
 }

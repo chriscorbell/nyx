@@ -1,4 +1,4 @@
-/// Synthetic, zero-network unit tests for the 3-track Blood Hex Annotate eval
+/// Synthetic, zero-network unit tests for the 3-track Nyx Annotate eval
 /// suite (ports all 17 tests from `evals.test.ts` plus pure-Blood `pkg/image`
 /// and private-storage/routing-loader checks).
 namespace annotate_evals
@@ -53,7 +53,7 @@ priv fn create_synthetic_corpus(scratch: str) -> str needs { std.sys.Fs } fails 
     let root = std.path.join(scratch, "corpus")
     std.sys.Fs.make_dir_all(root)?
 
-    // 1. Synthetic Blood Hex bundle (no words, 1 unbound mark, frames-clean)
+    // 1. Synthetic Nyx bundle (no words, 1 unbound mark, frames-clean)
     let bh = std.path.join(root, "syn-blood-001.hexannotation")
     std.sys.Fs.make_dir_all(std.path.join(bh, "frames"))?
     std.sys.Fs.make_dir_all(std.path.join(bh, "frames-clean"))?
@@ -676,8 +676,8 @@ test "redacts Windows USERPROFILE and POSIX HOME paths in display_path" {
     let win_home = "C:\\Users\\example"
     assert redact_home_in(.Windows, "C:\\Users\\example", win_home) == "~"
     assert redact_home_in(.Windows, "C:\\Users\\example\\", win_home) == "~"
-    assert redact_home_in(.Windows, "C:\\Users\\example\\.local\\share\\blood-hex-evals\\manifest.json", win_home)
-        == "~/.local/share/blood-hex-evals/manifest.json"
+    assert redact_home_in(.Windows, "C:\\Users\\example\\.local\\share\\nyx-evals\\manifest.json", win_home)
+        == "~/.local/share/nyx-evals/manifest.json"
     assert redact_home_in(.Windows, "c:/users/EXAMPLE/AppData\\Local/hex/manifest.json", "C:\\Users\\example\\")
         == "~/AppData/Local/hex/manifest.json"
     assert redact_home_in(.Windows, "\\\\?\\C:\\Users\\example\\out\\report.json", win_home) == "~/out/report.json"
@@ -700,8 +700,8 @@ test "redacts Windows USERPROFILE and POSIX HOME paths in display_path" {
         ("HOME", "D:\\msys\\home\\example"),
     ])?
     provide { std.sys.Env.Fixed(move win_env) } {
-        assert display_path("C:\\Users\\example\\.local\\share\\blood-hex-evals/manifest.json")
-            == "~/.local/share/blood-hex-evals/manifest.json"
+        assert display_path("C:\\Users\\example\\.local\\share\\nyx-evals/manifest.json")
+            == "~/.local/share/nyx-evals/manifest.json"
         assert display_path("c:\\users\\EXAMPLE\\report.json") == "~/report.json"
         assert display_path("D:\\msys\\home\\example\\report.json") == "~/report.json"
         assert display_path("E:\\other\\report.json") == "E:\\other\\report.json"
@@ -758,7 +758,7 @@ test "resolves cross-platform annotation roots, home expansion, and basenames" {
             assert resolve_path("C:\\Users\\example\\a/b/../c") == "C:\\Users\\example\\a\\c"
             assert resolve_path("\\\\server\\share\\a\\b") == "\\\\server\\share\\a\\b"
             assert default_annotation_roots() == [
-                "C:\\Users\\example\\.blood-hex\\annotations",
+                "C:\\Users\\example\\.nyx\\annotations",
                 "C:\\Users\\example\\AppData\\Local\\hex\\annotations",
             ]
         }

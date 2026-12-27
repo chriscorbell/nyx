@@ -357,10 +357,10 @@ test "Live Words feeds the whole pre-roll first, then follows PCM across uneven 
     assert due.len() == 1 && due[0] is Command.FeedStream { gen: 1 }
 }
 
-// Opt in with BLOOD_HEX_TEST_PARAKEET pointing at the unified-en-0.6b Q8_0 GGUF.
+// Opt in with NYX_TEST_PARAKEET pointing at the unified-en-0.6b Q8_0 GGUF.
 test "Live Words keeps both opening words of quiet speech on the real buffered decoder" {
     provide { std.sys.Host, hex_host.AsrHost } {
-        let model = env_or("BLOOD_HEX_TEST_PARAKEET", "")
+        let model = env_or("NYX_TEST_PARAKEET", "")
         if model.len() == 0 { return }
         let .Ok((speech, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/term-parakeet-1.wav") else {
             assert false
@@ -394,7 +394,7 @@ test "Live Words keeps both opening words of quiet speech on the real buffered d
 
 test "Live Words keeps the start of repeated and new phrases after pauses" {
     provide { std.sys.Host, hex_host.AsrHost } {
-        let model = env_or("BLOOD_HEX_TEST_PARAKEET", "")
+        let model = env_or("NYX_TEST_PARAKEET", "")
         if model.len() == 0 { return }
         let .Ok((a, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/distractor-03.wav") else {
             assert false
@@ -540,10 +540,10 @@ test "LiveCaptionState continuous conveyor slides words progressively from off-s
     assert lc2.words.len() == 5
 }
 
-// Opt-in with BLOOD_HEX_TEST_PARAKEET, like the other decoder fixtures.
+// Opt-in with NYX_TEST_PARAKEET, like the other decoder fixtures.
 test "Live Words catches up from audio queued before the first model-ready event" {
     provide { std.sys.Host, hex_host.AsrHost } {
-        let model = env_or("BLOOD_HEX_TEST_PARAKEET", "")
+        let model = env_or("NYX_TEST_PARAKEET", "")
         if model.len() == 0 { return }
         let .Ok((pcm, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/term-parakeet-1.wav") else {
             assert false

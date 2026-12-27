@@ -87,17 +87,17 @@ test "paste picker day labels, distinct raw text, and 6-column legacy TSV fallba
 }
 
 test "vocabulary normalization, replacements, CSV and .hexwords roundtrip" {
-    assert vocab_normalize_term("  Blood\t  Hex \n") == "Blood Hex"
+    assert vocab_normalize_term("  Blood\t  Hex \n") == "Nyx"
     assert vocab_normalize_term(" \t\n ") == ""
     let terms: Vec<VocabTerm> = []
     terms.push(VocabTerm { term: "Open Code", sounds_like: ["open code", "opencode"] })
-    terms.push(VocabTerm { term: "Blood Hex", sounds_like: ["blood hacks"] })
+    terms.push(VocabTerm { term: "Nyx", sounds_like: ["blood hacks"] })
     let rules = vocab_to_replacements(terms.view_of())
     assert rules.len() == 4
     assert rules[0].find == "open code" && rules[0].replace == "Open Code" && rules[0].whole_word
-    assert rules[1].find == "blood hex" && rules[1].replace == "Blood Hex"
+    assert rules[1].find == "nyx" && rules[1].replace == "Nyx"
     assert rules[2].find == "opencode" && rules[2].replace == "Open Code"
-    assert rules[3].find == "blood hacks" && rules[3].replace == "Blood Hex"
+    assert rules[3].find == "blood hacks" && rules[3].replace == "Nyx"
 
     let csv_terms: Vec<VocabTerm> = []
     csv_terms.push(VocabTerm { term: "Hello, world", sounds_like: ["hello world", "hey, there", "say \"hi\""] })
@@ -112,13 +112,13 @@ test "vocabulary normalization, replacements, CSV and .hexwords roundtrip" {
     assert imported[0].sounds_like[2] == "say \"hi\""
 
     let base: Vec<VocabTerm> = []
-    base.push(VocabTerm { term: "Blood Hex", sounds_like: ["blood hacks"] })
+    base.push(VocabTerm { term: "Nyx", sounds_like: ["blood hacks"] })
     let incoming: Vec<VocabTerm> = []
     incoming.push(VocabTerm { term: "blood   hex", sounds_like: ["blud hex"] })
     incoming.push(VocabTerm { term: "OpenCode", sounds_like: [] })
     let merged = vocab_merge_terms(base.view_of(), incoming.view_of())
     assert merged.len() == 2
-    assert merged[0].term == "Blood Hex" && merged[0].sounds_like.len() == 2
+    assert merged[0].term == "Nyx" && merged[0].sounds_like.len() == 2
     assert merged[0].sounds_like[0] == "blood hacks" && merged[0].sounds_like[1] == "blud hex"
     assert merged[1].term == "OpenCode"
 

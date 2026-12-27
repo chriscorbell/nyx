@@ -1,4 +1,4 @@
-// Embedded JavaScriptCore bootstrap for Blood Hex's sandboxed `hex.config.ts` / `hex.config.js` host.
+// Embedded JavaScriptCore bootstrap for Nyx's sandboxed `hex.config.ts` / `hex.config.js` host.
 // Provides `@hex/commands`, `node:util` (`promisify`), config validation, transformation dispatch,
 // and spoken command matching with typed captures (digit, letter, choice, union, text).
 #ifndef HEX_JSC_RUNTIME_JS_H

@@ -384,7 +384,7 @@ static void test_meeting_capsule_contract(void) {
 }
 
 static void test_handle_leaks(void) {
-    const char *tsv = "0\t1\tHello world\tjust now\t\tHello world from Blood Hex\tToday\thello um world\tSlack\t1.8 s\t0\n";
+    const char *tsv = "0\t1\tHello world\tjust now\t\tHello world from Nyx\tToday\thello um world\tSlack\t1.8 s\t0\n";
     // Warm up once so one-time D2D/DWrite/WNDCLASS caches settle.
     for (int w = 0; w < 2; w++) {
         CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);

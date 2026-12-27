@@ -3,9 +3,9 @@
 
 int main(void) {
     @autoreleasepool {
-        NSData *src = [NSData dataWithContentsOfFile:@"BloodHex.metal"];
+        NSData *src = [NSData dataWithContentsOfFile:@"Nyx.metal"];
         char err[2048] = {0};
-        uint32_t handle = bm_custom_compile_msl(src.bytes, src.length, "blood_hex", err, sizeof err);
+        uint32_t handle = bm_custom_compile_msl(src.bytes, src.length, "nyx", err, sizeof err);
         if (!handle) { fprintf(stderr, "%s\n", err); return 1; }
         for (int size = 16; size <= 1024; size *= 2) {
             const int n = size * size * 4;

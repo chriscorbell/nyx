@@ -103,7 +103,7 @@ static void render_capsule_sheet(const char *out, const AwImg *thumb, bool dark,
         ac_view_free(&cv);
     }
     // Right column: saved (send split), saved (no sessions, copied), sending, sent (always + undo), error
-    const wchar_t *sess = L"#meta\tscope=github.com\ns1\tFix glass rim\tD:\\work\\blood-hex\t1\tSite rule\n";
+    const wchar_t *sess = L"#meta\tscope=github.com\ns1\tFix glass rim\tD:\\work\\nyx\t1\tSite rule\n";
     for (int r = 0; r < 5; r++) {
         ac_view_init(&cv, dark); cv.clock = 2.1;
         if (r == 0) {
@@ -137,8 +137,8 @@ static void render_picker_sheet(const char *out, const AwImg *thumb, bool dark, 
     HgGfx g = { 0 }; CHECK(hg_gfx_ensure(&g));
     const wchar_t *sess =
         L"#meta\tscope=github.com\n"
-        L"s1\tWindows Annotate\tD:\\work\\blood-hex\t1\tSite rule\n"
-        L"s2\tHUD shader polish\tD:\\work\\blood-hex\t0\t\n"
+        L"s1\tWindows Annotate\tD:\\work\\nyx\t1\tSite rule\n"
+        L"s2\tHUD shader polish\tD:\\work\\nyx\t0\t\n"
         L"s3\tRelease notes\tD:\\work\\docs\t0\t\n"
         L"s4\tAudio ring bench\tD:\\work\\hex-dsp\t0\t\n";
     for (int i = 0; i < 2; i++) {
