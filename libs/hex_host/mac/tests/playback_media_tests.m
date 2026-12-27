@@ -366,6 +366,36 @@ static void test_second_dictation_still_resumes_what_the_first_paused(void) {
     assert([copy_fake_jxa().lastObject isEqualToString:hex_now_playing_resume_script(4263)]);
 }
 
+// Dictation blanks what it heard of the media, so it has to know whether and when the media stopped.
+static void test_pause_result_waits_for_the_answer(void) {
+    reset_fake(HEX_MEDIA_PLAYER_MUSIC, @"Music\n");
+    set_fake_now_playing(@"paused 4263\n");
+    dispatch_semaphore_t gate = dispatch_semaphore_create(0);
+    dispatch_async(media_queue(), ^{
+        assert(dispatch_semaphore_wait(gate, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    });
+    assert(hex_mac_media_pause() == 1u);
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_PENDING);
+    dispatch_semaphore_signal(gate);
+    drain_media_queue();
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_PAUSED);
+
+    set_fake_now_playing(@"idle\n");
+    assert(hex_mac_media_pause() == 1u);
+    drain_media_queue();
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_NOTHING);
+
+    // The per-player fallback answers too, and so does a script that failed.
+    set_fake_now_playing(@"unknown\n");
+    assert(hex_mac_media_pause() == 1u);
+    drain_media_queue();
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_PAUSED);
+    set_fake_output(nil);
+    assert(hex_mac_media_pause() == 1u);
+    drain_media_queue();
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_NOTHING);
+}
+
 int main(void) {
     @autoreleasepool {
         test_pause_script_only_names_running_players();
@@ -383,7 +413,8 @@ int main(void) {
         test_media_already_paused_stays_paused();
         test_playing_app_is_paused_and_only_it_is_resumed_once();
         test_second_dictation_still_resumes_what_the_first_paused();
-        printf("playback_media_tests: 15/15 passed\n");
+        test_pause_result_waits_for_the_answer();
+        printf("playback_media_tests: 16/16 passed\n");
     }
     return 0;
 }

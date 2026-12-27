@@ -36,7 +36,7 @@ static NSString *hex_now_playing_pause_script(void) {
         @"    if (now.localIsPlaying !== true) return 'unknown';\n"
         @"    const pid = player();\n"
         @"    if (!$.MRMediaRemoteSendCommand(1, $())) return 'unknown';\n"
-        @"    for (let i = 0; i < 100 && now.localIsPlaying; i++) $.NSThread.sleepForTimeInterval(0.01);\n"
+        @"    for (let i = 0; i < 200 && now.localIsPlaying; i++) $.NSThread.sleepForTimeInterval(0.005);\n"
         @"    return 'paused ' + pid;\n");
 }
 

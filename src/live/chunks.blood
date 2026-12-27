@@ -95,7 +95,7 @@ priv fn live_feed_pauses(
 priv fn live_tick_pauses(mut app: LiveRuntime, asr: u64, now_ns: u64, mut followups: Vec<Event>)
     needs { hex_host.AsrHost, hex_host.PasteHost }
 {
-    if !app.machine.is_active() || app.pauses.gen != app.machine.gen || !live_pauses_enabled(app.machine.cfg, app.models) {
+    if !live_media_ready(mut app, now_ns) || !app.machine.is_active() || app.pauses.gen != app.machine.gen || !live_pauses_enabled(app.machine.cfg, app.models) {
         return
     }
     let sealed = live_feed_pauses(

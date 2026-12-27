@@ -641,6 +641,7 @@ typedef struct {
     pthread_mutex_t mu;
     uint64_t        gen;
     bool            want_paused;
+    uint64_t        pause_result; // for `gen`: what the last pause found, see hex_mac_media_pause_result
     uint32_t        paused_mask; // owned exclusively by media_queue()
     pid_t           paused_pid;  // the player now_playing.h paused; owned exclusively by media_queue()
 } HexMediaState;
@@ -649,6 +650,7 @@ static HexMediaState g_media = {
     .mu = PTHREAD_MUTEX_INITIALIZER,
     .gen = 0u,
     .want_paused = false,
+    .pause_result = HEX_MEDIA_PAUSE_PENDING,
     .paused_mask = 0u,
     .paused_pid = 0,
 };
@@ -664,6 +666,12 @@ static dispatch_queue_t media_queue(void) {
     return q;
 }
 
+static void hex_media_pause_finish(uint64_t my_gen, bool paused) {
+    pthread_mutex_lock(&g_media.mu);
+    if (g_media.gen == my_gen) g_media.pause_result = paused ? HEX_MEDIA_PAUSE_PAUSED : HEX_MEDIA_PAUSE_NOTHING;
+    pthread_mutex_unlock(&g_media.mu);
+}
+
 static void hex_media_pause_on_queue(uint64_t my_gen) {
     @autoreleasepool {
         pthread_mutex_lock(&g_media.mu);
@@ -674,14 +682,17 @@ static void hex_media_pause_on_queue(uint64_t my_gen) {
         pid_t pid = 0;
         HexNowPlaying now = hex_now_playing_parse(g_media_ops.run_jxa(hex_now_playing_pause_script()), &pid);
         if (now == HEX_NOW_PLAYING_PAUSED) g_media.paused_pid = pid;
-        if (now != HEX_NOW_PLAYING_UNKNOWN) return;
+        if (now != HEX_NOW_PLAYING_UNKNOWN) {
+            hex_media_pause_finish(my_gen, now == HEX_NOW_PLAYING_PAUSED);
+            return;
+        }
 
         uint32_t running_mask = g_media_ops.running_mask();
         NSString *script = hex_media_pause_script(running_mask);
-        if (!script) return;
-        NSString *out = g_media_ops.run_script(script);
-        if (!out) return;
-        g_media.paused_mask |= (hex_media_parse_paused_mask(out) & running_mask);
+        NSString *out = script ? g_media_ops.run_script(script) : nil;
+        uint32_t paused = hex_media_parse_paused_mask(out) & running_mask;
+        g_media.paused_mask |= paused;
+        hex_media_pause_finish(my_gen, paused != 0u);
     }
 }
 
@@ -713,11 +724,19 @@ uint64_t hex_mac_media_pause(void) {
     pthread_mutex_lock(&g_media.mu);
     uint64_t my_gen = ++g_media.gen;
     g_media.want_paused = true;
+    g_media.pause_result = HEX_MEDIA_PAUSE_PENDING;
     dispatch_async(media_queue(), ^{
         hex_media_pause_on_queue(my_gen);
     });
     pthread_mutex_unlock(&g_media.mu);
     return 1u;
+}
+
+uint64_t hex_mac_media_pause_result(void) {
+    pthread_mutex_lock(&g_media.mu);
+    uint64_t result = g_media.pause_result;
+    pthread_mutex_unlock(&g_media.mu);
+    return result;
 }
 
 uint64_t hex_mac_media_resume(void) {

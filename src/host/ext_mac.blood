@@ -78,6 +78,12 @@ priv fn host_media_pause() -> bool needs { hex_host.AudioHost } {
     hex_host.AudioHost.media_pause() != 0
 }
 
+/// `None` until the last pause has an answer, then whether it stopped something that was playing.
+priv fn host_media_paused() -> Option<bool> needs { hex_host.AudioHost } {
+    let r = hex_host.AudioHost.media_pause_result()
+    if r == 0 { .None } else { .Some(r == 2) }
+}
+
 priv fn host_media_resume() -> bool needs { hex_host.AudioHost } {
     hex_host.AudioHost.media_resume() != 0
 }
