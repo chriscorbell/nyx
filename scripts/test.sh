@@ -108,18 +108,38 @@ done < <(
 PART_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nyx-test.XXXXXX")"
 
 # Blood 0.0.23 query-v2 tests the captured checkout directly (--store-branch is not accepted by test).
-run_blood_tests() {
+blood_test() {
 if hex_is_windows; then
   (
     # Include delayimp.lib because lld-link requires __delayLoadHelper2 whenever /DELAYLOAD is
     # set, including for pure-Blood test binaries (hex_dsp, hex_asr, hex_net) that omit hex_host.
     export _LINK_="/DELAYLOAD:vulkan-1.dll delayimp.lib"
     export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}_LINK_"
-    "$BLOOD" --db "$DB" test "${TEST_FILES[@]}"
+    "$BLOOD" --db "$DB" test "$@"
   )
 else
-  "$BLOOD" --db "$DB" test "${TEST_FILES[@]}"
+  "$BLOOD" --db "$DB" test "$@"
 fi
+}
+
+# Blood 0.0.23 builds a package's tests as one program, but only up to 512 of them. Past that it builds
+# a program per folder, and each one compiles the app again. src/ alone is past it, so the files go in
+# passes that stay under the limit.
+MAX_TESTS_PER_PASS=450
+run_blood_tests() {
+  local f n rc=0 in_pass=0 pass=()
+  for f in "${TEST_FILES[@]}"; do
+    n="$(grep -c '^test "' "$f" || true)"
+    if [ "$in_pass" -gt 0 ] && [ $((in_pass + n)) -gt "$MAX_TESTS_PER_PASS" ]; then
+      blood_test "${pass[@]}" || rc=$?
+      pass=()
+      in_pass=0
+    fi
+    pass+=("$f")
+    in_pass=$((in_pass + n))
+  done
+  blood_test "${pass[@]}" || rc=$?
+  return "$rc"
 }
 
 run_lint() {
