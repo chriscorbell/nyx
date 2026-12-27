@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Warm Blood and native sanitizer tests, static lint, file line-budget check (<= 800 lines), and color-lint gate.
 #
-# Usage: scripts/test.sh [--only checks|tests]
+# Usage: scripts/test.sh [--only checks|tests] [--shard K/N]
 #   (no arguments)  Everything.
 #   --only checks   Everything except the Blood tests: budgets, workspace type-check, lint, native host suites.
 #   --only tests    The Blood tests alone. CI runs the two halves on separate runners.
+#   --shard K/N     One share of the Blood tests. The first covers every package but src/, and the others split src/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -14,12 +15,18 @@ DB="${BLOOD_DB:-${B2_DB:-$ROOT/.blood/store}}"
 BRANCH="${BLOOD_BRANCH:-main}"
 [ -x "$BLOOD" ] || { echo "test.sh: run ./scripts/bootstrap.sh first" >&2; exit 1; }
 ONLY=""
+SHARD="1/1"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --only) ONLY="${2:?--only requires checks or tests}"; shift 2 ;;
-    *) echo "usage: scripts/test.sh [--only checks|tests]" >&2; exit 2 ;;
+    --only)  ONLY="${2:?--only requires checks or tests}"; shift 2 ;;
+    --shard) SHARD="${2:?--shard requires K/N}"; shift 2 ;;
+    *) echo "usage: scripts/test.sh [--only checks|tests] [--shard K/N]" >&2; exit 2 ;;
   esac
 done
+if ! [[ "$SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${SHARD%/*}" -gt "${SHARD#*/}" ]; then
+  echo "test.sh: --shard takes K/N with K from 1 to N (got '$SHARD')" >&2
+  exit 2
+fi
 case "$ONLY" in
   "")     PARTS=(run_blood_tests run_lint run_host_tests) ;;
   checks) PARTS=(run_lint run_host_tests) ;;
@@ -75,10 +82,20 @@ load_store() {
   fi
 }
 if [ -z "$ONLY" ]; then load_store; fi
+# Every test file lands in exactly one shard, so shards 1/N to N/N together run the whole suite.
+SRC_FILES=0
+in_shard() {
+  local shard=1 shards="${SHARD#*/}"
+  if [ "$shards" -gt 1 ] && [[ "$1" == src/* ]]; then
+    shard=$((SRC_FILES % (shards - 1) + 2))
+    SRC_FILES=$((SRC_FILES + 1))
+  fi
+  [ "$shard" -eq "${SHARD%/*}" ]
+}
 TEST_FILES=()
 while IFS= read -r f; do
   f="${f%$'\r'}"
-  [ -n "$f" ] && TEST_FILES+=("$f")
+  if [ -n "$f" ] && in_shard "$f"; then TEST_FILES+=("$f"); fi
 done < <(
   {
     printf '%s\n' pkg/ui/text_field_tests.blood
