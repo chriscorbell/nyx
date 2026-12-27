@@ -6,14 +6,15 @@ without editing, pasted fast, with nothing leaving the machine unless you ask fo
 
 ## Where it stands (2026-12-27)
 
-Measured on Linux x86_64 with a 32-core CPU:
+Measured on Linux x86_64 with a 32-core CPU unless noted:
 
 | Check | Result |
 |---|---|
-| Test suite | 790/790 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
+| Test suite | 791/791 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
 | Release build | 33 s compile, 18 MB binary |
 | Parakeet 0.6B, CPU only | 11.0 s of speech in 491 ms, 12.0 s in 538 ms |
-| macOS, Windows, microphones, live paste | Not tested in this fork yet |
+| macOS on an M5 Pro | 791/791 pass, dev app builds and signs in 26 s |
+| Windows, live microphones, live paste | Not tested in this fork yet |
 
 Upstream reports a 96 ms median from end of capture to paste for Parakeet on macOS.
 
@@ -51,7 +52,7 @@ Smart Cleanup should handle much of row 1 on macOS. Nothing in the app can do ro
   the cleaned text rather than the rewritten text.
 - **Speed is a feature.** Every stage has a deadline and a fallback. A slow model never holds up a
   paste.
-- **Local by default.** A user-supplied endpoint may come later, clearly labeled and off by default.
+- **Local only, permanently.** No cloud model, no hosted option and no bring-your-own endpoint.
 - **Always reversible.** The raw transcript is kept, and one shortcut swaps the pasted text back.
 - **Measured.** No quality or speed claim without a repeatable benchmark in the repo.
 
@@ -89,11 +90,12 @@ words; zero changed numbers, names or negations on the benchmark set.
 ## Phases
 
 ### 0. Foundation
-- Own name, bundle IDs, data folder, icon and update server. Today's builds share `~/.blood-hex` and
-  bundle IDs with upstream's beta, and release builds are wired to upstream's update feed.
-- CI on `main` (the workflows only trigger on a branch named `blood`).
-- A faster test script: run the Blood tests, lint and C suites in parallel.
-- A macOS build-and-test loop.
+- [x] Own name, bundle IDs and data folder, with upstream's update feed removed.
+- [x] Repeatable upstream sync that renames before it merges.
+- [x] Faster test script, and a macOS build-and-test loop over SSH.
+- [ ] CI on `main`: enabled, first run still to be checked.
+- [ ] Own icon and artwork, replacing Hex's.
+- [ ] Own model folder. Nyx still reads and writes Hex 3's shared one.
 
 ### 1. Benchmark
 - A public, synthetic set of about 300 dictations covering corrections, lists, email, chat, code
@@ -141,12 +143,11 @@ Reported against upstream's beta.5 and still open there on 2026-12-27. Check eac
   on our schedule. It also narrows who can contribute, so the contributor guide matters.
 - **Divergence.** Upstream is moving quickly. New work goes in new modules where possible, and
   `upstream/blood` gets merged regularly.
-- **The name.** The MIT license covers the code, not the Hex or Blood Hex names and artwork.
+- **The name.** Nyx is also a Tor status monitor that Debian ships as the `nyx` package, so our Linux
+  package and command need a different name there. Do a proper trademark check before launch.
 
 ## Working with upstream
 
-```sh
-git remote add upstream https://github.com/anomalyco/hex   # once per clone
-git fetch --no-tags upstream blood
-git merge FETCH_HEAD
-```
+`bash scripts/sync-upstream.sh` fetches upstream's `blood` branch, renames it to Nyx on the
+`upstream-nyx` branch, and merges that here. Our changes only conflict where upstream really edited
+the same lines.

@@ -64,7 +64,12 @@ done < <(
     grep -rl --include='*.blood' '^test "' cmd/ src/ libs/hex_dsp/ libs/hex_asr/ libs/hex_net/ libs/hex_host/ tools/hot_dev/ tools/hud_bench/ tools/icon/ 2>/dev/null || true
   } | sort -u
 )
+# Blood tests, lint and the native host suites don't depend on each other, so they run side by side.
+# Each part logs to its own file; the logs print in order once all of them finish.
+PART_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nyx-test.XXXXXX")"
+
 # Blood 0.0.23 query-v2 tests the captured checkout directly (--store-branch is not accepted by test).
+run_blood_tests() {
 if hex_is_windows; then
   (
     # Include delayimp.lib because lld-link requires __delayLoadHelper2 whenever /DELAYLOAD is
@@ -76,7 +81,9 @@ if hex_is_windows; then
 else
   "$BLOOD" --db "$DB" test "${TEST_FILES[@]}"
 fi
+}
 
+run_lint() {
 LINT_RC=0
 LINT_OUT="$("$BLOOD" --db "$DB" --store-branch "$BRANCH" lint cmd/ src/ libs/hex_dsp/ libs/hex_asr/ libs/hex_net/ libs/hex_host/ tools/hot_dev/ tools/hud_bench/ tools/icon/ 2>&1)" || LINT_RC=$?
 printf '%s\n' "$LINT_OUT"
@@ -84,8 +91,10 @@ if [[ "$LINT_RC" -ne 0 || "$LINT_OUT" != *"ok: 0 lint findings"* ]]; then
   echo "test.sh: expected 0 lint findings in src/, libs/, and tools/ (rc=$LINT_RC)" >&2
   exit 1
 fi
+}
 
 # 4. Exercise production host code with sanitizers, without opening any devices.
+run_host_tests() {
 if [ "$(uname -s)" = Darwin ]; then
   make -s -j4 -f libs/hex_host/mac/tests/Makefile test
 elif [ "$(uname -s)" = Linux ]; then
@@ -229,4 +238,23 @@ elif hex_is_windows; then
   rm -rf "$WIN_TEST_DIR/cap-scratch" "$WIN_TEST_DIR/uia-scratch"
   echo "test.sh: all 12 Windows C11 host test suites passed."
 fi
+}
 
+PARTS=(run_blood_tests run_lint run_host_tests)
+PIDS=()
+for part in "${PARTS[@]}"; do
+  ( set -euo pipefail; "$part" ) >"$PART_DIR/$part.log" 2>&1 &
+  PIDS+=("$!")
+done
+FAILED=0
+for i in "${!PARTS[@]}"; do
+  rc=0
+  wait "${PIDS[$i]}" || rc=$?
+  cat "$PART_DIR/${PARTS[$i]}.log"
+  if [ "$rc" -ne 0 ]; then
+    echo "test.sh: ${PARTS[$i]} failed (exit=$rc)" >&2
+    FAILED=1
+  fi
+done
+rm -rf "$PART_DIR"
+exit "$FAILED"

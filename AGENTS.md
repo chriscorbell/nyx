@@ -1,6 +1,14 @@
 # Nyx
 
-Native voice dictation and transcription app written in **Blood** (`anomalyco/hex`, `blood` branch; Hex 3 in Rust lives on `dev`). Open pull requests for Nyx against `blood`.
+Native, local-only voice dictation written in **Blood**. Forked from the `blood` branch of `anomalyco/hex` and renamed. Work lands on `main`. The plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Decisions that don't change
+
+- **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and later the app updater.
+- **Meaning first.** Post-processing never changes a name, number, date, negation or commitment. When a check fails or a model is late, paste the simpler text.
+- **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so upstream merges stay clean. Everything a user can see says Nyx.
+- **Upstream changes arrive through `scripts/sync-upstream.sh` only.** It renames upstream's tree before merging. Never merge `upstream/blood` directly. Put new features in new files where possible.
+- **The updater is off** until Nyx has its own release feed. Never point it at upstream's.
 
 ## Quick Start
 
@@ -10,6 +18,7 @@ Native voice dictation and transcription app written in **Blood** (`anomalyco/he
 ./scripts/test.sh               # line budget (<=800), optional color-lint (0), workspace tests, blood lint (0), native host suites
 ./scripts/build.sh --dev        # compiles staged binary & signs isolated Nyx Dev.app on macOS
 ./scripts/run.sh                # launches isolated dev build (~/.nyx-dev, never disturbs Hex)
+./scripts/mac-remote.sh setup   # build and test on a Mac over SSH (set NYX_MAC_HOST)
 ./scripts/ctl.sh state          # headless control socket (state|mode|level|screenshot|transcribe|history|reload-shaders|quit)
 ./scripts/store.sh check        # semantic store inspection (check, test, lint, show, map)
 ```
