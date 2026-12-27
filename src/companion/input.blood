@@ -1,6 +1,6 @@
 /// Companion-window state and input routing: pointer tracking for hover / press feedback
 /// (`EV_MOVE` with negative coordinates means the pointer left), page and list scrolling, sidebar
-/// and Cmd+1..5 tab switching, the sidebar's OpenCode credit link, per-pane click dispatch, and UTF-8 text entry for History search and
+/// and Cmd+1..5 tab switching, per-pane click dispatch, and UTF-8 text entry for History search and
 /// the Vocabulary add bar. Unit-testable without a GPU; zero hex_host imports.
 namespace hex
 
@@ -219,8 +219,6 @@ priv enum HistoryUiAction {
     Modes { act: ModesUiAction }
     Labs { act: LabsAction }
     Onboarding { act: OnboardingAction }
-    /// The sidebar's `Built with OpenCode` credit: open opencode.ai.
-    OpenOpenCode
     Close
     Quit
 }
@@ -444,7 +442,6 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
             clamp_page_scroll(mut st, snap)
             return r
         }
-        if rect_contains(sidebar_credit_rect(st.height), x, y) { return .OpenOpenCode }
         let hidden_search = st.tab is .History && !history_show_controls(st)
         if !hidden_search && st.field_pointer(ev) { return .None }
         return match st.tab {

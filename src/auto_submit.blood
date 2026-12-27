@@ -3,7 +3,7 @@
 ///
 /// Safety invariants:
 ///   - Waits at least `AUTO_SUBMIT_SETTLE_NS` (100 ms) after `Cmd+V` so async clipboard apps
-///     (OpenCode Rune, Electron, browsers) finish pasting before Return arrives.
+///     (Electron, browsers) finish pasting before Return arrives.
 ///   - Any physical key or pointer activity during the 380 ms window cancels Return,
 ///     including input between release and a delayed paste.
 ///   - Verifies the frontmost app bundle still matches at Return fire time (switching apps aborts).
@@ -14,60 +14,52 @@ namespace hex
 priv const AUTO_SUBMIT_SETTLE_NS: u64 = 100_000_000
 priv const AUTO_SUBMIT_ESCAPE_WINDOW_NS: u64 = 380_000_000
 
-priv const AUTO_APP_OPENCODE_RUNE: u32 = 1u32
 priv const AUTO_APP_CLAUDE: u32 = 2u32
 priv const AUTO_APP_SLACK: u32 = 4u32
 priv const AUTO_APP_MESSAGES: u32 = 8u32
 priv const AUTO_APP_GHOSTTY: u32 = 16u32
 priv const AUTO_APP_TERMINAL: u32 = 32u32
 
-priv const AUTO_SUBMIT_APP_COUNT: u64 = 6
-/// OpenCode Rune is enabled out of the box.
-priv const AUTO_SUBMIT_DEFAULT_MASK: u32 = AUTO_APP_OPENCODE_RUNE
+priv const AUTO_SUBMIT_APP_COUNT: u64 = 5
+/// No app is on until the user picks one: pressing Return sends the message.
+priv const AUTO_SUBMIT_DEFAULT_MASK: u32 = 0u32
 
 @budget(max_heap_allocs: 0)
 priv fn auto_submit_app_bit(i: u64) -> u32 {
     match i {
-        0 => AUTO_APP_OPENCODE_RUNE
-        1 => AUTO_APP_CLAUDE
-        2 => AUTO_APP_SLACK
-        3 => AUTO_APP_MESSAGES
-        4 => AUTO_APP_GHOSTTY
+        0 => AUTO_APP_CLAUDE
+        1 => AUTO_APP_SLACK
+        2 => AUTO_APP_MESSAGES
+        3 => AUTO_APP_GHOSTTY
         _ => AUTO_APP_TERMINAL
     }
 }
 
 priv fn auto_submit_app_label(i: u64) -> str {
     match i {
-        0 => "OpenCode Rune"
-        1 => "Claude"
-        2 => "Slack"
-        3 => "Messages"
-        4 => "Ghostty"
+        0 => "Claude"
+        1 => "Slack"
+        2 => "Messages"
+        3 => "Ghostty"
         _ => "Terminal"
     }
 }
 
 priv fn auto_submit_app_slug(i: u64) -> str {
     match i {
-        0 => "anomaly.opencode-rune"
-        1 => "com.anthropic.claudefordesktop"
-        2 => "com.tinyspeck.slackmacgap"
-        3 => "com.apple.MobileSMS"
-        4 => "com.mitchellh.ghostty"
+        0 => "com.anthropic.claudefordesktop"
+        1 => "com.tinyspeck.slackmacgap"
+        2 => "com.apple.MobileSMS"
+        3 => "com.mitchellh.ghostty"
         _ => "com.apple.Terminal"
     }
 }
 
 /// Maps any known bundle ID, Linux app ID, or Windows `.exe` name (including aliases like
-/// dev/desktop OpenCode Rune or iTerm2) to its preset bit, case-insensitively.
+/// iTerm2) to its preset bit, case-insensitively.
 priv fn auto_submit_bundle_bit(bundle_id: str) -> u32 {
     let b = std.text.lower(bundle_id.trim())
     match b {
-        "anomaly.opencode-rune" | "com.kitlangton.opencode-rune"
-        | "com.kitlangton.opencode-rune-desktop" | "opencode-rune"
-        | "ai.opencode.desktop" | "ai.opencode.desktop.dev"
-        | "opencode-rune.exe" | "opencode.exe" | "opencode-desktop.exe" => AUTO_APP_OPENCODE_RUNE
         "com.anthropic.claudefordesktop" | "claude" | "claude.exe" => AUTO_APP_CLAUDE
         "com.tinyspeck.slackmacgap" | "slack" | "slack.exe" => AUTO_APP_SLACK
         "com.apple.mobilesms" | "messages" => AUTO_APP_MESSAGES
@@ -96,7 +88,7 @@ priv fn auto_submit_matches(mask: u32, extra: [str], bundle_id: str) -> bool {
     false
 }
 
-/// Compact summary for the General settings row (`"Off"`, `"OpenCode Rune"`, or `"2 apps"`).
+/// Compact summary for the General settings row (`"Off"`, `"Slack"`, or `"2 apps"`).
 priv fn auto_submit_summary(mask: u32, extra_count: u64) -> str {
     let count: u64 = extra_count
     let single_idx: u64 = 0

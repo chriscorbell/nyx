@@ -128,28 +128,6 @@ priv fn sidebar_hit(x: f32, y: f32) -> Option<WindowTab> {
     .None
 }
 
-/// Credit line text: a quiet lead-in, then the product name one weight up (Hex's
-/// `built_with_opencode`), set as one line would be: "OpenCode" starts exactly one natural
-/// word space after "with". CoreText-measured at 11 pt SF Pro: Regular "Built with " advances
-/// 51.75 pt including its space (the estimate ran 0.8 pt short and crowded the two words);
-/// Semibold "OpenCode" inks 0.63 + 56.33 pt; its width here balances "B"'s 0.99 pt leading side
-/// bearing and lands the hover pill's right edge on the 2x pixel grid (measured: 5.0 pt of pill
-/// beyond the ink at both ends). On Linux, FreeType/HarfBuzz defaults can be wider than SF Pro
-/// (DejaVu Sans 11 pt measures 51.77 pt for "Built with", 55.27 pt with its space, and 63.48 pt
-/// for Bold "OpenCode"), so leave room for the word space and hover pill without colliding.
-priv const CREDIT_LEAD: str = "Built with "
-priv const CREDIT_NAME: str = "OpenCode"
-priv const CREDIT_LEAD_W: f32 = if std.os.linux() { 55.0 } else { 51.75 }
-priv const CREDIT_NAME_W: f32 = if std.os.linux() { 63.5 } else { 57.75 }
-
-/// Clickable `Built with OpenCode` link pill on the last footer line: the line's advance plus a
-/// 4 pt inset each side, so it sits left = 12 pt == bottom = 12 pt from the window corner.
-@budget(max_heap_allocs: 0)
-priv fn sidebar_credit_rect(h_pt: f32) -> ui.Rect {
-    let x = DS_NAV_INSET + DS_NAV_TILE_X
-    ui.Rect.new(x - DS_SPACE_1, h_pt - DS_FOOTER_CY - 10.0, CREDIT_LEAD_W + CREDIT_NAME_W + DS_SPACE_1 * 2.0, 20.0)
-}
-
 /// "0.1.0-blood" -> "0.1.0".
 priv fn short_version(v: str) -> str {
     for i in 0..v.len() {
@@ -259,17 +237,9 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     draw_app_mark(mut fb, st, st.app_icon, icon_r, full)
     let fx = DS_NAV_INSET + DS_NAV_TILE_X
     let fw = DS_SIDEBAR_W - fx * 2.0
-    let cy2 = h_pt - DS_FOOTER_CY
-    let cy1 = cy2 - DS_FOOTER_LINE
+    let cy = h_pt - DS_FOOTER_CY
     let brand = if st.app_name.len() > 0 { st.app_name } else { "Nyx" }
-    push_text(mut fb, mut tb, text_line(fx, cy1, fw, DS_FONT_MICRO), full, "${brand}  ${format_sidebar_version(st.app_version)}", DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
-    let credit = sidebar_credit_rect(h_pt)
-    let cfx = st.pointer.on(credit)
-    if !(cfx is .Idle) { fill_rect(mut fb, credit, full, DS_R_BADGE, pal.row_hover) }
-    // One ink for both words (weight alone sets the name apart); both lift together on hover.
-    let ink = if cfx is .Idle { pal.label_tertiary } else { pal.label_secondary }
-    push_text(mut fb, mut tb, text_line(fx, cy2, fw, DS_FONT_MICRO), full, CREDIT_LEAD, DS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, ink)
-    push_text(mut fb, mut tb, text_line(fx + CREDIT_LEAD_W, cy2, fw - CREDIT_LEAD_W, DS_FONT_MICRO), full, CREDIT_NAME, DS_FONT_MICRO, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, ink)
+    push_text(mut fb, mut tb, text_line(fx, cy, fw, DS_FONT_MICRO), full, "${brand}  ${format_sidebar_version(st.app_version)}", DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
     if std.os.windows() {
         draw_win_titlebar_brand(mut fb, mut tb, st, full, pal)
     } else if st.opaque_sidebar {
