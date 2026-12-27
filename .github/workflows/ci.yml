@@ -110,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [test, checks, package]
+        part: [test-1, test-2, test-3, checks, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -153,10 +153,12 @@ jobs:
           CMAKE_GENERATOR=Ninja bash scripts/build-transcribe.sh linux-x86_64 --install
 
       - name: Run workspace tests
-        if: matrix.part == 'test'
+        if: startsWith(matrix.part, 'test-')
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          bash scripts/test.sh --only tests
+          bash scripts/test.sh --only tests --shard "${PART#test-}/3"
 
       - name: Type-check and lint the workspace, and run the Linux host suite
         if: matrix.part == 'checks'
@@ -337,7 +339,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [test, checks, package]
+        part: [test-1, test-2, test-3, checks, package]
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -419,11 +421,13 @@ jobs:
           bash scripts/bootstrap.sh
 
       - name: Run workspace tests
-        if: matrix.part == 'test'
+        if: startsWith(matrix.part, 'test-')
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
           mkdir -p "$(cygpath -u "$BLOOD_CACHE_DIR")"
-          bash scripts/test.sh --only tests
+          bash scripts/test.sh --only tests --shard "${PART#test-}/3"
 
       - name: Type-check and lint the workspace, and run the Windows host suites
         if: matrix.part == 'checks'
