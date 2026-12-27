@@ -239,11 +239,12 @@ download_toolchain_asset() {
 # Downloads GitHub's ready-made archive of each commit in fetch_refs. Fetching a commit with git makes
 # GitHub pack it first, which usually takes 25 seconds. install_pkg_bundle checks the unpacked files
 # against pinned SHA-256 sums either way, and falls back to git for other hosts or a failed download.
+# A download that crawls (under 1 MB/s for 15 seconds) is dropped and retried, since a new connection is usually fast.
 fetch_pkg_archives() {
   local ref pid rc=0 pids=()
   [[ "$BLOOD_GIT_URL" == https://github.com/*.git ]] && command -v curl >/dev/null 2>&1 || return 1
   for ref in "${fetch_refs[@]}"; do
-    curl -fsSL --retry 3 --retry-delay 2 --max-time 120 "${BLOOD_GIT_URL%.git}/archive/$ref.tar.gz" -o "$tmp_dl/$ref.tar.gz" &
+    curl -fsSL --retry 3 --retry-delay 2 --speed-limit 1000000 --speed-time 15 "${BLOOD_GIT_URL%.git}/archive/$ref.tar.gz" -o "$tmp_dl/$ref.tar.gz" &
     pids+=("$!")
   done
   for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
