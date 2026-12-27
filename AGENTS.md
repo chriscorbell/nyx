@@ -4,11 +4,13 @@ Native, local-only voice dictation written in **Blood**. Forked from the `blood`
 
 ## Decisions that don't change
 
-- **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and later the app updater.
+- **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and released builds checking for a new version of Nyx.
 - **Meaning first.** Post-processing never changes a name, number, date, negation or commitment. When a check fails or a model is late, paste the simpler text.
 - **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so upstream merges stay clean. Everything a user can see says Nyx.
 - **Upstream changes arrive through `scripts/sync-upstream.sh` only.** It renames upstream's tree before merging. Never merge `upstream/blood` directly. Put new features in new files where possible.
-- **The updater is off** until Nyx has its own release feed. Never point it at upstream's.
+- **Updates come only from Nyx's own feed**, and only to builds made by `scripts/release.sh`. Never point the updater at
+  upstream's. An update must satisfy the installed app's signing requirement, so every release uses the same certificate.
+  See [docs/releasing.md](docs/releasing.md).
 
 ## Quick Start
 

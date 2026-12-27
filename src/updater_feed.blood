@@ -1,0 +1,71 @@
+/// Where an installed Nyx looks for updates, and which updates it accepts.
+///
+/// Only a build made by `scripts/release.sh` carries a feed address, as a file in its resources that
+/// the app's signature covers. Local builds have none, so they never check.
+///
+/// An update has to satisfy the installed app's own designated requirement, which is how macOS itself
+/// decides that two builds are the same app. That keeps the microphone and accessibility permissions
+/// across updates, and nothing about the signer has to be written into this repository.
+/// Zero `hex_host` imports.
+namespace hex
+
+priv const UPDATER_BASE_URL: str = "https://chriscorbell.github.io/nyx"
+priv const UPDATER_FEED_FILE: str = "Contents/Resources/update-feed"
+/// A feed on this machine, for trying a real update without publishing one.
+priv const UPDATER_LOCAL_FEED: str = "http://127.0.0.1:"
+
+/// Nyx's own feed or one on this machine. Never another project's.
+priv fn updater_feed_allowed(feed: str) -> bool {
+    feed == UPDATER_BASE_URL || (feed.starts_with(UPDATER_LOCAL_FEED) && !feed.contains("@"))
+}
+
+/// The feed the bundle was built with, or an empty string.
+priv fn updater_read_feed(bundle_path: str) -> str needs { std.sys.Fs } {
+    if bundle_path.len() == 0 { return "" }
+    let raw = try { std.sys.Fs.read_text("${bundle_path}/${UPDATER_FEED_FILE}")? } catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return ""
+    }
+    let feed = raw.trim()
+    if updater_feed_allowed(feed) { feed.clone() } else { "" }
+}
+
+/// Reads the requirement out of `codesign -d -r-`. A build signed without a certificate is only ever
+/// the same app as itself, so it has nothing an update could satisfy.
+priv fn updater_parse_requirement(out: str) -> Option<str> {
+    let marker = "designated => "
+    for line in out.split("\n") {
+        let at = line.find(marker) ?? continue
+        let req = line[at + marker.len()..line.len()].trim()
+        if !req.contains("identifier \"${UPDATER_BUNDLE_ID}\"") || !req.contains("certificate ") { return .None }
+        return .Some(req.clone())
+    }
+    .None
+}
+
+/// The feed decides what is current, but it can't take an installed app back to an older version.
+priv fn updater_is_newer(candidate: str, installed: str) -> bool {
+    (local_api_compare_semver(candidate, installed) ?? 0i64) > 0i64
+}
+
+priv fn updater_ctl_line(u: UpdaterSnap) -> str {
+    let phase = match u.phase {
+        UpdaterPhase.Idle => "idle"
+        UpdaterPhase.Checking => "checking"
+        UpdaterPhase.UpToDate => "up-to-date"
+        UpdaterPhase.Available => "available"
+        UpdaterPhase.Downloading => "downloading"
+        UpdaterPhase.ReadyToRestart => "ready"
+        UpdaterPhase.Applying => "installing"
+        UpdaterPhase.Error => "error"
+    }
+    "phase=${phase} current=${u.current_version} available=${u.available_version} waiting=${u.pending_restart} error=${format_single_line(u.error_msg, 120)}\n"
+}
+
+/// `ctl update` does what the Updates button does next: check, then download, then restart.
+/// `ctl update status` only reports.
+priv fn ctl_update(mut app: LiveRuntime, act: bool) -> str {
+    if !app.settings.updater.enabled { return "err this build has no update feed\n" }
+    if act { request_updater_action(mut app) }
+    updater_ctl_line(app.settings.updater)
+}

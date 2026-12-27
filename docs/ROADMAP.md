@@ -138,7 +138,7 @@ words; zero changed numbers, names or negations on the benchmark set.
 - Accessibility pass: VoiceOver, reduced motion, contrast, keyboard-only use.
 
 ### 5. Launch
-- Signed and notarized builds with our own updater, website, documentation, contributor guide and
+- Signed and notarized builds (the updater is ready, see [releasing.md](releasing.md)), website, documentation, contributor guide and
   published benchmark results.
 
 ## Known upstream bugs to fix early

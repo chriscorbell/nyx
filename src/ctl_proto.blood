@@ -38,6 +38,7 @@ priv enum CtlCommand {
     ListModels
     SelectModel { query: str }
     ImportHex { dry_run: bool }
+    Update { act: bool }
     SetSnippets { raw: str }
     Stats
     PlayAudio { id: i64 }
@@ -305,6 +306,8 @@ priv fn parse_ctl_command(raw: str) -> CtlCommand {
             .None => .Invalid { message: "err invalid id\n" }
         }
     }
+    if req == "update" { return .Update { act: true } }
+    if req == "update status" { return .Update { act: false } }
     if req == "import-hex" { return .ImportHex { dry_run: false } }
     if req == "import-hex dry" || req == "import-hex --dry-run" { return .ImportHex { dry_run: true } }
     if req.starts_with("snippets ") {

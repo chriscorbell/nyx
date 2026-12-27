@@ -1,0 +1,51 @@
+name: Release feed
+
+# Offers the newest GitHub release to installed copies of Nyx, through GitHub Pages. It holds no signing
+# key and can't change what the app accepts: a download has to be signed the way the installed app is.
+# `scripts/release.sh publish` starts it on main, because a run started by the release's tag may not deploy Pages.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-feed
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lay out the feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r tag published < <(gh release list --exclude-drafts --limit 1 --json tagName,publishedAt --jq '.[0] | "\(.tagName) \(.publishedAt)"')
+          version="${tag#v}"
+          gh release download "$tag" --pattern "Nyx-$version-macos-arm64.zip" --dir "$RUNNER_TEMP/download"
+          python3 scripts/release-feed.py --version "$version" --published-at "$published" \
+            --zip "$RUNNER_TEMP/download/Nyx-$version-macos-arm64.zip" --out "$RUNNER_TEMP/site"
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

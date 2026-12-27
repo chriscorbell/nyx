@@ -588,13 +588,12 @@ priv fn host_spawn_updater_helper(exe_path: str, move args: Vec<str>) -> Option<
 }
 
 /// Hidden helper subprocess: runs `release.fetch_decision` or `download_and_stage` + `apply`.
-/// `--internal-update-check <version> <bucket> <scratch>`
+/// `--internal-update-check <version> <bucket> <bundle_path> <scratch>`
 /// `--internal-update-stage <version> <bucket> <bundle_path> <scratch>`
 priv fn cmd_updater_internal(is_stage: bool, args: [str]) -> u8
     needs { std.sys.Fs, std.sys.FsSys, std.sys.Random, std.os.Libc, std.sys.Process, std.sys.Stdio, release.Darwin }
 {
-    let need = if is_stage { 4u64 } else { 3u64 }
-    if args.len() != need {
+    if args.len() != 4 {
         write_upd_line("ERROR\tInvalid updater arguments")
         return 2u8
     }
@@ -607,17 +606,22 @@ priv fn cmd_updater_internal(is_stage: bool, args: [str]) -> u8
         write_upd_line("ERROR\tInvalid updater version or bucket")
         return 2u8
     }
-    let bundle_path = if is_stage { args[2] } else { "" }
-    let scratch = if is_stage { args[3] } else { args[2] }
+    let bundle_path = args[2]
+    let scratch = args[3]
     if !scratch.starts_with("/") {
         write_upd_line("ERROR\tInvalid scratch path")
         return 2u8
     }
-    if is_stage && !updater_is_eligible(UPDATER_BUNDLE_ID, bundle_path, version, true) {
+    let feed = updater_read_feed(bundle_path)
+    if !updater_is_eligible(UPDATER_BUNDLE_ID, bundle_path, version, true, feed) {
         write_upd_line("ERROR\tBundle not eligible for update")
         return 2u8
     }
-    let cfg = updater_config(version)
+    let .Some(requirement) = updater_installed_requirement(bundle_path) else {
+        write_upd_line("ERROR\tThis copy of Nyx is not signed for updates")
+        return 2u8
+    }
+    let cfg = updater_config(feed, version, requirement)
     let install = cfg.install("direct", bucket_u64.to_u8())
     let decision = try {
         release.fetch_decision(cfg, install, scratch)?
@@ -646,6 +650,10 @@ priv fn cmd_updater_internal(is_stage: bool, args: [str]) -> u8
                 return 0u8
             }
             let ver = download.version()
+            if !updater_is_newer(ver, version) {
+                write_upd_line("UP_TO_DATE")
+                return 0u8
+            }
             if !is_stage {
                 write_upd_line("AVAILABLE\t${ver}")
                 return 0u8

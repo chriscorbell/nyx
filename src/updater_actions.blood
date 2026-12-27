@@ -45,7 +45,7 @@ priv fn init_updater(mut app: LiveRuntime, mut db: bsqlite.Database, db_path: st
     let exe = host_bundle_executable_path()
     let ver = host_app_version()
     let rep = bpath.len() > 0 && host_bundle_replaceable(bpath)
-    let ok = exe.len() > 0 && updater_is_eligible(bid, bpath, ver, rep)
+    let ok = exe.len() > 0 && updater_is_eligible(bid, bpath, ver, rep, updater_read_feed(bpath))
     if !ok { return }
     let bucket = updater_load_bucket(mut db)
     app.updater.enabled = true
@@ -308,6 +308,7 @@ priv fn step_updater(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
                 "--internal-update-check",
                 app.updater.version.clone(),
                 "${app.updater.rollout_bucket}",
+                app.updater.bundle_path.clone(),
                 app.updater.scratch_dir.clone(),
             ]
             updater_spawn(mut app, move child, UPD_CHILD_CHECK, move args, now_ns)
@@ -351,6 +352,7 @@ priv fn step_updater(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
             "--internal-update-check",
             app.updater.version.clone(),
             "${app.updater.rollout_bucket}",
+            app.updater.bundle_path.clone(),
             app.updater.scratch_dir.clone(),
         ]
         child = updater_spawn(mut app, move child, UPD_CHILD_CHECK, move args, now_ns)

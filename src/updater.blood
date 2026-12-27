@@ -1,17 +1,14 @@
 /// Pure auto-updater policy, protocol codec, UI state snapshot, menu bar copy, and
 /// Settings General → Updates row renderer backed by the pinned `release` package.
-/// Off until Nyx has its own release feed: with `UPDATER_BASE_URL` empty, no build is eligible and
-/// nothing is ever requested.
+/// A build without a feed file (see `updater_feed.blood`) is never eligible and requests nothing.
 /// Zero `hex_host` imports.
 namespace hex
 
-priv const UPDATER_BASE_URL: str = ""
 priv const UPDATER_APP: str = "nyx"
 priv const UPDATER_ARTIFACT: str = "desktop"
 priv const UPDATER_CHANNEL: str = "beta"
 priv const UPDATER_BUNDLE_NAME: str = "Nyx.app"
 priv const UPDATER_BUNDLE_ID: str = "com.chriscorbell.nyx"
-priv const UPDATER_TEAM_ID: str = ""
 
 priv const UPDATER_STARTUP_DELAY_NS: u64 = 20_000_000_000
 priv const UPDATER_CHECK_INTERVAL_NS: u64 = 21_600_000_000_000
@@ -69,9 +66,9 @@ priv enum UpdaterEvent {
     Error { message: str }
 }
 
-/// Returns `true` once a release feed is configured and the bundle can be replaced from it.
-priv fn updater_is_eligible(bundle_id: str, bundle_path: str, version: str, replaceable: bool) -> bool {
-    UPDATER_BASE_URL.len() > 0 && UPDATER_TEAM_ID.len() > 0
+/// Returns `true` when the build carries a release feed and the bundle can be replaced from it.
+priv fn updater_is_eligible(bundle_id: str, bundle_path: str, version: str, replaceable: bool, feed: str) -> bool {
+    updater_feed_allowed(feed)
         && updater_bundle_is_replaceable(bundle_id, bundle_path, version, replaceable)
 }
 
@@ -86,21 +83,22 @@ priv fn updater_bundle_is_replaceable(bundle_id: str, bundle_path: str, version:
     release.is_version(version)
 }
 
-/// Builds the hardcoded Release v1 configuration for `nyx/desktop` on `beta`.
-priv fn updater_config(version: str) -> release.Config {
+/// Builds the Release v1 configuration for `nyx/desktop` on `beta`. `requirement` is the installed
+/// app's designated requirement, which the update must satisfy.
+priv fn updater_config(feed: str, version: str, requirement: str) -> release.Config {
     release.Config {
-        base_url: UPDATER_BASE_URL,
+        base_url: feed.clone(),
         app: UPDATER_APP,
         artifact: UPDATER_ARTIFACT,
         channel: UPDATER_CHANNEL,
         version: version.clone(),
         target: release.current_target(),
         bundle_name: UPDATER_BUNDLE_NAME,
-        signing: release.SigningPolicy.Notarized {
+        signing: release.SigningPolicy.Requirement {
             bundle_id: UPDATER_BUNDLE_ID,
-            team_id: UPDATER_TEAM_ID,
+            designated: requirement.clone(),
         },
-        allow_insecure_loopback: false,
+        allow_insecure_loopback: feed.starts_with(UPDATER_LOCAL_FEED),
     }
 }
 
