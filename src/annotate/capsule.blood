@@ -469,7 +469,7 @@ priv fn aact_reopen_after_undo(mut app: LiveRuntime, action: str, detail: str, n
         ROUTER_SESSIONS_QUERY_PATH, ep.auth, "", ROUTER_SESSIONS_TIMEOUT_MS,
     )
     app.annot.result_fetch_tok = ftok
-    aact_show_saved(app.annot, if ftok != 0 { "Checking OpenCode…" } else { "OpenCode offline" }, "")
+    aact_show_saved(app.annot, if ftok != 0 { "Checking sessions…" } else { "No sessions found" }, "")
 }
 
 /// The moment an Undo click at `now_ms` counts as made.
@@ -510,7 +510,7 @@ priv fn aact_begin_capsule_undo(mut app: LiveRuntime, now_ms: u64)
         "/api/session/${sess}/interrupt?resume=false", ep.auth, "{}", 1500,
     )
     if tok == 0 {
-        aact_finish_undo(mut app, 5u64, "Couldn't undo (OpenCode unreachable)", "undo_failed", "submit", now_ms)
+        aact_finish_undo(mut app, 5u64, "Couldn't undo (session unreachable)", "undo_failed", "submit", now_ms)
         return
     }
     app.annot.sent.undo_stage = 1u64
@@ -543,7 +543,7 @@ priv fn aact_step_capsule_undo(mut app: LiveRuntime, now_ms: u64)
             return
         }
         if status < 200 || status >= 300 {
-            aact_finish_undo(mut app, 5u64, "Couldn't undo (OpenCode unreachable)", "undo_failed", "interrupt ${status}", now_ms)
+            aact_finish_undo(mut app, 5u64, "Couldn't undo (session unreachable)", "undo_failed", "interrupt ${status}", now_ms)
             return
         }
         if msg_id.len() == 0 {
@@ -618,9 +618,9 @@ priv fn aact_step_result(mut app: LiveRuntime, now_ms: u64)
                     ROUTER_SESSIONS_QUERY_PATH, ep.auth, "", ROUTER_SESSIONS_TIMEOUT_MS,
                 )
                 app.annot.result_fetch_tok = ftok
-                if ftok == 0 { aact_show_saved(app.annot, "OpenCode offline", "") }
+                if ftok == 0 { aact_show_saved(app.annot, "No sessions found", "") }
             } else {
-                aact_show_saved(app.annot, "OpenCode offline", "")
+                aact_show_saved(app.annot, "No sessions found", "")
             }
         }
     }
@@ -633,7 +633,7 @@ priv fn aact_step_result(mut app: LiveRuntime, now_ms: u64)
                 AsyncHttpPoll.Done { status, body } => if status >= 200 && status < 300 { .Some(body) } else { .None }
                 AsyncHttpPoll.Pending | AsyncHttpPoll.Failed => .None
             }
-            if fetch_body is .None { aact_show_saved(app.annot, "OpenCode offline", "") }
+            if fetch_body is .None { aact_show_saved(app.annot, "No sessions found", "") }
         }
         if fetch_body is .Some(body) {
             let sessions = router_parse_opencode_sessions_json(body)

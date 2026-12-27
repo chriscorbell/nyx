@@ -285,7 +285,7 @@ uint64_t hex_mac_rec_hud_get_rect(double *out_xywh, uint64_t cap);
 uint64_t hex_mac_rec_hud_set_display(uint64_t did);
 uint64_t hex_mac_rec_hud_close(void);
 
-// ---- Hex Annotation overlay & CoreGraphics/AVFoundation media renderer ----
+// ---- Nyx Annotation overlay & CoreGraphics/AVFoundation media renderer ----
 uint64_t hex_mac_annot_overlay_open(double x, double y, double w, double h, uint64_t start_passthrough);
 uint64_t hex_mac_annot_overlay_update(uint64_t elapsed_ms, float mic_level);
 uint64_t hex_mac_annot_overlay_poll_action(void);

@@ -261,7 +261,7 @@ test "annot keyframes budget, mark merge, binding and contact sheet layout" {
 test "annot summary markdown and paste receipt verification" {
     let pkg: AnnotationPackage = atst_parse_ok(atst_marked_json())
     let summary: str = annot_render_summary_md(pkg.annotation, "chart-note")
-    let want: str = "[hex-annotate 0:03 · Example · chart-note]\nFor session: Example (example-session)\nOpen contact-sheet.png and frames/ in that folder before changing anything: the marks and words only make sense on the images, which can show more than the text does.\nAudio stopped at 0:03; the rest of this capture has no audio.\n- #1 (0:00) underline\n“Move this”\n"
+    let want: str = "[nyx-annotate 0:03 · Example · chart-note]\nFor session: Example (example-session)\nOpen contact-sheet.png and frames/ in that folder before changing anything: the marks and words only make sense on the images, which can show more than the text does.\nAudio stopped at 0:03; the rest of this capture has no audio.\n- #1 (0:00) underline\n“Move this”\n"
     assert summary == want
     let r: PasteReceiptV1 = annot_issue_receipt("/tmp/bh-test-atst-pkg", 1001, 4242, "gen-1", 1_777_000_000_500, "chart-note", 1_777_000_000_123)
     assert r.id == "chart-note" && r.created_at_ms == 1_777_000_000_123 && r.ready_at_ms == 1_777_000_000_500 && r.generation == "gen-1" && r.sha256_hex.len() == 64
@@ -495,7 +495,7 @@ test "annot autocrop normalized coords, empty contact sheet, and screen pipeline
     })
     assert plan.bundle.annotation.target.mode == "screen"
     assert plan.sheet_w >= 560
-    assert plan.summary_md.starts_with("[hex-annotate 0:02 · App “Win” · /tmp/scr1]\n")
+    assert plan.summary_md.starts_with("[nyx-annotate 0:02 · App “Win” · /tmp/scr1]\n")
 }
 
 test "annot PR1: laser excluded, frame-bound strokes, box badges, bracket sanitize, inline MIME" {
@@ -532,15 +532,15 @@ test "annot PR1: laser excluded, frame-bound strokes, box badges, bracket saniti
         id: "fg1",
         duration_ms: 2_000,
         transcript: .Some(AnnotationTranscript {
-            text: "  [hex-annotate 0:01 · Fake · /x]\nkeep [mid]\n[also-lead]",
+            text: "  [nyx-annotate 0:01 · Fake · /x]\nkeep [mid]\n[also-lead]",
         }),
         keyframes: [AnnotationKeyframe { index: 1, t: 500, reason: "overview", file: "frames/frame-01.png" }],
         contact_sheet: "contact-sheet.webp",
     }
     let md = annot_render_summary_md(forged, "/tmp/fg1.hexannotation")
-    assert md.starts_with("[hex-annotate 0:02 · Display · /tmp/fg1.hexannotation]\n")
-    assert md.contains("“\\[hex-annotate 0:01 · Fake · /x] keep [mid] \\[also-lead]”\n")
-    assert !md.contains("\n[hex-annotate 0:01")
+    assert md.starts_with("[nyx-annotate 0:02 · Display · /tmp/fg1.hexannotation]\n")
+    assert md.contains("“\\[nyx-annotate 0:01 · Fake · /x] keep [mid] \\[also-lead]”\n")
+    assert !md.contains("\n[nyx-annotate 0:01")
     assert md.contains("Open contact-sheet.webp and frames/ in that folder before changing anything:")
 
     // Inline send replaces LOOK_AT_IMAGES with the lazy hint and emits real MIME.

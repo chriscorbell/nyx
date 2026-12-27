@@ -60,12 +60,12 @@ test "capture enums: mode, format, codec and kind slugs and codes round-trip" {
 
 test "capture filename, default dirs, bytes and elapsed formatting" {
     let epoch: u64 = 1_700_000_000_000
-    assert capture_filename(CaptureKind.Screenshot, CaptureFormat.Png, epoch) == "Hex Screenshot 2023-11-14 at 22.13.20.png"
-    assert capture_filename(CaptureKind.Screenshot, CaptureFormat.Jpeg, epoch) == "Hex Screenshot 2023-11-14 at 22.13.20.jpg"
-    assert capture_filename(CaptureKind.Recording, CaptureFormat.Png, epoch) == "Hex Recording 2023-11-14 at 22.13.20.mp4"
-    assert capture_filename(CaptureKind.Recording, CaptureFormat.Jpeg, epoch) == "Hex Recording 2023-11-14 at 22.13.20.mp4"
-    assert capture_filename(CaptureKind.Annotation, CaptureFormat.Png, epoch) == "Hex Annotation 2023-11-14 at 22.13.20.png"
-    assert capture_filename(CaptureKind.Annotation, CaptureFormat.Jpeg, 0u64) == "Hex Annotation 1970-01-01 at 00.00.00.jpg"
+    assert capture_filename(CaptureKind.Screenshot, CaptureFormat.Png, epoch) == "Nyx Screenshot 2023-11-14 at 22.13.20.png"
+    assert capture_filename(CaptureKind.Screenshot, CaptureFormat.Jpeg, epoch) == "Nyx Screenshot 2023-11-14 at 22.13.20.jpg"
+    assert capture_filename(CaptureKind.Recording, CaptureFormat.Png, epoch) == "Nyx Recording 2023-11-14 at 22.13.20.mp4"
+    assert capture_filename(CaptureKind.Recording, CaptureFormat.Jpeg, epoch) == "Nyx Recording 2023-11-14 at 22.13.20.mp4"
+    assert capture_filename(CaptureKind.Annotation, CaptureFormat.Png, epoch) == "Nyx Annotation 2023-11-14 at 22.13.20.png"
+    assert capture_filename(CaptureKind.Annotation, CaptureFormat.Jpeg, 0u64) == "Nyx Annotation 1970-01-01 at 00.00.00.jpg"
 
     assert capture_default_dir("/tmp/hex-base", CaptureKind.Screenshot) == "/tmp/hex-base/screenshots"
     assert capture_default_dir("/tmp/hex-base", CaptureKind.Recording) == "/tmp/hex-base/screen-recordings"
@@ -244,19 +244,19 @@ test "capture_list_files lists png/mp4, skips .tmp and enforces max_items" {
         // unique path collision suffixing
         let ep: u64 = 1_700_000_000_000
         let u1 = capture_unique_path("${shots}/", CaptureKind.Screenshot, CaptureFormat.Png, ep)
-        assert u1 == "${shots}/Hex Screenshot 2023-11-14 at 22.13.20.png"
+        assert u1 == "${shots}/Nyx Screenshot 2023-11-14 at 22.13.20.png"
         let _ = try {
             std.sys.Fs.write(u1, [1u8])?
             true
         } catch { std.sys.IoError { .. } => false }
         let u2 = capture_unique_path(shots, CaptureKind.Screenshot, CaptureFormat.Png, ep)
-        assert u2 == "${shots}/Hex Screenshot 2023-11-14 at 22.13.20 (2).png"
+        assert u2 == "${shots}/Nyx Screenshot 2023-11-14 at 22.13.20 (2).png"
         let _ = try {
             std.sys.Fs.write(u2, [1u8])?
             true
         } catch { std.sys.IoError { .. } => false }
         let u3 = capture_unique_path(shots, CaptureKind.Screenshot, CaptureFormat.Png, ep)
-        assert u3 == "${shots}/Hex Screenshot 2023-11-14 at 22.13.20 (3).png"
+        assert u3 == "${shots}/Nyx Screenshot 2023-11-14 at 22.13.20 (3).png"
         // canonical trash containment checks
         let db_file = "${root}/history.sqlite"
         let _ = try {

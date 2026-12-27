@@ -223,7 +223,7 @@ priv fn apply_vocab_v2_action(mut app: LiveRuntime, act: VocabV2Action, mut db: 
             app.history.dirty = true
         }
         VocabV2Action.ExportHexwords => {
-            let picked = host_pick_save_file("Export Vocabulary (.hexwords)", "vocabulary.hexwords", "hexwords")
+            let picked = host_pick_save_file("Export Vocabulary", "vocabulary.json", "json")
             let .Some(path) = picked else { return }
             let data = hexwords_v1_serialize(app.history.vocab_terms.view_of())
             if data.len() > ma_max_import_bytes {
@@ -232,10 +232,10 @@ priv fn apply_vocab_v2_action(mut app: LiveRuntime, act: VocabV2Action, mut db: 
                 return
             }
             if host_write_file_atomic(path, data, true) {
-                app.history.status_note = "Exported ${app.history.vocab_terms.len()} term(s) to .hexwords"
+                app.history.status_note = "Exported ${app.history.vocab_terms.len()} term(s) to JSON"
                 if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
             } else {
-                app.history.status_note = "Could not export .hexwords file."
+                app.history.status_note = "Could not export JSON file."
             }
             app.history.dirty = true
         }
