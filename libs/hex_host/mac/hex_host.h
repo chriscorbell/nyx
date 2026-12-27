@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-// Magic kCGEventSourceUserData marker stamped on every synthetic event posted by Blood Hex
+// Magic kCGEventSourceUserData marker stamped on every synthetic event posted by Nyx
 // (Cmd+V paste and 0x44 chord-breaker) so the CGEventTap ignores our own synthetic input.
 #define HEX_SYNTHETIC_EVENT_TAG 0x42484558LL
 

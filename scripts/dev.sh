@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Blood Hex fast dev watcher:
+# Nyx fast dev watcher:
 #   - `shaders/*.metal` edits -> 0 ms render-hitch off-thread Metal shader reload (`ctl reload-shaders`, Parakeet stays warm!)
 #   - `.blood` / `.m` / `.h` edits -> incremental rebuild + persistent codesign + relaunch
 set -euo pipefail
@@ -25,7 +25,7 @@ if [ "${1:-}" = "--hot" ]; then
   exec "$HOT_BIN" --root "$ROOT" "$@"
 fi
 
-SOCK="${BLOOD_HEX_SOCKET:-$HOME/.blood-hex-dev/ctl.sock}"
+SOCK="${NYX_SOCKET:-$HOME/.nyx-dev/ctl.sock}"
 SHADERS=("${HEX_WATCHED_SHADERS[@]}")
 # Keep in exact sync with `watched_roots()` in tools/hot_dev/main.blood (checked by test).
 WATCH_ROOTS=(cmd/hex src libs/hex_dsp libs/hex_asr libs/hex_net libs/hex_host)
@@ -56,7 +56,7 @@ snapshot_state() {
   printf '%s\n' "$out"
 }
 
-echo "[dev] building & launching Blood Hex Dev.app..."
+echo "[dev] building & launching Nyx Dev.app..."
 ./scripts/build.sh --dev
 ./scripts/run.sh
 

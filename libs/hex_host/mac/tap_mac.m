@@ -58,7 +58,7 @@ static dispatch_queue_t muffle_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
-        q = dispatch_queue_create("com.kitlangton.blood-hex.muffle", attr);
+        q = dispatch_queue_create("com.chriscorbell.nyx.muffle", attr);
     });
     return q;
 }
@@ -430,7 +430,7 @@ static bool ensure_tap_ready_on_queue(void) {
         if (!exclude) return false;
         CATapDescription *desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:exclude];
         if (!desc) return false;
-        desc.name = @"Blood Hex Muffle Tap";
+        desc.name = @"Nyx Muffle Tap";
         desc.privateTap = YES;
         desc.muteBehavior = CATapMutedWhenTapped;
 #if defined(__MAC_26_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_26_0
@@ -442,7 +442,7 @@ static bool ensure_tap_ready_on_queue(void) {
         AudioObjectID tap_id = kAudioObjectUnknown;
         OSStatus tap_st = AudioHardwareCreateProcessTap(desc, &tap_id);
         if (tap_st != noErr || tap_id == kAudioObjectUnknown) {
-            fprintf(stderr, "[blood-hex] muffle tap failed status=%d (grant System Audio Recording)\n", (int)tap_st);
+            fprintf(stderr, "[nyx] muffle tap failed status=%d (grant System Audio Recording)\n", (int)tap_st);
             return false;
         }
         NSString *tap_uid = copy_obj_uid(tap_id, kAudioTapPropertyUID);
@@ -452,8 +452,8 @@ static bool ensure_tap_ready_on_queue(void) {
         }
 
         NSDictionary *agg_desc = @{
-            @kAudioAggregateDeviceNameKey: @"Blood Hex Muffle",
-            @kAudioAggregateDeviceUIDKey: [NSString stringWithFormat:@"com.kitlangton.blood-hex.muffle.%@", NSUUID.UUID.UUIDString],
+            @kAudioAggregateDeviceNameKey: @"Nyx Muffle",
+            @kAudioAggregateDeviceUIDKey: [NSString stringWithFormat:@"com.chriscorbell.nyx.muffle.%@", NSUUID.UUID.UUIDString],
             @kAudioAggregateDeviceMainSubDeviceKey: out_uid,
             @kAudioAggregateDeviceIsPrivateKey: @YES,
             @kAudioAggregateDeviceIsStackedKey: @NO,

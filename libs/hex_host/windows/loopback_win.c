@@ -248,8 +248,8 @@ static bool lw_is_parent_stop_exe(const wchar_t *exe) {
 }
 
 static bool lw_is_own_recorder_stem(const char *stem) {
-    return !strcmp(stem, "hex") || !strcmp(stem, "blood-hex") || !strcmp(stem, "blood_hex") ||
-           !strncmp(stem, "blood-hex-", 10) || !strncmp(stem, "blood_hex_", 10);
+    return !strcmp(stem, "hex") || !strcmp(stem, "nyx") || !strcmp(stem, "nyx") ||
+           !strncmp(stem, "nyx-", 10) || !strncmp(stem, "nyx_", 10);
 }
 
 static const char *lw_map_stem_to_bundle(const char *stem, const char **out_label) {

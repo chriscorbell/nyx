@@ -1,11 +1,11 @@
-# Blood Hex Annotate Eval Suite
+# Nyx Annotate Eval Suite
 
-Persistent, private-data-free, 3-track pure-Blood evaluation suite for Blood Hex Annotate (Blood `0.0.23`, `pkg/image` pinned in `package.lock`, no `.Net` capability; optional live HTTP calls shell out to `curl`).
+Persistent, private-data-free, 3-track pure-Blood evaluation suite for Nyx Annotate (Blood `0.0.23`, `pkg/image` pinned in `package.lock`, no `.Net` capability; optional live HTTP calls shell out to `curl`).
 
 ## Privacy & Storage Rules
 
 - **Code only in git.** Never commit real `.hexannotation` bundles, transcripts, bundle IDs, window titles, URLs, usernames, home-directory paths, or screenshots.
-- **Private outputs live outside git** in `~/.local/share/blood-hex-evals/` (mode `0700`, files `0600`; override with `BLOOD_HEX_EVALS_DIR` or `--out`). Never write persistent eval artifacts to `/tmp` or push them to shared dashboards.
+- **Private outputs live outside git** in `~/.local/share/nyx-evals/` (mode `0700`, files `0600`; override with `NYX_EVALS_DIR` or `--out`). Never write persistent eval artifacts to `/tmp` or push them to shared dashboards.
 - **Stdout is aggregate-only.** Every CLI prints counts, percentages, token estimates, and costs — never transcripts or bundle IDs.
 - **Read-only on real bundles.** None of these scripts modify or delete any `.hexannotation` or `.scrawl` bundle.
 - **Allowed model routes only.** `media.blood` blocks all `*-free` models plus any comma-separated route prefixes configured in `ANNOT_EVAL_BLOCKED_PREFIXES` so private captures are never sent to free-tier or disallowed endpoints.
@@ -18,7 +18,7 @@ Run from `evals/annotate/` (standalone Blood package; `blood pkg fetch` pulls th
 # 0. Self-tests (100% synthetic fixtures, zero network calls)
 blood test
 
-# 1. Index local .hexannotation bundles -> ~/.local/share/blood-hex-evals/manifest.json
+# 1. Index local .hexannotation bundles -> ~/.local/share/nyx-evals/manifest.json
 blood run -- index
 # Optional: --roots <dir1,dir2> --out <dir> --seed 20261224 --skip-screen-diff
 
@@ -46,7 +46,7 @@ Subcommand aliases `track1-align`, `track2-vlm`, and `track3-route` are also acc
 
 ### Live Runs (Track 2 & Track 3)
 
-- **Track 2 live:** requires a private 2-family ground-truth file at `~/.local/share/blood-hex-evals/gt.json` (or `--gt <path>`), optional pre-rendered arm payloads (`--rendered <dir>`), and `OPENCODE_API_KEY` (plus optional `OPENCODE_GATEWAY_URL`). Omit `--dry-run` to execute.
+- **Track 2 live:** requires a private 2-family ground-truth file at `~/.local/share/nyx-evals/gt.json` (or `--gt <path>`), optional pre-rendered arm payloads (`--rendered <dir>`), and `OPENCODE_API_KEY` (plus optional `OPENCODE_GATEWAY_URL`). Omit `--dry-run` to execute.
   - Solvers run in **tool-enabled mode** with `read_frame(n)` and `read_manifest()`, so `total_input_tokens` includes every zoomed frame the model actually opens.
   - Judges are **blind** (arm IDs and solver names stripped, arm order shuffled per case) and **cross-family** by default: routes are grouped by their `provider/` prefix (before `/`), so a family never grades itself unless `--allow-same-family` is passed.
   - Composite score: `clamp(0.45·legibility + 0.35·referent + 0.20·intent − 0.20·hallucination, 0, 1)`.

@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <wctype.h>
 
-#define MC_CLASS L"BloodHexMeetingCapsuleWnd"
+#define MC_CLASS L"NyxMeetingCapsuleWnd"
 enum { MC_RING_CAP = 32u, MC_MAX_STR = 4096u, MC_TMR = 1u, MC_WM_UPD = WM_APP + 70, MC_WM_CLOSE };
 enum {
     MC_TAG_RECORD = 1, MC_TAG_STOP = 2, MC_TAG_DISMISS = 3, MC_TAG_ALWAYS = 4, MC_TAG_NEVER = 5,
@@ -643,7 +643,7 @@ static void mc_apply_on_ui(uint64_t seq, uint64_t kind, uint64_t corner, uint64_
     }
     if (!g_mc_hwnd) {
         HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, MC_CLASS,
-                                 L"Blood Hex Meeting Capsule", WS_POPUP, 0, 0, 160, 44, NULL, NULL, GetModuleHandleW(NULL), NULL);
+                                 L"Nyx Meeting Capsule", WS_POPUP, 0, 0, 160, 44, NULL, NULL, GetModuleHandleW(NULL), NULL);
         if (!h) return;
         hg_win_apply_layered(h, true); // WDA_EXCLUDEFROMCAPTURE keeps capsule out of screen shares.
         AcquireSRWLockExclusive(&g_mc_seq_lock);

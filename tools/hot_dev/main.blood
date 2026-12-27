@@ -1,4 +1,4 @@
-/// Resident Blood Hex hot-reload watcher.
+/// Resident Nyx hot-reload watcher.
 ///
 /// Default (`./scripts/dev.sh --hot`):
 ///   - `shaders/{hex_hud,app_icon,keycap}.metal` edits -> instant `hex_reload_shader_and_wait`
@@ -48,8 +48,8 @@ priv fn note(message: str) needs { std.sys.Stdio } {
 priv fn print_help() needs { std.sys.Stdio } {
     out_line("usage: hot-dev [--root DIR] [--help]")
     out_line("")
-    out_line("Resident Blood Hex hot-reload watcher (invoked by ./scripts/dev.sh --hot).")
-    out_line("  --root DIR   Repository root (defaults to BLOOD_HEX_ROOT or current directory)")
+    out_line("Resident Nyx hot-reload watcher (invoked by ./scripts/dev.sh --hot).")
+    out_line("  --root DIR   Repository root (defaults to NYX_ROOT or current directory)")
     out_line("  --dylib      Unsupported in Blood 0.0.23 (blood watch was removed; exits 2)")
     out_line("  -h, --help   Show this help and exit")
 }
@@ -105,10 +105,10 @@ priv fn hd_dir_of(path: str) -> str {
     }
 }
 
-/// Resolves `bash`, preferring `BLOOD_HEX_BASH` and probing Git for Windows on Windows
+/// Resolves `bash`, preferring `NYX_BASH` and probing Git for Windows on Windows
 /// so callers launched from PowerShell never miss `bash` or hit the WSL `System32\bash.exe` shim.
 priv fn bash_program() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var_non_empty("BLOOD_HEX_BASH") is .Some(p) { return p }
+    if std.sys.Env.var_non_empty("NYX_BASH") is .Some(p) { return p }
     if std.os.windows() {
         let roots: Vec<str> = []
         for key in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
@@ -340,7 +340,7 @@ priv fn reload_shaders(root: str, sock: str, changed: [str]) -> bool needs { std
             } else if !se.is_empty() {
                 se
             } else {
-                "is Blood Hex Dev running?"
+                "is Nyx Dev running?"
             }
             std.sys.Stdio.eprintln("[hot] error: shader reload failed for ${target} (exit ${rc}): ${detail}")
             ok = false
@@ -379,7 +379,7 @@ priv fn run_watcher(root: str, sock: str, shaders: Vec<str>) -> u8 needs { std.s
         }
     }
 
-    note("building & launching Blood Hex Dev.app...")
+    note("building & launching Nyx Dev.app...")
     if !build_and_launch(root, true) {
         note("initial build failed; still watching for edits")
     }
@@ -451,7 +451,7 @@ pub fn main() -> u8 {
             note("--dylib requires `blood watch`, which is not available in Blood 0.0.23; use `./scripts/dev.sh --hot`")
             return 2
         }
-        let raw_root = opts.root ?? (std.sys.Env.var_non_empty("BLOOD_HEX_ROOT") ?? ".")
+        let raw_root = opts.root ?? (std.sys.Env.var_non_empty("NYX_ROOT") ?? ".")
         let root = try {
             std.sys.Fs.resolve(raw_root)?
         } catch {
@@ -461,8 +461,8 @@ pub fn main() -> u8 {
             }
         }
         let home = std.sys.home_dir() ?? ""
-        let default_sock = std.path.join(std.path.join(home, ".blood-hex-dev"), "ctl.sock")
-        let sock = std.sys.Env.var_non_empty("BLOOD_HEX_SOCKET") ?? default_sock
+        let default_sock = std.path.join(std.path.join(home, ".nyx-dev"), "ctl.sock")
+        let sock = std.sys.Env.var_non_empty("NYX_SOCKET") ?? default_sock
         let shaders = try {
             load_watched_shaders(root)?
         } catch {

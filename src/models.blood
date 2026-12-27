@@ -220,14 +220,14 @@ priv fn push_unique_model_dir(mut dirs: Vec<ModelDirSpec>, dir: str, source: Cat
     dirs.push(ModelDirSpec { dir: dir.clone(), source })
 }
 
-/// Builds the deduplicated ordered list of model directories (shared Hex models, Blood Hex home, active parent).
-priv fn collect_model_search_dirs_in(hex_models_dir: str, blood_hex_home: str, active_path: str) -> Vec<ModelDirSpec> {
+/// Builds the deduplicated ordered list of model directories (shared Hex models, Nyx home, active parent).
+priv fn collect_model_search_dirs_in(hex_models_dir: str, nyx_home: str, active_path: str) -> Vec<ModelDirSpec> {
     let dirs: Vec<ModelDirSpec> = []
     if hex_models_dir.len() > 0 {
         push_unique_model_dir(mut dirs, hex_models_dir, .Hex)
     }
-    if blood_hex_home.len() > 0 {
-        push_unique_model_dir(mut dirs, path_join(blood_hex_home, "models"), .BloodHex)
+    if nyx_home.len() > 0 {
+        push_unique_model_dir(mut dirs, path_join(nyx_home, "models"), .Nyx)
     }
     if active_path.len() > 0 {
         let parent = path_dirname(active_path)
@@ -238,10 +238,10 @@ priv fn collect_model_search_dirs_in(hex_models_dir: str, blood_hex_home: str, a
     dirs
 }
 
-/// Builds the deduplicated ordered list of model directories (Hex, Blood Hex home, active parent).
-priv fn collect_model_search_dirs(home_dir: str, blood_hex_home: str, active_path: str) -> Vec<ModelDirSpec> {
+/// Builds the deduplicated ordered list of model directories (Hex, Nyx home, active parent).
+priv fn collect_model_search_dirs(home_dir: str, nyx_home: str, active_path: str) -> Vec<ModelDirSpec> {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
-    collect_model_search_dirs_in(hex_models, blood_hex_home, active_path)
+    collect_model_search_dirs_in(hex_models, nyx_home, active_path)
 }
 
 /// Shared low-level scanner for non-auxiliary `.gguf` files meeting `MODEL_MIN_BYTES`.
@@ -279,10 +279,10 @@ priv fn scan_gguf_models_in_dir(dir: str, mut out: Vec<ScannedModel>) needs { st
 }
 
 /// Discovers installed GGUF speech models across an already-resolved `hex_models_dir`, optional
-/// `blood_hex_home/models`, and `active_path`'s directory, placing the active model first.
-priv fn discover_models_in(active_path: str, hex_models_dir: str, blood_hex_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
+/// `nyx_home/models`, and `active_path`'s directory, placing the active model first.
+priv fn discover_models_in(active_path: str, hex_models_dir: str, nyx_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
     let scanned: Vec<ScannedModel> = []
-    for spec in collect_model_search_dirs_in(hex_models_dir, blood_hex_home, active_path) {
+    for spec in collect_model_search_dirs_in(hex_models_dir, nyx_home, active_path) {
         scan_gguf_models_in_dir(spec.dir, mut scanned)
     }
     let found: Vec<InstalledModel> = []
@@ -336,10 +336,10 @@ priv fn discover_models_in(active_path: str, hex_models_dir: str, blood_hex_home
 }
 
 /// Discovers installed GGUF speech models across Hex's standard dir for `home_dir`, optional
-/// `blood_hex_home/models`, and `active_path`'s directory.
-priv fn discover_models_with_home(active_path: str, home_dir: str, blood_hex_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
+/// `nyx_home/models`, and `active_path`'s directory.
+priv fn discover_models_with_home(active_path: str, home_dir: str, nyx_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
-    discover_models_in(active_path, hex_models, blood_hex_home)
+    discover_models_in(active_path, hex_models, nyx_home)
 }
 
 /// Parses `uid\tname\tdefault[\tbt\tbuiltin]\n` lines returned by `host_audio_list_inputs()`.

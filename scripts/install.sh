@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build, persistently sign, and install Blood Hex.app into /Applications.
-# Release state lives in ~/.blood-hex; Blood Hex Dev.app keeps ~/.blood-hex-dev and daily-driver
+# Build, persistently sign, and install Nyx.app into /Applications.
+# Release state lives in ~/.nyx; Nyx Dev.app keeps ~/.nyx-dev and daily-driver
 # Hex keeps ~/Library/Application Support/hex, so the three never share history or a control socket.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +9,7 @@ cd "$ROOT"
 source "$ROOT/scripts/lib.sh"
 
 if [ "$(uname -s)" = "Linux" ]; then
-  SRC_BIN="$ROOT/.build/blood-hex"
+  SRC_BIN="$ROOT/.build/nyx"
   if [ ! -f "$SRC_BIN" ]; then
     echo "install.sh: $SRC_BIN not found; run ./scripts/build.sh --release first" >&2
     exit 1
@@ -17,10 +17,10 @@ if [ "$(uname -s)" = "Linux" ]; then
   PREFIX="${PREFIX:-$HOME/.local}"
   BIN_DIR="$PREFIX/bin"
   LIB_DIR="$PREFIX/lib"
-  SHARE_DIR="$PREFIX/share/blood-hex"
+  SHARE_DIR="$PREFIX/share/nyx"
 
   install -d -m 0755 "$BIN_DIR"
-  install -m 0755 "$SRC_BIN" "$BIN_DIR/blood-hex"
+  install -m 0755 "$SRC_BIN" "$BIN_DIR/nyx"
 
   for so in libhex_dsp.so libwgpu_native.so; do
     if [ -f "$ROOT/.build/$so" ]; then
@@ -37,13 +37,13 @@ if [ "$(uname -s)" = "Linux" ]; then
     find "$SHARE_DIR" -type f -exec chmod 0644 {} +
   fi
 
-  echo "install.sh: installed $BIN_DIR/blood-hex (resources: $SHARE_DIR)"
+  echo "install.sh: installed $BIN_DIR/nyx (resources: $SHARE_DIR)"
   exit 0
 fi
 
 ./scripts/build.sh --release
-SRC_APP="$ROOT/.build/Blood Hex.app"
-DST_APP="/Applications/Blood Hex.app"
+SRC_APP="$ROOT/.build/Nyx.app"
+DST_APP="/Applications/Nyx.app"
 if [ ! -d "$SRC_APP" ]; then
   echo "install.sh: expected signed release bundle at $SRC_APP" >&2
   exit 1
@@ -55,4 +55,4 @@ ditto "$SRC_APP" "$DST_APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DST_APP"
 codesign --verify --deep --strict "$DST_APP"
 verify_entitlements "$DST_APP"
-echo "install.sh: installed & verified $DST_APP (state: ~/.blood-hex)"
+echo "install.sh: installed & verified $DST_APP (state: ~/.nyx)"

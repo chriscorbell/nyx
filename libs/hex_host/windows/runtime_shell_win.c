@@ -419,7 +419,7 @@ static void run_file_dialog_sta(FileDlgReq *req) {
     }
 
     // Only parent to an own window on this same thread so the MTA helper thread cannot deadlock.
-    HWND owner = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, L"Blood Hex HUD");
+    HWND owner = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, L"Nyx HUD");
     if (owner && GetWindowThreadProcessId(owner, NULL) != GetCurrentThreadId()) owner = NULL;
 
     IShellItem *item = NULL;

@@ -76,7 +76,7 @@
     if (_capMic != 0) {
         AVAuthorizationStatus auth = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         if (auth != AVAuthorizationStatusAuthorized) {
-            fprintf(stderr, "[blood-hex] screen_rec: microphone permission not authorized (status=%ld); disabling microphone capture\n", (long)auth);
+            fprintf(stderr, "[nyx] screen_rec: microphone permission not authorized (status=%ld); disabling microphone capture\n", (long)auth);
             _capMic = 0;
         }
     }
@@ -543,11 +543,11 @@
                 if (type == SCStreamOutputTypeAudio && !_sysFailed) {
                     _sysFailed = YES;
                     atomic_store_explicit(&g_sys_level_bits, 0u, memory_order_relaxed);
-                    fprintf(stderr, "[blood-hex] screen_rec: system audio append failed; continuing without system audio\n");
+                    fprintf(stderr, "[nyx] screen_rec: system audio append failed; continuing without system audio\n");
                 } else if (isMic && !_micFailed) {
                     _micFailed = YES;
                     atomic_store_explicit(&g_mic_level_bits, 0u, memory_order_relaxed);
-                    fprintf(stderr, "[blood-hex] screen_rec: microphone append failed; continuing without microphone audio\n");
+                    fprintf(stderr, "[nyx] screen_rec: microphone append failed; continuing without microphone audio\n");
                 }
             }
         }
@@ -558,7 +558,7 @@
     (void)stream;
     @autoreleasepool {
         if (error) {
-            fprintf(stderr, "[blood-hex] screen_rec: stream didStopWithError: %s (%s %ld)\n",
+            fprintf(stderr, "[nyx] screen_rec: stream didStopWithError: %s (%s %ld)\n",
                     error.localizedDescription.UTF8String ?: "unknown",
                     error.domain.UTF8String ?: "err", (long)error.code);
         }

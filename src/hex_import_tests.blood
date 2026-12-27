@@ -470,7 +470,7 @@ test "cmd_import_hex imports capture.routing read-only and never copies jevApiKe
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
         let src_dir = "${root}/rust-hex"
-        let dst_dir = "${root}/blood-hex"
+        let dst_dir = "${root}/nyx"
         let db_path = "${dst_dir}/history.db"
         std.sys.Fs.make_dir_all(src_dir)?
         std.sys.Fs.make_dir_all(dst_dir)?
@@ -519,7 +519,7 @@ test "apply_hex_import_preview persists every parsed HexImportPreview field and 
             Replacement { find: "open code", replace: "ExistingOC", whole_word: true },
         ]))?
         history_set_setting(mut db, "history_retention", "7d")?
-        let sample = r#"{"clean_up_what_i_say":false,"commands_enabled":false,"recording_audio_behavior":"duck","sound_effects":true,"sound_theme":"thock","history_retention":"30_days","transcription_device":"cpu","typing_wpm":88,"avoid_bluetooth_microphone":false,"keep_recordings":true,"screen_vocabulary":false,"replacements":[{"matched_phrase":"OPEN CODE","output":"OpenCode"},{"matched_phrase":"blood hacks","output":"Blood Hex"}]}"#
+        let sample = r#"{"clean_up_what_i_say":false,"commands_enabled":false,"recording_audio_behavior":"duck","sound_effects":true,"sound_theme":"thock","history_retention":"30_days","transcription_device":"cpu","typing_wpm":88,"avoid_bluetooth_microphone":false,"keep_recordings":true,"screen_vocabulary":false,"replacements":[{"matched_phrase":"OPEN CODE","output":"OpenCode"},{"matched_phrase":"blood hacks","output":"Nyx"}]}"#
         let prev = parse_hex_settings_json(sample)
         let applied = apply_hex_import_preview(prev, mut db)?
         assert applied.replacements_added == 1
@@ -539,7 +539,7 @@ test "apply_hex_import_preview persists every parsed HexImportPreview field and 
         let rules = history_load_replacements(mut db)
         assert rules.len() == 2
         assert rules[0].find == "open code" && rules[0].replace == "ExistingOC"
-        assert rules[1].find == "blood hacks" && rules[1].replace == "Blood Hex"
+        assert rules[1].find == "blood hacks" && rules[1].replace == "Nyx"
 
         // Empty preview leaves every previously persisted setting untouched.
         let empty_applied = apply_hex_import_preview(HexImportPreview {}, mut db)?

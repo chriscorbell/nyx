@@ -709,7 +709,7 @@ static void test_whitebox_internals(void) {
     assert(strcmp(lw_map_stem_to_bundle("vesktop", &lbl), "com.hnc.Discord") == 0);
     assert(strcmp(lw_map_stem_to_bundle("msedge", &lbl), "com.microsoft.edgemac") == 0);
     assert(lw_map_stem_to_bundle("customapp", &lbl) == NULL && lbl == NULL);
-    assert(lw_is_own_recorder_stem("hex") && lw_is_own_recorder_stem("blood-hex-dev"));
+    assert(lw_is_own_recorder_stem("hex") && lw_is_own_recorder_stem("nyx-dev"));
     assert(!lw_is_own_recorder_stem("hexchat"));
 
     LwProcEntry tree[] = {

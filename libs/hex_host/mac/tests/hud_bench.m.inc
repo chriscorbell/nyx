@@ -88,7 +88,7 @@ uint64_t hex_mac_bench(uint64_t op, uint64_t i, uint64_t a, uint64_t b, uint64_t
                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                             backing:NSBackingStoreBuffered
                               defer:NO];
-            panel.title = @"Blood Hex HUD";
+            panel.title = @"Nyx HUD";
             panel.contentView.wantsLayer = YES;
             [panel.contentView addSubview:[[NSView alloc] initWithFrame:panel.contentView.bounds]];
             if (hud_window() != panel || panel.visible)

@@ -1,4 +1,4 @@
-// Blood Hex Meetings floating capsule panel (non-activating, never steals focus).
+// Nyx Meetings floating capsule panel (non-activating, never steals focus).
 // C-ABI surface: hex_mac_meeting_capsule_update / poll / close.
 
 #import "hex_host.h"

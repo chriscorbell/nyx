@@ -97,30 +97,30 @@ test "guide: every page says what it is for" {
     let kp = KeycapPlatform.current()
     let opt_key = if std.os.windows() { "Left ${kp.opt()}" } else { kp.opt() }
     let settings_name = if std.os.macos() { "System Settings" } else if std.os.windows() { "Windows Settings" } else { "Settings" }
-    let mic_denied_copy = if std.os.macos() || std.os.windows() { "Switch on Blood Hex in|${settings_name}|Open ${settings_name}" } else { "Switch on Blood Hex in ${settings_name}|Open ${settings_name}" }
-    let stale_copy = if std.os.macos() { "An older Blood Hex entry can keep this off|Still grey? Fix it" } else { "Switch on Blood Hex in ${settings_name}|Open" }
+    let mic_denied_copy = if std.os.macos() || std.os.windows() { "Switch on Nyx in|${settings_name}|Open ${settings_name}" } else { "Switch on Nyx in ${settings_name}|Open ${settings_name}" }
+    let stale_copy = if std.os.macos() { "An older Nyx entry can keep this off|Still grey? Fix it" } else { "Switch on Nyx in ${settings_name}|Open" }
     let chat_label = if std.os.macos() { "iMessage" } else { "Messages" }
     let tray = if std.os.macos() { "menu bar" } else { "system tray" }
     let start_when = if std.os.macos() { "when your Mac starts" } else { "when you sign in" }
     let pages: [(str, f32, str); 18] = [
-        ("onboarding", SETTLED, "Setting up Blood Hex|Downloading|English|speech model|8%|59 of 731 MB|Blood Hex hears you on this computer. Your voice never leaves it."),
+        ("onboarding", SETTLED, "Setting up Nyx|Downloading|English|speech model|8%|59 of 731 MB|Nyx hears you on this computer. Your voice never leaves it."),
         ("onboarding-setup-failed", SETTLED, "Couldn't reach huggingface.co|Use a model file…|Try again|Continue without a model|Dictation won't work until you add a model in Settings."),
-        ("onboarding-models", SETTLED, "Choose a speech model|Blood Hex found speech models already on this computer.|Recommended|On this computer|Continue"),
+        ("onboarding-models", SETTLED, "Choose a speech model|Nyx found speech models already on this computer.|Recommended|On this computer|Continue"),
         ("onboarding-models-pick", SETTLED, "Downloading… 42%"),
-        ("onboarding-demo", 26.6, "With Blood Hex"),
-        ("onboarding-mic", SETTLED, "Let Blood Hex hear you|Blood Hex listens only while you hold your shortcut.|Microphone|Allow|English|31%"),
+        ("onboarding-demo", 26.6, "With Nyx"),
+        ("onboarding-mic", SETTLED, "Let Nyx hear you|Nyx listens only while you hold your shortcut.|Microphone|Allow|English|31%"),
         ("onboarding-mic-denied", SETTLED, mic_denied_copy),
         ("onboarding-mic-granted", 0.4, "Allowed"),
-        ("onboarding-ax", SETTLED, "Make it work everywhere|Let Blood Hex notice your shortcut and type your words in any app.|Accessibility|Notices the shortcut and pastes your words|Allow"),
-        ("onboarding-ax-asked", SETTLED, "Switch on Blood Hex in ${settings_name}|Open"),
+        ("onboarding-ax", SETTLED, "Make it work everywhere|Let Nyx notice your shortcut and type your words in any app.|Accessibility|Notices the shortcut and pastes your words|Allow"),
+        ("onboarding-ax-asked", SETTLED, "Switch on Nyx in ${settings_name}|Open"),
         ("onboarding-ax-stale", SETTLED, stale_copy),
-        ("onboarding-download", SETTLED, "Almost ready|Finishing the speech model so Blood Hex can hear you.|227 of 731 MB|Watch another one"),
-        ("onboarding-sketch", SETTLED, "Without Blood Hex"),
-        ("onboarding-try", 0.5, "With Blood Hex|Hold|${opt_key}|and answer the one that's lit.|Done|Skip|It only records while you hold ${opt_key}."),
+        ("onboarding-download", SETTLED, "Almost ready|Finishing the speech model so Nyx can hear you.|227 of 731 MB|Watch another one"),
+        ("onboarding-sketch", SETTLED, "Without Nyx"),
+        ("onboarding-try", 0.5, "With Nyx|Hold|${opt_key}|and answer the one that's lit.|Done|Skip|It only records while you hold ${opt_key}."),
         ("onboarding-try", SETTLED, "Sam next door|are you near the store? could you grab some milk|${chat_label}|Not recording"),
         ("onboarding-try-tap", SETTLED, "Rather not hold it? Tap to start, tap again to stop.|Use tap to start"),
-        ("onboarding-ready", SETTLED, "Blood Hex is ready|Hold|${opt_key}|anywhere, then talk.|Lives quietly in your ${tray}|Open Blood Hex ${start_when}?|Launch at login|Try again|Start using Blood Hex"),
-        ("onboarding-ready-login", SETTLED, "Blood Hex opens ${start_when}.|Launches at login|It'll be there before your coffee is."),
+        ("onboarding-ready", SETTLED, "Nyx is ready|Hold|${opt_key}|anywhere, then talk.|Lives quietly in your ${tray}|Open Nyx ${start_when}?|Launch at login|Try again|Start using Nyx"),
+        ("onboarding-ready-login", SETTLED, "Nyx opens ${start_when}.|Launches at login|It'll be there before your coffee is."),
     ]
     let missing = ""
     for (moment, at, lines) in pages {
@@ -141,7 +141,7 @@ test "guide: every page says what it is for" {
     play.play_to(4.2, false)
     assert play.lacks(play_snap, mut fb, "1|destroyed") == ""
     play.play_to(6.6, false)
-    assert play.lacks(play_snap, mut fb, "2|destroyed|Certificate of completion|I hereby certify that I have completed Blood Hex onboarding.") == ""
+    assert play.lacks(play_snap, mut fb, "2|destroyed|Certificate of completion|I hereby certify that I have completed Nyx onboarding.") == ""
     play.play_to(14.0, false)
     assert play.lacks(play_snap, mut fb, "3|New high score|Alex Morgan|Keep playing|Continue") == ""
 }
@@ -228,7 +228,7 @@ test "guide: every button does what it says" {
         ("onboarding-try", "Skip", .Skip),
         ("onboarding-try-tap", "Use tap to start", .UseTap),
         ("onboarding-ready", "Try again", .TryAgain),
-        ("onboarding-ready", "Start using Blood Hex", .Finish { open_settings: false }),
+        ("onboarding-ready", "Start using Nyx", .Finish { open_settings: false }),
         ("onboarding-ready", "Launch at login", .ToggleLogin),
     ]
     let wrong = ""

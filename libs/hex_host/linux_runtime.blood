@@ -125,7 +125,7 @@ pub fn linux_bundle_resources_dir(mut out: [u8]) -> u64 {
     provide { std.sys.SystemFs } {
         let .Some(exe) = linux_self_exe() else { return 0 }
         let .Some((dir, _leaf)) = linux_split_parent_leaf(exe) else { return 0 }
-        let cands: [str; 4] = ["resources", "../resources", "../share/blood-hex", "../share/hex"]
+        let cands: [str; 4] = ["resources", "../resources", "../share/nyx", "../share/hex"]
         for rel in cands {
             let probe = if dir == "/" { "/${rel}" } else { "${dir}/${rel}" }
             if probe.len() >= LINUX_PATH_MAX || !linux_is_dir(probe) { continue }
@@ -269,7 +269,7 @@ priv fn linux_login_item_set_impl(enable: bool) -> u64
     let .Some((dir, _leaf)) = linux_split_parent_leaf(path) else { return 0 }
     if !linux_mkdir_p(dir, 0o700u32) { return 0 }
     let esc = linux_escape_desktop_exec(exe)
-    let body = "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Blood Hex\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-Hex-Managed=true\n"
+    let body = "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Nyx\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-Hex-Managed=true\n"
     if linux_write_file_atomic_impl(path, body, LINUX_AUTOSTART_MAX, true) { 1 } else { 0 }
 }
 

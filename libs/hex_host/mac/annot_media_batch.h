@@ -69,7 +69,7 @@ static dispatch_queue_t hex_annot_batch_queue(void) {
     static dispatch_queue_t q; static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_queue_attr_t a = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
-        q = dispatch_queue_create("com.kitlangton.blood-hex.annot-batch", a);
+        q = dispatch_queue_create("com.chriscorbell.nyx.annot-batch", a);
     });
     return q;
 }
@@ -77,7 +77,7 @@ static dispatch_queue_t hex_annot_render_queue(void) {
     static dispatch_queue_t q; static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_queue_attr_t a = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INITIATED, 0);
-        q = dispatch_queue_create("com.kitlangton.blood-hex.annot-render", a);
+        q = dispatch_queue_create("com.chriscorbell.nyx.annot-render", a);
     });
     return q;
 }

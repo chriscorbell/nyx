@@ -1,4 +1,4 @@
-// Shared pure-C geometry helper for Blood Hex's interactive screen picker (Hex #4152 / #4182).
+// Shared pure-C geometry helper for Nyx's interactive screen picker (Hex #4152 / #4182).
 // Shot and Copy Text (is_record == 0) accept any positive-area drag and reject zero-area clicks.
 // Record (is_record != 0) snaps any axis shorter than 36 pt to min(36, limit), growing from the
 // press point in the drag direction and shifting inward only to stay inside [0, limit].

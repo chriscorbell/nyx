@@ -175,7 +175,7 @@ static void test_canvas_math_and_tsv(void) {
 static void test_picker_and_capsule(void) {
     const wchar_t *tsv =
         L"#meta\tscope=github.com\tundo_ms=12000\talways=1\n"
-        L"s1\tAlpha PR\tD:\\work\\blood-hex\t1\tSite rule\n"
+        L"s1\tAlpha PR\tD:\\work\\nyx\t1\tSite rule\n"
         L"s2\tBeta Docs\tD:\\work\\docs\t0\t\n"
         L"s3\tGamma UI\t/repo/gamma\n";
     AcParsedSessions ps; ac_parse_sessions_tsv(tsv, &ps);

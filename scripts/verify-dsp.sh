@@ -126,7 +126,7 @@ if hex_is_windows; then
     MODELS_DIR="$ROAMING_MODELS"
   fi
 elif [ "$(uname -s)" = "Linux" ]; then
-  BH_MODELS="${BLOOD_HEX_HOME:-$HOME/.blood-hex}/models"
+  BH_MODELS="${NYX_HOME:-$HOME/.nyx}/models"
   if [ -d "$BH_MODELS" ]; then
     MODELS_DIR="$BH_MODELS"
   else

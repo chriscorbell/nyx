@@ -39,13 +39,13 @@ typedef uint32_t (*hex_dsp_abi_version_fn)(void);
 
 static bool hex_dsp_check_abi(hex_dsp_abi_version_fn abi_fn, const char *path) {
     if (!abi_fn) {
-        fprintf(stderr, "[blood-hex] hex_dsp missing required symbol hex_dsp_abi_version — rejecting dylib (%s)\n",
+        fprintf(stderr, "[nyx] hex_dsp missing required symbol hex_dsp_abi_version — rejecting dylib (%s)\n",
                 path ? path : "unknown");
         return false;
     }
     uint32_t got = abi_fn();
     if (got != HEX_DSP_ABI_VERSION) {
-        fprintf(stderr, "[blood-hex] hex_dsp ABI mismatch (got %u, expected %u) — rejecting dylib (%s)\n",
+        fprintf(stderr, "[nyx] hex_dsp ABI mismatch (got %u, expected %u) — rejecting dylib (%s)\n",
                 got, (unsigned)HEX_DSP_ABI_VERSION, path ? path : "unknown");
         return false;
     }
@@ -56,7 +56,7 @@ static void *hex_dsp_sym_with(void *dl, const char *name, const char *path,
                               void *(*sym_fn)(void *, const char *)) {
     void *sym = (sym_fn ? sym_fn : dlsym)(dl, name);
     if (!sym) {
-        fprintf(stderr, "[blood-hex] hex_dsp missing required symbol %s — rejecting dylib (%s)\n",
+        fprintf(stderr, "[nyx] hex_dsp missing required symbol %s — rejecting dylib (%s)\n",
                 name, path ? path : "unknown");
     }
     return sym;
@@ -81,7 +81,7 @@ static bool hex_dsp_load_from_candidates(const char *const *paths, size_t n, boo
         if (!dl) {
             if (fail_closed) {
                 const char *err = (open_fn == dlopen) ? dlerror() : "open failed";
-                fprintf(stderr, "[blood-hex] hex_dsp failed to open explicit dylib (%s): %s\n",
+                fprintf(stderr, "[nyx] hex_dsp failed to open explicit dylib (%s): %s\n",
                         path, err ? err : "unknown error");
                 return false;
             }
@@ -91,10 +91,10 @@ static bool hex_dsp_load_from_candidates(const char *const *paths, size_t n, boo
         if (!hex_dsp_check_abi(abi_fn, path)) {
             close_fn(dl);
             if (fail_closed) {
-                fprintf(stderr, "[blood-hex] hex_dsp explicit dylib failed ABI check — not trying fallbacks (%s)\n", path);
+                fprintf(stderr, "[nyx] hex_dsp explicit dylib failed ABI check — not trying fallbacks (%s)\n", path);
                 return false;
             }
-            fprintf(stderr, "[blood-hex] hex_dsp warning: skipping incompatible candidate (%s)\n", path);
+            fprintf(stderr, "[nyx] hex_dsp warning: skipping incompatible candidate (%s)\n", path);
             continue;
         }
         HexDspTable tbl = {
@@ -118,16 +118,16 @@ static bool hex_dsp_load_from_candidates(const char *const *paths, size_t n, boo
         }
         close_fn(dl);
         if (fail_closed) {
-            fprintf(stderr, "[blood-hex] hex_dsp explicit dylib missing required symbols — not trying fallbacks (%s)\n", path);
+            fprintf(stderr, "[nyx] hex_dsp explicit dylib missing required symbols — not trying fallbacks (%s)\n", path);
             return false;
         }
-        fprintf(stderr, "[blood-hex] hex_dsp warning: skipping incomplete candidate (%s)\n", path);
+        fprintf(stderr, "[nyx] hex_dsp warning: skipping incomplete candidate (%s)\n", path);
     }
     return false;
 }
 
 static bool load_hex_dsp_dylib(void) {
-    const char *envp = getenv("BLOOD_HEX_DSP_DYLIB");
+    const char *envp = getenv("NYX_DSP_DYLIB");
     if (envp && envp[0] != '\0') {
         const char *only[1] = { envp };
         return hex_dsp_load_from_candidates(only, 1u, true, NULL, &g_dsp, NULL);
@@ -236,18 +236,18 @@ static int blood_parakeet_mel_hook(
 }
 
 static void init_blood_parakeet_hooks(void) {
-    const char *mel_env = getenv("BLOOD_HEX_MEL");
-    const char *left_env = getenv("BLOOD_HEX_BUF_LEFT_MS");
+    const char *mel_env = getenv("NYX_MEL");
+    const char *left_env = getenv("NYX_BUF_LEFT_MS");
     if (left_env && left_env[0] != '\0') {
         int lv = atoi(left_env);
         if (lv >= 0 && (lv % 80) == 0 && lv <= 16000) g_blood_buf_left_ms = lv;
     }
-    const char *chunk_env = getenv("BLOOD_HEX_BUF_CHUNK_MS");
+    const char *chunk_env = getenv("NYX_BUF_CHUNK_MS");
     if (chunk_env && chunk_env[0] != '\0') {
         int cv = atoi(chunk_env);
         if (cv >= 80 && (cv % 80) == 0 && cv <= 4000) g_blood_buf_chunk_ms = cv;
     }
-    const char *right_env = getenv("BLOOD_HEX_BUF_RIGHT_MS");
+    const char *right_env = getenv("NYX_BUF_RIGHT_MS");
     if (right_env && right_env[0] != '\0') {
         int rv = atoi(right_env);
         if (rv >= 0 && (rv % 80) == 0 && rv <= 4000) g_blood_buf_right_ms = rv;
@@ -258,7 +258,7 @@ static void init_blood_parakeet_hooks(void) {
     transcribe_parakeet_decode_hook_fn hook = loaded ? blood_decoder_configure(&decoder) : NULL;
     transcribe_parakeet_set_mel_hook(mel ? blood_parakeet_mel_hook : NULL, NULL);
     transcribe_parakeet_set_decode_hook(hook, &g_dsp.decoder);
-    fprintf(stderr, "[blood-hex] parakeet_hooks mel=%s decoder=%s\n", mel ? "blood-par" : "cpp", decoder);
+    fprintf(stderr, "[nyx] parakeet_hooks mel=%s decoder=%s\n", mel ? "blood-par" : "cpp", decoder);
 }
 
 void blood_parakeet_install_hooks(void) {

@@ -46,8 +46,8 @@ test "linux host: terminal detection, hex, seek formatting, and JSON extraction"
     assert linux_format_seek_ms(42) == "0.042"
     assert linux_format_seek_ms(12_345) == "12.345"
     assert linux_escape_desktop_exec("/opt/a\"b\\c$$d`e") == "/opt/a\\\"b\\\\c\\$$d\\`e"
-    assert linux_escape_desktop_exec("/opt/100%f/blood-hex") == "/opt/100%%f/blood-hex"
-    assert !linux_has_control_byte("/opt/blood-hex")
+    assert linux_escape_desktop_exec("/opt/100%f/nyx") == "/opt/100%%f/nyx"
+    assert !linux_has_control_byte("/opt/nyx")
     assert linux_has_control_byte("/opt/a\nb")
     assert linux_has_control_byte("/opt/a\x7fb")
     assert linux_percent_encode_path("/tmp/my shot #1 (100%)?.png") == "/tmp/my%20shot%20%231%20%28100%25%29%3F.png"
@@ -304,7 +304,7 @@ test "linux host: subprocess wait, capture, and stdin piping" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let empty: [str] = []
         assert linux_has_cmd("true")
-        assert !linux_has_cmd("blood-hex-definitely-missing-cmd-99999")
+        assert !linux_has_cmd("nyx-definitely-missing-cmd-99999")
         assert linux_spawn_wait("true", empty, 2000)
         assert !linux_spawn_wait("false", empty, 2000)
         let pargs: [str; 1] = ["hello-linux"]

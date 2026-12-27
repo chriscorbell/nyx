@@ -617,9 +617,9 @@ static void med_detach_inner(bool clear_q, bool uninit_ole) {
 uint64_t hex_mac_file_drop_attach(const uint8_t *title, uint64_t title_len) {
     wchar_t *tw = med_to_wide(title, title_len);
     if (!tw) return 0;
-    HWND hwnd = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, tw, L"Blood Hex HUD");
-    if (!hwnd && wcscmp(tw, L"Blood Hex HUD") != 0)
-        hwnd = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, L"Blood Hex HUD");
+    HWND hwnd = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, tw, L"Nyx HUD");
+    if (!hwnd && wcscmp(tw, L"Nyx HUD") != 0)
+        hwnd = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, L"Nyx HUD");
     free(tw);
     DWORD tid = GetCurrentThreadId();
     if (!hwnd || !IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, NULL) != tid) return 0;

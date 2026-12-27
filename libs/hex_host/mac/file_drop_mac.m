@@ -37,7 +37,7 @@ static dispatch_queue_t fdm_decode_queue(void) {
     static dispatch_queue_t q = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        q = dispatch_queue_create("com.kitlangton.blood-hex.file-decode", DISPATCH_QUEUE_SERIAL);
+        q = dispatch_queue_create("com.chriscorbell.nyx.file-decode", DISPATCH_QUEUE_SERIAL);
     });
     return q;
 }

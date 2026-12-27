@@ -262,7 +262,7 @@ static void test_bounds_and_guards(void) {
     CHECK(hex_mac_win_pb_write_file((const uint8_t *)"x", 32768u) == 0u);
     CHECK(hex_mac_win_pb_write_file((const uint8_t *)"NUL", 3u) == 0u);
     CHECK(hex_mac_win_pb_write_file((const uint8_t *)"C:\\Windows", 10u) == 0u);
-    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"C:\\__blood_hex_no_such_file_99999.png", 37u) == 0u);
+    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"C:\\__nyx_no_such_file_99999.png", 37u) == 0u);
 
     CHECK(hex_mac_win_pb_snap_drop(0u) == 0u);
     CHECK(hex_mac_win_pb_snap_drop(0xdeadbeefuLL) == 0u);
@@ -316,8 +316,8 @@ static void test_live_clipboard(void) {
     UINT cf_1p = RegisterClipboardFormatW(L"com.agilebits.onepassword.secret");
     UINT cf_fgd = RegisterClipboardFormatW(L"FileGroupDescriptorW");
     UINT cf_png = RegisterClipboardFormatW(L"PNG");
-    UINT cf_big = RegisterClipboardFormatW(L"BloodHexTestBlob");
-    UINT cf_tok = RegisterClipboardFormatW(L"BloodHex.RestoreToken");
+    UINT cf_big = RegisterClipboardFormatW(L"NyxTestBlob");
+    UINT cf_tok = RegisterClipboardFormatW(L"Nyx.RestoreToken");
 
     uint64_t saved_orig = hex_mac_win_pb_snap_capture();
     uint8_t buf[256];
@@ -444,7 +444,7 @@ static void test_live_clipboard(void) {
     wchar_t tdir[MAX_PATH], tpng[MAX_PATH];
     DWORD tlen = GetTempPathW(MAX_PATH, tdir);
     CHECK(tlen > 0u && tlen < MAX_PATH - 40u);
-    swprintf(tpng, MAX_PATH, L"%sblood_hex_test_%lu.png", tdir, (unsigned long)GetCurrentProcessId());
+    swprintf(tpng, MAX_PATH, L"%snyx_test_%lu.png", tdir, (unsigned long)GetCurrentProcessId());
     HANDLE hf = CreateFileW(tpng, GENERIC_WRITE, 0u, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(hf != INVALID_HANDLE_VALUE);
     if (hf != INVALID_HANDLE_VALUE) {
@@ -494,7 +494,7 @@ static void test_live_clipboard(void) {
         free(png_out); free(dib_out); free(hd_out);
         // Reject file symlinks (reparse points) when the OS allows creating one.
         wchar_t tlnk[MAX_PATH];
-        swprintf(tlnk, MAX_PATH, L"%sblood_hex_link_%lu.png", tdir, (unsigned long)GetCurrentProcessId());
+        swprintf(tlnk, MAX_PATH, L"%snyx_link_%lu.png", tdir, (unsigned long)GetCurrentProcessId());
         if (CreateSymbolicLinkW(tlnk, tpng, 0x2u /* ALLOW_UNPRIVILEGED_CREATE */)) {
             uint8_t l8[MAX_PATH * 3];
             uint64_t l8len = hx_wide_to_utf8_out(tlnk, l8, sizeof(l8));

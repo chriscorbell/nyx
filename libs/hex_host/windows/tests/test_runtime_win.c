@@ -221,7 +221,7 @@ static void test_asr_shim(bool expect_vk_disabled) {
 
     // First load triggers OBS-layer suppression and the Vulkan 1.2+ probe.
     (void)_putenv_s("DISABLE_VULKAN_OBS_CAPTURE", "");
-    const char *missing = "Z:\\definitely-missing-blood-hex-model.gguf";
+    const char *missing = "Z:\\definitely-missing-nyx-model.gguf";
     assert(hex_asr_shim_load((const uint8_t *)missing, strlen(missing), 1, 2, caps, 6, err, sizeof(err)) == 0);
     const char *obs = getenv("DISABLE_VULKAN_OBS_CAPTURE");
     assert(obs && strcmp(obs, "1") == 0);
@@ -463,16 +463,16 @@ static LRESULT CALLBACK test_wake_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 static void test_wake_and_windows(void) {
-    const wchar_t *cls = L"BloodHexTestHiddenWake";
+    const wchar_t *cls = L"NyxTestHiddenWake";
     WNDCLASSW wc = { .lpfnWndProc = test_wake_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = cls };
     assert(RegisterClassW(&wc) != 0);
     // Invisible top-level windows (no WS_VISIBLE) so nothing flashes or steals focus.
-    HWND h1 = CreateWindowExW(0, cls, L"Blood Hex HUD", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
-    HWND h2 = CreateWindowExW(0, cls, L"Blood Hex", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
+    HWND h1 = CreateWindowExW(0, cls, L"Nyx HUD", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
+    HWND h2 = CreateWindowExW(0, cls, L"Nyx", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
     assert(h1 && h2);
 
-    assert(hx_win_find_own_hwnd(cls, L"Blood Hex HUD", NULL) == h1);
-    assert(hx_win_find_own_hwnd(cls, NULL, L"Blood Hex HUD") == h2);
+    assert(hx_win_find_own_hwnd(cls, L"Nyx HUD", NULL) == h1);
+    assert(hx_win_find_own_hwnd(cls, NULL, L"Nyx HUD") == h2);
     assert(hx_win_find_own_hwnd(cls, L"Missing", NULL) == NULL);
     assert(!hx_win_is_elevated_hwnd(NULL));
     assert(!hx_win_is_elevated_hwnd(h1));

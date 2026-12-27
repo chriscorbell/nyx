@@ -347,13 +347,13 @@ const char *hx_sni_mode_icon(uint64_t mode) {
 
 const char *hx_sni_mode_title(uint64_t mode) {
     switch (mode) {
-        case 1u: return "Blood Hex (Listening)";
-        case 2u: return "Blood Hex (Processing)";
-        case 3u: return "Blood Hex (Error)";
-        case 4u: return "Blood Hex (Recording)";
-        case 5u: return "Blood Hex (Call Detected)";
-        case 6u: return "Blood Hex (Recording Screen)";
-        default: return "Blood Hex";
+        case 1u: return "Nyx (Listening)";
+        case 2u: return "Nyx (Processing)";
+        case 3u: return "Nyx (Error)";
+        case 4u: return "Nyx (Recording)";
+        case 5u: return "Nyx (Call Detected)";
+        case 6u: return "Nyx (Recording Screen)";
+        default: return "Nyx";
     }
 }
 
@@ -361,7 +361,7 @@ const char *hx_sni_mode_title(uint64_t mode) {
 
 static void sni_fill_str_props(uint64_t mode, HxSniStrProp out[HX_SNI_STR_PROP_COUNT]) {
     out[0] = (HxSniStrProp){ "Category", "ApplicationStatus" };
-    out[1] = (HxSniStrProp){ "Id",       "blood-hex" };
+    out[1] = (HxSniStrProp){ "Id",       "nyx" };
     out[2] = (HxSniStrProp){ "Title",    hx_sni_mode_title(mode) };
     out[3] = (HxSniStrProp){ "Status",   "Active" };
     out[4] = (HxSniStrProp){ "IconName", hx_sni_mode_icon(mode) };
@@ -671,7 +671,7 @@ uint64_t hex_mac_status_open(void) {
     pthread_mutex_init(&s->mu, NULL);
     atomic_init(&s->r, 0); atomic_init(&s->w, 0);
     atomic_init(&s->mode, 0); atomic_init(&s->stop, false);
-    hx_strlcpy(s->title, "Blood Hex", sizeof(s->title));
+    hx_strlcpy(s->title, "Nyx", sizeof(s->title));
     hx_strlcpy(s->icon, "audio-input-microphone", sizeof(s->icon));
     if (getenv("DBUS_SESSION_BUS_ADDRESS") &&
         pthread_create(&s->dbus_th, NULL, sni_thread, s) == 0) {

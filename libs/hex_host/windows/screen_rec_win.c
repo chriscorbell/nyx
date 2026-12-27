@@ -80,7 +80,7 @@ static void hx_set_err(const char *msg, bool force) {
         g_last_error[n] = '\0';
     }
     ReleaseSRWLockExclusive(&g_mu);
-    fprintf(stderr, "[blood-hex] screen_rec: %s\n", msg);
+    fprintf(stderr, "[nyx] screen_rec: %s\n", msg);
 }
 static void hx_set_err_hr(const char *ctx, HRESULT hr) {
     char buf[512];

@@ -118,12 +118,12 @@ test "asr bridge: invalid path, async load error, lossless -2 retry, retire, and
         assert host_asr_last_error() == "invalid model path"
 
         // Synchronous load of a nonexistent GGUF sets a descriptive last_error.
-        assert host_asr_load("/nonexistent/blood-hex-missing-model.gguf", false, 2) == 0
+        assert host_asr_load("/nonexistent/nyx-missing-model.gguf", false, 2) == 0
         let sync_err = host_asr_last_error()
         assert sync_err.starts_with("transcribe_model_load_file:")
 
         // Async load of a nonexistent GGUF emits MODEL_ERROR and exercises -2 retry end-to-end.
-        let h = host_asr_load_async("/nonexistent/blood-hex-missing-model.gguf", false, 2)
+        let h = host_asr_load_async("/nonexistent/nyx-missing-model.gguf", false, 2)
         assert h != 0
         assert host_asr_set_language(h, "en")
         assert host_asr_set_language(h, "auto")
@@ -182,7 +182,7 @@ test "asr bridge: invalid path, async load error, lossless -2 retry, retire, and
         // Shutdown drains the retirer and is idempotent; reopening afterward also works.
         host_asr_shutdown()
         host_asr_shutdown()
-        let h2 = host_asr_load_async("/nonexistent/blood-hex-missing-model-2.gguf", false, 1)
+        let h2 = host_asr_load_async("/nonexistent/nyx-missing-model-2.gguf", false, 1)
         assert h2 != 0 && h2 != h
         // Leave h2 open so shutdown exercises closing live entries directly.
         host_asr_shutdown()

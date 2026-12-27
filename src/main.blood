@@ -1,11 +1,11 @@
-/// Blood Hex CLI & daemon entry point:
-///   blood-hex [--hotkey option-auto|option|right-option|both-options|cmd-shift|fn]  Live menu-bar app + HUD
-///   blood-hex --transcribe-wav FILE [--stream] [--cpu]   Transcribe WAV via Parakeet Metal + DSP stats
-///   blood-hex --headless-render PNG [--showcase|--scope-options|--settings-view|--oscilloscope-view|--vocabulary-view|--icon-view|--history-view|--demo S --pointer X,Y|--scope S|--mode M --level L]
-///   blood-hex --headless-daemon --socket PATH            Zero-CUA offscreen Metal daemon
-///   blood-hex --history [QUERY] [--delete ID] [--db P]   Query/manage SQLite FTS5 dictation history
-///   blood-hex --setting KEY [VALUE] [--db P]             Read or update persisted setting
-///   blood-hex --version | --help
+/// Nyx CLI & daemon entry point:
+///   nyx [--hotkey option-auto|option|right-option|both-options|cmd-shift|fn]  Live menu-bar app + HUD
+///   nyx --transcribe-wav FILE [--stream] [--cpu]   Transcribe WAV via Parakeet Metal + DSP stats
+///   nyx --headless-render PNG [--showcase|--scope-options|--settings-view|--oscilloscope-view|--vocabulary-view|--icon-view|--history-view|--demo S --pointer X,Y|--scope S|--mode M --level L]
+///   nyx --headless-daemon --socket PATH            Zero-CUA offscreen Metal daemon
+///   nyx --history [QUERY] [--delete ID] [--db P]   Query/manage SQLite FTS5 dictation history
+///   nyx --setting KEY [VALUE] [--db P]             Read or update persisted setting
+///   nyx --version | --help
 namespace hex
 
 priv const HEX_VERSION: str = "0.1.0-blood"
@@ -24,36 +24,36 @@ priv fn default_model_path() -> str needs { std.sys.Env } {
     } else {
         "parakeet-unified-en-0.6b-Q8_0.gguf"
     }
-    env_or("BLOOD_HEX_MODEL", fallback)
+    env_or("NYX_MODEL", fallback)
 }
 
 /// State directory for a run whose own executable is `exe_path`: an installed Release bundle
-/// (`/Applications/Blood Hex.app/Contents/MacOS/blood-hex`) keeps its SQLite history, recordings
-/// and `ctl.sock` in `~/.blood-hex`, while `Blood Hex Dev.app` and every CLI or test invocation
-/// stay isolated in `~/.blood-hex-dev`, so a Release install never collides with Dev. The rule
+/// (`/Applications/Nyx.app/Contents/MacOS/nyx`) keeps its SQLite history, recordings
+/// and `ctl.sock` in `~/.nyx`, while `Nyx Dev.app` and every CLI or test invocation
+/// stay isolated in `~/.nyx-dev`, so a Release install never collides with Dev. The rule
 /// matches the bundle directory rather than `/Applications`, so a Gatekeeper-translocated copy of
 /// the same Release build still lands there. Pure — no environment lookup and no filesystem, so
 /// the rule is testable with plain strings.
 ///
 /// On Windows, installed release binaries under `versions\<ver>\`, `Program Files`, or
-/// `AppData\Local\Programs\{Blood Hex,BloodHex,Hex}` map to `.blood-hex`; `.build` and dev-named
-/// paths stay in `.blood-hex-dev`. `BLOOD_HEX_CHANNEL=release|dev` overrides path detection.
+/// `AppData\Local\Programs\{Nyx,Nyx,Hex}` map to `.nyx`; `.build` and dev-named
+/// paths stay in `.nyx-dev`. `NYX_CHANNEL=release|dev` overrides path detection.
 priv fn is_windows_release_exe_path(exe_path: str) -> bool {
     let low = std.text.lower(exe_path.replace("\\", "/"))
-    if !low.ends_with("/blood-hex.exe") && !low.ends_with("/hex.exe") { return false }
-    if low.contains("/.build/") || low.contains("/blood-hex-dev") || low.contains("/blood hex dev")
-        || low.contains("/bloodhexdev") || low.contains("/hex-dev") || low.contains("/hex dev") {
+    if !low.ends_with("/nyx.exe") && !low.ends_with("/hex.exe") { return false }
+    if low.contains("/.build/") || low.contains("/nyx-dev") || low.contains("/nyx dev")
+        || low.contains("/nyxdev") || low.contains("/hex-dev") || low.contains("/hex dev") {
         return false
     }
     low.contains("/versions/")
-        || low.contains("/program files/blood hex/")
-        || low.contains("/program files/bloodhex/")
+        || low.contains("/program files/nyx/")
+        || low.contains("/program files/nyx/")
         || low.contains("/program files/hex/")
-        || low.contains("/program files (x86)/blood hex/")
-        || low.contains("/program files (x86)/bloodhex/")
+        || low.contains("/program files (x86)/nyx/")
+        || low.contains("/program files (x86)/nyx/")
         || low.contains("/program files (x86)/hex/")
-        || low.contains("/appdata/local/programs/blood hex/")
-        || low.contains("/appdata/local/programs/bloodhex/")
+        || low.contains("/appdata/local/programs/nyx/")
+        || low.contains("/appdata/local/programs/nyx/")
         || low.contains("/appdata/local/programs/hex/")
 }
 
@@ -64,12 +64,12 @@ priv fn default_home_dir_for_exe_channel(home: str, exe_path: str, channel: str)
     } else if ch == "dev" {
         false
     } else {
-        let is_mac_release = (exe_path.contains("/Blood Hex.app/Contents/MacOS/")
+        let is_mac_release = (exe_path.contains("/Nyx.app/Contents/MacOS/")
             || exe_path.contains("/Hex.app/Contents/MacOS/"))
             && !exe_path.contains("Dev.app")
         is_mac_release || is_windows_release_exe_path(exe_path)
     }
-    let leaf = if is_release { ".blood-hex" } else { ".blood-hex-dev" }
+    let leaf = if is_release { ".nyx" } else { ".nyx-dev" }
     let flavor: std.path.PathFlavor = if home.contains("\\") {
         .Windows
     } else if home.starts_with("/") {
@@ -84,14 +84,14 @@ priv fn default_home_dir_for_exe(home: str, exe_path: str) -> str {
     default_home_dir_for_exe_channel(home, exe_path, "")
 }
 
-/// User-facing app name for the running bundle (`"Hex"` for `anomaly.hex`, else `"Blood Hex"`).
+/// User-facing app name for the running bundle (`"Hex"` for `anomaly.hex`, else `"Nyx"`).
 priv fn hex_bundle_display_name(bundle_id: str) -> str {
-    if bundle_id == UPDATER_BUNDLE_ID { "Hex" } else { "Blood Hex" }
+    if bundle_id == UPDATER_BUNDLE_ID { "Hex" } else { "Nyx" }
 }
 
 /// The running program's own path as the OS states it (`_NSGetExecutablePath` canonicalized on
 /// macOS), which is how a Release bundle launched through LaunchServices is told apart from
-/// `Blood Hex Dev.app` and from a bare CLI binary. An unreadable path answers `""`, keeping the
+/// `Nyx Dev.app` and from a bare CLI binary. An unreadable path answers `""`, keeping the
 /// Dev default rather than splitting state over a transient failure.
 priv fn exe_path() -> str needs { std.os.Libc } {
     std.os.self_path() ?? ""
@@ -102,15 +102,15 @@ priv fn resolve_db_path(explicit: Option<str>) -> Result<str, str> needs { std.s
     if explicit is .Some(p) {
         return .Ok(p.clone())
     }
-    let env_home = env_or("BLOOD_HEX_HOME", "")
+    let env_home = env_or("NYX_HOME", "")
     let dir = if env_home.len() > 0 {
         env_home
     } else {
         let home = std.sys.home_dir() ?? ""
         if home.len() == 0 {
-            return .Err("home directory (HOME/USERPROFILE) and BLOOD_HEX_HOME are unset; pass --db PATH explicitly")
+            return .Err("home directory (HOME/USERPROFILE) and NYX_HOME are unset; pass --db PATH explicitly")
         }
-        default_home_dir_for_exe_channel(home, exe_path(), env_or("BLOOD_HEX_CHANNEL", ""))
+        default_home_dir_for_exe_channel(home, exe_path(), env_or("NYX_CHANNEL", ""))
     }
     try {
         std.sys.Fs.make_dir_all(dir)?
@@ -459,7 +459,7 @@ pub fn run_main() -> u8
         return 0u8
     }
     if opts.show_version {
-        println("blood-hex ${host_app_version()}")
+        println("nyx ${host_app_version()}")
         return 0u8
     }
     if opts.run_updater_cli > 0 {
@@ -470,7 +470,7 @@ pub fn run_main() -> u8
         return 1u8
     }
 
-    let model_pinned = opts.model_path is .Some || env_or("BLOOD_HEX_MODEL", "").len() > 0
+    let model_pinned = opts.model_path is .Some || env_or("NYX_MODEL", "").len() > 0
     let model_path = match opts.model_path {
         .Some(mp) => mp
         .None => default_model_path()

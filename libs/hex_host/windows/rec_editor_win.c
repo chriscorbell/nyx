@@ -3,7 +3,7 @@
 #include "rec_editor_views_win.h"
 #include <windowsx.h>
 
-#define RE_CLASS   L"BloodHexRecEditorWnd"
+#define RE_CLASS   L"NyxRecEditorWnd"
 #define RE_IDI_APP 1 // Matches resources/windows/resource.h IDI_APP.
 
 static SRWLOCK g_re_lock = SRWLOCK_INIT;
@@ -196,7 +196,7 @@ static void re_load_file(const wchar_t *wpath, uint64_t bytes) {
     const wchar_t *b = re_basename_w(wpath);
     wcsncpy(g_re.name, b, 259); g_re.name[259] = 0;
     if (g_re_hwnd) {
-        wchar_t ttl[300]; _snwprintf(ttl, 300, L"%ls - Blood Hex", g_re.name[0] ? g_re.name : L"Recording Editor");
+        wchar_t ttl[300]; _snwprintf(ttl, 300, L"%ls - Nyx", g_re.name[0] ? g_re.name : L"Recording Editor");
         ttl[299] = 0; SetWindowTextW(g_re_hwnd, ttl);
     }
     re_start_dec(&g_re, g_re_hwnd, false);
@@ -337,7 +337,7 @@ static void re_do_copy(void) {
     }
     wchar_t td[MAX_PATH], dst[MAX_PATH + 80]; DWORD tl = GetTempPathW(MAX_PATH, td);
     if (!tl || tl >= MAX_PATH) return;
-    _snwprintf(dst, MAX_PATH + 80, L"%lsblood-hex-clip-%lu.mp4", td, (unsigned long)GetCurrentProcessId());
+    _snwprintf(dst, MAX_PATH + 80, L"%lsnyx-clip-%lu.mp4", td, (unsigned long)GetCurrentProcessId());
     dst[MAX_PATH + 79] = 0;
     re_begin_export(RE_EXP_COPY, dst);
 }
@@ -582,7 +582,7 @@ static uint64_t re_open_on_ui(wchar_t *wpath, uint64_t bytes, uint64_t seq, uint
     POINT mp = { 0, 0 }; (void)GetCursorPos(&mp); RECT wa; hg_win_work_area(mp, &wa);
     g_re.dark = hx_win_apps_use_dark_theme(); bool created = false;
     if (!g_re_hwnd) {
-        HWND h = CreateWindowExW(0, RE_CLASS, L"Recording Editor - Blood Hex", WS_OVERLAPPEDWINDOW,
+        HWND h = CreateWindowExW(0, RE_CLASS, L"Recording Editor - Nyx", WS_OVERLAPPEDWINDOW,
                                  wa.left, wa.top, (int)RE_DEF_W, (int)RE_DEF_H, NULL, NULL, hi, NULL);
         if (!h) { free(wpath); re_drop(gen); return 0; }
         AcquireSRWLockExclusive(&g_re_lock);

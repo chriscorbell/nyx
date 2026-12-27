@@ -7,8 +7,8 @@
 #include "annot_capsule_win.h"
 #include <windowsx.h>
 
-#define AO_CVS_CLASS L"BloodHexAnnotCanvasWnd"
-#define AO_CAP_CLASS L"BloodHexAnnotCapsuleWnd"
+#define AO_CVS_CLASS L"NyxAnnotCanvasWnd"
+#define AO_CAP_CLASS L"NyxAnnotCapsuleWnd"
 #define AO_RING_CAP  32u
 #define AO_STALL_MS  800ULL
 #define AO_UNDO_STRETCH_MS 25000ULL

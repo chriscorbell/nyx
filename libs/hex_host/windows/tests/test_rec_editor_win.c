@@ -183,7 +183,7 @@ static void test_bounds_and_math(const wchar_t *tmp_dir) {
     CHECK(hex_mac_rec_editor_open((const uint8_t *)"NUL", 3) == 0);
     CHECK(hex_mac_rec_editor_open((const uint8_t *)"C:\\Windows", 10) == 0);
     CHECK(hex_mac_rec_editor_open((const uint8_t *)"C:\\Windows\\", 11) == 0);
-    CHECK(hex_mac_rec_editor_open((const uint8_t *)"C:\\__blood_hex_missing_99999.mp4", 32) == 0);
+    CHECK(hex_mac_rec_editor_open((const uint8_t *)"C:\\__nyx_missing_99999.mp4", 32) == 0);
 
     // 0-byte file rejected.
     wchar_t empty_w[MAX_PATH]; _snwprintf(empty_w, MAX_PATH, L"%ls\\empty.mp4", tmp_dir);

@@ -93,7 +93,7 @@ test "model_has_verified_receipt matches .gguf stem case-insensitively" {
     }
 }
 
-test "unified model scanner shares MB rounding, 1M-byte floor, path join and BLOOD_HEX_HOME" {
+test "unified model scanner shares MB rounding, 1M-byte floor, path join and NYX_HOME" {
     assert model_size_mb(0) == 0
     assert model_size_mb(1_000_000) == 1
     assert model_size_mb(1_048_576) == 1
@@ -137,7 +137,7 @@ test "unified model scanner shares MB rounding, 1M-byte floor, path join and BLO
         let catalog = discover_catalog_models_with_home(home, bh_home, p_custom)
         assert catalog.len() == 3
         assert catalog[0].path == p_hex && catalog[0].size_mb == 1 && catalog[0].source == .Hex && !catalog[0].verified
-        assert catalog[1].path == p_bh && catalog[1].size_mb == 2 && catalog[1].source == .BloodHex && catalog[1].verified
+        assert catalog[1].path == p_bh && catalog[1].size_mb == 2 && catalog[1].source == .Nyx && catalog[1].verified
         assert catalog[2].path == p_custom && catalog[2].size_mb == 2 && catalog[2].source == .Custom && catalog[2].active
 
         // Trailing slash on dir does not emit duplicate separators and dedupes against prior scan.
@@ -206,7 +206,7 @@ test "model download guards concurrent Start and finalizes terminal lifecycle cl
     assert rt.active_job_id == 0 && snap.state == DL_STATE_IDLE && snap.failed_slot == 0
 }
 
-test "discover_models_with_home includes inactive model only in blood_hex_home/models" {
+test "discover_models_with_home includes inactive model only in nyx_home/models" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("bh-mbh-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -235,10 +235,10 @@ test "discover_models_with_home includes inactive model only in blood_hex_home/m
     }
 }
 
-test "resolve_blood_hex_home derives state dir from db_path when env is unset" {
-    assert resolve_blood_hex_home("", "/tmp/bh-test-state/history.sqlite") == "/tmp/bh-test-state"
-    assert resolve_blood_hex_home("/tmp/custom-home ", "/tmp/bh-test-state/history.sqlite") == "/tmp/custom-home "
-    assert resolve_blood_hex_home("", "") == ""
+test "resolve_nyx_home derives state dir from db_path when env is unset" {
+    assert resolve_nyx_home("", "/tmp/bh-test-state/history.sqlite") == "/tmp/bh-test-state"
+    assert resolve_nyx_home("/tmp/custom-home ", "/tmp/bh-test-state/history.sqlite") == "/tmp/custom-home "
+    assert resolve_nyx_home("", "") == ""
 
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("bh-mdh-")?
@@ -253,7 +253,7 @@ test "resolve_blood_hex_home derives state dir from db_path when env is unset" {
         std.sys.Fs.make_dir_all(state_models)?
 
         let db_path = path_join(state_dir, "history.sqlite")
-        let resolved = resolve_blood_hex_home("", db_path)
+        let resolved = resolve_nyx_home("", db_path)
         assert resolved == state_dir
 
         let p_active = path_join(active_dir, "cohere-active.gguf")

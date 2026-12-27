@@ -1,5 +1,5 @@
 /// Pure-Blood Cleanup v3 runtime coordinator: loads `runtime.json` + `tokenizer.json` (with atomic
-/// `$HOME/.blood-hex-cache/cleanup-v3.btok` binary cache) and runs the compiled CoreML
+/// `$HOME/.nyx-cache/cleanup-v3.btok` binary cache) and runs the compiled CoreML
 /// `CleanupTaggerV3` model through `host_cleanup_*` over overlapping 512-token windows,
 /// stitching center-margin atom logits into a single global CRF decode.
 namespace hex
@@ -19,11 +19,11 @@ priv fn default_cleanup_v3_dir() -> str needs { std.sys.Env } {
     path_join(models, "cleanup-v3")
 }
 
-/// Resolves `~/.blood-hex-cache` for compiled `.btok` tokenizer caches (outside Hex's dir).
+/// Resolves `~/.nyx-cache` for compiled `.btok` tokenizer caches (outside Hex's dir).
 priv fn cleanup_default_cache_dir() -> str needs { std.sys.Env } {
     let home = std.sys.home_dir() ?? ""
     if home.len() == 0 { return "" }
-    path_join(home, ".blood-hex-cache")
+    path_join(home, ".nyx-cache")
 }
 
 @inline
@@ -531,7 +531,7 @@ priv fn cleanup_start_default(no_model: bool) -> CleanupLoader needs { std.sys.F
     if !has_rt { return CleanupLoader {} }
     let h = host_cleanup_open_async(dir)
     if h == 0 {
-        std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (${host_cleanup_last_error()})")
+        std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${host_cleanup_last_error()})")
         return CleanupLoader {}
     }
     CleanupLoader { handle: h, folder: dir }
@@ -546,18 +546,18 @@ priv fn cleanup_poll_loader(mut l: CleanupLoader) -> Option<CleanupRuntime> need
     let folder = l.folder.clone()
     l.close()
     if st != 1 || model_h == 0 {
-        std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (${host_cleanup_last_error()})")
+        std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${host_cleanup_last_error()})")
         return .None
     }
     let rt_json = try { std.sys.Fs.read_text(std.text.concat(folder, "/runtime.json"))? } catch {
         std.sys.IoError => {
             host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (cannot read cleanup runtime.json)")
+            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (cannot read cleanup runtime.json)")
             return .None
         }
         std.Malformed => {
             host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (invalid utf-8 in cleanup runtime.json)")
+            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (invalid utf-8 in cleanup runtime.json)")
             return .None
         }
     }
@@ -565,7 +565,7 @@ priv fn cleanup_poll_loader(mut l: CleanupLoader) -> Option<CleanupRuntime> need
         .Ok(c) => c
         .Err(e) => {
             host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (${e})")
+            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${e})")
             return .None
         }
     }
@@ -573,16 +573,16 @@ priv fn cleanup_poll_loader(mut l: CleanupLoader) -> Option<CleanupRuntime> need
         .Ok(b) => b
         .Err(e) => {
             host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (${e})")
+            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${e})")
             return .None
         }
     }
     let rt = CleanupRuntime { handle: model_h, bpe, cfg, folder: folder.clone() }
     if rt.clean("We can, uh, ship today.", CleanupAsr.Parakeet, false) is .Err(e) {
         rt.close()
-        std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=unavailable (cleanup v3 warm-up failed: ${e})")
+        std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (cleanup v3 warm-up failed: ${e})")
         return .None
     }
-    std.sys.Stdio.eprintln("[blood-hex] cleanup_v3=ready dir=${folder}")
+    std.sys.Stdio.eprintln("[nyx] cleanup_v3=ready dir=${folder}")
     .Some(rt)
 }

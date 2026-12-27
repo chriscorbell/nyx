@@ -59,8 +59,8 @@ test "word diff highlights removed fillers and inserted edits cleanly" {
 }
 
 test "recording archive safe-prefix guard blocks path traversal and external files" {
-    let dir = path_join("/Users/example/.blood-hex-dev", "recordings")
-    assert recordings_dir_for_db("/Users/example/.blood-hex-dev/history.db") == dir
+    let dir = path_join("/Users/example/.nyx-dev", "recordings")
+    assert recordings_dir_for_db("/Users/example/.nyx-dev/history.db") == dir
     assert recordings_dir_for_db("/history.db") == ""
     assert recordings_dir_for_db(":memory:") == ""
     assert is_safe_recording_path(dir, "${dir}/rec-42.wav")
@@ -71,15 +71,15 @@ test "recording archive safe-prefix guard blocks path traversal and external fil
     assert !is_safe_recording_path(dir, "${dir}/rec-1:ads.wav")
     assert !is_safe_recording_path(dir, "${dir}/rec-1.wav:ads")
     if std.os.windows() {
-        let wdir = "C:\\home\\example\\.blood-hex-dev\\recordings"
-        assert recordings_dir_for_db("C:\\home\\example\\.blood-hex-dev\\history.sqlite") == wdir
+        let wdir = "C:\\home\\example\\.nyx-dev\\recordings"
+        assert recordings_dir_for_db("C:\\home\\example\\.nyx-dev\\history.sqlite") == wdir
         assert recordings_dir_for_db("C:\\history.sqlite") == ""
         assert recordings_dir_for_db("C:history.sqlite") == ""
-        assert is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\rec-42.wav")
-        assert is_safe_recording_path(wdir, "c:/home/example/.blood-hex-dev/recordings/rec-42.wav")
-        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\..\\history.sqlite")
-        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\sub\\rec-1.wav")
-        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\rec-1:stream.wav")
+        assert is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\rec-42.wav")
+        assert is_safe_recording_path(wdir, "c:/home/example/.nyx-dev/recordings/rec-42.wav")
+        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\..\\history.sqlite")
+        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\sub\\rec-1.wav")
+        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.nyx-dev\\recordings\\rec-1:stream.wav")
     }
 }
 

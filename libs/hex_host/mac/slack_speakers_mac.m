@@ -69,7 +69,7 @@ static dispatch_queue_t slack_speakers_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
-        q = dispatch_queue_create("com.kitlangton.blood-hex.slack-speakers", attr);
+        q = dispatch_queue_create("com.chriscorbell.nyx.slack-speakers", attr);
     });
     return q;
 }
