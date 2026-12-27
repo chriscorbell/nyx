@@ -1,6 +1,8 @@
 name: CI
 
-# Credential-free PR CI gate (lint, Linux x86_64, and Windows x86_64). No secrets, no id-token, and no Actions caches.
+# Credential-free PR CI gate (lint, Linux x86_64, and Windows x86_64). No secrets and no id-token.
+# Blood's build output is cached. Runs on main always build from scratch and save it, and pull requests only read it.
+# To check a branch from scratch, start this workflow by hand.
 on:
   push:
     branches: [main]
@@ -152,10 +154,21 @@ jobs:
           set -euo pipefail
           CMAKE_GENERATOR=Ninja bash scripts/build-transcribe.sh linux-x86_64 --install
 
+      - name: Restore Blood's build output from main
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .blood/store
+            ${{ runner.temp }}/blood-cache
+          key: blood-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('scripts/install-toolchain.sh', 'scripts/bootstrap.sh', 'scripts/lib.sh') }}-${{ github.sha }}
+          restore-keys: blood-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('scripts/install-toolchain.sh', 'scripts/bootstrap.sh', 'scripts/lib.sh') }}-
+
       - name: Run workspace tests
         if: startsWith(matrix.part, 'test-')
         env:
           PART: ${{ matrix.part }}
+          BLOOD_NO_VERDICT_CACHE: "1" # Run every test, also when its result is already known.
         run: |
           set -euo pipefail
           bash scripts/test.sh --only tests --shard "${PART#test-}/3"
@@ -333,6 +346,15 @@ jobs:
           wait "$dpid"
           trap - EXIT
 
+      - name: Save Blood's build output for pull requests
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .blood/store
+            ${{ runner.temp }}/blood-cache
+          key: blood-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('scripts/install-toolchain.sh', 'scripts/bootstrap.sh', 'scripts/lib.sh') }}-${{ github.sha }}
+
   windows:
     # None of these need each other's output, so each gets its own runner.
     name: windows-${{ matrix.part }}
@@ -420,10 +442,21 @@ jobs:
           bash scripts/install-toolchain.sh
           bash scripts/bootstrap.sh
 
+      - name: Restore Blood's build output from main
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .blood/store
+            ${{ runner.temp }}/blood-cache
+          key: blood-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('scripts/install-toolchain.sh', 'scripts/bootstrap.sh', 'scripts/lib.sh') }}-${{ github.sha }}
+          restore-keys: blood-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('scripts/install-toolchain.sh', 'scripts/bootstrap.sh', 'scripts/lib.sh') }}-
+
       - name: Run workspace tests
         if: startsWith(matrix.part, 'test-')
         env:
           PART: ${{ matrix.part }}
+          BLOOD_NO_VERDICT_CACHE: "1" # Run every test, also when its result is already known.
         run: |
           set -euo pipefail
           mkdir -p "$(cygpath -u "$BLOOD_CACHE_DIR")"
@@ -592,3 +625,12 @@ jobs:
           wait "$dpid"
           trap - EXIT
           cat "$smoke/daemon.log"
+
+      - name: Save Blood's build output for pull requests
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .blood/store
+            ${{ runner.temp }}/blood-cache
+          key: blood-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('scripts/install-toolchain.sh', 'scripts/bootstrap.sh', 'scripts/lib.sh') }}-${{ github.sha }}

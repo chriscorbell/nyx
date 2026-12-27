@@ -77,7 +77,7 @@ fi
 # 3. Warm unit tests + lint gate (Blood 0.0.23 auto-syncs disk edits on check/test/build)
 # The load type-checks the whole workspace. Lint reuses that work, and so do the tests when both run here.
 load_store() {
-  if [ ! -d "$DB" ]; then
+  if [ ! -d "$DB" ] || [ "$ONLY" = checks ]; then
     "$BLOOD" --db "$DB" --store-branch "$BRANCH" load "$ROOT"
   fi
 }
