@@ -1,0 +1,22 @@
+namespace hex
+
+test "clean-text falls back to the text rules when Cleanup v3 is missing" {
+    provide { hex_host.CleanupHost, hex_host.AsrHost } {
+        let r = clean_text_record(.None, "so  the the plan is fine. we ship today.")
+        assert !r.model_ran
+        assert r.cleaned == r.rules
+        assert r.rules == process_transcript(r.text, [], ContinuationState.new(), 0, "cli")
+        assert !r.rules.contains("  ")
+    }
+}
+
+test "clean-text needs a file" {
+    let args: Vec<str> = ["--clean-text"]
+    assert parse_cli_args(args) is .Err
+    let ok: Vec<str> = ["--clean-text", "lines.txt"]
+    let .Ok(o) = parse_cli_args(ok) else {
+        assert false
+        return
+    }
+    assert o.clean_path is .Some(p) && p == "lines.txt"
+}

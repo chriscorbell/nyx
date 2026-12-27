@@ -133,6 +133,7 @@ priv struct CliOptions {
     model_path: Option<str> = Option<str>.None
     explicit_db: Option<str> = Option<str>.None
     wav_path: Option<str> = Option<str>.None
+    clean_path: Option<str> = Option<str>.None
     render_png: Option<str> = Option<str>.None
     record_dir: Option<str> = Option<str>.None
     record_scene: str = ""
@@ -333,6 +334,8 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
             o.daemon = true
         } else if a == "--transcribe-wav" {
             o.wav_path = .Some(need_arg(args, mut i, a)?)
+        } else if a == "--clean-text" {
+            o.clean_path = .Some(need_arg(args, mut i, a)?)
         } else if a == "--model" {
             o.model_path = .Some(need_arg(args, mut i, a)?)
         } else if a == "--db" {
@@ -468,6 +471,7 @@ pub fn run_main() -> u8
     defer { host_asr_shutdown() }
 
     if opts.listen is .Some(source) { return cmd_voice_pcm(source, model_path, opts.use_gpu) }
+    if opts.clean_path is .Some(cp) { return cmd_clean_text(cp) }
     if opts.wav_path is .Some(wp) {
         return cmd_transcribe_wav(wp, model_path, TranscribeFlags { use_stream: opts.use_stream, use_gpu: opts.use_gpu }, opts.explicit_db, opts.roundtrip_wav)
     }

@@ -1,0 +1,73 @@
+/// `--clean-text FILE`: runs dictation text cleanup over a file, one utterance per line, and prints one
+/// JSON record per utterance. It takes the same steps as a live dictation (Cleanup v3, then the text
+/// rules), so the polish benchmark in `evals/polish` measures what the app would really paste.
+namespace hex
+
+@derive(std.Json)
+priv struct CleanTextRecord {
+    text: str
+    rules: str
+    cleaned: str
+    /// False when Cleanup v3 is missing or gave up on this line; `cleaned` then equals `rules`.
+    model_ran: bool
+    model_us: u64
+}
+
+priv const CLEAN_CMD_LOAD_NS: u64 = 30_000_000_000
+
+/// Waits for the shared Cleanup v3 model. None when it isn't installed or the platform can't run it.
+priv fn clean_cmd_load() -> Option<CleanupRuntime>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, hex_host.CleanupHost, hex_host.AsrHost }
+{
+    let loader = cleanup_start_default(false)
+    defer { loader.close() }
+    let deadline = host_now_ns() + CLEAN_CMD_LOAD_NS
+    while loader.is_active() && host_now_ns() < deadline {
+        if cleanup_poll_loader(mut loader) is .Some(rt) { return .Some(rt) }
+        host_sleep_ms(5)
+    }
+    .None
+}
+
+priv fn clean_text_record(rt: Option<CleanupRuntime>, line: str) -> CleanTextRecord needs { hex_host.CleanupHost, hex_host.AsrHost } {
+    let rules = process_transcript(line, [], ContinuationState.new(), 0, "cli")
+    let t0 = host_now_ns()
+    let tagged: Option<str> = match rt {
+        .Some(r) => match r.clean(line, CleanupAsr.Parakeet, false) {
+            .Ok(s) => .Some(s)
+            .Err(_) => .None
+        }
+        .None => .None
+    }
+    let model_us = (host_now_ns() - t0) / 1_000
+    match tagged {
+        .Some(s) => CleanTextRecord {
+            text: line.clone(), rules, cleaned: process_transcript(s, [], ContinuationState.new(), 0, "cli"),
+            model_ran: true, model_us,
+        }
+        .None => CleanTextRecord { text: line.clone(), rules: rules.clone(), cleaned: rules, model_ran: false, model_us }
+    }
+}
+
+priv fn cmd_clean_text(path: str) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, hex_host.CleanupHost, hex_host.AsrHost }
+{
+    let input = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => {
+            eprintln("error: cannot read ${path}")
+            return 1u8
+        }
+        std.Malformed => {
+            eprintln("error: ${path} is not valid UTF-8")
+            return 1u8
+        }
+    }
+    let rt = clean_cmd_load()
+    if rt is .None { eprintln("warning: Cleanup v3 is not available; showing the text rules only") }
+    for line in input.lines() {
+        if line.trim().len() == 0 { continue }
+        println(std.json.encode(clean_text_record(rt, line)))
+    }
+    if rt is .Some(r) { r.close() }
+    0u8
+}

@@ -93,18 +93,22 @@ words; zero changed numbers, names or negations on the benchmark set.
 - [x] Own name, bundle IDs and data folder, with upstream's update feed removed.
 - [x] Repeatable upstream sync that renames before it merges.
 - [x] Faster test script, and a macOS build-and-test loop over SSH.
-- [ ] CI on `main`: enabled, first run still to be checked.
+- [ ] CI on `main`: Linux passes. Windows failed on a rename bug, now fixed but not yet rerun.
 - [ ] Own icon and artwork, replacing Hex's.
 - [ ] Own model folder. Nyx still reads and writes Hex 3's shared one.
 
 ### 1. Benchmark
-- A public, synthetic set of about 300 dictations covering corrections, lists, email, chat, code
-  prompts, numbers, names and accents, with accepted outputs and facts that must survive.
-- One command that scores quality, meaning errors and latency for every pipeline and model.
+- [x] A synthetic set of dictations with accepted outputs and facts that must survive, and a script that
+  scores quality, meaning errors and speed. See [evals/polish](../evals/polish/README.md).
+- [x] First comparison of small local models. Qwen3.5 4B is the current pick, with today's cleanup as the
+  fallback.
+- [ ] Grow it from 149 cases to about 300, with recorded human speech and more accents.
+- [ ] Time it on a base M-series Mac with 8 or 16 GB, and on Linux and Windows.
 
 ### 2. Polish
-- Benchmark small local models, and Apple's on-device model on macOS, against that set. Pick by
-  score and latency.
+- Add Apple's on-device model to the comparison.
+- Fix the two cleanup bugs the benchmark found: "Wait 30 seconds" losing "Wait", and "so, so sorry"
+  losing a "so".
 - Helper process, deadlines, meaning check, fallback, early polishing of finished segments.
 - Settings: one clear level control, per-app overrides, and a live before-and-after preview.
 - A shortcut to restore the raw words, and "polish the selected text" by voice.
