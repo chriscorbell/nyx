@@ -273,7 +273,7 @@ static void re_sync_workers(void) {
                 else re_flash(L"Exported MP4", true, false);
             } else {
                 if (inp) re_start_dec(&g_re, g_re_hwnd, true);
-                if (canc) re_flash(L"Export cancelled", false, false);
+                if (canc) re_flash(L"Export canceled", false, false);
                 else { wcsncpy(g_re.err_msg, err[0] ? err : L"Export failed", 255); g_re.err_msg[255] = 0; }
             }
             free(dst);

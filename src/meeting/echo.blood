@@ -30,6 +30,7 @@ priv const ECHO_WINDOW_MS: u64 = 1_500
 priv const ECHO_UTTERANCE_GAP_MS: u64 = 700
 priv const ECHO_SIMILARITY: f32 = 0.60
 priv const ECHO_SENTENCE_WORDS: u64 = 3
+priv const ECHO_TRIM_MIN_WORDS: u64 = 6
 
 @derive(Copy, Eq, Show)
 priv enum EchoSignal {
@@ -460,6 +461,20 @@ priv fn echo_token_overlap(spoken: [str], start_ms: u64, end_ms: u64, remote: [R
     matched.to_f32() / spoken.len().to_f32()
 }
 
+/// True when `words` appear in `heard` in the same order with nothing between them.
+priv fn words_run_in(words: [str], heard: [str]) -> bool {
+    if words.len() == 0 || heard.len() < words.len() { return false }
+    for off in 0..(heard.len() - words.len() + 1) {
+        let same = for k in 0..words.len() {
+            if heard[off + k] != words[k] { break false }
+        } else {
+            true
+        }
+        if same { return true }
+    }
+    false
+}
+
 priv fn delayed_verbatim_echo(spoken: [str], start_ms: u64, end_ms: u64, remote: [RemoteEchoItem]) -> bool {
     if spoken.len() < 6 || echo_token_overlap(spoken, start_ms, end_ms, remote) < 0.95 {
         return false
@@ -468,17 +483,7 @@ priv fn delayed_verbatim_echo(spoken: [str], start_ms: u64, end_ms: u64, remote:
         if item.start_ms < start_ms {
             let delay = start_ms - item.start_ms
             if delay >= 300 && delay <= ECHO_WINDOW_MS && u64_abs_diff(end_ms, item.end_ms) <= ECHO_WINDOW_MS {
-                if item.toks.len() >= spoken.len() {
-                    let max_off = item.toks.len() - spoken.len()
-                    for off in 0..(max_off + 1) {
-                        let all_eq = for k in 0..spoken.len() {
-                            if item.toks[off + k] != spoken[k] { break false }
-                        } else {
-                            true
-                        }
-                        if all_eq { return true }
-                    }
-                }
+                if words_run_in(spoken, item.toks.view_of()) { return true }
             }
         }
     }
@@ -500,7 +505,54 @@ priv fn judge_is_echo(
     }
 }
 
-/// Drops microphone utterances that echo the remote `System` track. Returns `(kept_lines, dropped_utterances)`.
+/// Six or more words the call was playing at that moment, and nothing in the signal says the user said them.
+priv fn is_echoed_passage(env: EchoEnvelope, text: str, start_ms: u64, end_ms: u64, remote: [RemoteEchoItem]) -> bool {
+    let words = meeting_echo_tokens(text)
+    if words.len() < ECHO_TRIM_MIN_WORDS { return false }
+    let played = for item in remote {
+        // An echo never starts before the call plays it, so a reply that repeats the user doesn't count.
+        let overlaps = item.start_ms <= start_ms + ECHO_WINDOW_MS && start_ms <= item.end_ms + ECHO_WINDOW_MS
+        if overlaps && words_run_in(words.view_of(), item.toks.view_of()) { break true }
+    } else {
+        false
+    }
+    played && !(env.assess(start_ms, end_ms) is .Some(.Local))
+}
+
+/// Lines carry no word times, so a cut's time is its share of the words.
+priv fn echo_cut_time(line: MeetingLine, cut: u64) -> u64 {
+    let total = meeting_echo_tokens(line.text).len()
+    if total == 0 || line.end_ms <= line.start_ms { return line.start_ms }
+    line.start_ms + (line.end_ms - line.start_ms) * meeting_echo_tokens(line.text[0..cut]).len() / total
+}
+
+/// Cuts whole echoed sentences off either end of a microphone line that also holds the user's own words.
+priv fn trim_echoed_sentences(line: MeetingLine, env: EchoEnvelope, remote: [RemoteEchoItem]) -> Option<MeetingLine> {
+    let text = line.text
+    let cuts: Vec<u64> = []
+    for i in 1..text.len() {
+        let end = text.byte(i - 1)
+        if text.byte(i) == ' ' && (end == '.' || end == '?' || end == '!') { cuts.push(i) }
+    }
+    if cuts.len() == 0 { return .None }
+    let from: u64 = 0
+    let to = text.len()
+    for cut in cuts {
+        if is_echoed_passage(env, text[0..cut], line.start_ms, echo_cut_time(line, cut), remote) { from = cut }
+    }
+    for cut in cuts {
+        if cut > from && is_echoed_passage(env, text[cut..text.len()], echo_cut_time(line, cut), line.end_ms, remote) {
+            to = cut
+            break
+        }
+    }
+    if from == 0 && to == text.len() { return .None }
+    let start_ms = if from > 0 { echo_cut_time(line, from) } else { line.start_ms }
+    let end_ms = if to < text.len() { echo_cut_time(line, to) } else { line.end_ms }
+    .Some(MeetingLine { source: line.source, start_ms, end_ms, text: text[from..to].trim().clone(), speaker: line.speaker })
+}
+
+/// Drops microphone utterances that echo the remote `System` track, keeping what the user said around them. Returns `(kept_lines, dropped_utterances)`.
 priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Vec<MeetingLine>, u64) {
     let remote: Vec<RemoteEchoItem> = []
     let mic_indices: Vec<u64> = []
@@ -575,7 +627,37 @@ priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Ve
 
     let kept: Vec<MeetingLine> = []
     for i in 0..lines.len() {
+        if (lines[i].source is .Microphone) && trim_echoed_sentences(lines[i], env, remote.view_of()) is .Some(own) {
+            let words = meeting_echo_tokens(own.text)
+            if !dropped[i] || !judge_is_echo(env, words.view_of(), own.start_ms, own.end_ms, true, remote.view_of()) {
+                if !dropped[i] { dropped_utts += 1 }
+                kept.push(own)
+                continue
+            }
+        }
         if !dropped[i] { kept.push(lines[i].clone()) }
     }
+    // A trimmed line starts later than it did.
+    sort_meeting_lines_chronological(mut kept)
     (kept, dropped_utts)
+}
+
+test "meetings: echoed sentences are cut from a line that also holds the user's words" {
+    let remote = MeetingLine.new(.System, 53, 13_213, "After the beep. Then your message will be played back to you.")
+    let mixed = MeetingLine.new(.Microphone, 0, 9_780, "After the beep. Then your message will be played back to you. This is a test message in the test call.")
+    let trailing = MeetingLine.new(.Microphone, 2_000, 9_000, "Hold on a second. Then your message will be played back to you.")
+    let replayed = MeetingLine.new(.System, 11_200, 15_000, "This is a test message in the test call.")
+    let short = MeetingLine.new(.Microphone, 1_000, 6_000, "After the beep. Got it, thanks.")
+    let kept_text: fn(MeetingLine, MeetingLine) -> str = { line, heard =>
+        let (kept, _) = suppress_microphone_echo([heard.clone(), line.clone()], EchoEnvelope.new())
+        for l in kept.view_of() { if l.source is .Microphone { return l.text.clone() } }
+        ""
+    }
+    let (kept, cut) = suppress_microphone_echo([remote.clone(), mixed.clone()], EchoEnvelope.new())
+    assert cut == 1 && kept.len() == 2 && kept[0].source is .System
+    assert kept[1].text == "This is a test message in the test call." && kept[1].start_ms > 4_000 && kept[1].end_ms == 9_780
+    assert kept_text(trailing, remote) == "Hold on a second."
+    // A reply that repeats the user, and a short phrase both sides said, both stay.
+    assert kept_text(mixed, replayed) == mixed.text
+    assert kept_text(short, remote) == short.text
 }
