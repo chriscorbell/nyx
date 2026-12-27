@@ -1,0 +1,14 @@
+/// Asks macOS how the installed app is signed. The rules for what an update must match are in
+/// `src/updater_feed.blood`.
+namespace hex
+
+/// The installed app's designated requirement, or `.None` when no other build could satisfy it.
+priv fn updater_installed_requirement(bundle_path: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/codesign")
+    cmd.args = ["-d", "-r-", bundle_path.clone()]
+    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"])
+    cmd.timeout_ns = 30_000_000_000
+    let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return .None }
+    if out.timed_out || !(out.status is .Code { code: 0 }) { return .None }
+    updater_parse_requirement(out.stdout)
+}

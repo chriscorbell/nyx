@@ -15,6 +15,7 @@ ID_OVERRIDE=""
 VERSION_OVERRIDE=""
 BUILD_NUMBER="1"
 ZIP_OUT=""
+UPDATE_FEED=""
 HOST_OS="$(uname -s)"
 ARCH="arm64"
 if [ "$HOST_OS" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
@@ -38,9 +39,10 @@ while [ $# -gt 0 ]; do
     --version)            VERSION_OVERRIDE="${2:?--version requires a value}"; shift 2 ;;
     --build-number)       BUILD_NUMBER="${2:?--build-number requires a value}"; shift 2 ;;
     --zip)                ZIP_OUT="${2:?--zip requires a value}"; shift 2 ;;
+    --update-feed)        UPDATE_FEED="${2:?--update-feed requires a URL}"; shift 2 ;;
     --arch)               ARCH="${2:?--arch requires arm64 or x86_64}"; shift 2 ;;
     *)
-      echo "usage: scripts/build.sh [--dev|--release|--cdylib] [--arch arm64|x86_64] [--fast|--skip-tests] [--unsigned] [--name NAME] [--id BUNDLE_ID] [--version VER] [--build-number N] [--zip PATH]" >&2
+      echo "usage: scripts/build.sh [--dev|--release|--cdylib] [--arch arm64|x86_64] [--fast|--skip-tests] [--unsigned] [--name NAME] [--id BUNDLE_ID] [--version VER] [--build-number N] [--update-feed URL] [--zip PATH]" >&2
       exit 2
       ;;
   esac
@@ -750,6 +752,8 @@ if [ -d "$ROOT/resources/sounds" ]; then
   cp -R "$ROOT/resources/sounds" "$APP_DIR/Contents/Resources/sounds"
 fi
 cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/Contents/Resources/"
+# Only a build with this file ever checks for updates. The signature covers it.
+if [ -n "$UPDATE_FEED" ]; then printf '%s\n' "$UPDATE_FEED" > "$APP_DIR/Contents/Resources/update-feed"; fi
 # The engine for writing models. Nothing but code may go in Helpers, or signing fails.
 POLISH_ENGINE="$ROOT/.build/polish/engine"
 if grep -Fq " macos-arm64 " "$POLISH_ENGINE/.stamp" 2>/dev/null && lipo -archs "$STAGED_BIN" | grep -Fq arm64; then
