@@ -1,0 +1,152 @@
+# Roadmap
+
+This fork starts from the `blood` branch of [anomalyco/hex](https://github.com/anomalyco/hex/tree/blood)
+(4.0.0-beta.6, commit `7ce434b6`). The goal is the best open-source dictation app: text you can send
+without editing, pasted fast, with nothing leaving the machine unless you ask for it.
+
+## Where it stands (2026-12-27)
+
+Measured on Linux x86_64 with a 32-core CPU:
+
+| Check | Result |
+|---|---|
+| Test suite | 790/790 pass, 0 lint findings. C host tests pass, but without sanitizers (clang's runtime was missing) |
+| Release build | 33 s compile, 18 MB binary |
+| Parakeet 0.6B, CPU only | 11.0 s of speech in 491 ms, 12.0 s in 538 ms |
+| macOS, Windows, microphones, live paste | Not tested in this fork yet |
+
+Upstream reports a 96 ms median from end of capture to paste for Parakeet on macOS.
+
+### What post-processing does today
+
+1. **Rules, all platforms.** Whitespace, sentence capitals, repeated function words, replacements,
+   and joining onto the previous dictation. Opt-in Labs switches add filler removal, casing for
+   tech terms, and spoken formatting.
+2. **Smart Cleanup, macOS and English only.** A 29 MB ModernBERT tagger that can delete fillers,
+   restarts and corrections, fix punctuation, and format numbers, emails and URLs. It can delete and
+   reformat, but it can't write new words. It ships only as a CoreML bundle, so Linux and Windows
+   have stubs.
+
+No language model is involved anywhere. These are real outputs of the rule stage, with the filler,
+tech-word and spoken-formatting switches on (typed input, without the punctuation a speech model
+would add):
+
+| Said | Rules produce | Wanted |
+|---|---|---|
+| um so I think we should uh meet on Tuesday no wait Wednesday at three pm | So I think we should meet on Tuesday no wait Wednesday at three pm | I think we should meet on Wednesday at 3 PM. |
+| their going to the store and me and him was thinking about joining | Their going to the store and me and him was thinking about joining | They're going to the store, and he and I were thinking about joining. |
+| first we need to fix the login bug second update the docs and third ship the release | First we need to fix the login bug second update the docs and third ship the release | A three-item numbered list |
+| let's use post gress and type script with next js | Let's use post gress and type script with next js | Let's use Postgres and TypeScript with Next.js. |
+
+Smart Cleanup should handle much of row 1 on macOS. Nothing in the app can do rows 2 and 3.
+
+### Gaps against Hex 3
+
+- Meeting summaries and chapters can be stored, searched and shown, but nothing generates them.
+- There is no rewrite step. Hex 3 has an optional one that goes through OpenCode.
+
+## Principles
+
+- **Meaning first.** Never change a name, number, date, negation or commitment. When unsure, paste
+  the cleaned text rather than the rewritten text.
+- **Speed is a feature.** Every stage has a deadline and a fallback. A slow model never holds up a
+  paste.
+- **Local by default.** A user-supplied endpoint may come later, clearly labeled and off by default.
+- **Always reversible.** The raw transcript is kept, and one shortcut swaps the pasted text back.
+- **Measured.** No quality or speed claim without a repeatable benchmark in the repo.
+
+## The polish pipeline
+
+```mermaid
+flowchart LR
+    A[Speech model] --> B[Rules]
+    B --> C[Tagger: fillers, corrections, numbers]
+    C --> D{Needs a rewrite?}
+    D -->|No: short or already clean| P[Paste]
+    D -->|Yes| E[Local language model]
+    E --> F{Meaning check}
+    F -->|Pass| P
+    F -->|Fail or too slow| G[Tagger output] --> P
+```
+
+- **Levels, chosen per app through the existing Modes:** *Verbatim*, *Clean* (fillers,
+  corrections, punctuation), *Polish* (grammar and layout, same wording where possible), and
+  *Restate* (says it better, and shorter).
+- **Separate helper process for the language model.** The speech engine statically links its own
+  `ggml`, so linking a second engine into the app would clash on symbols. A helper also keeps a
+  model crash or memory spike out of the dictation path, and it can unload when idle.
+- **Work while the user is still talking.** The app already decodes finished segments at pauses.
+  Polishing those segments early hides most of the model's cost before the key is released.
+- **Meaning check.** Compare numbers, dates, negations, names, URLs and code tokens before and
+  after, bound the length change, and reject answers that respond to the text instead of
+  rewriting it.
+- **Context.** Vocabulary, the target app, and text before the caret where the platform exposes it.
+
+Proposed targets, to be confirmed on real hardware: *Clean* adds under 40 ms; *Polish* pastes
+within 500 ms of release at the median and 900 ms at the 95th percentile for dictations under 60
+words; zero changed numbers, names or negations on the benchmark set.
+
+## Phases
+
+### 0. Foundation
+- Own name, bundle IDs, data folder, icon and update server. Today's builds share `~/.blood-hex` and
+  bundle IDs with upstream's beta, and release builds are wired to upstream's update feed.
+- CI on `main` (the workflows only trigger on a branch named `blood`).
+- A faster test script: run the Blood tests, lint and C suites in parallel.
+- A macOS build-and-test loop.
+
+### 1. Benchmark
+- A public, synthetic set of about 300 dictations covering corrections, lists, email, chat, code
+  prompts, numbers, names and accents, with accepted outputs and facts that must survive.
+- One command that scores quality, meaning errors and latency for every pipeline and model.
+
+### 2. Polish
+- Benchmark small local models, and Apple's on-device model on macOS, against that set. Pick by
+  score and latency.
+- Helper process, deadlines, meaning check, fallback, early polishing of finished segments.
+- Settings: one clear level control, per-app overrides, and a live before-and-after preview.
+- A shortcut to restore the raw words, and "polish the selected text" by voice.
+
+### 3. Everywhere
+- A cross-platform tagger so Linux and Windows get the *Clean* level.
+- Meeting summaries, chapters and action items from the same local model, with every claim linked
+  to the transcript line it came from.
+- Languages other than English.
+
+### 4. Experience
+- Fix the beta's known macOS bugs, below.
+- First run to first useful dictation in under two minutes, including the model download.
+- Learn from edits: offer to remember a correction once it has been made twice.
+- Accessibility pass: VoiceOver, reduced motion, contrast, keyboard-only use.
+
+### 5. Launch
+- Signed and notarized builds with our own updater, website, documentation, contributor guide and
+  published benchmark results.
+
+## Known upstream bugs to fix early
+
+Reported against upstream's beta.5 and still open there on 2026-12-27. Check each against beta.6 first.
+
+- [#4508](https://github.com/anomalyco/hex/issues/4508): the microphone appears to stay on all the time
+- [#4507](https://github.com/anomalyco/hex/issues/4507): pausing media opens Apple Music when nothing is playing
+- [#4505](https://github.com/anomalyco/hex/issues/4505): resumes video that was already paused
+- [#4504](https://github.com/anomalyco/hex/issues/4504): the dictation key also triggers macOS dictation
+- [#4506](https://github.com/anomalyco/hex/issues/4506): function and navigation keys carry a stray Fn flag
+- [#4511](https://github.com/anomalyco/hex/issues/4511): the "Show Dock icon" option is missing
+
+## Risks
+
+- **The language.** The app is about 148,000 lines of Blood plus 74,000 of C and Objective-C. Blood is
+  at 0.0.23 and controlled by upstream. We pin the compiler and packages by checksum, and upgrade
+  on our schedule. It also narrows who can contribute, so the contributor guide matters.
+- **Divergence.** Upstream is moving quickly. New work goes in new modules where possible, and
+  `upstream/blood` gets merged regularly.
+- **The name.** The MIT license covers the code, not the Hex or Blood Hex names and artwork.
+
+## Working with upstream
+
+```sh
+git remote add upstream https://github.com/anomalyco/hex   # once per clone
+git fetch --no-tags upstream blood
+git merge FETCH_HEAD
+```
