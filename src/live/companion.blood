@@ -150,7 +150,6 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         motion_preset: hs.motion_preset,
         hud_height_pt: hs.pill_height_pt,
         live_words_max_width: hs.live_words_max_width,
-        live_words_rim: ls.live_words_rim,
         sfx_preset: ls.sfx.preset,
         media_policy: ls.media_policy,
         compute_device: ls.compute_device,
@@ -279,12 +278,10 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
 }
 
 priv fn load_appearance(mut st: HistoryUiState, status: u64, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
-    st.blood_theme = load_text_setting(mut db, "theme") == .Some("blood")
     st.theme_mode = ThemeMode.from_slug(load_text_setting(mut db, "appearance") ?? "dark") ?? ThemeMode.Dark
     st.system_dark = host_system_is_dark()
     if std.os.windows() { st.opaque_sidebar = companion_uses_opaque_sidebar(true, host_system_has_backdrop()) }
-    st.app_icon = app_icon_index(load_text_setting(mut db, "app_icon") ?? "")
-    let _ = host_apply_app_icon(status, app_icon_slug(st.app_icon))
+    let _ = host_apply_app_icon(status, APP_ICON_SLUG)
 }
 
 /// Action to take on the companion window when `ui.EV_REOPEN` arrives.
@@ -343,10 +340,10 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         if app.history_open {
             app.history.companion_shader_ready = false
             app.history.companion_shader_pending = load_companion_shader(mut app.companion, host_bundle_resources_dir() ?? "")
-            prepare_app_icons(mut app.history, mut app.companion)
+            load_app_mark(mut app.history, mut app.companion)
             app.history.geist.load(mut app.companion)
             if std.os.windows() {
-                let _ = host_apply_app_icon(app.status, app_icon_slug(app.history.app_icon))
+                let _ = host_apply_app_icon(app.status, APP_ICON_SLUG)
             }
             let _ = host_file_drop_attach(win_title)
         } else {
@@ -361,7 +358,6 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.history.status_note = ""
         app.history.anim.seeded = false
         app.history.appearance.seeded = false
-        app.history.gallery = IconGallery {}
         app.history.dirty = true
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
         refresh_devices(mut app.history, app.settings, app.audio)

@@ -264,19 +264,6 @@ priv fn rec_step_companion_scene(
         else if t >= 4.05 && t < 4.75 && st.entries.len() > 1 { st.selected_idx = 1 }
         return cur
     }
-    if scene == "comp-app-icon" {
-        let pm = appearance_pill_mode(snap)
-        let tray = icon_tray(st, pm)
-        let cx = tray.x + tray.w * 0.5
-        let cy = icon_center_y(st, pm)
-        let slot = std.f32.floor(t / 1.05).to_u64()
-        st.app_icon = slot % APP_ICON_COUNT
-        let ang = t * 2.9
-        let px = cx + std.f32.cos(ang) * 96.0
-        let py = cy + std.f32.sin(ang * 1.15) * 68.0
-        st.pointer = Pointer { hover_x: px, hover_y: py, pointer_inside: true, mouse_down: false }
-        return (px, py, false, 0.80)
-    }
     if scene == "comp-meetings-live" {
         let want_n: u64 = if t < 1.1 { 3 } else if t < 2.5 { 4 } else { 5 }
         if want_n != last_n {
@@ -304,7 +291,7 @@ priv fn rec_run_companion(
     st.height = h
     st.opaque_sidebar = true
     st.window_active = true
-    st.tab = if scene == "comp-appearance-preview" || scene == "comp-appearance-waveform" || scene == "comp-app-icon" {
+    st.tab = if scene == "comp-appearance-preview" || scene == "comp-appearance-waveform" {
         .AppIcon
     } else if scene == "comp-history" || scene == "pane-history-diff" {
         .History
@@ -313,9 +300,8 @@ priv fn rec_run_companion(
     } else {
         .General
     }
-    prepare_app_icons(mut st, mut sh)
+    load_app_mark(mut st, mut sh)
     st.geist.load(mut sh)
-    load_icon_shelf(mut st, mut sh)
     let snap = SettingsSnap.of(style, hotkey)
     apply_companion_demo(mut st, mut snap, demo, m_lbl, REC_NOW_MS)
     if !demo.empty {
@@ -326,10 +312,6 @@ priv fn rec_run_companion(
     let psc = seed_demo_scope(.Listening, true)
     if scene == "comp-appearance-waveform" {
         snap.live_preview = false
-    } else if scene == "comp-app-icon" {
-        snap.live_preview = true
-        st.page_scroll = appearance_icon_scroll_for(appearance_pill_mode(snap))
-        clamp_page_scroll(mut st, snap)
     } else if scene == "comp-meetings-live" {
         let init_n: u64 = if frames == 1 { 5 } else { 3 }
         rec_seed_live_meeting(mut st, REC_NOW_MS, init_n)
@@ -389,7 +371,7 @@ priv fn rec_run_onboarding(
     st.height = h
     st.opaque_sidebar = true
     st.window_active = true
-    prepare_app_icons(mut st, mut sh)
+    load_app_mark(mut st, mut sh)
     st.geist.load(mut sh)
     st.onboarding.stage.art.load(mut sh)
     let snap = SettingsSnap.of(style, hotkey)

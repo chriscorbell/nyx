@@ -225,26 +225,3 @@ test "derive_display_id: distinct non-primary IDs for left, right, stacked above
     }
 }
 
-test "LiveWordsRim defaults to Sanguine (49) and round-trips all six slugs and materials" {
-    assert LiveWordsRim.default() == .Sanguine
-    assert LiveWordsRim.default().material() == 49u32
-
-    let rims: [LiveWordsRim; 6] = [.Sanguine, .Garnet, .Flare, .Pearl, .Split, .Prism]
-    let mats: [u32; 6] = [49, 48, 50, 27, 46, 47]
-    let slugs: [str; 6] = ["sanguine", "garnet", "flare", "pearl", "split", "prism"]
-    let labels: [str; 6] = ["Sanguine", "Garnet", "Flare", "Pearl", "Split", "Prism"]
-    for i in 0..6u64 {
-        let r = rims[i]
-        assert r.material() == mats[i]
-        assert r.slug() == slugs[i]
-        assert r.label() == labels[i]
-        assert LiveWordsRim.from_slug(r.slug()) == .Some(r)
-        assert LiveWordsRim.from_slug(r.label()) == .Some(r)
-    }
-    assert LiveWordsRim.from_slug("  SANGUINE \t\n") == .Some(.Sanguine)
-    assert LiveWordsRim.from_slug("  PrIsM ") == .Some(.Prism)
-    assert LiveWordsRim.from_slug("") is .None
-    assert LiveWordsRim.from_slug("   ") is .None
-    assert LiveWordsRim.from_slug("neon") is .None
-    assert LiveWordsRim.from_slug("49") is .None
-}

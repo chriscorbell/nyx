@@ -60,17 +60,13 @@ pub struct HistoryUiState {
     priv width: f32 = DS_WINDOW_W
     priv height: f32 = DS_WINDOW_H
     priv tab: WindowTab = WindowTab.General
-    priv app_icon: u64 = 0
-    priv gallery: IconGallery = IconGallery {}
     /// Appearance hero stage: preview state, sample clock, orb and Live Words conveyor.
     priv appearance: AppearancePreview = AppearancePreview {}
-    priv icon_images: Vec<ui.ImageId> = []
-    priv icons_loaded: bool = false
+    priv app_mark: ui.ImageId = ui.ImageId.none()
     /// Geist, once its font files are loaded into this window.
     priv geist: GeistFonts = GeistFonts {}
     priv companion_shader_pending: bool = false
     priv companion_shader_ready: bool = false
-    priv blood_theme: bool = false
     priv theme_mode: ThemeMode = ThemeMode.Dark
     priv system_dark: bool = true
     /// Offscreen renders have no NSVisualEffectView, so they paint the window material themselves.
@@ -160,8 +156,6 @@ priv enum HistoryUiAction {
     QueryChanged
     CopySelected
     DeleteSelected
-    SetAppIcon { index: u64 }
-    SetBloodTheme { enabled: bool }
     SetThemeMode { mode: ThemeMode }
     FindOpened
     Find { act: FindAction }
@@ -170,8 +164,6 @@ priv enum HistoryUiAction {
     SetAnchor { anchor: Option<HudAnchor> }
     /// Appearance Motion segment: saves the preset and replays it on the stage.
     SetMotion { preset: HudMotionPreset }
-    /// Appearance Rim segment for Live Words.
-    SetLiveWordsRim { rim: LiveWordsRim }
     SetHeight { height_pt: f32 }
     /// Waveform stage state: Listening / Processing.
     SetPreviewState { index: u64 }
@@ -260,7 +252,6 @@ priv fn set_tab(mut st: HistoryUiState, tab: WindowTab) -> HistoryUiAction {
         st.meetings.search_focus = false
         st.meetings.renaming = false
         st.meetings.trash_confirm = false
-        st.gallery = IconGallery {}
         st.page_scroll = 0.0
         st.clear_confirm = false
     }
@@ -438,23 +429,10 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
             st.dirty = true
             return .None
         }
-        if rect_contains(sidebar_icon_rect(st.height), x, y) {
-            let r = set_tab(mut st, .AppIcon)
-            st.page_scroll = appearance_icon_scroll_for(appearance_pill_mode(snap))
-            clamp_page_scroll(mut st, snap)
-            return r
-        }
         let hidden_search = st.tab is .History && !history_show_controls(st)
         if !hidden_search && st.field_pointer(ev) { return .None }
         return match st.tab {
-            WindowTab.AppIcon => {
-                let pm = appearance_pill_mode(snap)
-                if rect_contains(page_clip(st.width, st.height), x, y) && icon_at(st, pm, x, y) is .Some(idx) {
-                    if idx != st.app_icon { .SetAppIcon { index: idx } } else { .None }
-                } else {
-                    icon_click(st, pm, x, y)
-                }
-            }
+            WindowTab.AppIcon => appearance_click(st, appearance_pill_mode(snap), x, y)
             WindowTab.General => general_click(mut st, snap, x, y)
             WindowTab.Vocabulary => vocab_click(mut st, x, y)
             WindowTab.History => history_click(mut st, x, y)
@@ -481,7 +459,7 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
             return companion_apply_nav(mut st, snap, code)
         }
         return match st.tab {
-            WindowTab.AppIcon => icon_key(st.app_icon, code)
+            WindowTab.AppIcon => appearance_key(code)
             WindowTab.Meetings => meetings_key(mut st, code, has_cmd)
             WindowTab.Captures => {
                 let prev = st.captures.selected_idx

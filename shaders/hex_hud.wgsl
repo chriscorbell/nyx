@@ -5,9 +5,9 @@
 //       border = (phase, pulse, zoom, dock_t)
 //       fill   = (reveal, cancel_hover, lock_hover + flash^2, tilt) hover control light
 //       second_ink.rgb = rim ink (linear RGB)
-//     Active materials in src/: 5 (GLASS_OBSIDIAN_CLEAN), 27 (Pearl), 49 (Sanguine), 46..50,
+//     Active materials in src/: 5 (GLASS_OBSIDIAN_CLEAN), 27 (unified Orb -> Live Words capsule),
 //     and 60 (GLASS_ACTIONS). Also keeps 0 (single sheen), glass_look 1..7/10/13/14, and
-//     orb_wrap_optics 26..31. Unreferenced lab materials (8, 9, 11, 12, 20..25, 44, 45) and
+//     orb_wrap_optics 26..31 and 46..50. Unreferenced lab materials (8, 9, 11, 12, 20..25, 44, 45) and
 //     QUAD_SIRI_CAUSTIC waves are intentionally omitted, matching shaders/hex_hud.hlsl.
 //   - glyph_vs / glyph_fs  : continuous-field convex loupe for Live Words, triggered without ABI
 //     changes when ClipRect.rect.w is in (26.004, 26.26).
@@ -124,7 +124,7 @@ fn dir_lobe(q: vec2<f32>, e: vec2<f32>, w: f32) -> f32 {
     return exp(-dot(d, d) / (w * w));
 }
 
-// Live Words emitter dispersion studies (materials 46..50, including Sanguine = 49).
+// Live Words emitter dispersion studies (materials 46..50).
 fn rim_spectrum(
     mat: i32, depth: f32, q: vec2<f32>, energy: f32, pulse: f32,
     dock: f32, cap: f32, lip: f32, hot: f32, cool: f32,

@@ -31,12 +31,10 @@ test "WGSL shader splice keeps uniform dpdx/dpdy, attributes, rounded clips, and
     let dx_at: u64 = try { img.find("let hex_uv_dx = dpdx(in.uv);")? } catch { NotFound => 0 }
     let dy_at: u64 = try { img.find("let hex_uv_dy = dpdy(in.uv);")? } catch { NotFound => 0 }
     let gate: u64 = try { img.find("if ((m.flags & 32u) != 0u)")? } catch { NotFound => 0 }
-    let hero_stmt = "if ((m.flags & ${IMAGE_ICON_PREVIEW}u) != 0u) { return hex_mark_glass(in.pt, m.rect, m.uv) * f16x4(m.tint).a * clip_cov; }"
     let thumb_stmt = "if ((m.flags & ${IMAGE_ICON_THUMB}u) != 0u) { return hex_mark_small(in.uv, hex_uv_dx, hex_uv_dy) * f16x4(m.tint).a * clip_cov; }"
-    let hero: u64 = try { img.find(hero_stmt)? } catch { NotFound => 0 }
     let thumb: u64 = try { img.find(thumb_stmt)? } catch { NotFound => 0 }
     let samp: u64 = try { img.find("let c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0);")? } catch { NotFound => 0 }
-    assert dx_at > 0 && dy_at > dx_at && gate > dy_at && hero > gate && thumb > hero && samp > thumb
+    assert dx_at > 0 && dy_at > dx_at && gate > dy_at && thumb > gate && samp > thumb
     assert comp_out.contains("if (q.kind == 11u) { return hex_keycap(q, p, 1.0 / max(1.0, u.scale)) * clip_cov; }")
 
     let guide_out = splice_guide_wgsl(comp_out, "fn hex_halo() {}\nfn hex_burn() {}\n") ?? ""
@@ -71,7 +69,7 @@ test "WGSL shader builders splice real pkg/ui/linux shaders and support staged r
             return
         }
         assert comp_lib.contains("fn hex_hud(") && comp_lib.contains("fn hex_keycap(")
-        assert comp_lib.contains("fn hex_mark_glass(") && comp_lib.contains("fn hex_mark_small(")
+        assert comp_lib.contains("fn hex_mark_sample(") && comp_lib.contains("fn hex_mark_small(")
         assert comp_lib.contains("fn hex_halo(") && comp_lib.contains("fn hex_burn(")
         assert !comp_lib.contains("textureSample(") && !comp_lib.contains("fwidth(")
         for ep in ["fn quad_vs(", "fn quad_fs(", "fn vibrancy_fs(", "fn tri_vs(", "fn tri_fs(", "fn glyph_vs(", "fn glyph_fs(", "fn stroke_vs(", "fn stroke_fs(", "fn image_vs(", "fn image_fs("] {
@@ -101,7 +99,7 @@ test "WGSL shader builders splice real pkg/ui/linux shaders and support staged r
             return
         }
         assert staged.contains("fn hex_hud(") && staged.contains("hex_keycap(")
-        assert staged.contains("hex_mark_glass(") && staged.contains("fn hex_halo(")
+        assert staged.contains("hex_mark_small(") && staged.contains("fn hex_halo(")
         let pre = "${res}/prespliced.wgsl"
         std.sys.write_text(pre, hud_lib)?
         assert hs_build_hud_library_wgsl(pre, "") == .Some(hud_lib)

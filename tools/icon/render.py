@@ -4,7 +4,7 @@
     python3 tools/icon/render.py    # needs rsvg-convert (librsvg)
     blood run win_icons.main        # then rebuild the Windows .ico files
 
-Writes `resources/AppIcon.icon` (macOS), `resources/Nyx.icns`, the five picker icons and two menu
+Writes `resources/AppIcon.icon` (macOS), `resources/Nyx.icns`, the app icon and two menu
 bar templates in `resources/icons/`, and the README's `docs/preview/icon.png`. The app draws the
 same shape itself in `src/onboarding/door.blood` (setup) and
 `libs/hex_host/windows/status_win.c` (tray), so change those when the shape changes.
@@ -19,11 +19,10 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "resources"
 
-# The doorway on a 256 grid: center x, top, bottom, outer and inner half-widths. The dot stands in
-# it while Nyx listens.
+# The doorway on a 256 grid: center x, top, bottom, outer and inner half-widths.
 DOOR = (128, 20, 236, 92, 46)
-DOT = (128, 112, 25)
-# The same doorway on the 18 pt menu bar grid, where every straight edge lands on a whole pixel.
+# The same doorway on the 18 pt menu bar grid, where every straight edge lands on a whole pixel. The
+# dot stands in it while Nyx listens.
 BAR_DOOR = (9, 1.5, 16.5, 7.5, 4)
 BAR_DOT = (9, 9, 2.5)
 
@@ -31,16 +30,8 @@ BAR_DOT = (9, 9, 2.5)
 MARK_AT, MARK_SCALE = 153.6, 2.8
 FACE = 824
 
-# Files keep the names the settings store and the native hosts know; `src/app_icon.blood` has the
-# names people see. Each finish is the face's top and bottom gray, the mark's top and bottom gray,
-# the rim's strength, and whether the dot is lit.
-FINISHES = {
-    "ruby": (0x1C, 0x05, 0xFF, 0xFF, 1.0, False),
-    "garnet": (0x5A, 0x2C, 0xFF, 0xFF, 1.0, False),
-    "capillary": (0x1C, 0x05, 0xFF, 0xFF, 1.0, True),
-    "eclipse": (0x12, 0x00, 0x5A, 0x2A, 0.7, False),
-    "classic": (0xFA, 0xD2, 0x0A, 0x0A, 1.0, False),
-}
+# The face's top and bottom gray, under a white mark.
+FACE_TOP, FACE_BOTTOM = 0x1C, 0x05
 
 
 def gray(value):
@@ -84,18 +75,15 @@ def svg(size, body, view=None):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {view} {view}">{body}</svg>\n'
 
 
-def app_icon(finish, size):
+def app_icon(size):
     """A finished icon with the transparent margin and soft shadow macOS expects of a loose image."""
-    top, bottom, ink_top, ink_bottom, rim, lit = FINISHES[finish]
     inset = (1024 - FACE) / 2
     face = tile(FACE)
-    mark = door(*DOOR) + (disc(*DOT) if lit else "")
     k = FACE / 1024
     return svg(size, f"""
 <defs>
-<linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{gray(top)}"/><stop offset="1" stop-color="{gray(bottom)}"/></linearGradient>
-<linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0" y1="{DOOR[1]}" x2="0" y2="{DOOR[2]}"><stop stop-color="{gray(ink_top)}"/><stop offset="1" stop-color="{gray(ink_bottom)}"/></linearGradient>
-<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity="{0.5 * rim:g}"/><stop offset=".3" stop-color="#ffffff" stop-opacity="{0.1 * rim:g}"/><stop offset=".7" stop-color="#ffffff" stop-opacity="{0.07 * rim:g}"/><stop offset="1" stop-color="#ffffff" stop-opacity="{0.26 * rim:g}"/></linearGradient>
+<linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{gray(FACE_TOP)}"/><stop offset="1" stop-color="{gray(FACE_BOTTOM)}"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".5"/><stop offset=".3" stop-color="#ffffff" stop-opacity=".1"/><stop offset=".7" stop-color="#ffffff" stop-opacity=".07"/><stop offset="1" stop-color="#ffffff" stop-opacity=".26"/></linearGradient>
 <clipPath id="cut"><path d="{face}"/></clipPath>
 <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
 </defs>
@@ -103,7 +91,7 @@ def app_icon(finish, size):
 <path d="{face}" transform="translate(0 12)" fill="#000000" fill-opacity=".3" filter="url(#soft)"/>
 <path d="{face}" fill="url(#face)"/>
 <g clip-path="url(#cut)"><path d="{face}" fill="none" stroke="url(#rim)" stroke-width="7"/></g>
-<path transform="scale({k:g}) translate({MARK_AT:g} {MARK_AT:g}) scale({MARK_SCALE:g})" d="{mark}" fill="url(#ink)"/>
+<path transform="scale({k:g}) translate({MARK_AT:g} {MARK_AT:g}) scale({MARK_SCALE:g})" d="{door(*DOOR)}" fill="#ffffff"/>
 </g>""", 1024)
 
 
@@ -193,14 +181,12 @@ def icns(source):
 
 
 def icon_document():
-    top, bottom = FINISHES["ruby"][:2]
-
     def stop(value):
         return "srgb:" + ",".join([f"{value / 255:.5f}"] * 3 + ["1.00000"])
 
     return {
         "fill": {
-            "linear-gradient": [stop(top), stop(bottom)],
+            "linear-gradient": [stop(FACE_TOP), stop(FACE_BOTTOM)],
             "orientation": {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}},
         },
         "groups": [
@@ -224,12 +210,12 @@ def main():
     mark = f'<path fill="#ffffff" transform="translate({MARK_AT:g} {MARK_AT:g}) scale({MARK_SCALE:g})" d="{door(*DOOR)}"/>'
     write(RES / "AppIcon.icon/Assets/Mark.svg", svg(1024, mark))
     write(RES / "AppIcon.icon/icon.json", json.dumps(icon_document(), indent=2) + "\n")
-    write(RES / "Nyx.icns", icns(app_icon("ruby", 1024)))
-    for name in FINISHES:
-        write(RES / f"icons/{name}.png", png(app_icon(name, 512), 512))
+    write(RES / "Nyx.icns", icns(app_icon(1024)))
+    # The native hosts and the Linux package know the loose icon by this name.
+    write(RES / "icons/ruby.png", png(app_icon(512), 512))
     for state, dot in (("idle", ""), ("recording", disc(*BAR_DOT))):
         write(RES / f"icons/menubar-{state}@2x.png", png(svg(36, f'<path d="{door(*BAR_DOOR)}{dot}"/>', 18), 36))
-    write(ROOT / "docs/preview/icon.png", png(app_icon("ruby", 256), 256))
+    write(ROOT / "docs/preview/icon.png", png(app_icon(256), 256))
     return 0
 
 

@@ -20,13 +20,10 @@ test "settings registry validates all typed keys and rejects invalid slugs clean
     assert validate_setting_kv("hud_height", "99") is .Err
     assert validate_setting_kv("live_words_max_width", "492") == .Ok("492")
     assert validate_setting_kv("live_words_max_width", "0") is .Err
-    for slug in ["sanguine", "garnet", "flare", "pearl", "split", "prism"] {
-        assert validate_setting_kv("live_words_rim", slug) == .Ok(slug.clone())
+    // The rim, the window theme and the app icon are no longer choices.
+    for gone in ["live_words_rim", "theme", "app_icon"] {
+        assert validate_setting_kv(gone, "pearl") == .Err("unknown setting key")
     }
-    assert validate_setting_kv("live_words_rim", "  Sanguine ") == .Ok("sanguine")
-    assert validate_setting_kv("live_words_rim", "neon") == .Err("expected sanguine|garnet|flare|pearl|split|prism")
-    assert validate_setting_kv("live_words_rim", "") is .Err
-    assert validate_setting_kv("live_words_rim", "27") is .Err
     for secs in ["0", "2", "3", "5", "10", "60"] {
         assert validate_setting_kv("capture_timer_seconds", secs) == .Ok(secs.clone())
     }
@@ -79,7 +76,7 @@ test "ctl protocol parses json/get/set/models/stats/diff/undo/retranscribe & esc
     assert sj.contains("\"motion\":\"comet\"") && sj.contains("\"height_pt\":28")
     assert cj.contains("\"sfx_preset\":\"subtle\"") && cj.contains("\"ax_continuation_enabled\":true")
     assert cj.contains("\"live_words_max_width\":420")
-    assert cj.contains("\"live_words_rim\":\"sanguine\"")
+    assert !cj.contains("live_words_rim")
     assert cj.contains("\"keep_mic_open\":true") && cj.contains("\"show_dock_icon\":true") && cj.contains("\"hud_visible\":true")
     assert cj.contains("\"cancel_hotkey\":\"esc\"")
     assert cj.contains("\"capture_timer_seconds\":0")
@@ -150,7 +147,7 @@ test "Appearance with Live Words: a switcher-free stage, then Style, Position an
     // No state switcher on the words stage: its foot is inert.
     assert scope_hit_test_at(640.0, top, words, stage.x + stage.w * 0.5, stage.y + stage.h - 20.0) == .None
     let c = appearance_controls_rect(640.0, top, words)
-    assert c.h == DS_ROW_H * 3.0 && appearance_controls_rect(640.0, top, wave).h == DS_ROW_H * 4.0
+    assert c.h == DS_ROW_H * 2.0 && appearance_controls_rect(640.0, top, wave).h == DS_ROW_H * 4.0
     let r0 = group_row_rect(c, 0, DS_ROW_H)
     let sl = style_labels()
     assert sl == ["Live Words", "Waveform", "Off"]
@@ -173,17 +170,8 @@ test "Appearance with Live Words: a switcher-free stage, then Style, Position an
     assert anchor_at(0) is .None && anchor_at(3) == .Some(want_last_anchor)
     assert normalize_anchor_for_os(.Some(HudAnchor.Notch)) == .Some(want_last_anchor)
     assert normalize_anchor_for_os(.Some(HudAnchor.BottomCenter)) == .Some(HudAnchor.BottomCenter)
-    let r2 = group_row_rect(c, 2, DS_ROW_H)
-    let rims = live_words_rim_labels()
-    let rseg = row_segmented_rect(r2, rims)
-    let cy2 = r2.y + r2.h * 0.5
-    assert scope_hit_test_at(640.0, top, words, segment_x(rseg, rims, 0) + 8.0, cy2) == .SetLiveWordsRim { rim: .Sanguine }
-    assert scope_hit_test_at(640.0, top, words, segment_x(rseg, rims, 1) + 8.0, cy2) == .SetLiveWordsRim { rim: .Pearl }
-    assert scope_hit_test_at(640.0, top, words, segment_x(rseg, rims, 2) + 8.0, cy2) == .SetLiveWordsRim { rim: .Prism }
-    assert live_words_rim_idx(.Sanguine) == 0 && live_words_rim_idx(.Garnet) == 0 && live_words_rim_idx(.Flare) == 0
-    assert live_words_rim_idx(.Pearl) == 1 && live_words_rim_idx(.Prism) == 2 && live_words_rim_idx(.Split) == 2
-    // Nothing below the three rows with Live Words: no height, motion or waveform rows.
-    assert scope_hit_test_at(640.0, top, words, r2.x + 24.0, r2.y + r2.h + 16.0) == .None
+    // Nothing below the two rows with Live Words: no height, motion or waveform rows.
+    assert scope_hit_test_at(640.0, top, words, r1.x + 24.0, r1.y + r1.h + 16.0) == .None
     let g = scope_group_rect_at(640.0, top)
     assert scope_hit_test_at(640.0, top, words, g.x + 40.0, g.y + 10.0) == .None
     // Stage, controls and the Window card stay disjoint and all fit the default window.
@@ -192,8 +180,7 @@ test "Appearance with Live Words: a switcher-free stage, then Style, Position an
     let tr = theme_row(st, words)
     let st_c = appearance_controls_rect(st.width, appearance_scope_top(st), words)
     assert st_c.y + st_c.h + DS_SECTION_GAP == tr.y && st_c.y + st_c.h < tr.y
-    let ar = appearance_row(st, words)
-    assert ar.y + ar.h <= DS_WINDOW_H - DS_BOTTOM_MARGIN
+    assert tr.y + tr.h <= DS_WINDOW_H - DS_BOTTOM_MARGIN
 }
 
 test "Appearance with the waveform: Position, pill height, Motion, switcher and three styles" {
@@ -493,7 +480,7 @@ test "Microphone row clamps long device names so the 3-bar meter clears the labe
     }
 }
 
-test "startup settings default live_words_rim to Sanguine and live_preview on for fresh installs" {
+test "startup settings default live_preview on for fresh installs" {
     assert default_live_preview(false, "")
     assert default_live_preview(false, "parakeet-unified-en-0.6b-Q8_0.gguf")
     assert !default_live_preview(false, "cohere-transcribe-2.0-Q8_0.gguf")
@@ -511,8 +498,7 @@ test "startup settings default live_words_rim to Sanguine and live_preview on fo
         defer { bsqlite.Database.close(move db) }
 
         let fresh_flags = LiveStartupFlags { model_pinned: true, no_model: false, shader_pending: false, cleanup_available: false }
-        let (_, ls_fresh, hs_fresh) = load_live_startup_settings(mut db, "", home, db_path, .None, .None, "", fresh_flags)
-        assert ls_fresh.live_words_rim == .Sanguine && hs_fresh.live_words_rim == .Sanguine
+        let (_, ls_fresh, _) = load_live_startup_settings(mut db, "", home, db_path, .None, .None, "", fresh_flags)
         assert ls_fresh.live_preview
 
         let no_model_flags = LiveStartupFlags { model_pinned: false, no_model: true, shader_pending: false, cleanup_available: false }
@@ -520,14 +506,8 @@ test "startup settings default live_words_rim to Sanguine and live_preview on fo
         assert !ls_nomod.live_preview
 
         history_set_setting(mut db, "live_preview", "0")?
-        history_set_setting(mut db, "live_words_rim", "garnet")?
-        let (_, ls_saved, hs_saved) = load_live_startup_settings(mut db, "parakeet-unified-en-0.6b-Q8_0.gguf", home, db_path, .None, .None, "", fresh_flags)
+        let (_, ls_saved, _) = load_live_startup_settings(mut db, "parakeet-unified-en-0.6b-Q8_0.gguf", home, db_path, .None, .None, "", fresh_flags)
         assert !ls_saved.live_preview
-        assert ls_saved.live_words_rim == .Garnet && hs_saved.live_words_rim == .Garnet
-
-        history_set_setting(mut db, "live_words_rim", "bogus")?
-        let (_, ls_bad, hs_bad) = load_live_startup_settings(mut db, "", home, db_path, .None, .None, "", no_model_flags)
-        assert ls_bad.live_words_rim == .Sanguine && hs_bad.live_words_rim == .Sanguine
     }
 }
 

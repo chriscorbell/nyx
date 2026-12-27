@@ -173,18 +173,15 @@ static void test_icon_rgba(void) {
     CHECK(big[3] == 0 && big[(256 * 512 + 256) * 4 + 3] == 255);
     free(big);
 
-    // Check straight alpha across bundled icons (any semi-transparent pixel with channel > alpha).
+    // Check straight alpha (any semi-transparent pixel with channel > alpha).
     int straight_proof = 0;
-    const char *slugs[] = { "ruby", "garnet", "capillary", "eclipse", "classic" };
-    for (size_t s = 0; s < 5; s++) {
-        CHECK(hex_mac_icon_rgba((const uint8_t *)slugs[s], strlen(slugs[s]), 64, buf, 64 * 64 * 4) == 1);
-        for (size_t i = 0; i < 64 * 64 * 4; i += 4) {
-            uint8_t a = buf[i + 3];
-            if (a > 0 && a < 255 && (buf[i] > a || buf[i + 1] > a || buf[i + 2] > a))
-                straight_proof++;
-        }
+    CHECK(hex_mac_icon_rgba((const uint8_t *)"ruby", 4, 64, buf, 64 * 64 * 4) == 1);
+    for (size_t i = 0; i < 64 * 64 * 4; i += 4) {
+        uint8_t a = buf[i + 3];
+        if (a > 0 && a < 255 && (buf[i] > a || buf[i + 1] > a || buf[i + 2] > a))
+            straight_proof++;
     }
-    printf("  icon_rgba: 5/5 icons decoded (ruby opaque=%llu semi=%llu, straight_edge_px=%d)\n",
+    printf("  icon_rgba: icon decoded (ruby opaque=%llu semi=%llu, straight_edge_px=%d)\n",
            (unsigned long long)opaque, (unsigned long long)semi, straight_proof);
     free(buf);
 }
@@ -440,7 +437,6 @@ static void test_lifecycle_ring_and_app_icon(void) {
     CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"ruby", 4) == 1);
     CHECK(SendMessageW(comp, WM_GETICON, ICON_BIG, 0) != 0);
     CHECK(SendMessageW(comp, WM_GETICON, ICON_SMALL, 0) != 0);
-    CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"garnet", 6) == 1);
     CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"jay", 3) == 1); // PNG-only WIC fallback
 
     // Also test windows\<name>.ico path + PKEY_AppUserModel_RelaunchIconResource via PNG-in-ICO.

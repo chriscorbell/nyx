@@ -176,9 +176,9 @@ priv fn await_hud_shader(sh: ui.Window) -> bool needs { ui.WindowHost, hex_host.
 /// dictation HUD. Never synchronously wait for the compiler in the live loop.
 priv const QUAD_KEYCAP: u32 = 11
 
-/// Routes the companion icon flags inside pkg/ui's `image_fs`, after its clip test, so a rounded
+/// Routes the companion icon flag inside pkg/ui's `image_fs`, after its clip test, so a rounded
 /// clip (`IMAGE_CLIP_INDEX` -> `clip_cov`) still discards outside fragments and feathers the edge
-/// on both early returns. Anchors on the first texture sample past the `image_fs` entry point.
+/// on the early return. Anchors on the first texture sample past the `image_fs` entry point.
 priv fn splice_icon_image_fs(library: str) -> Option<str> {
     let entry = "fragment float4 image_fs("
     let sample = "float4 c = tex.sample(s, in.uv);"
@@ -189,9 +189,8 @@ priv fn splice_icon_image_fs(library: str) -> Option<str> {
     if off >= end { return .None }
     let b = a + off
     let cov = if library[a..b].contains("float clip_cov") { " * clip_cov" } else { "" }
-    let hero = "if ((m.flags & ${IMAGE_ICON_PREVIEW}u) != 0u) return hex_mark_glass(tex, in.pt, m.rect, m.uv) * float(m.tint.a)${cov};"
     let thumb = "if ((m.flags & ${IMAGE_ICON_THUMB}u) != 0u) return hex_mark_small(tex, in.uv) * float(m.tint.a)${cov};"
-    .Some("${library[0..b]}${hero}\n    ${thumb}\n    ${library[b..library.len()]}")
+    .Some("${library[0..b]}${thumb}\n    ${library[b..library.len()]}")
 }
 
 /// Splices the companion keycap and app-icon shaders into `base` (already spliced with
@@ -311,9 +310,9 @@ priv fn splice_hud_hlsl(base: str, source: str) -> Option<str> {
     .Some("${with_quad[0..a]}${helpers}${glyph_src}\n${with_quad[b..with_quad.len()]}")
 }
 
-/// Routes the companion icon flags inside `pkg/ui/win`'s `image_fs`. Computes `ddx`/`ddy` of
+/// Routes the companion icon flag inside `pkg/ui/win`'s `image_fs`. Computes `ddx`/`ddy` of
 /// `inp.uv` right after the opening brace (uniform control flow, before any clip discard), then
-/// inserts the `IMAGE_ICON_PREVIEW` and `IMAGE_ICON_THUMB` returns after the rounded-clip check.
+/// inserts the `IMAGE_ICON_THUMB` return after the rounded-clip check.
 priv fn splice_icon_image_fs_hlsl(library: str) -> Option<str> {
     let entry = "float4 image_fs("
     let sample = "float4 c = image_tex.SampleLevel(image_samp, inp.uv, 0.0);"
@@ -327,9 +326,8 @@ priv fn splice_icon_image_fs_hlsl(library: str) -> Option<str> {
     let b = a + off
     let cov = if library[a..b].contains("float clip_cov") { " * clip_cov" } else { "" }
     let derivs = "\n    float2 hex_uv_dx = ddx(inp.uv);\n    float2 hex_uv_dy = ddy(inp.uv);"
-    let hero = "if ((m.flags & ${IMAGE_ICON_PREVIEW}u) != 0u) return hex_mark_glass(image_tex, inp.pt, m.rect, m.uv) * unpack_f16x4(m.tint).a${cov};"
     let thumb = "if ((m.flags & ${IMAGE_ICON_THUMB}u) != 0u) return hex_mark_small(image_tex, inp.uv, hex_uv_dx, hex_uv_dy) * unpack_f16x4(m.tint).a${cov};"
-    .Some("${library[0..open_at]}${derivs}${library[open_at..b]}${hero}\n    ${thumb}\n    ${library[b..library.len()]}")
+    .Some("${library[0..open_at]}${derivs}${library[open_at..b]}${thumb}\n    ${library[b..library.len()]}")
 }
 
 /// Splices the companion keycap and app-icon HLSL shaders into `base` (already spliced with

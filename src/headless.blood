@@ -75,7 +75,7 @@ priv fn cmd_headless_render(
             st.companion_shader_ready = true
         }
         st.tab = pane
-        prepare_app_icons(mut st, mut sh)
+        load_app_mark(mut st, mut sh)
         st.geist.load(mut sh)
         st.width = w.to_f32()
         st.height = h.to_f32()
@@ -106,16 +106,10 @@ priv fn cmd_headless_render(
             snap.live_preview = !demo.waveform
             snap.hud_visible = !demo.hud_off
             snap.live_words_available = !demo.no_stream
-            let pm = appearance_pill_mode(snap)
             st.appearance.state = demo.preview_state
             psc = seed_demo_scope(appearance_preview_hud_mode(st.appearance.state, snap.live_preview), true)
             psc.tuning.height_pt = snap.hud_height_pt
             psc.motion_preset = snap.motion_preset
-            if demo.edit {
-                st.page_scroll = appearance_icon_scroll_for(pm)
-                clamp_page_scroll(mut st, snap)
-            }
-            let _ = step_gallery(mut st, pm, 1.0)
             seed_appearance_preview(mut st, sh.host_handle(), snap.live_preview, snap.live_words_max_width, pane_content_w(st.width), psc, APPEARANCE_RENDER_CLOCK_S)
         }
         if demo.scroll_end {

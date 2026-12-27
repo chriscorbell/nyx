@@ -66,14 +66,14 @@ pub struct CompanionAnim {
     priv shortcuts_paused: Spring = Spring {}
     priv caps_lock: Spring = Spring {}
     priv middle_mouse: Spring = Spring {}
-    /// Fractional segment indices: Pill position, Hotkey mode, Media Guard, Pill height, Motion, Rim.
+    /// Fractional segment indices: Pill position, Hotkey mode, Media Guard, Pill height, Motion, Theme.
     priv anchor: Spring = Spring {}
     priv mode: Spring = Spring {}
     priv side: Spring = Spring {}
     priv media: Spring = Spring {}
     priv pill_height: Spring = Spring {}
     priv motion: Spring = Spring {}
-    priv rim: Spring = Spring {}
+    priv theme_mode: Spring = Spring {}
     /// Appearance stage state switcher (Waveform: Listening / Processing).
     priv preview_state: Spring = Spring {}
     /// Inline picker disclosure (0 = closed, 1 = open).
@@ -166,7 +166,6 @@ pub fn CompanionAnim.at_rest(snap: SettingsSnap, picker: GeneralPicker) -> Compa
         media: Spring { x: media_policy_index(snap.media_policy).to_f32(), v: 0.0 },
         pill_height: Spring { x: scope_height_idx(snap.hud_height_pt).to_f32(), v: 0.0 },
         motion: Spring { x: motion_preset_idx(snap.motion_preset).to_f32(), v: 0.0 },
-        rim: Spring { x: live_words_rim_idx(snap.live_words_rim).to_f32(), v: 0.0 },
         model_open: Spring { x: on_f(picker is .Model), v: 0.0 },
         polish_open: Spring { x: on_f(picker is .Polish), v: 0.0 },
         mic_open: Spring { x: on_f(picker is .Mic), v: 0.0 },
@@ -209,15 +208,14 @@ pub fn HistoryUiState.step_anim(mut st: HistoryUiState, dt_s: f32, snap: Setting
     let guide = st.onboarding.step_stage(dt_s, snap.download, snap.mic_level)
     let goal = CompanionAnim.at_rest(snap, st.picker)
     goal.preview_state = Spring { x: st.appearance.state.to_f32(), v: 0.0 }
-    let pm = appearance_pill_mode(snap)
+    goal.theme_mode = Spring { x: st.theme_mode.index().to_f32(), v: 0.0 }
     if !st.anim.seeded {
         st.anim = goal
         st.dirty = true
-        let _ = step_gallery(mut st, pm, 1.0)
         return guide
     }
     let dt = hex_dsp.f32_clamp(dt_s, 0.0, 0.05)
-    let live = step_gallery(mut st, pm, dt) || guide
+    let live = guide
     let a = st.anim
     if a.cleanup.step(goal.cleanup.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.login.step(goal.login.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
@@ -239,7 +237,7 @@ pub fn HistoryUiState.step_anim(mut st: HistoryUiState, dt_s: f32, snap: Setting
     if a.media.step(goal.media.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
     if a.pill_height.step(goal.pill_height.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
     if a.motion.step(goal.motion.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
-    if a.rim.step(goal.rim.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
+    if a.theme_mode.step(goal.theme_mode.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
     if a.preview_state.step(goal.preview_state.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
     if a.model_open.step(goal.model_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }
     if a.polish_open.step(goal.polish_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }

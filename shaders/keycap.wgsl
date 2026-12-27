@@ -2,9 +2,7 @@
 // Coordinates are in points, +Z out of the keyboard. Each cap has its own projection,
 // independent of chord width.
 //   fill.rgb       resin color (linear RGB)
-//   second_ink.rgb bounce color (linear RGB, pal.accent)
 //   border         (travel_pt, cap_scale, lamp_x, lamp_y)
-//   shadow.y       warmth (press when blood_theme, else 0)
 
 const K_KEY_SIN: f32 = 0.375;
 const K_KEY_COS: f32 = 0.927025;
@@ -41,8 +39,8 @@ fn key_lobe(reflected: vec3<f32>, axis: vec3<f32>, sharpness: f32) -> f32 {
 }
 
 fn key_sample(
-    pixel_in: vec2<f32>, size: vec2<f32>, resin: vec3<f32>, bounce: vec3<f32>,
-    travel: f32, lamp: vec2<f32>, warmth: f32,
+    pixel_in: vec2<f32>, size: vec2<f32>, resin: vec3<f32>,
+    travel: f32, lamp: vec2<f32>,
 ) -> vec4<f32> {
     // Travel is the projected motion of the legend in points.
     let top = 10.5 - travel / K_KEY_SIN;
@@ -52,7 +50,7 @@ fn key_sample(
     let cast_d = key_footprint(floor_xy - vec2<f32>(0.07, 0.15) * top, size);
     let shade = 0.38 * exp2(-max(0.0, footprint) * 1.48)
               + 0.36 * exp2(-max(0.0, cast_d) / (0.42 + top * 0.16));
-    var out_col = vec4<f32>(bounce * warmth * 0.14 * shade, shade);
+    var out_col = vec4<f32>(0.0, 0.0, 0.0, shade);
 
     if (footprint <= 4.6) {
         let view_dir = vec3<f32>(0.0, K_KEY_SIN, K_KEY_COS);
@@ -90,7 +88,6 @@ fn key_sample(
                   + vec3<f32>((0.010 + 0.018 * satin) * clamp(n.z, 0.0, 1.0))
                   + vec3<f32>(0.164 * spec + 0.053 * rim + 0.075 * grazing * ao);
             c = c + vec3<f32>(0.006 * smoothstep(0.12, 0.95, n.y) * ao);
-            c = c + bounce * warmth * (0.08 + 0.39 * clamp(n.y, 0.0, 1.0) * ao);
             out_col = vec4<f32>(c, 1.0);
         }
     }
@@ -100,8 +97,6 @@ fn key_sample(
 fn hex_keycap(q: QuadInst, p: vec2<f32>, pixel_size: f32) -> vec4<f32> {
     let params = f16x4(q.border);
     let resin = f16x4(q.fill).rgb;
-    let bounce = f16x4(q.second_ink).rgb;
-    let warmth = f16x4(q.shadow).y;
     let cap_scale = max(params.y, 1e-4);
     var size = q.rect.zw * (0.5 / cap_scale) - vec2<f32>(12.0);
     size.y = (size.y - 2.0) / K_KEY_COS;
@@ -114,7 +109,7 @@ fn hex_keycap(q: QuadInst, p: vec2<f32>, pixel_size: f32) -> vec4<f32> {
         if (i == 2) { offset = vec2<f32>(-0.125, -0.375); }
         if (i == 3) { offset = vec2<f32>(0.375, -0.125); }
         result = result + key_sample((p + pixel_size * offset) / cap_scale, size, resin,
-                                     bounce, params.x, params.zw, warmth);
+                                     params.x, params.zw);
     }
     result = result * 0.25;
     let rgb = max(result.rgb + vec3<f32>(ign_dither(p / pixel_size) * 0.42 * result.a), vec3<f32>(0.0));

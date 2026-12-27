@@ -178,7 +178,7 @@ pub fn Palette.dark() -> Palette {
     Palette {
         // Hex 3.8.1 × OpenCode pure neutral obsidian hierarchy: #080808 outer/sidebar,
         // #161616 framed inset body (#282828 rim), #1c1c1c grouped cards (#2e2e2e rim),
-        // #212121 active sidebar pill, crisp neutral typography, cobalt-blue or garnet accent.
+        // #212121 active sidebar pill, crisp neutral typography, cobalt-blue accent.
         window_bg: ui.Color.srgb(8u8, 8u8, 8u8, 1.0),
         page_bg: ui.Color.srgb(22u8, 22u8, 22u8, 1.0),
         accent_ink: ui.Color.srgb(255u8, 146u8, 158u8, 1.0),
@@ -422,34 +422,17 @@ priv fn Palette.geist(light: bool) -> Palette {
     p
 }
 
-/// The settings window's colors. The Blood theme keeps Geist's surfaces and puts garnet where
-/// Geist is blue or solid; the app icon and the voice pill have their own settings.
+/// The settings window's colors. The voice pill keeps its own dark palette in every theme.
 @budget(max_heap_allocs: 0)
 priv fn companion_palette(st: HistoryUiState) -> Palette {
     let light = companion_is_light(st)
     let pal = Palette.geist(light)
-    if st.blood_theme {
-        let blood = if light { Palette.light() } else { Palette.dark() }
-        pal.accent = pal.garnet
-        pal.primary_fill = pal.garnet
-        pal.primary_ink = pal.knob
-        pal.accent_ink = blood.accent_ink
-        pal.focus_rim = blood.accent_ink
-        pal.link = blood.accent_ink
-        pal.sidebar_sel = blood.sidebar_sel
-        pal.list_sel = blood.list_sel
-        pal.accent_soft = blood.sidebar_sel
-        pal.accent_soft_rim = color_lerp(blood.sidebar_sel, pal.garnet, 0.35)
-        pal.field_sel = blood.field_sel
-    }
     if std.os.windows() && !st.opaque_sidebar {
         // Translucent active pill over live DWM Mica so the selected row stays distinct from
         // ~#202020 dark / ~#F3F3F3 light Mica while keeping sidebar text on grayscale AA.
         // Use mid-dark neutral sRGB (not low-alpha white) in dark mode so linear-light blending
         // under modal_scrim dims the active pill smoothly instead of keeping it bright.
-        if st.blood_theme {
-            pal.sidebar_sel = if light { ui.Color.srgb(186u8, 42u8, 66u8, 0.12) } else { ui.Color.srgb(92u8, 38u8, 48u8, 0.60) }
-        } else if light {
+        if light {
             pal.sidebar_sel = ui.Color.srgb(0u8, 0u8, 0u8, 0.06)
         } else {
             pal.sidebar_sel = ui.Color.srgb(64u8, 64u8, 64u8, 0.55)

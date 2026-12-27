@@ -2,9 +2,7 @@
 // Coordinates are in points, +Z out of the keyboard. Each cap has its own projection,
 // independent of chord width.
 //   fill.rgb       resin color (linear RGB)
-//   second_ink.rgb bounce color (linear RGB, pal.accent)
 //   border         (travel_pt, cap_scale, lamp_x, lamp_y)
-//   shadow.y       warmth (press when blood_theme, else 0)
 
 static const float kKeySin = 0.375f;
 static const float kKeyCos = 0.927025f;
@@ -41,8 +39,8 @@ float key_lobe(float3 reflected, float3 axis, float sharpness) {
 }
 
 float4 key_sample(
-    float2 pixel, float2 size, float3 resin, float3 bounce,
-    float travel, float2 lamp, float warmth
+    float2 pixel, float2 size, float3 resin,
+    float travel, float2 lamp
 ) {
     // Travel is the projected motion of the legend in points.
     float top = 10.5f - travel / kKeySin;
@@ -52,7 +50,7 @@ float4 key_sample(
     float cast_d = key_footprint(floorXY - float2(0.07f, 0.15f) * top, size);
     float shade = 0.38f * exp2(-max(0.0f, footprint) * 1.48f)
                 + 0.36f * exp2(-max(0.0f, cast_d) / (0.42f + top * 0.16f));
-    float4 out_col = float4(bounce * warmth * 0.14f * shade, shade);
+    float4 out_col = float4(0.0f, 0.0f, 0.0f, shade);
 
     if (footprint <= 4.6f) {
         float3 view = float3(0.0f, kKeySin, kKeyCos);
@@ -92,7 +90,6 @@ float4 key_sample(
                      + 0.164f * spec + 0.053f * rim
                      + 0.075f * grazing * ao;
             c += 0.006f * smoothstep(0.12f, 0.95f, n.y) * ao;
-            c += bounce * warmth * (0.08f + 0.39f * saturate(n.y) * ao);
             out_col = float4(c, 1.0f);
         }
     }
@@ -102,8 +99,6 @@ float4 key_sample(
 float4 hex_keycap(QuadInst q, float2 p, float pixelSize) {
     float4 params = unpack_f16x4(q.border);
     float3 resin = unpack_f16x4(q.fill).rgb;
-    float3 bounce = unpack_f16x4(q.second_ink).rgb;
-    float warmth = unpack_f16x4(q.shadow).y;
     float cap_scale = max(params.y, 1e-4f);
     float2 size = q.rect.zw * (0.5f / cap_scale) - 12.0f;
     size.y = (size.y - 2.0f) / kKeyCos;
@@ -117,7 +112,7 @@ float4 hex_keycap(QuadInst q, float2 p, float pixelSize) {
         if (i == 2) { offset = float2(-0.125f, -0.375f); }
         if (i == 3) { offset = float2(0.375f, -0.125f); }
         result += key_sample((p + pixelSize * offset) / cap_scale, size, resin,
-                             bounce, params.x, params.zw, warmth);
+                             params.x, params.zw);
     }
     result *= 0.25f;
     result.rgb = max(result.rgb + ign_dither(p / pixelSize) * 0.42f * result.a, float3(0.0f, 0.0f, 0.0f));

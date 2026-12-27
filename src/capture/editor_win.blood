@@ -91,7 +91,7 @@ priv fn se_sync_text_field(mut win: ShotEditorWin) needs { ui.WindowHost } {
 
 priv fn se_open_headless_win(move img: ShotImage, path: str, light: bool) -> ShotEditorWin {
     let theme = if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
-    ShotEditorWin { sh: ui.Window.headless(theme), st: se_state_new(move img, path, light, false), theme, headless: true }
+    ShotEditorWin { sh: ui.Window.headless(theme), st: se_state_new(move img, path, light), theme, headless: true }
 }
 
 /// Opens `path` in the pure-Blood Shot Editor, reusing an already-open editor window so
@@ -103,7 +103,7 @@ priv fn open_blood_shot_editor(mut app: LiveRuntime, path: str) -> bool needs { 
     let light = companion_is_light(app.history)
     let theme = if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
     let title = se_win_title(path)
-    let st = se_state_new(move img, path, light, app.history.blood_theme)
+    let st = se_state_new(move img, path, light)
     let prev = std.mem.replace<Option<ShotEditorWin>>(mut app.capture.shot_editor, .None)
     if move prev is .Some(win) {
         if win.sh.is_open() {
@@ -656,9 +656,8 @@ priv fn step_blood_shot_editor(mut app: LiveRuntime, now_ms: u64) needs { ui.Win
     }
     let light = companion_is_light(app.history)
     let theme = if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
-    if win.st.light != light || win.st.blood_theme != app.history.blood_theme {
+    if win.st.light != light {
         win.st.light = light
-        win.st.blood_theme = app.history.blood_theme
         win.theme = theme
         if !win.headless { let _ = win.sh.set_theme(theme) }
         win.st.ui_dirty = true
@@ -760,7 +759,7 @@ priv fn step_blood_shot_editor(mut app: LiveRuntime, now_ms: u64) needs { ui.Win
     if win.st.ui_dirty {
         se_sync_text_field(mut win)
         se_sync_texture(mut win)
-        let pal = se_palette_for(win.st.light, win.st.blood_theme)
+        let pal = se_palette_for(win.st.light)
         se_build_frame(mut win.sh.core.fb, mut win.tb, mut win.st, win.tex, pal, host_overlays_supported(), now_ms)
         if !win.headless { let _ = win.sh.flush(win.tb.view_of(), ui.engine.FrameKind.Paint, false) }
         win.st.ui_dirty = false
