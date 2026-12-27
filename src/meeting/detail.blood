@@ -5,11 +5,11 @@
 /// Pure geometry + `ui.FrameBuffers`; semantic `Palette` tokens only; zero host imports.
 namespace hex
 
-priv const MEETING_DETAIL_BAR_H: f32 = 26.0
+priv const MEETING_DETAIL_BAR_H: f32 = MEETING_SEARCH_H
 priv const MEETING_DETAIL_GAP_X: f32 = DS_SPACE_4
-priv const MEETING_TITLE_FONT: f32 = 22.0
-priv const MEETING_TITLE_LH: f32 = 28.0
-priv const MEETING_TURN_FONT: f32 = 14.0
+priv const MEETING_TITLE_FONT: f32 = DS_FONT_TITLE
+priv const MEETING_TITLE_LH: f32 = 26.0
+priv const MEETING_TURN_FONT: f32 = DS_FONT_BODY
 priv const MEETING_TURN_HDR_H: f32 = 19.0
 priv const MEETING_TURN_LH: f32 = 20.5
 priv const MEETING_TURN_GAP: f32 = 16.0
@@ -224,7 +224,7 @@ priv fn meeting_detail_turn_trash_rect(row: ui.Rect) -> ui.Rect {
 priv fn meeting_detail_clip(st: HistoryUiState) -> ui.Rect {
     if meeting_split_active(st) { return meeting_detail_body_clip(st) }
     let inner = meeting_sheet_inner(st)
-    let top = MEETING_SEARCH_Y - 2.0
+    let top = DS_PAGE_CLIP_Y + 1.0
     ui.Rect.new(inner.x, top, inner.w, hex_dsp.f32_max(inner.y + inner.h - top, 0.0))
 }
 
@@ -641,9 +641,9 @@ priv fn draw_meetings_detail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
 /// bar (aligned with the rail search bar) and an independently scrolling document body.
 priv fn draw_meetings_split_detail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, now_ms: i64, full: ui.Rect, pal: Palette) {
     let div_x = meeting_divider_x(st.width)
-    let div_top = MEETING_SEARCH_Y - 2.0
+    let div_top = DS_PAGE_CLIP_Y
     let div_bot = st.height - DS_BODY_INSET
-    fill_rect(mut fb, ui.Rect.new(div_x, div_top, 1.0, hex_dsp.f32_max(div_bot - div_top, 0.0)), full, 0.0, color_with_alpha(pal.split_divider, 0.85))
+    fill_rect(mut fb, ui.Rect.new(div_x, div_top, 1.0, hex_dsp.f32_max(div_bot - div_top, 0.0)), full, 0.0, pal.split_divider)
 
     let dr = meeting_detail_rect(st)
     if dr.w < 120.0 || dr.h < 80.0 { return }

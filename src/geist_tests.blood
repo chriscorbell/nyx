@@ -1,0 +1,45 @@
+/// Geist in the settings window: which font draws what, and headers that fit their titles.
+namespace hex
+
+test "geist faces replace the system ones only once every file has loaded" {
+    let missing = GeistFonts {}
+    for f in [ui.FACE_REGULAR, ui.FACE_SEMIBOLD, ui.FACE_TABULAR_MONO] { assert missing.face(f) == f }
+    let g = GeistFonts { window: 1, ready: true }
+    assert g.face(ui.FACE_REGULAR) == GEIST_FACE && g.face(ui.FACE_MEDIUM) == GEIST_FACE + 1u8
+    assert g.face(ui.FACE_SEMIBOLD) == GEIST_FACE + 2u8 && g.face(ui.FACE_BOLD) == GEIST_FACE + 2u8
+    assert g.face(ui.FACE_TABULAR_MONO) == GEIST_FACE_TABULAR
+    assert g.face(ui.FACE_MONO) == ui.FACE_MONO && g.face(GEIST_FACE) == GEIST_FACE
+}
+
+test "geist font files and their license ship with the app" {
+    let ok = provide { std.sys.Host } {
+        (try {
+            for f in GEIST_FILES { assert std.sys.Fs.exists("resources/icons/geist/${f}.ttf")? }
+            std.sys.Fs.exists("resources/icons/geist/Geist-LICENSE.txt")?
+        }).ok() ?? false
+    }
+    assert ok
+}
+
+test "geist widths match the font for letters, digits and marks it lacks" {
+    // C 0.703, b 0.595, e 0.561 em.
+    assert std.f32.abs(approx_text_w("Cbe", 10.0) - 18.59) < 0.02
+    assert tabular_text_w("11:11", 10.0) > approx_text_w("11:11", 10.0)
+    assert tabular_text_w("00", 10.0) == 12.0 && approx_text_w("", 14.0) == 0.0
+}
+
+test "header tabs start after the page title and end inside the column" {
+    for w in [DS_WINDOW_MIN_W, DS_WINDOW_W, 1400.0f32] {
+        let st = HistoryUiState.new()
+        st.width = w
+        let right = pane_content_x(w) + pane_content_w(w)
+        for t in [(WindowTab.Vocabulary, vocab_mode_rect(w)), (WindowTab.Captures, captures_mode_seg_rect(w))] {
+            let x = pane_content_x(w)
+            assert pane_header_title_w(x, t.1.x) >= approx_text_w(t.0.title(), DS_FONT_TITLE) * GEIST_SEMIBOLD
+            assert t.1.x + t.1.w <= right
+        }
+        let m = meeting_header_settings_rect(st)
+        assert m.x > meeting_pane_x(w) + approx_text_w("Meetings", DS_FONT_TITLE) * GEIST_SEMIBOLD
+        assert m.x + m.w <= meeting_header_record_rect(st, 0).x
+    }
+}

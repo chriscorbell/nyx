@@ -93,15 +93,20 @@ test "companion UI parity: General SFX/Media, History ViewMode/Play/Undo & Vocab
     // General: SoundEffects disclosure picker, plus MediaGuard (row 2); Processor is CLI-only now
     assert general_click(mut st, snap, lay.sfx_row.x + 40.0, lay.sfx_row.y + 18.0) == .RefreshDevices
     assert st.picker == GeneralPicker.Sfx
+    // The open list is taller than the window, so scroll it up to the header first.
+    st.page_scroll = general_layout(st.width, snap, general_open_target(st)).sfx_row.y - DS_HEADER_H
     let lay_sfx = general_layout(st.width, snap, general_open_target(st))
     let r_soft = picker_row_rect(lay_sfx.sfx_list, sfx_preset_picker_index(.Soft))
     assert general_click(mut st, snap, r_soft.x + 40.0, r_soft.y + 14.0) == .SetSfxPreset { preset: .Soft }
     st.picker = .Closed
-    let r_med = general_pref_row(lay, 2)
+    st.page_scroll = lay.rows_top - DS_HEADER_H
+    let lay_prefs = general_layout(st.width, snap, general_open_target(st))
+    let r_med = general_pref_row(lay_prefs, 2)
     assert general_click(mut st, snap, r_med.x + r_med.w - DS_ROW_PX - 12.0, r_med.y + 18.0) == .SetMediaPolicy { policy: .PauseMedia }
-    let r_bt = general_pref_row(lay, 3)
+    let r_bt = general_pref_row(lay_prefs, 3)
     let bt_sw = row_switch_rect(r_bt)
     assert general_click(mut st, snap, bt_sw.x + bt_sw.w * 0.5, bt_sw.y + bt_sw.h * 0.5) == .ToggleAvoidBtHfp
+    st.page_scroll = 0.0
 
     // History: ViewMode toggle, Play & Re-transcribe/Undo row icons
     st.tab = WindowTab.History
@@ -699,15 +704,7 @@ test "Linux ctl capture, onboarding keyboard, demo history copy, and header/foot
     assert hist[4].final_text.contains(want_key)
     assert hist[4].raw_text.contains(if std.os.macos() { "right option" } else { "right alt" })
 
-    // Vocabulary title clearance and HUD showcase footer rects stay non-overlapping.
-    if std.os.linux() {
-        let vm = vocab_mode_rect(DS_WINDOW_W)
-        assert pane_header_title_w(pane_content_x(DS_WINDOW_W), vm.x) >= 120.0
-        assert vm.x + vm.w <= pane_content_x(DS_WINDOW_W) + pane_content_w(DS_WINDOW_W)
-        let vm_680 = vocab_mode_rect(680.0)
-        assert pane_header_title_w(pane_content_x(680.0), vm_680.x) >= 115.0
-        assert vm_680.x + vm_680.w <= pane_content_x(680.0) + pane_content_w(680.0)
-    }
+    // HUD showcase footer rects stay non-overlapping.
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
     build_hud_showcase_frame(mut fb, mut tb, ScopeStyle.HexPearl, 640.0, 408.0)

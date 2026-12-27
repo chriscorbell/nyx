@@ -70,7 +70,8 @@ priv fn vocab_edit_rect(row: ui.Rect) -> ui.Rect {
 }
 
 priv fn vocab_cancel_rect(lay: VocabLayout) -> ui.Rect {
-    ui.Rect.new(lay.add_btn.x - 68.0, lay.add_btn.y, 60.0, DS_BUTTON_H)
+    let w = push_button_w("", "Cancel")
+    ui.Rect.new(lay.add_btn.x - DS_SPACE_2 - w, lay.add_btn.y, w, DS_BUTTON_H)
 }
 
 priv fn vocab_mode_labels() -> Vec<str> {
@@ -82,9 +83,7 @@ priv fn vocab_mode_labels() -> Vec<str> {
 priv fn vocab_mode_rect(w_pt: f32) -> ui.Rect {
     let w = segmented_w(vocab_mode_labels())
     let right = pane_content_x(w_pt) + pane_content_w(w_pt)
-    // DejaVu Sans Bold 17 pt "Vocabulary" runs ~108 pt wide (plus DS_SPACE_2 header clearance).
-    let title_span: f32 = if std.os.linux() { 132.0 } else { 104.0 }
-    ui.Rect.new(min_f32(pane_content_x(w_pt) + title_span, right - w), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
+    ui.Rect.new(min_f32(pane_header_tabs_x(pane_content_x(w_pt), WindowTab.Vocabulary), right - w), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
 }
 
 /// Unscrolled bottom of the Vocabulary page (scroll range).
@@ -217,7 +216,7 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
     }
     if !is_terms {
         let count = if is_snip { plural(n.to_i64(), "snippet", "snippets") } else { plural(n.to_i64(), "rule", "rules") }
-        push_text(mut fb, mut tb, text_line(list.x + list.w * 0.5, heading.y - DS_SECTION_DY, list.w * 0.5 - DS_ROW_PX, DS_FONT_MICRO), page, count, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_RIGHT, pal.label_tertiary)
+        push_text(mut fb, mut tb, text_line(list.x + list.w * 0.5, heading.y - DS_SECTION_DY, list.w * 0.5, DS_FONT_MICRO), page, count, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_RIGHT, pal.label_tertiary)
     }
     let first = (st.page_scroll / DS_ROW_H).to_u64()
     for i in first..n {

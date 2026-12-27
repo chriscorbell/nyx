@@ -1,7 +1,8 @@
-/// Nyx Design System: single source of truth for companion-window spacing, layout rails,
-/// concentric radii, the type ramp, control geometry and motion tuning (seed of `pkg/ui_kit`).
-/// Combines Hex 3.8.1's framed inset-body hierarchy and crisp neutral proportions with Nyx's
-/// custom keycap stage, sidebar mark, and compact controls. Colors live in `theme.blood`.
+/// Nyx Design System: single source of truth for settings-window spacing, layout rails, radii, the
+/// type ramp, control geometry and motion tuning.
+/// Follows Vercel's Geist (https://vercel.com/geist): flat surfaces told apart by one-point
+/// borders, the 14/13/12 type ramp, 32 pt controls with 6 pt corners and 8 pt cards. The keycap
+/// stage and the voice preview are Nyx's own. Colors live in `theme.blood`, fonts in `geist.blood`.
 /// Zero hex_host imports.
 namespace hex
 
@@ -17,10 +18,13 @@ priv const DS_SPACE_6: f32 = 24.0
 /// Default companion window: roomy enough for framed content and responsive History master-detail.
 priv const DS_WINDOW_W: f32 = 880.0
 priv const DS_WINDOW_H: f32 = 660.0
-priv const DS_BOTTOM_MARGIN: f32 = 24.0
-/// Leading sidebar width and outer margin around the rounded inset content body.
-priv const DS_SIDEBAR_W: f32 = 196.0
-priv const DS_BODY_INSET: f32 = 8.0
+/// The smallest the settings window can be made.
+priv const DS_WINDOW_MIN_W: f32 = 720.0
+priv const DS_WINDOW_MIN_H: f32 = 560.0
+priv const DS_BOTTOM_MARGIN: f32 = 32.0
+/// Leading sidebar width. The page sits flush in the window; one border divides the two.
+priv const DS_SIDEBAR_W: f32 = 208.0
+priv const DS_BODY_INSET: f32 = 0.0
 /// Windows 11 unified-titlebar drag band height (matches `blood_win_set_titlebar` and clears the
 /// host-drawn 46x32 pt Fluent caption buttons at the top right).
 priv const DS_WIN_TITLEBAR_H: f32 = 36.0
@@ -34,27 +38,30 @@ priv const DS_HEADER_CY: f32 = DS_BODY_TOP + DS_HEADER_BAR_H * 0.5
 priv const DS_PAGE_CLIP_Y: f32 = DS_BODY_TOP + DS_HEADER_BAR_H
 priv const DS_HEADER_H: f32 = DS_PAGE_CLIP_Y + DS_SPACE_4
 /// Symmetric horizontal margin inside the inset content pane, up to the ultra-wide column cap.
-priv const DS_PAGE_PAD: f32 = 20.0
+priv const DS_PAGE_PAD: f32 = 24.0
 priv const DS_MAX_COL_W: f32 = 680.0
 /// Row text & trailing-control inset inside a grouped card (strict left/right rail).
 priv const DS_ROW_PX: f32 = 16.0
 /// Horizontal stride reserved when a row leads with a monochrome SF Symbol.
-priv const DS_ROW_ICON_W: f32 = 24.0
+priv const DS_ROW_ICON_W: f32 = 28.0
 /// Single-line card row; two-line rows (scope styles, transcripts); inline picker rows.
-priv const DS_ROW_H: f32 = 42.0
-priv const DS_DESC_ROW_H: f32 = 50.0
-priv const DS_TALL_ROW_H: f32 = 54.0
-priv const DS_PICKER_ROW_H: f32 = 32.0
+priv const DS_ROW_H: f32 = 48.0
+/// Two-line rows: how far the title and the description sit above and below the row's middle.
+priv const DS_ROW_TITLE_DY: f32 = 9.5
+priv const DS_ROW_DETAIL_DY: f32 = 9.5
+priv const DS_DESC_ROW_H: f32 = 60.0
+priv const DS_TALL_ROW_H: f32 = 62.0
+priv const DS_PICKER_ROW_H: f32 = 36.0
 /// Card bottom to the next card's top across a section label; the label line sits this far
 /// above its own card (closer to it than to the card above).
-priv const DS_SECTION_GAP: f32 = 38.0
-priv const DS_SECTION_DY: f32 = 15.0
+priv const DS_SECTION_GAP: f32 = 50.0
+priv const DS_SECTION_DY: f32 = 18.0
 /// Sidebar: search trigger sits below the macOS traffic lights, or 6 pt below `DS_BODY_TOP` on
 /// Windows (clearing the 36 pt drag band) and Linux (no traffic lights), followed by 32 pt nav pills
 /// centered in touching 34 pt hit slots (1 pt top/bottom inset, matching Hex 3's `NAV_ROW_GAP`).
 priv const DS_NAV_INSET: f32 = 8.0
-priv const DS_NAV_SEARCH_Y: f32 = if std.os.macos() { 46.0 } else { DS_BODY_TOP + 6.0 }
-priv const DS_NAV_SEARCH_H: f32 = 30.0
+priv const DS_NAV_SEARCH_Y: f32 = if std.os.macos() { 52.0 } else { DS_BODY_TOP + 10.0 }
+priv const DS_NAV_SEARCH_H: f32 = 32.0
 priv const DS_NAV_TOP: f32 = DS_NAV_SEARCH_Y + DS_NAV_SEARCH_H + 10.0
 priv const DS_NAV_ROW_GAP: f32 = 2.0
 priv const DS_NAV_ROW_H: f32 = 34.0
@@ -65,52 +72,63 @@ priv const DS_FOOTER_CY: f32 = 22.0
 priv const DS_BAR_CY: f32 = 32.0
 priv const DS_HISTORY_AGE_W: f32 = 62.0
 
-// --- Concentric radii ------------------------------------------------------------------------
-priv const DS_R_BODY: f32 = 12.0
-priv const DS_R_CARD: f32 = 10.0
+// --- Radii -------------------------------------------------------------------------------------
+priv const DS_R_BODY: f32 = 0.0
+priv const DS_R_CARD: f32 = 8.0
 priv const DS_R_KEYCAP: f32 = 10.0
-priv const DS_R_NAV_PILL: f32 = 7.0
+priv const DS_R_NAV_PILL: f32 = 6.0
 priv const DS_R_CONTROL: f32 = 6.0
 /// List rows sit this far inside their card so selection and hover pills stay concentric.
 priv const DS_HIST_INSET: f32 = 4.0
 priv const DS_R_LIST_SEL: f32 = DS_R_CARD - DS_HIST_INSET
-priv const DS_R_BADGE: f32 = 6.0
+priv const DS_R_BADGE: f32 = 4.0
 /// Modal sheets (Quick Find, Keyboard Shortcuts): card corner, its soft shadow, and the header
 /// (query) and footer (key hints) bands.
-priv const DS_R_MODAL: f32 = 14.0
-priv const DS_MODAL_HEADER_H: f32 = 48.0
-priv const DS_MODAL_FOOTER_H: f32 = 30.0
+priv const DS_R_MODAL: f32 = 12.0
+priv const DS_MODAL_HEADER_H: f32 = 52.0
+priv const DS_MODAL_FOOTER_H: f32 = 36.0
 
-// --- Typography ramp (SF Pro points) ---------------------------------------------------------
-priv const DS_FONT_TITLE: f32 = 17.0
-priv const DS_FONT_BODY: f32 = 13.0
-priv const DS_FONT_CONTROL: f32 = 12.5
-priv const DS_FONT_SUB: f32 = 12.0
-priv const DS_FONT_CAPTION: f32 = 11.5
-priv const DS_FONT_MICRO: f32 = 11.0
-priv const DS_FONT_EMPTY: f32 = 15.0
+// --- Typography ramp (Geist) ------------------------------------------------------------------
+// Heading 20, label and button 14, copy 13, label 12, heading 16.
+priv const DS_FONT_TITLE: f32 = 20.0
+priv const DS_FONT_BODY: f32 = 14.0
+priv const DS_FONT_CONTROL: f32 = 14.0
+priv const DS_FONT_SUB: f32 = 13.0
+priv const DS_FONT_CAPTION: f32 = 12.0
+priv const DS_FONT_MICRO: f32 = 12.0
+priv const DS_FONT_EMPTY: f32 = 16.0
 /// A lone-glyph keycap legend (`⌘`, `⇧`, `K`) on its sculpted cap.
 priv const DS_FONT_KEY: f32 = 22.0
-/// Line box height per point of type (text rects are centered on this).
+/// Line box height per point of type (text rects are centered on this, which centers the capitals
+/// in both Geist and the system font).
 priv const DS_LINE: f32 = 1.32
+// The voice pill, meeting capsule and paste picker are separate windows set in the system font.
+priv const SYS_FONT_BODY: f32 = 13.0
+priv const SYS_FONT_CONTROL: f32 = 12.5
+priv const SYS_FONT_SUB: f32 = 12.0
+priv const SYS_FONT_MICRO: f32 = 11.0
 
 // --- Control geometry ------------------------------------------------------------------------
-/// Compact Hex-style capsule switch: 36 x 18 track with a concentric 20 x 14 capsule knob.
+/// Geist's large toggle: a 36 x 20 track around a 17 pt round knob.
 priv const DS_SWITCH_W: f32 = 36.0
-priv const DS_SWITCH_H: f32 = 18.0
-priv const DS_KNOB_W: f32 = 20.0
+priv const DS_SWITCH_H: f32 = 20.0
+priv const DS_KNOB_W: f32 = 17.0
 /// Content-fit segmented control and compact variant.
-priv const DS_SEG_H: f32 = 24.0
-priv const DS_SEG_COMPACT_H: f32 = 22.0
-priv const DS_SEG_PAD: f32 = 11.0
+priv const DS_SEG_H: f32 = 32.0
+priv const DS_SEG_COMPACT_H: f32 = 28.0
+priv const DS_SEG_PAD: f32 = 12.0
+/// Gap between a segmented control's border and its thumb.
+priv const DS_SEG_INSET: f32 = 4.0
 priv const DS_RADIO_D: f32 = 16.0
-priv const DS_BUTTON_H: f32 = 24.0
-priv const DS_FIELD_H: f32 = 24.0
+priv const DS_BUTTON_H: f32 = 32.0
+/// A button's leading symbol and the space after it.
+priv const DS_BUTTON_SYMBOL_W: f32 = 19.0
+priv const DS_FIELD_H: f32 = 32.0
 /// Sidebar symbol bounds.
 priv const DS_TILE: f32 = 18.0
 /// Shortcut card rows: compact keycap row on top, explicit Shortcut mode row below.
-priv const DS_STAGE_H: f32 = 54.0
-priv const DS_SHORTCUT_MODE_H: f32 = 50.0
+priv const DS_STAGE_H: f32 = 62.0
+priv const DS_SHORTCUT_MODE_H: f32 = DS_DESC_ROW_H
 priv const DS_SHORTCUT_SIDE_H: f32 = DS_ROW_H
 priv const DS_SHORTCUT_CARD_H: f32 = DS_STAGE_H + DS_SHORTCUT_MODE_H
 priv const DS_KEY_ROW_H: f32 = 30.0
@@ -125,9 +143,11 @@ priv const DS_KEY_TRAVEL: f32 = 2.75
 /// Status dots, inline icon hit targets, and the permissions banner.
 priv const DS_DOT: f32 = 6.0
 priv const DS_ICON_HIT: f32 = 24.0
-priv const DS_BANNER_H: f32 = 56.0
+priv const DS_BANNER_H: f32 = 64.0
+/// Search fields: the glyph sits in the first 34 pt, on the same rail as the sidebar labels.
+priv const DS_SEARCH_TEXT_X: f32 = DS_NAV_TILE_X + DS_TILE + DS_SPACE_2
 /// Header search field width cap.
-priv const DS_SEARCH_W: f32 = 190.0
+priv const DS_SEARCH_W: f32 = 200.0
 /// Arrow glyph slot between the two fields of an add bar (Vocabulary).
 priv const DS_ADD_ARROW_W: f32 = 16.0
 

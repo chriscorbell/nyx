@@ -4,9 +4,9 @@
 namespace hex
 
 priv const fp_card_w: f32 = 468.0
-priv const fp_card_h: f32 = 356.0
 priv const fp_row_h: f32 = 38.0
 priv const fp_visible_rows: u64 = 7
+priv const fp_card_h: f32 = DS_MODAL_HEADER_H + DS_MODAL_FOOTER_H + 12.0 + fp_visible_rows.to_f32() * fp_row_h
 priv const fp_max_entries: u64 = 40
 
 @derive(Eq, Show)
@@ -402,7 +402,7 @@ priv fn fp_draw_rows(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     let list_clip = ui.Rect.new(card.x, card.y + DS_MODAL_HEADER_H, card.w, card.h - DS_MODAL_HEADER_H - DS_MODAL_FOOTER_H)
     let list_y = card.y + DS_MODAL_HEADER_H + 6.0
     if entries.len() == 0 {
-        push_text(mut fb, mut tb, ui.Rect.new(card.x, list_clip.y + (list_clip.h - 20.0) * 0.5, card.w, 20.0), list_clip, "No matches", 13.0, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_tertiary)
+        push_text(mut fb, mut tb, ui.Rect.new(card.x, list_clip.y + (list_clip.h - 20.0) * 0.5, card.w, 20.0), list_clip, "No matches", DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_tertiary)
         return
     }
     let shown: u64 = 0
@@ -413,21 +413,21 @@ priv fn fp_draw_rows(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         let rr = ui.Rect.new(card.x + 8.0, ry, card.w - 16.0, fp_row_h - 2.0)
         let is_sel = idx == st.find.selected_idx
         let is_hov = st.find.hover_idx >= 0 && idx == st.find.hover_idx.to_u64()
-        if is_sel { fill_rect(mut fb, rr, list_clip, 8.0, pal.list_sel) }
-        else if is_hov { fill_rect(mut fb, rr, list_clip, 8.0, pal.row_hover) }
+        if is_sel { fill_rect(mut fb, rr, list_clip, DS_R_CONTROL, pal.list_sel) }
+        else if is_hov { fill_rect(mut fb, rr, list_clip, DS_R_CONTROL, pal.row_hover) }
         let ic_col = if is_sel { pal.accent_ink } else { pal.label_secondary }
         push_symbol(mut fb, mut tb, ui.Rect.new(rr.x + 10.0, ry + 10.0, 16.0, 16.0), list_clip, e.icon, 13.0, ICON_WEIGHT_MEDIUM, ic_col)
         let (title_w, sub_w) = fp_row_split(rr.w, e.title, e.subtitle)
         let sub = fp_fit_subtitle(e.subtitle, sub_w)
-        push_text(mut fb, mut tb, ui.Rect.new(rr.x + 34.0, ry + 10.0, title_w, 17.0), list_clip, e.title, 13.0, if is_sel { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, TEXT_ALIGN_LEFT, pal.label_primary)
+        push_text(mut fb, mut tb, text_line(rr.x + 34.0, rr.y + rr.h * 0.5, title_w, DS_FONT_BODY), list_clip, e.title, DS_FONT_BODY, if is_sel { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, TEXT_ALIGN_LEFT, pal.label_primary)
         let sub_col = if is_sel { pal.label_secondary } else { pal.label_tertiary }
-        push_text(mut fb, mut tb, ui.Rect.new(rr.x + rr.w - sub_w - 10.0, ry + 11.0, sub_w, 15.0), list_clip, sub, fp_sub_font, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, sub_col)
+        push_text(mut fb, mut tb, text_line(rr.x + rr.w - sub_w - 10.0, rr.y + rr.h * 0.5, sub_w, fp_sub_font), list_clip, sub, fp_sub_font, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, sub_col)
         shown += 1
     }
 }
 
-priv const fp_sub_font: f32 = 11.0
-priv const fp_sub_scale: f32 = 1.08
+priv const fp_sub_font: f32 = DS_FONT_CAPTION
+priv const fp_sub_scale: f32 = 1.04
 priv const fp_sub_pad: f32 = 2.0
 
 /// Fits a Quick Find subtitle into `max_w` using the same advance estimate as `fp_row_split`,
@@ -466,7 +466,7 @@ priv fn fp_fit_subtitle(subtitle: str, max_w: f32) -> str {
 priv fn fp_row_split(row_w: f32, title: str, subtitle: str) -> (f32, f32) {
     let inner = hex_dsp.f32_max(row_w - 34.0 - 10.0, 0.0)
     let gap: f32 = 16.0
-    let title_need = approx_text_w(title, 13.0) * fp_sub_scale
+    let title_need = approx_text_w(title, DS_FONT_BODY) * fp_sub_scale
     let sub_need = approx_text_w(subtitle, fp_sub_font) * fp_sub_scale + fp_sub_pad
     let room = hex_dsp.f32_max(inner - title_need - gap, min_f32(sub_need, 132.0))
     let sub_w = hex_dsp.f32_clamp(min_f32(sub_need, room), 0.0, hex_dsp.f32_max(inner - 80.0 - gap, 0.0))

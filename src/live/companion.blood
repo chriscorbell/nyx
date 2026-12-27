@@ -198,34 +198,34 @@ priv fn refresh_devices(mut hist_st: HistoryUiState, ls: LiveSettings, audio: Au
 }
 
 /// Measures one UI text string via CoreText/HarfBuzz (`WindowHost.measure_text`), returning `0` if unavailable.
-priv fn host_measure_body(handle: u64, s: str) -> f32 needs { ui.WindowHost } {
-    host_measure_line(handle, s, DS_FONT_BODY)
+priv fn host_measure_body(handle: u64, s: str, face: u8) -> f32 needs { ui.WindowHost } {
+    host_measure_line(handle, s, DS_FONT_BODY, face)
 }
 
-priv fn host_measure_line(handle: u64, s: str, size: f32) -> f32 needs { ui.WindowHost } {
+priv fn host_measure_line(handle: u64, s: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } {
     if handle == 0u64 || s.len() == 0 { return 0.0 }
     {
         let empty_b = std.bytes.of_str("")
         let sb = std.bytes.of_str(s)
-        ui.WindowHost.measure_text(handle, sb.view_of(), size, ui.FACE_REGULAR.to_u64(), empty_b.view_of())
+        ui.WindowHost.measure_text(handle, sb.view_of(), size, face.to_u64(), empty_b.view_of())
     }
 }
 
 /// Binary-searches the widest UTF-8 prefix + `…` that fits within `max_w` pt under real CoreText metrics.
-priv fn fit_single_line_measured(handle: u64, raw: str, max_w: f32) -> str needs { ui.WindowHost } {
-    fit_measured_at(handle, raw, max_w, DS_FONT_BODY)
+priv fn fit_single_line_measured(handle: u64, raw: str, max_w: f32, face: u8) -> str needs { ui.WindowHost } {
+    fit_measured_at(handle, raw, max_w, DS_FONT_BODY, face)
 }
 
-priv fn fit_measured_at(handle: u64, raw: str, max_w: f32, size: f32) -> str needs { ui.WindowHost } {
+priv fn fit_measured_at(handle: u64, raw: str, max_w: f32, size: f32, face: u8) -> str needs { ui.WindowHost } {
     let flat = flatten_single_line(raw)
     if flat.len() == 0 || handle == 0u64 || max_w <= 12.0 { return flat }
-    if host_measure_line(handle, flat, size) <= max_w { return flat }
+    if host_measure_line(handle, flat, size, face) <= max_w { return flat }
     let lo: u64 = 0
     let hi: u64 = flat.len()
     while lo + 1 < hi {
         let mid = lo + (hi - lo) / 2
         let cand = truncate_utf8_ellipsis(flat, mid)
-        if host_measure_line(handle, cand, size) <= max_w {
+        if host_measure_line(handle, cand, size, face) <= max_w {
             lo = mid
         } else {
             hi = mid
@@ -246,11 +246,11 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
         let mv = model_row_display_label_for(snap, model_label, st.models.view_of())
         let micv = selected_mic_label(st.mic_uid, st.mics.view_of())
         if mv != st.model_value_label || st.model_value_w <= 0.0 {
-            st.model_value_w = host_measure_body(handle, mv)
+            st.model_value_w = host_measure_body(handle, mv, st.geist.face(ui.FACE_MEDIUM))
             st.model_value_label = mv
         }
         if micv != st.mic_value_label || st.mic_value_w <= 0.0 {
-            st.mic_value_w = host_measure_body(handle, micv)
+            st.mic_value_w = host_measure_body(handle, micv, st.geist.face(ui.FACE_MEDIUM))
             st.mic_value_label = micv
         }
     } else if st.tab is .Labs { labs_sync_field_rects(mut st, snap)
@@ -272,7 +272,7 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
         for idx in first..last {
             if st.row_titles[idx].len() == 0 {
                 let src = hist_row_source_text(st.hist_view_mode, st.entries[idx])
-                if src.len() > 0 { st.row_titles[idx] = fit_single_line_measured(handle, src, line_w) }
+                if src.len() > 0 { st.row_titles[idx] = fit_single_line_measured(handle, src, line_w, st.geist.face(ui.FACE_REGULAR)) }
             }
         }
     }
@@ -336,7 +336,7 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
             app.history.height,
             win_title,
             theme,
-            ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 660.0, min_h_pt: 560.0 },
+            ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: DS_WINDOW_MIN_W, min_h_pt: DS_WINDOW_MIN_H },
         )
         app.history_open = app.companion.is_open()
         app.companion.core.sidebar_w = 0.0
@@ -344,6 +344,7 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
             app.history.companion_shader_ready = false
             app.history.companion_shader_pending = load_companion_shader(mut app.companion, host_bundle_resources_dir() ?? "")
             prepare_app_icons(mut app.history, mut app.companion)
+            app.history.geist.load(mut app.companion)
             if std.os.windows() {
                 let _ = host_apply_app_icon(app.status, app_icon_slug(app.history.app_icon))
             }

@@ -134,35 +134,35 @@ priv fn mcap_fit_line(handle: u64, raw: str, max_w: f32, size: f32, face: u8) ->
 priv fn sync_capsule_text_metrics(mut st: MeetingCapsuleState, handle: u64) needs { ui.WindowHost } {
     if handle == 0 { return }
     if st.metrics.btn_record_w <= 0.0 {
-        st.metrics.btn_record_w = mcap_measure(handle, "Record", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_not_now_w = mcap_measure(handle, "Not now", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_cancel_w = mcap_measure(handle, "Cancel", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_never_w = mcap_measure(handle, "Don't offer", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_always_w = mcap_measure(handle, "Always record", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_stop_w = mcap_measure(handle, "Stop", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_stop_now_w = mcap_measure(handle, "Stop now", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_stop_tx_w = mcap_measure(handle, "Stop & transcribe", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_keep_w = mcap_measure(handle, "Keep recording", DS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_join_w = mcap_measure(handle, "Join", DS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_record_w = mcap_measure(handle, "Record", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_not_now_w = mcap_measure(handle, "Not now", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_cancel_w = mcap_measure(handle, "Cancel", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_never_w = mcap_measure(handle, "Don't offer", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_always_w = mcap_measure(handle, "Always record", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_stop_w = mcap_measure(handle, "Stop", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_stop_now_w = mcap_measure(handle, "Stop now", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_stop_tx_w = mcap_measure(handle, "Stop & transcribe", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_keep_w = mcap_measure(handle, "Keep recording", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_join_w = mcap_measure(handle, "Join", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
         st.metrics.btn_rec_banner_w = st.metrics.btn_record_w
-        st.metrics.rules_hint_w = mcap_measure(handle, "Change anytime in Settings", DS_FONT_MICRO, ui.FACE_REGULAR)
-        let est = approx_text_w("Keep recording", DS_FONT_CONTROL)
+        st.metrics.rules_hint_w = mcap_measure(handle, "Change anytime in Settings", SYS_FONT_MICRO, ui.FACE_REGULAR)
+        let est = system_text_w("Keep recording", SYS_FONT_CONTROL)
         if est > 1.0 && st.metrics.btn_keep_w > 1.0 {
             st.metrics.scale_hint = hex_dsp.f32_clamp(st.metrics.btn_keep_w / est, 0.95, 1.40)
         }
     }
     if st.kind == MCAP_KIND_RECORDING {
         let sample = mcap_elapsed_string(st.elapsed_sec)
-        st.metrics.timer_w = mcap_measure(handle, sample, DS_FONT_CONTROL, ui.FACE_TABULAR_MONO)
+        st.metrics.timer_w = mcap_measure(handle, sample, SYS_FONT_CONTROL, ui.FACE_TABULAR_MONO)
     } else if st.kind == MCAP_KIND_OFFER {
-        st.metrics.title_w = mcap_measure(handle, st.title, DS_FONT_BODY, ui.FACE_MEDIUM)
-        st.metrics.subtitle_w = mcap_measure(handle, st.subtitle, DS_FONT_BODY, ui.FACE_MEDIUM)
-        st.fit_title = mcap_fit_line(handle, st.title, 280.0, DS_FONT_BODY, ui.FACE_MEDIUM)
+        st.metrics.title_w = mcap_measure(handle, st.title, SYS_FONT_BODY, ui.FACE_MEDIUM)
+        st.metrics.subtitle_w = mcap_measure(handle, st.subtitle, SYS_FONT_BODY, ui.FACE_MEDIUM)
+        st.fit_title = mcap_fit_line(handle, st.title, 280.0, SYS_FONT_BODY, ui.FACE_MEDIUM)
     } else if st.kind == MCAP_KIND_SAVED {
         let raw_t = if !st.title.is_empty() { st.title.clone() } else { "Meeting" }
         let max_tw = (MCAP_PANEL_W - 2.0 * MCAP_PAD - MCAP_CLOSE_BOX - MCAP_ROW_GAP) - 2.0 * MCAP_ROW_PX - 18.0
-        st.fit_title = mcap_fit_line(handle, raw_t, max_tw, DS_FONT_BODY, ui.FACE_MEDIUM)
-        st.metrics.title_w = mcap_measure(handle, st.fit_title, DS_FONT_BODY, ui.FACE_MEDIUM)
+        st.fit_title = mcap_fit_line(handle, raw_t, max_tw, SYS_FONT_BODY, ui.FACE_MEDIUM)
+        st.metrics.title_w = mcap_measure(handle, st.fit_title, SYS_FONT_BODY, ui.FACE_MEDIUM)
     }
     let old_w = st.target_w
     let old_h = st.target_h

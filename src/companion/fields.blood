@@ -14,16 +14,16 @@ priv const AX_LABS_CLIP: u64 = 109
 
 priv fn field_ink(pal: Palette) -> ui.FieldInk {
     ui.FieldInk { text: pal.label_primary, placeholder: pal.label_tertiary,
-        selection: color_with_alpha(pal.accent_ink, 0.30), caret: pal.accent_ink }
+        selection: pal.field_sel, caret: pal.accent_ink }
 }
 
 priv fn vocab_viewport(r: ui.Rect) -> ui.Rect {
-    ui.Rect.new(r.x + DS_SPACE_2, text_top(r.y, r.h, DS_FONT_CONTROL), r.w - DS_SPACE_2 * 2.0, 17.0)
+    ui.Rect.new(r.x + DS_SPACE_3, text_top(r.y, r.h, DS_FONT_CONTROL), r.w - DS_SPACE_3 * 2.0, DS_FONT_CONTROL * DS_LINE)
 }
 
 priv fn search_viewport(w: f32) -> ui.Rect {
     let r = history_search_rect(w)
-    ui.Rect.new(r.x + 27.0, text_top(r.y, r.h, DS_FONT_CONTROL), r.w - 27.0 - DS_ICON_HIT, 17.0)
+    ui.Rect.new(r.x + DS_SEARCH_TEXT_X, text_top(r.y, r.h, DS_FONT_CONTROL), r.w - DS_SEARCH_TEXT_X - DS_ICON_HIT, DS_FONT_CONTROL * DS_LINE)
 }
 
 pub fn HistoryUiState.blur_fields(mut st: HistoryUiState) {
@@ -264,7 +264,7 @@ pub fn HistoryUiState.field_event(mut st: HistoryUiState, host: u64, ev: ui.engi
 }
 
 pub fn HistoryUiState.layout_fields(mut st: HistoryUiState, host: u64) needs { ui.WindowHost } {
-    let font = ui.FieldFont { size: DS_FONT_CONTROL, face: ui.FACE_REGULAR }
+    let font = ui.FieldFont { size: DS_FONT_CONTROL, face: st.geist.face(ui.FACE_REGULAR) }
     if st.tab is .Vocabulary {
         let lay = active_vocab_layout(st)
         st.vocab_spoken.layout(host, font, vocab_viewport(lay.spoken).w)
@@ -284,7 +284,7 @@ pub fn HistoryUiState.layout_fields(mut st: HistoryUiState, host: u64) needs { u
         st.labs_ui.sig_field.layout(host, font, fw)
         st.labs_ui.clip_field.layout(host, font, fw)
     }
-    let modal_font = ui.FieldFont { size: MODAL_FIELD_FONT_PT, face: ui.FACE_REGULAR }
+    let modal_font = ui.FieldFont { size: MODAL_FIELD_FONT_PT, face: st.geist.face(ui.FACE_REGULAR) }
     if st.find.open {
         st.find.field.layout(host, modal_font, modal_header_field_rect(find_popover_card(st.width, st.height)).w)
     }

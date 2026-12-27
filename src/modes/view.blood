@@ -33,7 +33,10 @@ priv struct ModesAddLayout {
     add_btn: ui.Rect
     list_top: f32
 }
-priv const mdv_card_h: f32 = 84.0
+/// A title row over one row of controls that sits a card's padding above the bottom edge.
+priv const mdv_card_h: f32 = DS_ROW_H + DS_SEG_H + DS_ROW_PX
+/// Narrow cards put the switches on a line of their own.
+priv const mdv_wrap_h: f32 = DS_BUTTON_H + DS_SPACE_2
 priv fn mdv_subtab_labels() -> Vec<str> { ["Modes", "Commands"] }
 priv fn mdv_style_labels() -> Vec<str> { ["Verbatim", "Polished", "Casual", "Notes"] }
 priv fn mdv_is_ws_byte(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0bu8 || b == 0x0cu8 }
@@ -143,7 +146,7 @@ priv fn mdv_card_wraps(card_w: f32) -> bool {
     segmented_w(mdv_style_labels()) + mdv_toggles_w() + DS_ROW_PX * 2.0 + DS_SPACE_2 > card_w
 }
 priv fn mdv_mode_card_h(card_w: f32) -> f32 {
-    if mdv_card_wraps(card_w) { mdv_card_h + DS_ROW_H } else { mdv_card_h }
+    if mdv_card_wraps(card_w) { mdv_card_h + mdv_wrap_h } else { mdv_card_h }
 }
 priv fn mdv_mode_card_rect(x: f32, w: f32, top: f32, i: u64) -> ui.Rect {
     let ch = mdv_mode_card_h(w)
@@ -154,14 +157,12 @@ priv fn mdv_mode_trash_rect(card: ui.Rect) -> ui.Rect {
     ui.Rect.new(card.x + card.w - DS_ROW_PX - 19.0, top_row.y + (top_row.h - DS_ICON_HIT) * 0.5, DS_ICON_HIT, DS_ICON_HIT)
 }
 priv fn mdv_mode_seg_rect(card: ui.Rect) -> ui.Rect {
-    let row = group_row_rect(card, 1, DS_ROW_H)
-    ui.Rect.new(card.x + DS_ROW_PX, row.y + (row.h - DS_SEG_H) * 0.5, segmented_w(mdv_style_labels()), DS_SEG_H)
+    ui.Rect.new(card.x + DS_ROW_PX, card.y + DS_ROW_H, segmented_w(mdv_style_labels()), DS_SEG_H)
 }
 priv fn mdv_toggle_rects(card: ui.Rect) -> (ui.Rect, ui.Rect, ui.Rect) {
     let wraps = mdv_card_wraps(card.w)
     let has_clean = cleanup_model_download_supported()
-    let row = group_row_rect(card, if wraps { 2 } else { 1 }, DS_ROW_H)
-    let y = row.y + (row.h - DS_BUTTON_H) * 0.5
+    let y = card.y + DS_ROW_H + (if wraps { mdv_wrap_h } else { 0.0 })
     let w_cjk = push_button_w("", "CJK")
     let w_send = push_button_w("", "Send")
     let w_clean = push_button_w("", "Clean")
@@ -243,8 +244,7 @@ priv fn mdv_draw_chip(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rec
     let (fill, rim, ink) = if state == 2u8 {
         (pal.control_well, pal.row_sep, pal.label_tertiary)
     } else if state == 1u8 {
-        let f = if fx is .Idle { color_with_alpha(pal.accent, 0.16) } else { color_with_alpha(pal.accent, 0.24) }
-        (f, color_with_alpha(pal.accent, 0.58), pal.accent_ink)
+        (if fx is .Idle { pal.accent_soft } else { pal.accent_soft_rim }, pal.accent_soft_rim, pal.link)
     } else {
         let f = if fx is .Idle { pal.control_well } else { pal.row_hover }
         (f, pal.group_border, pal.label_secondary)

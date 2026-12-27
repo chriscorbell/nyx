@@ -68,6 +68,19 @@ priv struct Palette {
 
     button_fill: ui.Color
     field_bg: ui.Color
+    /// The one solid button on a page, and its label.
+    primary_fill: ui.Color
+    primary_ink: ui.Color
+    /// Rim and soft outer ring of the focused text field.
+    focus_rim: ui.Color
+    focus_ring: ui.Color
+    /// Clickable words and small progress marks.
+    link: ui.Color
+    /// Behind selected text.
+    field_sel: ui.Color
+    /// A chip that is switched on.
+    accent_soft: ui.Color
+    accent_soft_rim: ui.Color
     label_primary: ui.Color
     label_secondary: ui.Color
     label_tertiary: ui.Color
@@ -187,6 +200,14 @@ pub fn Palette.dark() -> Palette {
 
         button_fill: ui.Color.srgb(30u8, 30u8, 30u8, 1.0),
         field_bg: ui.Color.srgb(18u8, 18u8, 18u8, 1.0),
+        primary_fill: ui.Color.srgb(78u8, 110u8, 245u8, 1.0),
+        primary_ink: ui.Color.srgb(252u8, 252u8, 252u8, 1.0),
+        focus_rim: ui.Color.srgb(255u8, 146u8, 158u8, 1.0),
+        focus_ring: ui.Color.clear(),
+        link: ui.Color.srgb(78u8, 110u8, 245u8, 1.0),
+        field_sel: ui.Color.srgb(255u8, 146u8, 158u8, 0.30),
+        accent_soft: ui.Color.srgb(16u8, 35u8, 61u8, 1.0),
+        accent_soft_rim: ui.Color.srgb(13u8, 56u8, 104u8, 1.0),
         label_primary: ui.Color.srgb(240u8, 240u8, 240u8, 1.0),
         label_secondary: ui.Color.srgb(166u8, 166u8, 166u8, 1.0),
         label_tertiary: ui.Color.srgb(133u8, 133u8, 133u8, 1.0),
@@ -273,6 +294,7 @@ pub fn Palette.light() -> Palette {
     p.page_bg = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
     p.vibrancy_standin = ui.Color.srgb(243u8, 243u8, 245u8, 1.0)
     p.accent_ink = ui.Color.srgb(168u8, 30u8, 54u8, 1.0)
+    p.field_sel = ui.Color.srgb(168u8, 30u8, 54u8, 0.30)
     p.garnet = ui.Color.srgb(186u8, 42u8, 66u8, 1.0)
     p.sidebar_sel = ui.Color.srgb(232u8, 224u8, 227u8, 1.0)
     p.split_divider = ui.Color.srgb(226u8, 226u8, 230u8, 1.0)
@@ -326,22 +348,99 @@ priv fn companion_is_light(st: HistoryUiState) -> bool {
     }
 }
 
-/// Keep the app icon, companion colors and the voice pill independent.
+/// One step of a Geist scale: its color on a light page and on a dark one.
+@budget(max_heap_allocs: 0)
+priv fn geist_step(light: bool, on_light: u32, on_dark: u32) -> ui.Color {
+    ui.Color.from_rgb(if light { on_light } else { on_dark }, 1.0)
+}
+
+/// The gray, blue and status steps of Vercel's Geist that the settings window draws with
+/// (https://vercel.com/geist/colors, read off the live page). Geist gives each step a job: 1 to 3
+/// fill components at rest, hovered and pressed, 4 is every border, 7 and 8 are solid fills, 9 is
+/// secondary text and 10 primary text. The page is Background 2 and cards are Background 1.
+@budget(max_heap_allocs: 0)
+priv fn Palette.geist(light: bool) -> Palette {
+    let p = if light { Palette.light() } else { Palette.dark() }
+    let page = geist_step(light, 0xfafafa, 0x000000)
+    let card = geist_step(light, 0xffffff, 0x0a0a0a)
+    let gray_1 = geist_step(light, 0xf2f2f2, 0x1a1a1a)
+    let gray_2 = geist_step(light, 0xebebeb, 0x1f1f1f)
+    let gray_4 = geist_step(light, 0xebebeb, 0x2e2e2e)
+    let gray_10 = geist_step(light, 0x171717, 0xededed)
+    p.window_bg = page
+    p.vibrancy_standin = page
+    p.page_bg = page
+    p.group_bg = card
+    p.group_border = gray_4
+    p.split_divider = gray_4
+    p.row_sep = gray_4
+    p.row_hover = gray_1
+    p.sidebar_sel = gray_2
+    p.list_sel = gray_2
+    p.picker_well = page
+    p.field_bg = card
+    p.focus_rim = geist_step(light, 0xa8a8a8, 0x878787)
+    p.focus_ring = geist_step(light, 0xdbdbdb, 0x333333)
+    p.control_well = card
+    p.control_thumb = gray_1
+    p.switch_off = gray_4
+    p.knob_off = geist_step(light, 0xffffff, 0xcecece)
+    p.knob = geist_step(light, 0xffffff, 0xffffff)
+    p.button_fill = card
+    p.button_card_fill = card
+    p.button_hover = gray_1
+    p.button_press = gray_2
+    p.primary_fill = gray_10
+    p.primary_ink = card
+    p.label_primary = gray_10
+    p.label_secondary = geist_step(light, 0x4d4d4d, 0xa1a1a1)
+    p.label_tertiary = geist_step(light, 0x666666, 0x888888)
+    p.accent = geist_step(light, 0x006bff, 0x0072f5)
+    p.accent_ink = gray_10
+    p.link = geist_step(light, 0x005ff2, 0x52a8ff)
+    p.accent_soft = geist_step(light, 0xe9f4ff, 0x10233d)
+    p.accent_soft_rim = geist_step(light, 0xcae7ff, 0x0d3868)
+    p.field_sel = geist_step(light, 0xcae7ff, 0x0a4380)
+    p.status_ok = geist_step(light, 0x28a948, 0x45a557)
+    p.meter_off = geist_step(light, 0xc9c9c9, 0x454545)
+    p.warning = geist_step(light, 0xaa4d00, 0xf2a20d)
+    p.warning_surface = geist_step(light, 0xfff6de, 0x291800)
+    p.warning_border = geist_step(light, 0xffdc73, 0x573300)
+    p.danger = geist_step(light, 0xd8001b, 0xff6166)
+    p.danger_fill = geist_step(light, 0xea001d, 0xd93036)
+    p.diff_removed_ink = p.danger
+    p.diff_removed_fill = geist_step(light, 0xffe8ea, 0x3c1618)
+    p.diff_added_ink = geist_step(light, 0x107d32, 0x62c073)
+    p.diff_added_fill = geist_step(light, 0xe5fce7, 0x0f2e18)
+    p.tile_gray = geist_step(light, 0x8f8f8f, 0x8f8f8f)
+    p.tile_blue = p.accent
+    p.tile_indigo = geist_step(light, 0x8e4ec6, 0x8e4ec6)
+    p.tile_amber = geist_step(light, 0xff9300, 0xff990a)
+    p.modal_scrim = ui.Color.from_rgb(0x000000, if light { 0.32 } else { 0.70 })
+    p.modal_rim = gray_4
+    p.modal_shadow = ui.Color.from_rgb(0x000000, if light { 0.16 } else { 0.62 })
+    p
+}
+
+/// The settings window's colors. The Blood theme keeps Geist's surfaces and puts garnet where
+/// Geist is blue or solid; the app icon and the voice pill have their own settings.
 @budget(max_heap_allocs: 0)
 priv fn companion_palette(st: HistoryUiState) -> Palette {
     let light = companion_is_light(st)
-    let base = if light { Palette.light() } else { Palette.dark() }
-    let pal = base
+    let pal = Palette.geist(light)
     if st.blood_theme {
+        let blood = if light { Palette.light() } else { Palette.dark() }
         pal.accent = pal.garnet
-    } else if light {
-        pal.accent_ink = ui.Color.srgb(48u8, 76u8, 210u8, 1.0)
-        pal.sidebar_sel = ui.Color.srgb(229u8, 229u8, 233u8, 1.0)
-        pal.list_sel = ui.Color.srgb(236u8, 238u8, 244u8, 1.0)
-    } else {
-        pal.accent_ink = ui.Color.srgb(142u8, 170u8, 248u8, 1.0)
-        pal.sidebar_sel = ui.Color.srgb(33u8, 33u8, 33u8, 1.0)
-        pal.list_sel = ui.Color.srgb(42u8, 42u8, 44u8, 1.0)
+        pal.primary_fill = pal.garnet
+        pal.primary_ink = pal.knob
+        pal.accent_ink = blood.accent_ink
+        pal.focus_rim = blood.accent_ink
+        pal.link = blood.accent_ink
+        pal.sidebar_sel = blood.sidebar_sel
+        pal.list_sel = blood.list_sel
+        pal.accent_soft = blood.sidebar_sel
+        pal.accent_soft_rim = color_lerp(blood.sidebar_sel, pal.garnet, 0.35)
+        pal.field_sel = blood.field_sel
     }
     if std.os.windows() && !st.opaque_sidebar {
         // Translucent active pill over live DWM Mica so the selected row stays distinct from

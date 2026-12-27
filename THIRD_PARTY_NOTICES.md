@@ -67,6 +67,13 @@ bundled beside the faces as `Inter-LICENSE.txt`.
 
 License: https://openfontlicense.org/open-font-license-official-text/
 
+### Geist
+
+The settings window is set in Geist Regular, Medium and SemiBold (v1.10.0,
+https://github.com/vercel/geist-font). Copyright 2026 The Geist Project
+Authors, SIL Open Font License 1.1. The full license is bundled beside the
+faces as `Geist-LICENSE.txt`.
+
 ## Compiled Components
 
 ### Blood Standard Library and Packages

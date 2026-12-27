@@ -29,10 +29,12 @@ test "ThemeMode roundtrip, Palette.light contrast, and settings validator" {
     let lp = companion_palette(st)
     assert lp.page_bg.r > lp.label_primary.r
     assert lp.accent.b > lp.accent.r
-    assert std.f32.abs(lp.diff_removed_fill.a - 0.14) < 0.001
-    assert std.f32.abs(lp.diff_added_fill.a - 0.13) < 0.001
-    assert std.f32.abs(dp.diff_removed_fill.a - 0.13) < 0.001
-    assert std.f32.abs(dp.diff_added_fill.a - 0.15) < 0.001
+    for p in [dp, lp] {
+        // Solid, because the renderer mixes see-through colors in linear light.
+        assert p.diff_removed_fill.a == 1.0 && p.diff_removed_fill.r > p.diff_removed_fill.g
+        assert p.diff_added_fill.a == 1.0 && p.diff_added_fill.g > p.diff_added_fill.r
+        assert p.focus_ring.a == 1.0
+    }
     st.blood_theme = true
     let lbp = companion_palette(st)
     assert lbp.accent.r > lbp.accent.b
@@ -136,11 +138,11 @@ test "Find popover scroll persistence, bottom padding dead zone, small card heig
         let c_full = find_popover_card_for(st.width, st.height, 12)
         let c_three = find_popover_card_for(st.width, st.height, 3)
         let c_empty = find_popover_card_for(st.width, st.height, 0)
-        assert c_full.h == 356.0 && c_three.h == 204.0 && c_empty.h == 166.0
+        assert c_full.h == 366.0 && c_three.h == 214.0 && c_empty.h == 176.0
         assert c_three.y == c_full.y && c_empty.y == c_full.y
         // Click in bottom 6pt padding below row 6 (7 * 38 = 266) must not activate row 7
         let card = find_popover_card(st.width, st.height)
-        let pad_y = card.y + 48.0 + 6.0 + 270.0
+        let pad_y = card.y + DS_MODAL_HEADER_H + 6.0 + 268.0
         let pad_x = card.x + 100.0
         assert companion_dispatch(mut st, 0, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: (pad_x * 16.0).to_i32(), b: (pad_y * 16.0).to_i32(), t_ns: 0 }) == .None
         assert st.find.open

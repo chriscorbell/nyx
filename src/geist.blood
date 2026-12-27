@@ -1,0 +1,104 @@
+/// Vercel's Geist typefaces for the settings window: loading them, and how wide they set.
+/// Views keep naming the system faces (`ui.FACE_REGULAR` and so on); `geist_set_faces` swaps in
+/// the bundled ones once a frame is built, so a missing font file simply leaves the system face.
+/// Geist's colors are `Palette.geist` in `theme.blood`; its sizes are in `design_system.blood`.
+namespace hex
+
+/// Slots well clear of the first-run guide's own fonts, which count up from `ui.FACE_USER`.
+priv const GEIST_FACE: u8 = 240u8
+/// Regular, Medium and SemiBold sit in the order of `ui.FACE_REGULAR` to `ui.FACE_SEMIBOLD`; the
+/// last slot is Regular again with digits of equal width, for times that change in place.
+priv const GEIST_FILES: [str; 4] = ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Regular"]
+priv const GEIST_FACE_TABULAR: u8 = GEIST_FACE + 3u8
+
+/// Advances of printable ASCII in Geist Regular, in thousandths of an em, from the font itself.
+priv const GEIST_ADVANCE: [u16; 95] = [
+    250, 213, 346, 478, 629, 802, 620, 178, 274, 274, 430, 558, 201, 419, 201, 480, 663, 384, 619,
+    613, 615, 626, 593, 524, 604, 593, 297, 297, 544, 540, 544, 559, 906, 668, 680, 703, 694, 603,
+    590, 700, 713, 270, 597, 640, 580, 877, 743, 739, 650, 733, 672, 640, 552, 689, 667, 945, 606,
+    576, 544, 347, 455, 347, 426, 557, 248, 551, 595, 546, 595, 561, 395, 594, 581, 244, 260, 590,
+    267, 877, 581, 573, 595, 595, 379, 520, 392, 575, 536, 819, 585, 537, 537, 389, 264, 389, 523,
+]
+/// One digit where digits have equal width.
+priv const GEIST_TABULAR_DIGIT: f32 = 0.6
+/// How much wider running text sets in the heavier weights.
+priv const GEIST_MEDIUM: f32 = 1.026
+priv const GEIST_SEMIBOLD: f32 = 1.05
+
+/// The faces loaded into one window.
+@derive(Copy)
+pub struct GeistFonts {
+    /// The window these were loaded into; 0 before the first load.
+    priv window: u64 = 0
+    priv ready: bool = false
+}
+
+/// Loads the faces into `sh` unless it already holds them.
+pub fn GeistFonts.load(mut g: GeistFonts, mut sh: ui.Window) needs { ui.WindowHost, hex_host.PasteHost } {
+    if g.window == sh.host_handle() { return }
+    g.window = sh.host_handle()
+    g.ready = false
+    let bundled = host_bundle_resources_dir() ?? ""
+    let dirs: [str; 2] = [bundled, "resources"]
+    for dir in dirs {
+        if dir.len() == 0 || g.ready { continue }
+        g.ready = true
+        for i in 0..GEIST_FILES.len() {
+            if !sh.font(GEIST_FACE + i.to_u8(), "${dir}/icons/geist/${GEIST_FILES[i]}.ttf", 0) {
+                g.ready = false
+                break
+            }
+        }
+        // Only macOS can set font features; elsewhere the digits keep their own widths.
+        if g.ready && std.os.macos() { let _ = sh.font_features(GEIST_FACE_TABULAR, "tnum") }
+    }
+}
+
+/// The slot that draws `face` in this window: Geist's once loaded, otherwise `face` itself.
+@budget(max_heap_allocs: 0)
+pub fn GeistFonts.face(g: GeistFonts, face: u8) -> u8 {
+    if !g.ready { return face }
+    if face <= ui.FACE_SEMIBOLD { return GEIST_FACE + face }
+    if face == ui.FACE_BOLD { return GEIST_FACE + ui.FACE_SEMIBOLD }
+    if face == ui.FACE_TABULAR_MONO { return GEIST_FACE_TABULAR }
+    face
+}
+
+/// Sets a finished settings frame in Geist.
+priv fn geist_set_faces(mut fb: ui.engine.FrameBuffers, g: GeistFonts) {
+    if !g.ready { return }
+    for i in 0..fb.runs.len() { fb.runs[i].face = g.face(fb.runs[i].face) }
+}
+
+/// Advance (em) of the character starting with byte `b` in Geist Regular. Accented Latin sets
+/// like its base letter; symbols and scripts Geist lacks come from the system font, about 0.8 em.
+@budget(max_heap_allocs: 0)
+priv fn char_em(b: u8) -> f32 {
+    if b >= 32u8 && b < 127u8 { return GEIST_ADVANCE[(b - 32u8).to_u64()].to_f32() * 0.001 }
+    if b >= 0xC3u8 && b < 0xCEu8 { return 0.58 }
+    if b == 0xC2u8 { return 0.3 }
+    0.8
+}
+
+/// Width of `label` in Geist Regular at `size_pt` (pure views have no text shaper).
+@budget(max_heap_allocs: 0)
+priv fn approx_text_w(label: str, size_pt: f32) -> f32 {
+    let em: f32 = 0.0
+    for i in 0..label.len() {
+        let b = label.byte(i)
+        if (b & 0xC0u8) != 0x80u8 { em += char_em(b) }
+    }
+    em * size_pt
+}
+
+/// Width of `label` at `size_pt` in the face whose digits have equal width.
+@budget(max_heap_allocs: 0)
+priv fn tabular_text_w(label: str, size_pt: f32) -> f32 {
+    let em: f32 = 0.0
+    for i in 0..label.len() {
+        let b = label.byte(i)
+        if b >= '0' && b <= '9' { em += GEIST_TABULAR_DIGIT }
+        else if (b & 0xC0u8) != 0x80u8 { em += char_em(b) }
+    }
+    em * size_pt
+}
