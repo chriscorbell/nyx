@@ -105,12 +105,12 @@ jobs:
           PY
 
   linux:
-    # Tests and packaging don't need each other's output, so each gets its own runner.
-    name: linux${{ matrix.part == 'package' && '-package' || '' }}
+    # None of these need each other's output, so each gets its own runner.
+    name: linux-${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: [test, package]
+        part: [test, checks, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -152,11 +152,17 @@ jobs:
           set -euo pipefail
           CMAKE_GENERATOR=Ninja bash scripts/build-transcribe.sh linux-x86_64 --install
 
-      - name: Run workspace tests, lint, and Linux host suite
+      - name: Run workspace tests
         if: matrix.part == 'test'
         run: |
           set -euo pipefail
-          bash scripts/test.sh
+          bash scripts/test.sh --only tests
+
+      - name: Type-check and lint the workspace, and run the Linux host suite
+        if: matrix.part == 'checks'
+        run: |
+          set -euo pipefail
+          bash scripts/test.sh --only checks
 
       - name: Build release binary and stage resources
         if: matrix.part == 'package'
@@ -326,12 +332,12 @@ jobs:
           trap - EXIT
 
   windows:
-    # Tests and packaging don't need each other's output, so each gets its own runner.
-    name: windows${{ matrix.part == 'package' && '-package' || '' }}
+    # None of these need each other's output, so each gets its own runner.
+    name: windows-${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: [test, package]
+        part: [test, checks, package]
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -412,15 +418,22 @@ jobs:
           bash scripts/install-toolchain.sh
           bash scripts/bootstrap.sh
 
-      - name: Run workspace tests, lint, and Windows host suites
+      - name: Run workspace tests
         if: matrix.part == 'test'
         run: |
           set -euo pipefail
           mkdir -p "$(cygpath -u "$BLOOD_CACHE_DIR")"
-          bash scripts/test.sh
+          bash scripts/test.sh --only tests
+
+      - name: Type-check and lint the workspace, and run the Windows host suites
+        if: matrix.part == 'checks'
+        run: |
+          set -euo pipefail
+          mkdir -p "$(cygpath -u "$BLOOD_CACHE_DIR")"
+          bash scripts/test.sh --only checks
 
       - name: Run annotate eval tests
-        if: matrix.part == 'test'
+        if: matrix.part == 'checks'
         run: |
           set -euo pipefail
           ROOT="$PWD"

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Warm Blood and native sanitizer tests, static lint, file line-budget check (<= 800 lines), and color-lint gate.
+#
+# Usage: scripts/test.sh [--only checks|tests]
+#   (no arguments)  Everything.
+#   --only checks   Everything except the Blood tests: budgets, workspace type-check, lint, native host suites.
+#   --only tests    The Blood tests alone. CI runs the two halves on separate runners.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -8,6 +13,19 @@ source "$ROOT/scripts/lib.sh"
 DB="${BLOOD_DB:-${B2_DB:-$ROOT/.blood/store}}"
 BRANCH="${BLOOD_BRANCH:-main}"
 [ -x "$BLOOD" ] || { echo "test.sh: run ./scripts/bootstrap.sh first" >&2; exit 1; }
+ONLY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --only) ONLY="${2:?--only requires checks or tests}"; shift 2 ;;
+    *) echo "usage: scripts/test.sh [--only checks|tests]" >&2; exit 2 ;;
+  esac
+done
+case "$ONLY" in
+  "")     PARTS=(run_blood_tests run_lint run_host_tests) ;;
+  checks) PARTS=(run_lint run_host_tests) ;;
+  tests)  PARTS=(run_blood_tests) ;;
+  *)      echo "test.sh: --only takes checks or tests (got '$ONLY')" >&2; exit 2 ;;
+esac
 if hex_is_windows; then
   # Avoid Blood 0.0.23's corecrt.h/wincrypt.h C-probe cache poisoning on Windows.
   export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1700000000}"
@@ -50,9 +68,13 @@ else
 fi
 
 # 3. Warm unit tests + lint gate (Blood 0.0.23 auto-syncs disk edits on check/test/build)
-if [ ! -d "$DB" ]; then
-  "$BLOOD" --db "$DB" --store-branch "$BRANCH" load "$ROOT"
-fi
+# The load type-checks the whole workspace. Lint reuses that work, and so do the tests when both run here.
+load_store() {
+  if [ ! -d "$DB" ]; then
+    "$BLOOD" --db "$DB" --store-branch "$BRANCH" load "$ROOT"
+  fi
+}
+if [ -z "$ONLY" ]; then load_store; fi
 TEST_FILES=()
 while IFS= read -r f; do
   f="${f%$'\r'}"
@@ -84,6 +106,7 @@ fi
 }
 
 run_lint() {
+load_store
 LINT_RC=0
 LINT_OUT="$("$BLOOD" --db "$DB" --store-branch "$BRANCH" lint cmd/ src/ libs/hex_dsp/ libs/hex_asr/ libs/hex_net/ libs/hex_host/ tools/hot_dev/ tools/hud_bench/ tools/icon/ 2>&1)" || LINT_RC=$?
 printf '%s\n' "$LINT_OUT"
@@ -240,7 +263,6 @@ elif hex_is_windows; then
 fi
 }
 
-PARTS=(run_blood_tests run_lint run_host_tests)
 PIDS=()
 for part in "${PARTS[@]}"; do
   ( set -euo pipefail; "$part" ) >"$PART_DIR/$part.log" 2>&1 &
