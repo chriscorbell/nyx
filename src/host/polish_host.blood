@@ -1,0 +1,68 @@
+/// Starting the two processes behind Polish: Nyx's own helper, and the llama-server it looks after.
+namespace hex
+
+priv const POLISH_SERVER_NAME: str = if std.os.windows() { "llama-server.exe" } else { "llama-server" }
+
+/// This program's own file, on every system.
+priv fn host_self_path() -> str needs { std.sys.Process } {
+    std.sys.Process.self_path() ?? ""
+}
+
+/// Where llama-server is: in the app bundle, or beside a development build. Empty when this copy of
+/// Nyx came without it.
+priv fn host_polish_server_path(exe_path: str) -> str needs { std.sys.Fs } {
+    if exe_path.len() == 0 { return "" }
+    let here = path_dirname(exe_path)
+    for dir in ["${path_dirname(here)}/Helpers/polish", "${here}/polish/engine"] {
+        let path = path_join(dir, POLISH_SERVER_NAME)
+        let found = try {
+            let _ = std.sys.Fs.stat(path)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if found { return path }
+    }
+    ""
+}
+
+/// Starts `nyx --internal-polish-engine`, which talks in JSON lines over its pipes and ends with this
+/// process, because its input closes.
+priv fn host_spawn_polish_helper(exe_path: str, server_path: str, model_path: str) -> Option<std.sys.IoChild>
+    needs { std.sys.Process }
+{
+    if exe_path.len() == 0 || server_path.len() == 0 { return .None }
+    let cmd = std.sys.command(exe_path)
+    cmd.args = ["--internal-polish-engine", server_path.clone(), model_path.clone()]
+    let opts = std.sys.SpawnOptions { stderr: std.sys.Stream.Null, own_group: true, ..std.sys.SpawnOptions.piped() }
+    try {
+        .Some(std.sys.spawn_io(cmd, opts)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}
+
+/// Starts llama-server on this computer's own loopback address. The key goes in the environment, where
+/// other users can't read it, and every request has to carry it.
+priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, key: str) -> Option<std.sys.IoChild>
+    needs { std.sys.Process, std.sys.Env }
+{
+    let cmd = std.sys.command(server_path)
+    cmd.args = [
+        "-m", model_path.clone(), "--host", "127.0.0.1", "--port", "${port}",
+        "-c", "4096", "-np", "1", "-ngl", "99", "--jinja",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", "6",
+        "--cache-ram", "0", "--offline", "--no-ui", "--no-slots", "--log-disable",
+        "--sleep-idle-seconds", "900",
+    ]
+    let env: Vec<str> = ["LLAMA_API_KEY=${key}", "LC_ALL=C"]
+    for name in ["PATH", "HOME", "TMPDIR", "XDG_RUNTIME_DIR", "SystemRoot", "TEMP", "LOCALAPPDATA"] {
+        if std.sys.Env.var(name) is .Some(v) { env.push("${name}=${v}") }
+    }
+    cmd.env = .Some(move env)
+    // It stays in the helper's process group, so ending that group from the app ends both.
+    let opts = std.sys.SpawnOptions { stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, ..std.sys.SpawnOptions.piped() }
+    try {
+        .Some(std.sys.spawn_io(cmd, opts)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}

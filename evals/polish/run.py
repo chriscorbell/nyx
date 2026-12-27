@@ -47,6 +47,11 @@ MODELS = {
     "qwen3.5-2b": ("Qwen3.5-2B-Q4_K_M.gguf", "nyx", NGRAM),
     "qwen3.5-4b": ("Qwen3.5-4B-Q4_K_M.gguf", "nyx", NGRAM),
     "qwen3.5-4b-mtp": ("Qwen3.5-4B-Q4_K_M.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-model", "mtp-Qwen3.5-4B-Q8_0.gguf", "--spec-draft-n-max", "6"]),
+    # These files have the draft layers built in, so there's no second download.
+    "qwen3.5-4b-one-file": ("Qwen3.5-4B-MTP-Q4_K_M.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-n-max", "6"]),
+    "qwen3.5-9b-one-file": ("Qwen3.5-9B-MTP-Q4_K_M.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-n-max", "6"]),
+    "qwen3.5-0.8b-one-file": ("Qwen3.5-0.8B-MTP-Q8_0.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-n-max", "6"]),
+    "qwen3.5-2b-one-file": ("Qwen3.5-2B-MTP-Q4_K_M.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-n-max", "6"]),
     "gemma-4-e4b": ("gemma-4-E4B-it-Q4_0.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-model", "mtp-gemma-4-E4B-it-Q8_0.gguf", "--spec-draft-n-max", "6", "--swa-full"]),
     "granite-4.2-3b": ("granite-4.2-3b-Q4_K_M.gguf", "nyx", NGRAM),
     "gemma-4-e2b": ("gemma-4-E2B-it-Q4_0.gguf", "nyx", ["--spec-type", "draft-mtp", "--spec-draft-model", "mtp-gemma-4-E2B-it-Q4_0.gguf", "--swa-full"]),

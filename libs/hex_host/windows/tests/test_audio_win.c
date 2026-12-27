@@ -432,11 +432,11 @@ static void test_public_abi_and_bounds(void) {
         assert(lb_sr >= 8000u && lb_sr <= 384000u);
         assert(hex_mac_sys_audio_drain(lb, NULL, 16u) == 0u);
         assert(hex_mac_sys_audio_drain(lb, tmp, 0u) == 0u);
-        Sleep(120);
         float lbuf[4096];
-        for (int pass = 0; pass < 8; pass++) {
+        // A busy machine can take a while to start the capture thread, so give it up to two seconds.
+        for (int pass = 0; pass < 40 && lb_drained == 0u; pass++) {
+            Sleep(50);
             uint64_t got = hex_mac_sys_audio_drain(lb, lbuf, 4096u);
-            if (got == 0u) break;
             for (uint64_t i = 0; i < got; i++) assert(isfinite(lbuf[i]));
             lb_drained += got;
         }

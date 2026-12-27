@@ -18,8 +18,12 @@ HEDGES = set("maybe perhaps might possibly probably roughly almost nearly".split
 SPOKEN_FORMAT = set("bullet point number step new line paragraph subject one two three four five six seven eight nine ten first second third fourth fifth next finally".split())
 # Signs that the speaker took something back. A plain "no" counts only on its own ("no, eight"), not in "no errors".
 CUES = re.compile(r"\b(?:no,? wait|wait,? no|scratch that|i mean|sorry|make that|actually(?:,? no)?|forget (?:that|the|it)|or rather|no(?=,))(?:\b|(?<=,))", re.I)
+JOINS = set("or and to then plus".split())
 UNITS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
 NUMBER_WORDS = {w: str(n) for n, w in enumerate(UNITS)}
+TENS = {w: n for n, w in zip(range(20, 100, 10), "twenty thirty forty fifty sixty seventy eighty ninety".split())}
+# Words a rewrite may turn into a sign: "twenty dollars" becomes "$20".
+SIGNS = {"dollar": "$", "dollars": "$", "percent": "%", "euro": "€", "euros": "€", "pound": "£", "pounds": "£", "degree": "°", "degrees": "°"}
 IRREGULAR = {
     "saw": "see", "seen": "see", "came": "come", "went": "go", "gone": "go", "going": "go", "goes": "go", "sent": "send", "took": "take", "taken": "take",
     "gave": "give", "given": "give", "ran": "run", "wrote": "write", "written": "write", "said": "say", "told": "tell",
@@ -33,7 +37,7 @@ def tokens(text):
     text = re.sub(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+", "", text)
     text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
     text = re.sub(r"(\d) ?(?:st|nd|rd|th)\b", r"\1", text)
-    return re.findall(r"\d+(?:[.:]\d+)*|[a-z]+(?:'[a-z]+)?", text)
+    return re.findall(r"\d+(?:[.:]\d+)*|[^\W\d_]+(?:'[^\W\d_]+)?", text)
 
 
 def stem(word):
@@ -46,12 +50,16 @@ def stem(word):
 
 
 def number_set(toks):
-    found = set()
+    found, last = set(), ""
     for t in toks:
         if t[0].isdigit():
             found.add(re.sub(r"[.:]00$", "", t).replace(":", "."))
-        elif t in NUMBER_WORDS:
-            found.add(NUMBER_WORDS[t])
+        elif last in TENS and t in UNITS[1:10]:
+            found.discard(str(TENS[last]))
+            found.add(str(TENS[last] + int(NUMBER_WORDS[t])))
+        elif t in TENS or t in NUMBER_WORDS:
+            found.add(str(TENS.get(t) or NUMBER_WORDS[t]))
+        last = t
     return found
 
 
@@ -66,7 +74,7 @@ def negations(text):
 
 
 def content(toks):
-    return [t for t in toks if t not in FUNCTION_WORDS and not t.endswith("n't") and not t[0].isdigit() and t not in NUMBER_WORDS and t not in NEGATIONS]
+    return [t for t in toks if t not in FUNCTION_WORDS and not t.endswith("n't") and not t[0].isdigit() and t not in NUMBER_WORDS and t not in TENS and t not in NEGATIONS]
 
 
 def names(text):
@@ -106,6 +114,11 @@ def check(before, after, raw=""):
     if now > was or (now < was and (not corrected or now == 0)):
         why.append(f"negations {was} -> {now}")
 
+    # "Blue, no, green" must not turn into "blue or green".
+    joins = [t for t in b if t in JOINS and t not in a]
+    if corrected and joins:
+        why.append(f"joined a correction with {joins[0]}")
+
     lost_names = {n for n in names(before) if stem(n) not in b_stems and n not in b_joined}
     if lost_names and not corrected:
         why.append(f"lost name {sorted(lost_names)}")
@@ -116,7 +129,7 @@ def check(before, after, raw=""):
     if added:
         why.append(f"added {added}")
     optional = FILLERS | SPOKEN_FORMAT
-    lost = [t for t in content(a) if stem(t) not in b_stems and t not in b_joined and t not in optional and t not in HEDGES]
+    lost = [t for t in content(a) if stem(t) not in b_stems and t not in b_joined and t not in optional and t not in HEDGES and SIGNS.get(t, "\n\n\n") not in after]
     total = max(1, len(content(a)))
     if lost and (len(lost) / total > .5 if corrected else True):
         why.append(f"dropped {lost}")

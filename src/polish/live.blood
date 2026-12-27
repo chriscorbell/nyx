@@ -1,0 +1,197 @@
+/// Polish in live dictation: sends finished speech to the engine and hands back what to paste.
+namespace hex
+
+/// Finishes a dictation: through the model when one is running and the text is worth it, and with the
+/// cleaned-up text otherwise. `raw` is what the speech model heard and `cleaned` what basic cleanup made.
+priv fn live_finish_text(mut app: LiveRuntime, raw: str, cleaned: str, gen: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>) {
+    let wanted = app.polish.allowed && app.polish.state is .Ready && app.settings.cleanup_enabled && !(app.polish.style is .Verbatim)
+        && cleanup_is_english(app.settings.model_lang, app.settings.model_label)
+        && gen == app.machine.gen && !events_has_cancel(events.view_of())
+    if !wanted || !polish_wants(raw) {
+        app.machine.formatted = false
+        emit_cleanup_finished(is_stream, gen, cleaned, now_ns, mut events)
+        return
+    }
+    app.polish.ask(gen, is_stream, raw, cleaned, now_ns)
+}
+
+/// True while a dictation waits for its rewrite.
+@budget(max_heap_allocs: 0)
+priv fn polish_is_pending(app: LiveRuntime) -> bool { app.polish.job is .Some }
+
+/// Finds the engine at launch, and starts from the saved choice of model.
+priv fn polish_launch(mut app: LiveRuntime) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    app.polish.exe_path = host_self_path()
+    app.polish.server_path = host_polish_server_path(app.polish.exe_path)
+    polish_sync_model(mut app)
+    if app.settings.polish.chosen is .Some(slot) {
+        std.sys.Stdio.eprintln("[nyx] polish model=${slot} engine=${app.settings.polish.available} on_disk=${app.settings.polish.has(slot)}")
+    }
+}
+
+/// Points the engine at the chosen model, if its file is here. Called whenever either could have changed.
+priv fn polish_sync_model(mut app: LiveRuntime) needs { std.sys.Fs } {
+    app.settings.polish.available = app.polish.server_path.len() > 0
+    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    let path = match app.settings.polish.chosen {
+        .Some(slot) => if app.settings.polish.has(slot) { polish_model_path(app.settings.nyx_home, slot) } else { "" }
+        .None => ""
+    }
+    app.polish.use_model(path)
+}
+
+/// Which Polish models are on this computer, one bit for each.
+priv fn polish_scan_models(nyx_home: str) -> u64 needs { std.sys.Fs } {
+    let bits: u64 = 0
+    for i in 0..POLISH_MODEL_COUNT {
+        let slot = POLISH_FIRST_SLOT + i
+        let .Some(m) = polish_download_model(slot) else { continue }
+        // The downloader checks the hash and only then gives a file its name, so the size is enough here.
+        // A link says nothing about the size of the file it leads to; people keep big files elsewhere.
+        let here = try {
+            let st = std.sys.Fs.stat(polish_model_path(nyx_home, slot))?
+            st.kind is .Symlink || st.len == m.bytes
+        } catch { std.sys.IoError { .. } => false }
+        if here { bits = bits | (1u64 << i) }
+    }
+    bits
+}
+
+/// Chooses a model, or basic cleanup with `.None`, and remembers it.
+priv fn polish_choose(mut app: LiveRuntime, slot: Option<u64>, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    let id = match slot {
+        .Some(s) => match polish_model(s) { .Some(m) => m.id.clone(), .None => "" }
+        .None => ""
+    }
+    app.settings.polish.chosen = polish_slot_from_id(id)
+    save_setting_quiet(mut db, "polish_model", id)
+    polish_sync_model(mut app)
+    app.history.dirty = true
+}
+
+/// Runs the engine and finishes waiting dictations. Never blocks: it reads what is there.
+priv fn step_polish(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>, now_ns: u64, mut events: Vec<Event>) -> Option<std.sys.IoChild>
+    needs { std.sys.Process, std.sys.Stdio }
+{
+    polish_drop_stale(mut app, events.view_of())
+    let restart = app.polish.restart
+    app.polish.restart = false
+    let running: Option<std.sys.IoChild> = if move child_in is .Some(old) {
+        if restart {
+            old.abort()
+            .None
+        } else {
+            .Some(old)
+        }
+    } else {
+        .None
+    }
+    let ready: Option<std.sys.IoChild> = if move running is .Some(ch) { .Some(ch) } else { polish_start(mut app, now_ns) }
+    let kept: Option<std.sys.IoChild> = if move ready is .Some(ch) {
+        if polish_pump(mut app, mut ch, now_ns, mut events) {
+            .Some(ch)
+        } else {
+            ch.abort()
+            app.polish.ended(now_ns)
+            std.sys.Stdio.eprintln("[nyx] polish engine ended (${app.polish.failures} of ${POLISH_MAX_FAILURES})")
+            .None
+        }
+    } else {
+        .None
+    }
+    polish_expire(mut app, now_ns, mut events)
+    polish_publish(mut app)
+    kept
+}
+
+/// Starts the engine if a model is chosen and it isn't time to wait after a failure.
+priv fn polish_start(mut app: LiveRuntime, now_ns: u64) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    if !app.polish.may_run() || now_ns < app.polish.retry_ns { return .None }
+    app.polish.state = .Loading
+    let spawned = host_spawn_polish_helper(app.polish.exe_path, app.polish.server_path, app.polish.model_path)
+    if spawned is .None { app.polish.ended(now_ns) }
+    spawned
+}
+
+/// Copies what the settings window shows.
+priv fn polish_publish(mut app: LiveRuntime) {
+    if app.settings.polish.state == app.polish.state { return }
+    app.settings.polish.state = app.polish.state
+    app.history.dirty = true
+}
+
+/// Moves bytes both ways. False once the helper is gone.
+priv fn polish_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild, now_ns: u64, mut events: Vec<Event>) -> bool needs { std.sys.Stdio } {
+    if app.polish.outbox.len() > 0 && app.polish.state is .Ready {
+        let sent = try {
+            ch.write_all(std.bytes.of_str(app.polish.outbox).view_of())?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        app.polish.outbox = ""
+        if !sent { return false }
+    }
+    let chunk = std.bytes.Bytes.new()
+    let _ = try { ch.read_stdout_within(mut chunk, 0u64)? } catch { std.sys.IoError { .. } => 0u64 }
+    if chunk.len() > 0 {
+        let was = app.polish.state
+        if (try chunk.to_str()).ok() is .Some(s) && app.polish.receive(s) is .Some(said) {
+            polish_answer(mut app, said, now_ns, mut events)
+        }
+        if app.polish.state is .Ready && !(was is .Ready) {
+            app.polish.last_used_ns = now_ns
+            std.sys.Stdio.eprintln("[nyx] polish ready model=${path_basename(app.polish.model_path)}")
+        }
+        return true
+    }
+    let exited = try { ch.try_wait()? } catch { std.sys.IoError { .. } => .None }
+    exited is .None
+}
+
+priv fn polish_answer(mut app: LiveRuntime, said: PolishSaid, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
+    let .Some(job) = Option.take(mut app.polish.job) else { return }
+    polish_finish(mut app, job, polish_settle(job, said), now_ns, mut events)
+}
+
+priv fn polish_finish(mut app: LiveRuntime, job: PolishJob, outcome: PolishOutcome, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
+    let waited = if now_ns > job.asked_ns { (now_ns - job.asked_ns) / NS_PER_MS } else { 0 }
+    let words = polish_word_count(job.raw)
+    app.hud.last_cleanup_ms = waited.to_i64()
+    match outcome {
+        .Pasted { text, ms } => {
+            std.sys.Stdio.eprintln("[nyx] polish pasted words=${words} ms=${ms} waited_ms=${waited}")
+            app.machine.formatted = true
+            emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
+        }
+        .Simpler { text, why } => {
+            std.sys.Stdio.eprintln("[nyx] polish kept the simpler text words=${words} waited_ms=${waited} (${why})")
+            app.machine.formatted = false
+            emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
+        }
+    }
+}
+
+/// Pastes the simpler text when the rewrite is late or its engine is gone, and keeps the state machine
+/// from giving up on a dictation that still has time.
+priv fn polish_expire(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
+    let .Some(job) = Option.take(mut app.polish.job) else { return }
+    if now_ns >= job.deadline_ns || !(app.polish.state is .Ready) {
+        let why = if app.polish.state is .Ready { "out of time" } else { "the engine ended" }
+        polish_finish(mut app, job, .Simpler { text: job.simpler.clone(), why }, now_ns, mut events)
+        return
+    }
+    let until = job.deadline_ns + 250 * NS_PER_MS
+    if app.machine.phase is .Finalizing && app.machine.finalize_deadline_ns != 0 && app.machine.finalize_deadline_ns < until {
+        app.machine.finalize_deadline_ns = until
+    }
+    app.polish.job = .Some(job)
+}
+
+/// Forgets a dictation that was cancelled, or whose speaker went on talking after a pause.
+priv fn polish_drop_stale(mut app: LiveRuntime, events: [Event]) {
+    let stale = match app.polish.job {
+        .Some(job) => job.gen != app.machine.gen || !app.machine.is_active() || events_has_cancel(events)
+            || (app.machine.phase is .Recording && !app.machine.speculative_in_flight)
+        .None => false
+    }
+    if stale { app.polish.job = .None }
+}

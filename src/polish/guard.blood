@@ -1,0 +1,106 @@
+/// The Polish meaning check. A small language model sometimes answers the dictation, drops a "not" or
+/// changes a number, so nothing it writes is pasted until this passes. When it doesn't, the simpler
+/// text is pasted instead. Compares words only and needs no model.
+namespace hex
+
+priv fn polish_stems(toks: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(toks.len())
+    for t in toks { out.push(polish_stem(t)) }
+    out
+}
+
+priv fn polish_glue(toks: [str]) -> str {
+    let out = ""
+    for t in toks { out.push(t) }
+    out
+}
+
+priv fn polish_list_of(items: Vec<str>) -> str {
+    let out = ""
+    for x in items {
+        if out.len() > 0 { out.push(", ") }
+        out.push(x)
+    }
+    out
+}
+
+/// Compares `after`, a rewrite, with `before`, the text it was made from. `raw` is what the speech model
+/// heard: an earlier cleanup may have removed the "I mean" that explains why some words are gone.
+/// Returns why the rewrite looks unsafe. Empty means it can be pasted.
+priv fn polish_check(before_text: str, after: str, raw: str) -> Vec<str> {
+    let why: Vec<str> = []
+    let listed = polish_has_list(after)
+    let before = if listed { polish_drop_inline_markers(before_text) } else { before_text.clone() }
+    let a = polish_tokens(before)
+    let b = polish_tokens(after)
+    if b.len() == 0 {
+        why.push("empty")
+        return why
+    }
+    if a == b { return why }
+    let corrected = polish_has_cue(before) || polish_has_cue(raw)
+    let a_glue = polish_glue(a.view_of())
+    let b_glue = polish_glue(b.view_of())
+    let a_stems = polish_stems(a.view_of())
+    let b_stems = polish_stems(b.view_of())
+
+    let a_nums = polish_numbers(a.view_of())
+    let b_nums = polish_numbers(b.view_of())
+    let new_nums: Vec<str> = []
+    for x in b_nums { if !polish_has(a_nums.view_of(), x) { new_nums.push(x.clone()) } }
+    if new_nums.len() > 0 { why.push("new number ${polish_list_of(new_nums)}") }
+    let markers = listed
+    for t in a { if polish_in(POLISH_FORMAT_WORDS, t) { markers = true } }
+    let lost_nums: Vec<str> = []
+    for x in a_nums {
+        // Spoken "one, ... two, ..." turns into list markers.
+        let marker = markers && (x == "10" || (x.len() == 1 && x != "0"))
+        if !marker && !polish_has(b_nums.view_of(), x) { lost_nums.push(x.clone()) }
+    }
+    if lost_nums.len() > 0 && !corrected { why.push("lost number ${polish_list_of(lost_nums)}") }
+
+    let was = polish_negations(before)
+    let now = polish_negations(after)
+    if now > was || (now < was && (!corrected || now == 0)) { why.push("negations ${was} to ${now}") }
+
+    if !corrected {
+        let lost_names: Vec<str> = []
+        for name in polish_names(before) {
+            if !polish_has(b_stems.view_of(), polish_stem(name)) && !b_glue.contains(name) { lost_names.push(name.clone()) }
+        }
+        if lost_names.len() > 0 { why.push("lost name ${polish_list_of(lost_names)}") }
+        for t in a {
+            if polish_in(POLISH_HEDGES, t) && !polish_has(b.view_of(), t) {
+                why.push("lost ${t}")
+                break
+            }
+        }
+    } else {
+        for t in b {
+            if polish_in(POLISH_JOINS, t) && !polish_has(a.view_of(), t) {
+                why.push("joined a correction with ${t}")
+                break
+            }
+        }
+    }
+
+    let added: Vec<str> = []
+    for t in polish_content(b.view_of()) {
+        if !polish_has(a_stems.view_of(), polish_stem(t)) && !a_glue.contains(t) { added.push(t.clone()) }
+    }
+    if added.len() > 0 { why.push("added ${polish_list_of(added)}") }
+
+    let words = polish_content(a.view_of())
+    let dropped: Vec<str> = []
+    for t in words {
+        let optional = polish_in(POLISH_FILLERS, t) || polish_in(POLISH_FORMAT_WORDS, t) || polish_in(POLISH_HEDGES, t) || polish_sign_for(t, after)
+        if !optional && !polish_has(b_stems.view_of(), polish_stem(t)) && !b_glue.contains(t) { dropped.push(t.clone()) }
+    }
+    let total = if words.len() == 0 { 1 } else { words.len() }
+    // Taking something back removes words, but not most of what was said.
+    if dropped.len() > 0 && (!corrected || dropped.len() * 2 > total) { why.push("dropped ${polish_list_of(dropped)}") }
+
+    let floor = if corrected { 25 } else { 40 }
+    if a.len() > 6 && b.len() * 100 < a.len() * floor { why.push("much shorter") }
+    why
+}

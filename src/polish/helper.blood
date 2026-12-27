@@ -1,0 +1,137 @@
+/// `nyx --internal-polish-engine SERVER MODEL`: the process that keeps Polish's model running.
+///
+/// It is separate from the app so a model that crashes or runs out of memory can't take dictation with
+/// it, and so the model always goes away with the app: when Nyx ends, however it ends, this input closes.
+/// Each line in is a `PolishAsk` and each line out a `PolishSaid`.
+namespace hex
+
+/// How long a model may take to load before it counts as failed.
+priv const POLISH_LOAD_LIMIT_NS: u64 = 90_000_000_000
+priv const POLISH_WARM_LIMIT_MS: u64 = 30_000
+
+@derive(std.Json)
+priv struct PolishAsk {
+    /// 0 only loads the model again if it was unloaded, and gets no answer.
+    id: u64
+    text: str = ""
+    /// Give up after this long.
+    limit_ms: u64 = 0
+}
+
+@derive(std.Json)
+pub struct PolishSaid {
+    /// The ask this answers. 0 is about the engine itself: ready, or an error that ends it.
+    priv id: u64
+    priv text: str = ""
+    priv ms: u64 = 0
+    priv error: str = ""
+}
+
+priv fn polish_say(said: PolishSaid) -> bool needs { std.sys.Stdio } {
+    let line = "${std.json.encode(said)}\n"
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn polish_since_ms(start_ns: u64) -> u64 needs { hex_host.AsrHost } {
+    let now = host_now_ns()
+    if now > start_ns { (now - start_ns) / NS_PER_MS } else { 0 }
+}
+
+/// One rewrite through llama-server. The error says what went wrong, never what was dictated.
+priv fn polish_ask_server(port: u64, auth: str, text: str, limit_ms: u64) -> Result<str, str> needs { hex_net.LoopbackHttp } {
+    let body = polish_request_body(text)
+    let .Some((status, reply)) = host_loopback_http("POST", "127.0.0.1", port, "/v1/chat/completions", auth, body, limit_ms) else {
+        return .Err("no answer in time")
+    }
+    if status != 200 { return .Err("the engine answered ${status}") }
+    match polish_reply_text(reply) {
+        .Some(out) => .Ok(out)
+        .None => .Err("the answer was cut off or empty")
+    }
+}
+
+/// A port from the private range and a key, both random.
+priv fn polish_address() -> Option<(u64, str)> needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(26) ?? return .None
+    if raw.len() < 26 { return .None }
+    let port = 49_152 + (raw[0].to_u64() * 256 + raw[1].to_u64()) % 16_000
+    let hex_digits = "0123456789abcdef"
+    let key = ""
+    for i in 2..26 {
+        let b = raw[i].to_u64()
+        key.push(hex_digits[(b / 16)..(b / 16 + 1)])
+        key.push(hex_digits[(b % 16)..(b % 16 + 1)])
+    }
+    .Some((port, key))
+}
+
+/// Waits for the model to load and answers a first request, which also fills the prompt cache.
+priv fn polish_wait_ready(mut server: std.sys.IoChild, port: u64, auth: str) -> bool
+    needs { hex_net.LoopbackHttp, hex_host.AsrHost }
+{
+    let start = host_now_ns()
+    loop {
+        // A server that ended also frees its port for a stranger, so look at the process first.
+        let gone = try { server.wait_within(40_000_000)? is .Some } catch { std.sys.IoError { .. } => true }
+        if gone || host_now_ns() - start > POLISH_LOAD_LIMIT_NS { return false }
+        if host_loopback_http("GET", "127.0.0.1", port, "/health", auth, "", 1_000) is .Some((status, _)) && status == 200 { break }
+    }
+    polish_ask_server(port, auth, "So this is a, um, warm up sentence.", POLISH_WARM_LIMIT_MS) is .Ok
+}
+
+priv fn cmd_polish_engine(server_path: str, model_path: str) -> u8
+    needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Stdio }
+{
+    let start = host_now_ns()
+    for _ in 0..3 {
+        let .Some((port, key)) = polish_address() else { break }
+        let .Some(server) = host_spawn_polish_server(server_path, model_path, port, key) else { break }
+        let auth = "Bearer ${key}"
+        if polish_wait_ready(mut server, port, auth) {
+            let _ = polish_say(PolishSaid { id: 0, text: "ready", ms: polish_since_ms(start) })
+            let code = polish_serve(port, auth)
+            server.abort()
+            return code
+        }
+        server.abort()
+        // Most often the port was taken. A model that can't load fails the same way again, quickly.
+    }
+    let _ = polish_say(PolishSaid { id: 0, error: "the model did not start" })
+    1u8
+}
+
+/// Answers asks until the app closes the pipe.
+priv fn polish_serve(port: u64, auth: str) -> u8 needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got = try { std.sys.Stdio.read_in(mut buf)? } catch { std.sys.IoError { .. } => 0u64 }
+        if got == 0 { return 0u8 }
+        let text = (try buf.to_str()).ok() ?? continue
+        let end = polish_last_newline(text) ?? continue
+        for line in text[0..end].lines() {
+            if line.trim().len() == 0 { continue }
+            let ask = std.json.decode<PolishAsk>(line) ?? continue
+            let start = host_now_ns()
+            let limit = if ask.id == 0 { POLISH_WARM_LIMIT_MS } else { ask.limit_ms }
+            let input = if ask.id == 0 { "So this is a, um, warm up sentence." } else { ask.text.clone() }
+            let said = match polish_ask_server(port, auth, input, limit) {
+                .Ok(out) => PolishSaid { id: ask.id, text: out, ms: polish_since_ms(start) }
+                .Err(why) => PolishSaid { id: ask.id, ms: polish_since_ms(start), error: why }
+            }
+            if ask.id != 0 && !polish_say(said) { return 0u8 }
+        }
+        buf.consume(end + 1)
+    }
+}
+
+priv fn polish_last_newline(text: str) -> Option<u64> {
+    let i = text.len()
+    while i > 0 {
+        i -= 1
+        if text.byte(i) == '\n' { return .Some(i) }
+    }
+    .None
+}

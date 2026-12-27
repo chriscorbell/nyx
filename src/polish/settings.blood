@@ -1,0 +1,18 @@
+/// What the settings window and first-run setup know about Polish. Zero `hex_host` imports.
+namespace hex
+
+pub struct PolishSnap {
+    /// This copy of Nyx came with the engine.
+    priv available: bool = false
+    /// The chosen model's slot. `.None` is basic cleanup.
+    priv chosen: Option<u64> = Option<u64>.None
+    /// One bit for each model on this computer, the first slot lowest.
+    priv on_disk: u64 = 0
+    priv state: PolishState = PolishState.Off
+    priv hardware: PolishHardware = PolishHardware {}
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PolishSnap.has(p: PolishSnap, slot: u64) -> bool {
+    slot_is_polish(slot) && (p.on_disk >> (slot - POLISH_FIRST_SLOT)) & 1 == 1
+}

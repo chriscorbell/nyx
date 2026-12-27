@@ -106,6 +106,10 @@ priv fn validate_setting_kv(key: str, val: str) -> Result<str, str> {
         if v.len() == 0 || v.len() > 12 { return .Err("expected auto or ISO language code") }
         return .Ok(std.text.lower(v))
     }
+    if k == "polish_model" {
+        if v.len() == 0 || v == "none" { return .Ok("") }
+        return if polish_slot_from_id(v) is .Some { .Ok(v.clone()) } else { .Err("expected none|qwen3.5-4b|qwen3.5-2b") }
+    }
     if k == "meetings_policy" {
         return match MeetingPolicy.from_slug(v) {
             .Some(p) => .Ok(p.slug())

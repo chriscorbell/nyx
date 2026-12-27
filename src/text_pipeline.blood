@@ -309,6 +309,19 @@ priv fn process_transcript(
     apply_continuation(cont, replaced, activity_rev, app_bundle)
 }
 
+/// `process_transcript` for text that is already written out. The user's replacements still apply, line
+/// by line, and nothing else touches the wording or the line breaks.
+priv fn process_formatted_transcript(text: str, rules: [Replacement], cont: ContinuationState, activity_rev: u64, app_bundle: str) -> str {
+    let out = ""
+    for line in text.trim().split("\n") {
+        if out.len() > 0 { out.push("\n") }
+        let clean = normalize_whitespace(line)
+        out.push(if rules.len() == 0 { clean } else { normalize_whitespace(apply_replacements(clean, rules)) })
+    }
+    if out.trim().len() == 0 { return "" }
+    apply_continuation(cont, out, activity_rev, app_bundle)
+}
+
 /// Serializes replacement rules into the canonical `settings` string (`find=>replace\n...`).
 priv fn serialize_replacements_setting(rules: [Replacement]) -> str {
     let out = ""

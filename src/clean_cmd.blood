@@ -71,3 +71,39 @@ priv fn cmd_clean_text(path: str) -> u8
     if rt is .Some(r) { r.close() }
     0u8
 }
+
+@derive(std.Json)
+priv struct PolishCheckInput {
+    before: str
+    after: str
+    raw: str = ""
+}
+
+@derive(std.Json)
+priv struct PolishCheckRecord {
+    why: Vec<str>
+}
+
+/// `--polish-check FILE`: runs the meaning check over {"before","after","raw"} JSON lines, so
+/// `evals/polish/parity.py` can hold it to the prototype it was written from.
+priv fn cmd_polish_check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let input = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => {
+            eprintln("error: cannot read ${path}")
+            return 1u8
+        }
+        std.Malformed => {
+            eprintln("error: ${path} is not valid UTF-8")
+            return 1u8
+        }
+    }
+    for line in input.lines() {
+        if line.trim().len() == 0 { continue }
+        let c = std.json.decode<PolishCheckInput>(line) ?? {
+            eprintln("error: not a JSON record: ${line}")
+            return 1u8
+        }
+        println(std.json.encode(PolishCheckRecord { why: polish_check(c.before, c.after, c.raw) }))
+    }
+    0u8
+}

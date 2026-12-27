@@ -296,20 +296,22 @@ priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is
         cancelled,
         current_gen: job_id == app.machine.gen,
     }
+    app.polish.style = mi.style
+    app.polish.allowed = mode_allows
     if !cleanup_should_run(gate, app.settings.model_lang, app.settings.model_label, raw) {
         app.hud.last_cleanup_ms = 0
-        emit_cleanup_finished(is_stream, job_id, raw, now_ns, mut events)
+        live_finish_text(mut app, raw, raw, job_id, is_stream, now_ns, mut events)
         return
     }
     let .Some(rt) = app.cleanup else {
         app.hud.last_cleanup_ms = 0
-        emit_cleanup_finished(is_stream, job_id, raw, now_ns, mut events)
+        live_finish_text(mut app, raw, raw, job_id, is_stream, now_ns, mut events)
         return
     }
     match cleanup_start_async(rt, raw, app.settings.model_label, mi.style, job_id, is_stream) {
         CleanupStart.Done { text } => {
             app.hud.last_cleanup_ms = 0
-            emit_cleanup_finished(is_stream, job_id, text, now_ns, mut events)
+            live_finish_text(mut app, raw, text, job_id, is_stream, now_ns, mut events)
         }
         CleanupStart.Pending { pc } => {
             let dl = pc.deadline_ns + 250 * NS_PER_MS
@@ -338,14 +340,14 @@ priv fn poll_pending_cleanup(mut app: LiveRuntime, now_ns: u64, mut events: Vec<
         let raw = pc.raw.clone()
         pc.cancel()
         app.hud.last_cleanup_ms = 0
-        emit_cleanup_finished(is_stream, gen, raw, now_ns, mut events)
+        live_finish_text(mut app, raw, raw, gen, is_stream, now_ns, mut events)
         return
     }
     match pc.poll(rt, now_ns) {
         CleanupPoll.Running => { app.pending_cleanup = .Some(pc) }
         CleanupPoll.Done { text, ms } => {
             app.hud.last_cleanup_ms = ms
-            emit_cleanup_finished(pc.is_stream, pc.gen, text, now_ns, mut events)
+            live_finish_text(mut app, pc.raw, text, pc.gen, pc.is_stream, now_ns, mut events)
         }
     }
 }
@@ -614,6 +616,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 let ax_m = (if app.settings.ax_continuation_enabled { 1u32 } else { 0u32 }) | (if app.settings.screen_vocab_enabled { 2u32 } else { 0u32 })
                 if ax_m != 0 { host_ax_caret_prefetch(ax_m) }
                 if app.settings.cleanup_enabled && cleanup_model_download_supported() { let _ = host_cleanup_warm_v3() }
+                app.polish.wake(now_ns)
                 refresh_dictation_target_url(mut app)
                 app.auto_submit.cancel()
                 app.hud.auto_submit_url = ""

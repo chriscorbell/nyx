@@ -1,0 +1,159 @@
+/// Polish inside the app: when a dictation goes to the model, how long it may take, and what is pasted.
+/// Every way it can go wrong ends in the same place, the text basic cleanup already made.
+namespace hex
+
+priv const POLISH_BUDGET_MS: u64 = 1_200
+priv const POLISH_BUDGET_PER_WORD_MS: u64 = 20
+priv const POLISH_BUDGET_MAX_MS: u64 = 8_000
+/// The engine unloads its model after 15 minutes without work. A key press after this long wakes it.
+priv const POLISH_WAKE_AFTER_NS: u64 = 600_000_000_000
+priv const POLISH_RETRY_NS: u64 = 5_000_000_000
+priv const POLISH_MAX_FAILURES: u64 = 3
+
+@derive(Copy, Eq, Show)
+pub enum PolishState {
+    /// No model is chosen, or it isn't downloaded.
+    Off
+    Loading
+    Ready
+    /// It kept failing. Choosing a model again tries again.
+    Failed
+}
+
+/// One dictation waiting for its rewrite.
+pub struct PolishJob {
+    priv id: u64
+    priv gen: u64
+    priv is_stream: bool
+    /// What the speech model heard, which the rewrite is made from and checked against.
+    priv raw: str
+    /// What gets pasted if the rewrite is late or doesn't pass.
+    priv simpler: str
+    priv asked_ns: u64
+    priv deadline_ns: u64
+}
+
+pub struct PolishRuntime {
+    priv exe_path: str = ""
+    priv server_path: str = ""
+    priv model_path: str = ""
+    priv state: PolishState = PolishState.Off
+    priv next_id: u64 = 1
+    /// Whole lines on their way to the helper.
+    priv outbox: str = ""
+    /// What the helper sent, up to the last whole line.
+    priv inbox: str = ""
+    priv job: Option<PolishJob> = Option<PolishJob>.None
+    priv failures: u64 = 0
+    priv retry_ns: u64 = 0
+    priv last_used_ns: u64 = 0
+    /// The model changed, so the running helper has to go.
+    priv restart: bool = false
+    /// The writing style of the app being dictated into, and whether its mode lets text be cleaned up.
+    priv style: DictationStyle = DictationStyle.Polished
+    priv allowed: bool = true
+}
+
+/// How a rewrite ended.
+@derive(Eq, Show)
+priv enum PolishOutcome {
+    Pasted { text: str, ms: u64 }
+    /// The simpler text was used, and why.
+    Simpler { text: str, why: str }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn polish_budget_ms(words: u64) -> u64 {
+    let ms = POLISH_BUDGET_MS + words * POLISH_BUDGET_PER_WORD_MS
+    if ms > POLISH_BUDGET_MAX_MS { POLISH_BUDGET_MAX_MS } else { ms }
+}
+
+/// Whether a dictation is worth sending. One or two words have nothing to fix, and a bare number has
+/// nothing but a number to get wrong.
+priv fn polish_wants(raw: str) -> bool {
+    let words = polish_word_count(raw)
+    words >= 3 && words <= POLISH_MAX_WORDS && !cleanup_numbers_only(raw)
+}
+
+/// Puts a dictation in the outbox. Its deadline counts from now.
+pub fn PolishRuntime.ask(mut p: PolishRuntime, gen: u64, is_stream: bool, raw: str, simpler: str, now_ns: u64) {
+    let limit_ms = polish_budget_ms(polish_word_count(raw))
+    let id = p.next_id
+    p.next_id += 1
+    p.outbox.push("${std.json.encode(PolishAsk { id, text: raw.clone(), limit_ms })}\n")
+    p.last_used_ns = now_ns
+    p.job = .Some(PolishJob { id, gen, is_stream, raw: raw.clone(), simpler: simpler.clone(), asked_ns: now_ns, deadline_ns: now_ns + limit_ms * NS_PER_MS })
+}
+
+/// Loads the model again while the user is still talking, if it has been idle long enough to go.
+pub fn PolishRuntime.wake(mut p: PolishRuntime, now_ns: u64) {
+    if !(p.state is .Ready) || now_ns < p.last_used_ns + POLISH_WAKE_AFTER_NS { return }
+    p.last_used_ns = now_ns
+    p.outbox.push("${std.json.encode(PolishAsk { id: 0 })}\n")
+}
+
+/// Takes in what the helper wrote and returns the answer to the waiting dictation, if it came.
+pub fn PolishRuntime.receive(mut p: PolishRuntime, chunk: str) -> Option<PolishSaid> {
+    p.inbox.push(chunk)
+    let answer: Option<PolishSaid> = .None
+    let .Some(end) = polish_last_newline(p.inbox) else { return .None }
+    let lines = p.inbox[0..end].clone()
+    p.inbox = p.inbox[(end + 1)..p.inbox.len()].clone()
+    for line in lines.lines() {
+        let said = std.json.decode<PolishSaid>(line) ?? continue
+        if said.id == 0 {
+            if said.error.len() == 0 {
+                p.state = .Ready
+                p.failures = 0
+            }
+        } else if p.job is .Some(job) && job.id == said.id {
+            answer = .Some(said)
+        }
+        // Anything else answers a dictation that was cancelled or ran out of time.
+    }
+    answer
+}
+
+/// Decides what to paste for a finished job.
+priv fn polish_settle(job: PolishJob, said: PolishSaid) -> PolishOutcome {
+    if said.error.len() > 0 { return .Simpler { text: job.simpler.clone(), why: said.error.clone() } }
+    let why = polish_check(job.raw, said.text, job.raw)
+    if why.len() > 0 { return .Simpler { text: job.simpler.clone(), why: "meaning check: ${polish_kinds(why)}" } }
+    .Pasted { text: said.text.clone(), ms: said.ms }
+}
+
+/// The reasons without the words they quote, which are the user's and don't belong in a log.
+priv fn polish_kinds(why: [str]) -> str {
+    let out = ""
+    for w in why {
+        if out.len() > 0 { out.push(", ") }
+        let words = w.split(" ")
+        out.push(words[0])
+        if words.len() > 1 && (words[1] == "number" || words[1] == "name" || words[1] == "shorter") { out.push(" ${words[1]}") }
+    }
+    out
+}
+
+/// Notes that the helper ended, and when to start it again.
+pub fn PolishRuntime.ended(mut p: PolishRuntime, now_ns: u64) {
+    p.inbox = ""
+    p.outbox = ""
+    p.failures += 1
+    p.state = if p.failures >= POLISH_MAX_FAILURES { .Failed } else { .Off }
+    p.retry_ns = now_ns + POLISH_RETRY_NS * p.failures
+}
+
+/// Points Polish at a model file, or at none with an empty path.
+pub fn PolishRuntime.use_model(mut p: PolishRuntime, path: str) {
+    if p.model_path == path && !(p.state is .Failed) { return }
+    p.model_path = path.clone()
+    p.failures = 0
+    p.retry_ns = 0
+    p.state = .Off
+    p.restart = true
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PolishRuntime.may_run(p: PolishRuntime) -> bool {
+    p.model_path.len() > 0 && p.server_path.len() > 0 && p.exe_path.len() > 0 && !(p.state is .Failed)
+}

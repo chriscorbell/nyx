@@ -96,7 +96,7 @@ pub fn ShutdownGates.is_blocked(g: ShutdownGates) -> bool {
 priv fn live_shutdown_gates(app: LiveRuntime, events: [Event]) -> ShutdownGates {
     ShutdownGates {
         dictation_busy: dictation_busy_or_queued(app.machine.is_active(), events),
-        pending_cleanup: app.pending_cleanup is .Some,
+        pending_cleanup: app.pending_cleanup is .Some || polish_is_pending(app),
         pending_paste: app.pending_paste is .Some || app.pending_paste_queue.len() > 0,
         retranscribe: app.retranscribe is .Some,
         auto_submit: app.auto_submit.is_pending(),

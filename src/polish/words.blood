@@ -1,0 +1,383 @@
+/// Word-level reading of a dictation for the Polish meaning check: tokens, rough stems, numbers,
+/// negations, names and the phrases people use to take something back. Pure text, English only.
+/// `evals/polish/guard.py` is the prototype; `--polish-check` keeps the two in step.
+namespace hex
+
+priv const POLISH_FUNCTION_WORDS: str = " a an the this that these those i you he she it we they me him her us them my your his its our their mine yours and or but so because since if then than as at by for from in into of off on onto out over to up with about around am is are was were be been being do does did done have has had having will would can could should may shall there here it's who whom which what when where why how also just too very really well okay ok yeah oh "
+priv const POLISH_FILLERS: str = " um umm uh uhh erm er ah eh hmm like you know so well okay ok yeah basically honestly actually right i mean "
+priv const POLISH_NEGATIONS: str = " not no never none nobody nothing nowhere neither nor cannot without unless hardly barely "
+priv const POLISH_HEDGES: str = " maybe perhaps might possibly probably roughly almost nearly "
+priv const POLISH_FORMAT_WORDS: str = " bullet point number step new line paragraph subject one two three four five six seven eight nine ten first second third fourth fifth next finally "
+priv const POLISH_NUMBER_WORDS: str = " zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty "
+/// "Twenty" to "ninety", by their tens digit from 2 on.
+priv const POLISH_TENS: str = " twenty thirty forty fifty sixty seventy eighty ninety "
+/// Joins that would keep both halves of a correction: "blue, no, green" must not become "blue or green".
+priv const POLISH_JOINS: str = " or and to then plus "
+
+/// Whether the space-separated `list` has `word`. Lists start and end with a space.
+priv fn polish_in(list: str, word: str) -> bool {
+    word.len() > 0 && !word.contains(" ") && list.contains(" ${word} ")
+}
+
+priv fn polish_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Bytes of the letter at `i`, or 0 when it isn't one.
+priv fn polish_letter_len(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b < 0x80u8 {
+        return if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') { 1 } else { 0 }
+    }
+    if bpe_is_letter(std.text.scalar_at(s, i)) { std.text.decode_char(s, i).len } else { 0 }
+}
+
+/// Whether a letter, digit or underscore touches the position from the left or right.
+priv fn polish_word_before(s: str, i: u64) -> bool {
+    if i == 0 { return false }
+    let p = std.text.char_start_before(s, i)
+    s.byte(p) == '_' || polish_digit(s.byte(p)) || polish_letter_len(s, p) > 0
+}
+
+priv fn polish_word_at(s: str, i: u64) -> bool {
+    i < s.len() && (s.byte(i) == '_' || polish_digit(s.byte(i)) || polish_letter_len(s, i) > 0)
+}
+
+priv fn polish_at(s: str, i: u64, word: str) -> bool {
+    cleanup_starts_with(s, i, word)
+}
+
+/// Lowercase, with curly apostrophes made straight.
+priv fn polish_lower(text: str) -> str {
+    std.text.lower(text.replace("\u{2019}", "'"))
+}
+
+/// Bytes of a list marker ("2. ", "- ", "• ") that starts at `i`, trailing spaces included, or 0.
+priv fn polish_marker_len(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() && polish_digit(s.byte(j)) { j += 1 }
+    if j > i {
+        if j >= s.len() || (s.byte(j) != '.' && s.byte(j) != ')') { return 0 }
+        j += 1
+    } else if polish_at(s, i, "\u{2022}") {
+        j = i + 3
+    } else if i < s.len() && (s.byte(i) == '-' || s.byte(i) == '*') {
+        j = i + 1
+    } else {
+        return 0
+    }
+    let after = j
+    while after < s.len() && (s.byte(after) == ' ' || s.byte(after) == '\t' || s.byte(after) == '\n') { after += 1 }
+    if after == j { 0 } else { after - i }
+}
+
+/// The marker length at the first non-space byte of the line that starts at `i`, plus that indent.
+priv fn polish_line_marker_len(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() && (s.byte(j) == ' ' || s.byte(j) == '\t') { j += 1 }
+    let m = polish_marker_len(s, j)
+    if m == 0 { 0 } else { j - i + m }
+}
+
+priv fn polish_has_list(text: str) -> bool {
+    for line in text.lines() {
+        // A marker needs text or at least a space behind it.
+        if polish_line_marker_len("${line}\n", 0) > 0 { return true }
+    }
+    false
+}
+
+/// Lowercase words and numbers. "1,250" is one number, "3rd" is 3, and list markers don't count.
+priv fn polish_tokens(text: str) -> Vec<str> {
+    let s = polish_lower(text)
+    let out: Vec<str> = []
+    let n = s.len()
+    let i: u64 = 0
+    let line_start = true
+    while i < n {
+        if line_start {
+            line_start = false
+            let skip = polish_line_marker_len(s, i)
+            if skip > 0 {
+                i += skip
+                line_start = s.byte(i - 1) == '\n'
+                continue
+            }
+        }
+        let b = s.byte(i)
+        if b == '\n' {
+            line_start = true
+            i += 1
+            continue
+        }
+        if polish_digit(b) {
+            let num = ""
+            loop {
+                while i < n && polish_digit(s.byte(i)) {
+                    num.push(s[i..(i + 1)])
+                    i += 1
+                }
+                let comma = i + 3 < n && s.byte(i) == ',' && polish_digit(s.byte(i + 1)) && polish_digit(s.byte(i + 2)) && polish_digit(s.byte(i + 3))
+                if comma {
+                    i += 1
+                    continue
+                }
+                if i + 1 < n && (s.byte(i) == '.' || s.byte(i) == ':') && polish_digit(s.byte(i + 1)) {
+                    num.push(s[i..(i + 1)])
+                    i += 1
+                    continue
+                }
+                break
+            }
+            // "3rd", and the "3 rd" some speech models write.
+            let o = if i < n && s.byte(i) == ' ' { i + 1 } else { i }
+            if (polish_at(s, o, "st") || polish_at(s, o, "nd") || polish_at(s, o, "rd") || polish_at(s, o, "th")) && !polish_word_at(s, o + 2) { i = o + 2 }
+            out.push(num)
+            continue
+        }
+        let l = polish_letter_len(s, i)
+        if l == 0 {
+            i += std.text.decode_char(s, i).len
+            continue
+        }
+        let from = i
+        while i < n {
+            let k = polish_letter_len(s, i)
+            if k == 0 { break }
+            i += k
+        }
+        if i + 1 < n && s.byte(i) == '\'' && polish_letter_len(s, i + 1) > 0 {
+            i += 1
+            while i < n {
+                let k = polish_letter_len(s, i)
+                if k == 0 { break }
+                i += k
+            }
+        }
+        out.push(s[from..i].clone())
+    }
+    out
+}
+
+/// The base form of common irregular verbs and a few words grammar fixes swap.
+priv fn polish_irregular(w: str) -> str {
+    match w {
+        "saw" | "seen" => "see"
+        "came" => "come"
+        "went" | "gone" | "going" | "goes" => "go"
+        "sent" => "send"
+        "took" | "taken" => "take"
+        "gave" | "given" => "give"
+        "ran" => "run"
+        "wrote" | "written" => "write"
+        "said" => "say"
+        "told" => "tell"
+        "got" | "gotten" => "get"
+        "made" => "make"
+        "knew" | "known" => "know"
+        "thought" => "think"
+        "left" => "leave"
+        "much" => "many"
+        "any" | "no" => "some"
+        "doctor" => "dr"
+        "better" | "best" => "good"
+        "worse" => "bad"
+        "broke" => "break"
+        _ => w.clone()
+    }
+}
+
+priv fn polish_trim_ey(w: str) -> str {
+    let end = w.len()
+    while end > 0 && (w.byte(end - 1) == 'e' || w.byte(end - 1) == 'y') { end -= 1 }
+    w[0..end].clone()
+}
+
+/// A rough stem, so "needs" and "need" or "changed" and "change" count as the same word.
+priv fn polish_stem(word: str) -> str {
+    let w = polish_irregular(word)
+    for end in ["'s", "'re", "'ve", "'ll", "'d", "'m"] {
+        if w.ends_with(end) {
+            w = w[0..(w.len() - end.len())].clone()
+            break
+        }
+    }
+    for end in ["ing", "ied", "ies", "ed", "es", "s", "ly"] {
+        if w.ends_with(end) && w.len() >= end.len() + 3 { return polish_trim_ey(w[0..(w.len() - end.len())]) }
+    }
+    if w.len() > 3 { polish_trim_ey(w) } else { w }
+}
+
+priv fn polish_number_word(w: str) -> Option<str> {
+    if !polish_in(POLISH_NUMBER_WORDS, w) { return .None }
+    let value: u64 = 0
+    for other in std.text.split_whitespace(POLISH_NUMBER_WORDS) {
+        if other == w { return .Some("${value}") }
+        value += 1
+    }
+    .None
+}
+
+priv fn polish_has(list: [str], w: str) -> bool {
+    for x in list {
+        if x == w { return true }
+    }
+    false
+}
+
+/// Every number in `toks` in one spelling: "three" is 3, "twenty five" is 25, "10:30" is 10.30 and "3:00" is 3.
+priv fn polish_numbers(toks: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let tens: u64 = 0
+    for t in toks {
+        let v = ""
+        let next_tens: u64 = 0
+        if polish_digit(t.byte(0)) {
+            let plain = if t.ends_with(".00") || t.ends_with(":00") { t[0..(t.len() - 3)].clone() } else { t.clone() }
+            v = plain.replace(":", ".")
+        } else if polish_index_in(POLISH_TENS, t) is .Some(n) {
+            next_tens = n + 2
+            v = "${next_tens * 10}"
+        } else if polish_number_word(t) is .Some(word) {
+            v = word.clone()
+            if tens > 0 && word.len() == 1 && word != "0" {
+                out = polish_without(out.view_of(), "${tens * 10}")
+                v = "${tens}${word}"
+            }
+        }
+        tens = next_tens
+        if v.len() > 0 && !polish_has(out.view_of(), v) { out.push(v.clone()) }
+    }
+    out
+}
+
+priv fn polish_without(items: [str], gone: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in items { if x != gone { out.push(x.clone()) } }
+    out
+}
+
+/// The place of `word` in the space-separated `list`, counted from 0.
+priv fn polish_index_in(list: str, word: str) -> Option<u64> {
+    let i: u64 = 0
+    for w in list.trim().split(" ") {
+        if w == word { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Whether `text` has the sign that stands for this word: "twenty dollars" may become "$20".
+priv fn polish_sign_for(word: str, text: str) -> bool {
+    let sign = match word {
+        "dollar" | "dollars" => "$$"
+        "percent" => "%"
+        "euro" | "euros" => "\u{20ac}"
+        "pound" | "pounds" => "\u{a3}"
+        "degree" | "degrees" => "\u{b0}"
+        _ => return false
+    }
+    text.contains(sign)
+}
+
+/// Bytes of the take-back phrase at `i` ("no wait", "scratch that", "I mean"), or 0. `s` is lowercase.
+/// A plain "no" counts only before a comma, so "no errors" isn't one.
+priv fn polish_cue_len(s: str, i: u64) -> u64 {
+    if polish_word_before(s, i) { return 0 }
+    for cue in [
+        "no, wait", "no wait", "wait, no", "wait no", "scratch that", "i mean", "sorry", "make that",
+        "actually, no", "actually no", "actually", "forget that", "forget the", "forget it", "or rather",
+    ] {
+        if polish_at(s, i, cue) && !polish_word_at(s, i + cue.len()) { return cue.len() }
+    }
+    if polish_at(s, i, "no,") { 2 } else { 0 }
+}
+
+priv fn polish_has_cue(text: str) -> bool {
+    let s = polish_lower(text)
+    for i in 0..s.len() {
+        if std.text.is_char_boundary(s, i) && polish_cue_len(s, i) > 0 { return true }
+    }
+    false
+}
+
+/// How many times something is negated. "Don't want no help" counts once, and "no, eight" not at all.
+priv fn polish_negations(text: str) -> u64 {
+    let s = polish_lower(text)
+    let plain = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let cue = polish_cue_len(s, i)
+        if cue > 0 {
+            plain.push(" ")
+            i += cue
+            continue
+        }
+        let step = std.text.decode_char(s, i).len
+        plain.push(s[i..(i + step)])
+        i += step
+    }
+    let count: u64 = 0
+    let last: Option<u64> = .None
+    let at: u64 = 0
+    for t in polish_tokens(plain) {
+        if polish_in(POLISH_NEGATIONS, t) || t.ends_with("n't") {
+            let near = last is .Some(p) && at - p <= 2
+            if !near { count += 1 }
+            last = .Some(at)
+        }
+        at += 1
+    }
+    count
+}
+
+/// Capitalized words in the middle of a sentence, lowercased: the best sign of a name without a model.
+priv fn polish_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = text.len()
+    let i: u64 = 2
+    while i < n {
+        let c = text.byte(i)
+        let p = text.byte(i - 2)
+        let starts = c >= 'A' && c <= 'Z' && text.byte(i - 1) == ' ' && ((p >= 'a' && p <= 'z') || p == ',')
+        if !starts {
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < n && text.byte(end) >= 'a' && text.byte(end) <= 'z' { end += 1 }
+        if end > i + 1 { out.push(std.text.lower(text[i..end])) }
+        i = end
+    }
+    out
+}
+
+/// Words that carry meaning on their own.
+priv fn polish_content(toks: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in toks {
+        let skip = polish_digit(t.byte(0)) || t.ends_with("n't") || polish_in(POLISH_FUNCTION_WORDS, t)
+            || polish_in(POLISH_NUMBER_WORDS, t) || polish_in(POLISH_TENS, t) || polish_in(POLISH_NEGATIONS, t)
+        if !skip { out.push(t.clone()) }
+    }
+    out
+}
+
+/// Drops "1. " in "The steps are, 1. Unplug the router", which a real list turns into layout.
+priv fn polish_drop_inline_markers(text: str) -> str {
+    let out = ""
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        if polish_digit(text.byte(i)) && !polish_word_before(text, i) {
+            let j = i
+            while j < n && polish_digit(text.byte(j)) { j += 1 }
+            let marker = j - i <= 2 && j + 2 < n && text.byte(j) == '.' && text.byte(j + 1) == ' ' && text.byte(j + 2) >= 'A' && text.byte(j + 2) <= 'Z'
+            if !marker { out.push(text[i..j]) }
+            i = if marker { j + 2 } else { j }
+            continue
+        }
+        let step = std.text.decode_char(text, i).len
+        out.push(text[i..(i + step)])
+        i += step
+    }
+    out
+}
