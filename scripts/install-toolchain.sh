@@ -236,6 +236,33 @@ download_toolchain_asset() {
   return 1
 }
 
+# Downloads GitHub's ready-made archive of each commit in fetch_refs. Fetching a commit with git makes
+# GitHub pack it first, which usually takes 25 seconds. install_pkg_bundle checks the unpacked files
+# against pinned SHA-256 sums either way, and falls back to git for other hosts or a failed download.
+fetch_pkg_archives() {
+  local ref pid rc=0 pids=()
+  [[ "$BLOOD_GIT_URL" == https://github.com/*.git ]] && command -v curl >/dev/null 2>&1 || return 1
+  for ref in "${fetch_refs[@]}"; do
+    curl -fsSL --retry 3 --retry-delay 2 --max-time 120 "${BLOOD_GIT_URL%.git}/archive/$ref.tar.gz" -o "$tmp_dl/$ref.tar.gz" &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+  [[ "$rc" -eq 0 ]] || rm -f "$tmp_dl"/*.tar.gz
+  return "$rc"
+}
+
+# unpack_pkg COMMIT PATH... puts those paths of the commit in $unpack.
+unpack_pkg() {
+  local ref="$1" top
+  shift
+  if [[ -f "$tmp_dl/$ref.tar.gz" ]]; then
+    top="$(basename "${BLOOD_GIT_URL%.git}")-$ref"
+    tar -xzf "$tmp_dl/$ref.tar.gz" -C "$unpack" --strip-components=1 "${@/#/$top/}"
+  else
+    GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" -c credential.helper= archive "$ref" "$@" | tar -x -C "$unpack"
+  fi
+}
+
 install_pkg_bundle() {
   local pkg_dest="$DEST/pkg"
   local pkg_stamp="$pkg_dest/.sha256"
@@ -274,24 +301,22 @@ install_pkg_bundle() {
     mkdir -p "$repo_dir" "$unpack" "$pkg_dest"
 
     printf 'Fetching pinned pkg/* from %s (%s + %s)...\n' "$BLOOD_GIT_URL" "${BLOOD_PKG_COMMIT:0:10}" "${BLOOD_PKG_WIN_COMMIT:0:10}" >&2
-    git -C "$repo_dir" init -q --bare
-    git -C "$repo_dir" config core.autocrlf false
-    git -C "$repo_dir" remote add origin "$BLOOD_GIT_URL"
     fetch_refs=("$BLOOD_PKG_COMMIT")
     if [[ "$need_pkg" -eq 1 ]]; then
       fetch_refs+=("$BLOOD_PKG_WIN_COMMIT")
     fi
-    GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" -c credential.helper= \
-      fetch -q --depth 1 --filter=blob:none --no-tags origin "${fetch_refs[@]}"
+    if ! fetch_pkg_archives; then
+      git -C "$repo_dir" init -q --bare
+      git -C "$repo_dir" config core.autocrlf false
+      git -C "$repo_dir" remote add origin "$BLOOD_GIT_URL"
+      GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" -c credential.helper= \
+        fetch -q --depth 1 --filter=blob:none --no-tags origin "${fetch_refs[@]}"
+    fi
 
     if [[ "$need_pkg" -eq 1 ]]; then
-      GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" -c credential.helper= \
-        archive "$BLOOD_PKG_COMMIT" pkg/abi pkg/objc pkg/ui pkg/bsqlite pkg/verify \
-        | tar -x -C "$unpack"
+      unpack_pkg "$BLOOD_PKG_COMMIT" pkg/abi pkg/objc pkg/ui pkg/bsqlite pkg/verify
       rm -rf "$unpack/pkg/ui/win"
-      GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" -c credential.helper= \
-        archive "$BLOOD_PKG_WIN_COMMIT" pkg/ui/win pkg/ui/win_shell_tests.blood \
-        | tar -x -C "$unpack"
+      unpack_pkg "$BLOOD_PKG_WIN_COMMIT" pkg/ui/win pkg/ui/win_shell_tests.blood
       (cd "$unpack" && git -c core.autocrlf=false apply --whitespace=nowarn -p1 "$BLOOD_PKG_PATCH")
       for p in abi objc ui bsqlite verify; do
         if [[ ! -f "$unpack/pkg/$p/package.blood" ]]; then
@@ -315,9 +340,7 @@ install_pkg_bundle() {
     fi
 
     if [[ "$need_img" -eq 1 ]]; then
-      GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" -c credential.helper= \
-        archive "$BLOOD_PKG_COMMIT" pkg/image \
-        | tar -x -C "$unpack"
+      unpack_pkg "$BLOOD_PKG_COMMIT" pkg/image
       if [[ ! -f "$unpack/pkg/image/package.blood" ]]; then
         printf 'install-toolchain.sh: fetched archive is missing pkg/image/package.blood.\n' >&2
         exit 1
