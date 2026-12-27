@@ -68,7 +68,7 @@ priv fn sidebar_shortcuts_visible(h_pt: f32) -> bool {
     sidebar_shortcuts_rect(h_pt).y >= last.y + last.h + 8.0
 }
 
-/// Framed rounded inset content sheet to the right of the obsidian sidebar.
+/// The page: everything right of the sidebar.
 @budget(max_heap_allocs: 0)
 priv fn page_body_rect(w_pt: f32, h_pt: f32) -> ui.Rect {
     ui.Rect.new(
@@ -190,13 +190,15 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     let sr_hot = !(st.pointer.on(sr) is .Idle)
     let sr_rim = if sr_hot { pal.group_border } else { pal.split_divider }
     let sr_bg = if sr_hot { pal.group_bg } else { pal.page_bg }
-    fb.quads.push(ui.engine.quad(sr, full, ui.engine.QUAD_RECT, 0u32, DS_R_NAV_PILL, 0.5, sr_bg, sr_rim, 0.0, 0.0, 0.0, 1.0))
+    fb.quads.push(ui.engine.quad(sr, full, ui.engine.QUAD_RECT, 0u32, DS_R_NAV_PILL, 1.0, sr_bg, sr_rim, 0.0, 0.0, 0.0, 1.0))
     let scy = sr.y + sr.h * 0.5
     let find_hint = kp.primary_chord("K")
     let find_w = sidebar_badge_w(find_hint, kp)
+    // "Ctrl+K" leaves less room than "⌘K".
+    let sr_label = if kp is .Mac { "Search settings" } else { "Search" }
     let find_gap: f32 = if kp is .Mac { 1.0 } else { 4.0 }
-    push_symbol(mut fb, mut tb, ui.Rect.new(sr.x + 9.0, scy - 6.0, 12.0, 12.0), full, "magnifyingglass", DS_FONT_MICRO, ICON_WEIGHT_MEDIUM, pal.label_secondary)
-    push_text(mut fb, mut tb, text_line(sr.x + 27.0, scy, sr.w - 35.0 - find_w - find_gap, DS_FONT_SUB), full, "Search settings", DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
+    draw_search_glyph(mut fb, mut tb, sr, full, pal)
+    push_text(mut fb, mut tb, text_line(sr.x + DS_SEARCH_TEXT_X, scy, sr.w - DS_SEARCH_TEXT_X - 8.0 - find_w - find_gap, DS_FONT_BODY), full, sr_label, DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
     push_text(mut fb, mut tb, text_line(sr.x + sr.w - 8.0 - find_w, scy, find_w, DS_FONT_MICRO), full, find_hint, DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_tertiary)
 
     for i in 0..WINDOW_TAB_COUNT {
@@ -214,7 +216,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         let ic_col = if selected { pal.accent_ink } else if hot { pal.label_primary } else { pal.label_tertiary }
         push_symbol(mut fb, mut tb, glyph, full, tab.symbol(), 13.0, ICON_WEIGHT_MEDIUM, ic_col)
         let tx = glyph.x + glyph.w + DS_SPACE_2
-        let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        let face = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         push_text(mut fb, mut tb, text_line(tx, r.y + r.h * 0.5, r.x + r.w - tx - 6.0, DS_FONT_BODY), full, tab.title(), DS_FONT_BODY, face, TEXT_ALIGN_LEFT, ink)
     }
 
@@ -229,7 +231,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         let sk_w = sidebar_badge_w(sk_hint, kp)
         let sk_gap: f32 = if kp is .Mac { 0.0 } else { 4.0 }
         let sk_tx = DS_NAV_TILE_X + DS_TILE + DS_SPACE_2
-        push_text(mut fb, mut tb, text_line(skr.x + sk_tx, sk_cy, skr.w - sk_tx - 8.0 - sk_w - sk_gap, DS_FONT_SUB), full, "Shortcuts", DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, sk_ink)
+        push_text(mut fb, mut tb, text_line(skr.x + sk_tx, sk_cy, skr.w - sk_tx - 8.0 - sk_w - sk_gap, DS_FONT_BODY), full, "Shortcuts", DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, sk_ink)
         push_text(mut fb, mut tb, text_line(skr.x + skr.w - 8.0 - sk_w, sk_cy, sk_w, DS_FONT_MICRO), full, sk_hint, DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_tertiary)
     }
     let icon_r = sidebar_icon_rect(h_pt)
@@ -252,6 +254,12 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
 @budget(max_heap_allocs: 0)
 priv fn pane_header_title_w(title_x: f32, right_limit: f32) -> f32 {
     hex_dsp.f32_max(min_f32(210.0, right_limit - title_x - DS_SPACE_2), 0.0)
+}
+
+/// Where the tabs beside a page's title start.
+@budget(max_heap_allocs: 0)
+priv fn pane_header_tabs_x(title_x: f32, tab: WindowTab) -> f32 {
+    std.f32.floor(title_x + approx_text_w(tab.title(), DS_FONT_TITLE) * GEIST_SEMIBOLD) + DS_SPACE_4
 }
 
 /// Align the page title with the leading edge of the cards, keep it clear of the header
@@ -341,8 +349,9 @@ priv fn build_companion_frame(
         WindowTab.Modes => draw_modes_pane(mut fb, mut tb, st.width, st.height, st.page_scroll, st.window_active, st.blink, st.pointer, st.status_note, st.modes, full, pal)
         WindowTab.Labs => draw_labs_pane(mut fb, mut tb, st, snap, full, pal)
     }
-    // Crisp 0.5 pt border around the inset content sheet so scrolled cards stay cleanly framed.
-    fb.quads.push(ui.engine.quad(page, full, ui.engine.QUAD_RECT, 0u32, DS_R_BODY, 0.5, ui.Color.clear(), pal.split_divider, 0.0, 0.0, 0.0, 1.0))
+    // One border between the sidebar and the page (and under the Windows titlebar).
+    fill_rect(mut fb, ui.Rect.new(page.x, page.y, 1.0, page.h), full, 0.0, pal.split_divider)
+    if page.y > 0.0 { draw_hairline(mut fb, page.x, page.y + 1.0, page.w, full, pal.split_divider) }
     draw_sidebar(mut fb, mut tb, st, full, pal)
     let ov_q = fb.quads.len()
     let ov_r = fb.runs.len()
@@ -358,6 +367,7 @@ priv fn build_companion_frame(
         draw_find_popover(mut fb, mut tb, st, full, pal)
     }
     promote_frame_overlay(mut fb, ov_q, ov_r, ov_i, ov_m, ov_s, ov_t)
+    geist_set_faces(mut fb, st.geist)
 }
 
 priv fn promote_frame_overlay(mut fb: ui.engine.FrameBuffers, q0: u64, r0: u64, i0: u64, m0: u64, s0: u64, t0: u64) {

@@ -27,6 +27,8 @@ priv fn cmd_headless_render(
         ((std.f32.ceil(ms.target_w + MCAP_DEMO_PAD * 2.0)).to_u64(), (std.f32.ceil(ms.target_h + MCAP_DEMO_PAD * 2.0)).to_u64())
     } else if demo.onboarding is .Some {
         (ONB_WINDOW_W.to_u64(), ONB_WINDOW_H.to_u64())
+    } else if companion_pane is .Some && demo.small {
+        (DS_WINDOW_MIN_W.to_u64(), DS_WINDOW_MIN_H.to_u64())
     } else if companion_pane is .Some {
         (DS_WINDOW_W.to_u64(), DS_WINDOW_H.to_u64())
     } else if live_text.len() > 0 {
@@ -74,6 +76,7 @@ priv fn cmd_headless_render(
         }
         st.tab = pane
         prepare_app_icons(mut st, mut sh)
+        st.geist.load(mut sh)
         st.width = w.to_f32()
         st.height = h.to_f32()
         st.opaque_sidebar = true

@@ -55,9 +55,9 @@ priv fn history_sug_offset(st: HistoryUiState) -> f32 {
 @budget(max_heap_allocs: 0)
 priv fn hist_sug_offset(st: HistoryUiState) -> f32 { history_sug_offset(st) }
 
-priv const hist_rail_search_h: f32 = 28.0
+priv const hist_rail_search_h: f32 = DS_FIELD_H
 priv const hist_rail_gap: f32 = 8.0
-priv const hist_rail_bar_h: f32 = 26.0
+priv const hist_rail_bar_h: f32 = 30.0
 priv const hist_rail_list_gap: f32 = 10.0
 priv const hist_rail_tab_gap: f32 = 16.0
 
@@ -176,7 +176,7 @@ priv fn history_view_mode_rect(w_pt: f32) -> ui.Rect {
     if hist_is_split(w_pt) {
         return ui.Rect.new(sf.x, sf.y + sf.h + hist_rail_gap, sf.w, hist_rail_bar_h)
     }
-    let bw: f32 = 54.0
+    let bw = push_button_w("", "Final")
     ui.Rect.new(sf.x - DS_SPACE_2 - bw, sf.y, bw, DS_FIELD_H)
 }
 
@@ -188,6 +188,11 @@ priv fn history_transcribe_file_rect(w_pt: f32) -> ui.Rect {
     }
     let vm = history_view_mode_rect(w_pt)
     ui.Rect.new(vm.x - DS_SPACE_2 - bw, vm.y, bw, DS_FIELD_H)
+}
+
+/// The file button gives way before it would touch the page title.
+priv fn history_file_button_fits(w_pt: f32) -> bool {
+    history_transcribe_file_rect(w_pt).x >= pane_header_tabs_x(hist_pane_x(w_pt), WindowTab.History)
 }
 
 @budget(max_heap_allocs: 0)
@@ -238,7 +243,7 @@ priv fn hist_mode_tab_label(idx: u64) -> str {
 
 @budget(max_heap_allocs: 0)
 priv fn hist_mode_tab_w(idx: u64) -> f32 {
-    approx_text_w(hist_mode_tab_label(idx), DS_FONT_CAPTION) * 1.07 + 4.0
+    approx_text_w(hist_mode_tab_label(idx), DS_FONT_SUB) * GEIST_MEDIUM + 4.0
 }
 
 @budget(max_heap_allocs: 0)
@@ -380,7 +385,7 @@ priv fn history_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction
     }
     if history_bar_click(mut st, x, y) is .Some(act) { return act }
     let tf_r = history_transcribe_file_rect(st.width)
-    if tf_r.x >= hist_pane_x(st.width) + 72.0 && rect_contains(tf_r, x, y) {
+    if history_file_button_fits(st.width) && rect_contains(tf_r, x, y) {
         return .TranscribeAudioFile
     }
     if history_empty_import_rect(st) is .Some(ir) && rect_contains(ir, x, y) { return .ImportFromHex }
@@ -569,21 +574,8 @@ priv fn plural(n: i64, one: str, many: str) -> str {
 priv fn draw_history_search(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, pal: Palette) {
     let sf = history_search_rect(st.width)
     let split = hist_is_split(st.width)
-    let has_q = st.query.value.len() > 0
-    let active = st.editing()
-    let active_f = has_q || active
-    let fx = st.pointer.on(sf)
-    let rim = if active_f { pal.accent_ink } else if fx is .Idle { pal.group_border } else { pal.label_tertiary }
-    let bw: f32 = if active_f { 1.0 } else { 0.5 }
-    let radius = if split { DS_R_CONTROL + 1.0 } else { DS_R_CONTROL }
-    fb.quads.push(ui.engine.quad(sf, sf, ui.engine.QUAD_RECT, 0u32, radius, bw, pal.field_bg, rim, 0.0, 0.0, 0.0, 1.0))
-    push_symbol(mut fb, mut tb, ui.Rect.new(sf.x + 9.0, sf.y + (sf.h - 13.0) * 0.5, 13.0, 13.0), sf, "magnifyingglass", DS_FONT_MICRO, ICON_WEIGHT_MEDIUM, pal.label_tertiary)
     let placeholder = if split { "Search history" } else { "Search" }
-    st.query.paint(mut fb, mut tb, search_viewport(st.width), placeholder, field_ink(pal), st.blink.focus(active))
-    if has_q {
-        let clear = history_search_clear_rect(st.width)
-        push_symbol(mut fb, mut tb, ui.Rect.new(clear.x + 3.0, clear.y + (clear.h - 14.0) * 0.5, 14.0, 14.0), sf, "xmark.circle.fill", DS_FONT_SUB, ICON_WEIGHT_REGULAR, pal.label_tertiary)
-    }
+    draw_search_field(mut fb, mut tb, sf, search_viewport(st.width), history_search_clear_rect(st.width), slop(sf, 3.0), st.query, placeholder, st.blink.focus(st.editing()), st.pointer.on(sf), pal)
 }
 
 priv fn draw_history_mode_rail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, clip: ui.Rect, pal: Palette) {
@@ -596,8 +588,8 @@ priv fn draw_history_mode_rail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
         let active = k == active_idx
         let hot = !(st.pointer.on(slop(tr, 4.0)) is .Idle)
         let ink = if active || hot { pal.label_primary } else { pal.label_secondary }
-        let ty = text_top(tr.y, tr.h - 2.0, DS_FONT_CAPTION)
-        push_text(mut fb, mut tb, ui.Rect.new(tr.x, ty, tr.w, 16.0), clip, hist_mode_tab_label(k), DS_FONT_CAPTION, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, ink)
+        let ty = text_top(tr.y, tr.h - 2.0, DS_FONT_SUB)
+        push_text(mut fb, mut tb, ui.Rect.new(tr.x, ty, tr.w, 17.0), clip, hist_mode_tab_label(k), DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, ink)
         if active {
             fill_rect(mut fb, ui.Rect.new(tr.x + 2.0, bot - 2.0, tr.w - 4.0, 2.0), clip, 1.0, pal.accent_ink)
         }
@@ -664,7 +656,7 @@ priv fn draw_history_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
     let w_pt = st.width
     let split = hist_is_split(w_pt)
     let tf_r = history_transcribe_file_rect(w_pt)
-    let show_file = tf_r.x >= hist_pane_x(w_pt) + 72.0
+    let show_file = history_file_button_fits(w_pt)
     let vm_r = history_view_mode_rect(w_pt)
     let right_limit = if split { tf_r.x } else if show_file { tf_r.x } else { vm_r.x }
     draw_pane_header_bounded(mut fb, mut tb, w_pt, hist_pane_x(w_pt), right_limit, full, WindowTab.History, pal)
@@ -711,7 +703,7 @@ priv fn draw_history_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
         let clip = rect_intersect(if split { card } else { ui.Rect.new(card.x + 1.0, card.y + 1.0, card.w - 2.0, card.h - 2.0) }, page_clip(w_pt, st.height))
         let age_w = DS_HISTORY_AGE_W
         let rail = DS_ROW_PX - DS_HIST_INSET
-        let row_rad = if split { 8.0 } else { DS_R_LIST_SEL }
+        let row_rad = if split { DS_R_CARD } else { DS_R_LIST_SEL }
         for idx in 0..n {
             let row = history_row_rect(st, idx)
             if row.y + row.h < clip.y { continue }

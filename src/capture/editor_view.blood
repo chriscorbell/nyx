@@ -181,7 +181,7 @@ priv fn se_draw_crop_overlay(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     let cw = std.f32.round(crop.w).to_u64()
     let ch = std.f32.round(crop.h).to_u64()
     let lbl = "${cw} × ${ch}"
-    let bw = approx_text_w(lbl, 11.0) + 20.0
+    let bw = system_text_w(lbl, 11.0) + 20.0
     let bh: f32 = 22.0
     let bx = hex_dsp.f32_clamp(cr.x + (cr.w - bw) * 0.5, SE_PAD, st.win_w - bw - SE_PAD)
     let by = if cr.y + cr.h + 10.0 + bh < lay.zoom_r.y - 4.0 { cr.y + cr.h + 10.0 }
@@ -396,7 +396,7 @@ priv fn se_draw_toolbar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, mut st:
         se_draw_icon(mut fb, lay.copy_r, full, cic, 14.0, cink)
     } else {
         let lbl = if copied { "Copied" } else { "Copy" }
-        let tw = approx_text_w(lbl, 12.5)
+        let tw = system_text_w(lbl, 12.5)
         let x0 = lay.copy_r.x + (lay.copy_r.w - (18.0 + tw)) * 0.5
         se_draw_icon(mut fb, ui.Rect.new(x0, lay.copy_r.y + (SE_TOOLS_H - 14.0) * 0.5, 14.0, 14.0), full, cic, 13.0, cink)
         push_text(mut fb, mut tb, ui.Rect.new(x0 + 18.0, lay.copy_r.y + 9.0, tw + 12.0, 20.0), full, lbl, 12.5, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT | ui.engine.RUN_TRIM_CAP, cink)
@@ -416,7 +416,7 @@ priv fn se_draw_bottom_bar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, mut 
     let dw = std.f32.round(vp.w).to_u64()
     let dh = std.f32.round(vp.h).to_u64()
     let info = "${dot}${base}  ·  ${dw} × ${dh}  ·  ${se_tool_name(st.tool)} (${se_tool_key_label(st.tool)})"
-    let want_w = approx_text_w(info, 11.0) + 20.0
+    let want_w = system_text_w(info, 11.0) + 20.0
     let sw = min_f32(want_w, lay.status_r.w)
     let sr = ui.Rect.new(lay.status_r.x, lay.status_r.y, sw, SE_BOTTOM_H)
     se_quad_shadow(mut fb, sr, full, SE_BOTTOM_H * 0.5, 1.0, pal.group_bg, rim, 10.0, 2.0, sa)
@@ -444,7 +444,7 @@ priv fn se_draw_bottom_bar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, mut 
     se_add_hit(mut st, fr, .ZoomFit, true, true)
     // Toast pill (center)
     if !st.toast.is_empty() && st.toast_until_ms > now_ms {
-        let tw = approx_text_w(st.toast, 12.0) + 28.0
+        let tw = system_text_w(st.toast, 12.0) + 28.0
         let tr = ui.Rect.new((st.win_w - tw) * 0.5, zr.y - 40.0, tw, 30.0)
         se_quad_shadow(mut fb, tr, full, 15.0, 1.0, pal.pill_fill, pal.pill_rim, 16.0, 5.0, 0.45)
         push_text(mut fb, mut tb, ui.Rect.new(tr.x, tr.y + 6.0, tr.w, 18.0), full, st.toast, 12.0, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER | ui.engine.RUN_TRIM_CAP, pal.knob)

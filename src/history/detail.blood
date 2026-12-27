@@ -6,9 +6,9 @@ namespace hex
 
 priv const HIST_SPLIT_MIN_W: f32 = 780.0
 priv const HIST_MAX_W: f32 = 1120.0
-priv const HD_BODY_FONT: f32 = 13.5
+priv const HD_BODY_FONT: f32 = DS_FONT_BODY
 priv const HD_BODY_LH: f32 = 20.0
-priv const HD_RAW_FONT: f32 = 12.5
+priv const HD_RAW_FONT: f32 = DS_FONT_SUB
 priv const HD_RAW_LH: f32 = 18.0
 priv const HD_META_ROW_H: f32 = 34.0
 priv const HD_HEADER_H: f32 = 54.0
@@ -69,7 +69,7 @@ priv fn hist_detail_rect(st: HistoryUiState) -> ui.Rect {
 }
 
 /// Conservative UTF-8 advance estimator for wrapped inspector text (treats 3–4 byte scalars such
-/// as CJK, Hangul, Kana, full-width forms, and emoji as >= 1.10 em, and adds 6% for Medium weight).
+/// as CJK, Hangul, Kana, full-width forms, and emoji as >= 1.10 em, and allows for Medium weight).
 @budget(max_heap_allocs: 0)
 priv fn hd_text_w(s: str, font_pt: f32) -> f32 {
     let em: f32 = 0.0
@@ -81,7 +81,7 @@ priv fn hd_text_w(s: str, font_pt: f32) -> f32 {
         } else if b >= 0xC0u8 {
             em += 0.80
         } else {
-            em += char_em(b) * 1.06
+            em += char_em(b) * GEIST_MEDIUM
         }
     }
     em * font_pt
@@ -112,7 +112,7 @@ priv fn hd_wrap_token(para: str, ws: u64, pos: u64, limit: f32, font_pt: f32, mu
 priv fn hist_wrap_lines(text: str, max_w: f32, font_pt: f32) -> Vec<str> {
     let out: Vec<str> = []
     if text.len() == 0 { return out }
-    let limit = hex_dsp.f32_max(max_w * 0.94, font_pt * 2.0)
+    let limit = hex_dsp.f32_max(max_w * 0.97, font_pt * 2.0)
     let sp_w = hd_text_w(" ", font_pt)
     let line_start: u64 = 0
     for i in 0..(text.len() + 1) {
@@ -270,14 +270,12 @@ priv fn hd_diff_spans(st: HistoryUiState, entry: TranscriptEntry) -> Vec<DiffSpa
 priv fn hd_diff_layout(spans: Vec<DiffSpan>, max_w: f32, font_pt: f32) -> Vec<HdDiffTok> {
     let out: Vec<HdDiffTok> = []
     let limit = hex_dsp.f32_max(max_w * 0.97, font_pt * 2.0)
-    // DejaVu Sans (and its Medium/Bold fallback) runs wider than SF Pro's approx_text_w table.
-    let word_scale: f32 = if std.os.linux() { 1.18 } else { 1.06 }
-    let sp_w = approx_text_w(" ", font_pt) * (if std.os.linux() { 1.45 } else { 1.1 })
+    let sp_w = approx_text_w(" ", font_pt)
     let x: f32 = 0.0
     let line: u64 = 0
     for sp in spans {
         let pad = if sp.kind is .Equal { 0.0 } else { HD_DIFF_PAD }
-        let w = approx_text_w(sp.word, font_pt) * word_scale + pad * 2.0
+        let w = approx_text_w(sp.word, font_pt) * GEIST_MEDIUM + pad * 2.0
         if x > 0.0 && x + w > limit {
             line += 1
             x = 0.0
@@ -452,7 +450,7 @@ priv fn draw_history_detail_pane(
     let div_x = hist_divider_x(st.width)
     let div_top = DS_PAGE_CLIP_Y
     let div_bot = history_card_bottom(st) + DS_SPACE_2
-    fill_rect(mut fb, ui.Rect.new(div_x, div_top, 0.5, hex_dsp.f32_max(div_bot - div_top, 0.0)), full, 0.0, pal.split_divider)
+    fill_rect(mut fb, ui.Rect.new(div_x, div_top, 1.0, hex_dsp.f32_max(div_bot - div_top, 0.0)), full, 0.0, pal.split_divider)
 
     let dr = hist_detail_rect(st)
     if dr.w < 120.0 || dr.h < 80.0 { return }
@@ -465,7 +463,7 @@ priv fn draw_history_detail_pane(
     let cancelled = hd_is_cancelled(entry)
     let heading = if cancelled { "Cancelled" } else { "Dictation" }
     let head_col = if cancelled { pal.warning } else { pal.label_primary }
-    push_text(mut fb, mut tb, ui.Rect.new(dr.x, dr.y, dr.w - 116.0, 23.0), full, heading, DS_FONT_TITLE, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, head_col)
+    push_text(mut fb, mut tb, ui.Rect.new(dr.x, dr.y, dr.w - 116.0, 23.0), full, heading, DS_FONT_EMPTY, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, head_col)
     let age = history_format_age(entry.created_ms, now_ms)
     let sub = if age.len() > 0 { age } else { app_display_name(entry.app_bundle) }
     push_text(mut fb, mut tb, ui.Rect.new(dr.x, dr.y + 24.0, dr.w - 116.0, 16.0), full, sub, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)

@@ -499,7 +499,7 @@ priv fn draw_permissions_banner(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>,
     if n == 0 { return }
     let b = lay.banner
     fb.quads.push(ui.engine.quad(b, clip, ui.engine.QUAD_RECT, 0u32, DS_R_CARD, 1.0, pal.warning_surface, pal.warning_border, 0.0, 0.0, 0.0, 1.0))
-    let tx = b.x + DS_ROW_PX + 18.0 + DS_SPACE_3
+    let tx = b.x + DS_ROW_PX + DS_ROW_ICON_W
     for i in 0..n {
         let .Some(pane) = snap.perms.missing_at(i) else { continue }
         let ry = b.y + i.to_f32() * DS_BANNER_H
@@ -509,9 +509,8 @@ priv fn draw_permissions_banner(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>,
         let show_btn = pane.has_settings_button()
         let btn = general_banner_row_button(lay, i)
         let tw = if show_btn { btn.x - DS_SPACE_3 - tx } else { b.x + b.w - DS_ROW_PX - tx }
-        let top = ry + (DS_BANNER_H - 33.0) * 0.5
-        push_text(mut fb, mut tb, ui.Rect.new(tx, top, tw, 18.0), clip, "${pane.title()} access needed", DS_FONT_BODY, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, pal.label_primary)
-        push_text(mut fb, mut tb, ui.Rect.new(tx, top + 18.0, tw, 15.0), clip, pane.reason(snap.app_name), DS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
+        push_text(mut fb, mut tb, text_line(tx, cy - DS_ROW_TITLE_DY, tw, DS_FONT_BODY), clip, "${pane.title()} access needed", DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_primary)
+        push_text(mut fb, mut tb, text_line(tx, cy + DS_ROW_DETAIL_DY, tw, DS_FONT_SUB), clip, pane.reason(snap.app_name), DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
         if show_btn {
             draw_push_button(mut fb, mut tb, btn, clip, "", "Open Settings", ButtonTone.OnCard, ptr.on(btn), pal)
         }
@@ -548,7 +547,7 @@ priv fn draw_picker_list(
         let cy = r.y + r.h * 0.5
         let x = r.x + DS_ROW_PX
         if i == active {
-            push_symbol(mut fb, mut tb, ui.Rect.new(x + 1.0, cy - 6.5, 13.0, 13.0), clip, "checkmark", DS_FONT_SUB, ICON_WEIGHT_MEDIUM, pal.accent)
+            push_symbol(mut fb, mut tb, ui.Rect.new(x + 1.0, cy - 6.5, 13.0, 13.0), clip, "checkmark", DS_FONT_SUB, ICON_WEIGHT_MEDIUM, pal.accent_ink)
         }
         let face = if i == active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         push_text(mut fb, mut tb, text_line(x + DS_ROW_ICON_W, cy, r.w * 0.62, DS_FONT_BODY), clip, labels[i], DS_FONT_BODY, face, TEXT_ALIGN_LEFT, pal.label_primary)
@@ -581,7 +580,7 @@ priv fn draw_model_row(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hist
     }
     let val_x = rm.x + 160.0 + DS_SPACE_2 + 6.0
     let max_val_w = hex_dsp.f32_max(end - val_x, 0.0)
-    let raw_w = if st.model_value_w > 0.0 { st.model_value_w * 1.04 } else { approx_text_w(value, DS_FONT_BODY) * 1.05 }
+    let raw_w = if st.model_value_w > 0.0 { st.model_value_w } else { approx_text_w(value, DS_FONT_BODY) * GEIST_MEDIUM }
     let val_w = hex_dsp.f32_clamp(raw_w, 0.0, max_val_w)
     let cy = rm.y + rm.h * 0.5
     push_text(mut fb, mut tb, text_line(val_x, cy, max_val_w, DS_FONT_BODY), clip, value, DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_primary)
@@ -618,7 +617,7 @@ priv fn draw_mic_row(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     draw_row_icon_text(mut fb, mut tb, rm, MIC_ROW_LABEL_END - DS_ROW_PX - DS_SPACE_2, clip, "mic", "Microphone", "", pal)
     let end = draw_disclosure(mut fb, mut tb, rm, open, clip, pal)
     let label = selected_mic_label(st.mic_uid, st.mics.view_of())
-    let raw_w = if st.mic_value_w > 0.0 { st.mic_value_w * 1.04 } else { approx_text_w(label, DS_FONT_BODY) * 1.05 }
+    let raw_w = if st.mic_value_w > 0.0 { st.mic_value_w } else { approx_text_w(label, DS_FONT_BODY) * GEIST_MEDIUM }
     let (val_x, max_val_w, mx) = mic_row_value_layout(rm.x, end, raw_w)
     let cy = rm.y + rm.h * 0.5
     push_text(mut fb, mut tb, text_line(val_x, cy, max_val_w, DS_FONT_BODY), clip, label, DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_primary)
@@ -652,7 +651,7 @@ priv fn draw_auto_submit_list(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, l
         let x = r.x + DS_ROW_PX
         let on = (mask & auto_submit_app_bit(i)) != 0u32
         if on {
-            push_symbol(mut fb, mut tb, ui.Rect.new(x + 1.0, cy - 6.5, 13.0, 13.0), clip, "checkmark", DS_FONT_SUB, ICON_WEIGHT_MEDIUM, pal.accent)
+            push_symbol(mut fb, mut tb, ui.Rect.new(x + 1.0, cy - 6.5, 13.0, 13.0), clip, "checkmark", DS_FONT_SUB, ICON_WEIGHT_MEDIUM, pal.accent_ink)
         }
         let face = if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         push_text(mut fb, mut tb, text_line(x + DS_ROW_ICON_W, cy, r.w * 0.62, DS_FONT_BODY), clip, auto_submit_app_label(i), DS_FONT_BODY, face, TEXT_ALIGN_LEFT, pal.label_primary)

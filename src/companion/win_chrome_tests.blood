@@ -11,7 +11,7 @@ priv fn wct_has_quad_rect(fb: ui.engine.FrameBuffers, x: f32, y: f32, w: f32, h:
     false
 }
 
-test "companion chrome clears Windows 36 pt unified titlebar and keeps macOS inset unchanged" {
+test "companion chrome clears Windows 36 pt unified titlebar and keeps the page flush elsewhere" {
     let body = page_body_rect(DS_WINDOW_W, DS_WINDOW_H)
     let sr = sidebar_search_rect()
     let acc = pane_header_accessory_rect(DS_WINDOW_W, 88.0, DS_BUTTON_H)
@@ -20,27 +20,27 @@ test "companion chrome clears Windows 36 pt unified titlebar and keeps macOS ins
     let st = HistoryUiState.new()
     let meet_rec = meeting_header_record_rect(st, 0)
     let meet_sr = meeting_search_rect(DS_WINDOW_W)
-    let fp_min = find_popover_card(660.0, 560.0)
-    let sc_min = shortcuts_sheet_card(660.0, 560.0)
+    let fp_min = find_popover_card(DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)
+    let sc_min = shortcuts_sheet_card(DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)
     assert body.y + body.h == DS_WINDOW_H - DS_BODY_INSET
     assert body.x + body.w == DS_WINDOW_W - DS_BODY_INSET
     if std.os.windows() {
         assert DS_BODY_TOP == 36.0 && body.y == 36.0
-        assert sr.y == 42.0 && sr.y >= DS_WIN_TITLEBAR_H
-        assert sidebar_row_rect(0).y == 82.0
+        assert sr.y == 46.0 && sr.y >= DS_WIN_TITLEBAR_H
+        assert sidebar_row_rect(0).y == 88.0
         assert acc.y >= DS_WIN_TITLEBAR_H && cap_btn.y >= DS_WIN_TITLEBAR_H
         assert cap_clip.y >= DS_WIN_TITLEBAR_H
-        assert meet_rec.y >= DS_WIN_TITLEBAR_H && meet_sr.y == 80.0
+        assert meet_rec.y >= DS_WIN_TITLEBAR_H && meet_sr.y == 104.0
         assert fp_min.y >= DS_WIN_TITLEBAR_H + 8.0 && sc_min.y >= DS_WIN_TITLEBAR_H + 8.0
-        assert fp_min.y + fp_min.h <= 560.0 && sc_min.y + sc_min.h <= 560.0
+        assert fp_min.y + fp_min.h <= DS_WINDOW_MIN_H && sc_min.y + sc_min.h <= DS_WINDOW_MIN_H
     } else if std.os.macos() {
-        assert DS_BODY_TOP == DS_BODY_INSET && body.y == 8.0
-        assert sr.y == 46.0 && sidebar_row_rect(0).y == 86.0
-        assert meet_sr.y == 52.0
+        assert DS_BODY_TOP == DS_BODY_INSET && body.y == 0.0
+        assert sr.y == 52.0 && sidebar_row_rect(0).y == 94.0
+        assert meet_sr.y == DS_HEADER_H
     } else {
-        assert DS_BODY_TOP == DS_BODY_INSET && body.y == 8.0
-        assert sr.y == 14.0 && sidebar_row_rect(0).y == 54.0
-        assert meet_sr.y == 52.0
+        assert DS_BODY_TOP == DS_BODY_INSET && body.y == 0.0
+        assert sr.y == 10.0 && sidebar_row_rect(0).y == 52.0
+        assert meet_sr.y == DS_HEADER_H
     }
 }
 

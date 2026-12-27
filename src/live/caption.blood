@@ -145,7 +145,7 @@ priv fn is_prefix_extension(old_tok: str, next_tok: str) -> bool {
 }
 
 /// Measures one caption string using real CoreText metrics at `FACE_MEDIUM`,
-/// falling back to `approx_text_w` in headless unit tests.
+/// falling back to `system_text_w` in headless unit tests.
 priv fn measure_live_str(panel_handle: u64, s: str) -> f32 needs { ui.WindowHost } {
     if s.len() == 0 { return 0.0 }
     if panel_handle != 0u64 {
@@ -154,7 +154,7 @@ priv fn measure_live_str(panel_handle: u64, s: str) -> f32 needs { ui.WindowHost
         let mw = ui.WindowHost.measure_text(panel_handle, sb.view_of(), LIVE_CAP_FONT_PT, ui.FACE_MEDIUM.to_u64(), empty_b.view_of())
         if mw > 0.1 { return mw }
     }
-    approx_text_w(s, LIVE_CAP_FONT_PT)
+    system_text_w(s, LIVE_CAP_FONT_PT)
 }
 
 priv fn clone_live_word(old: LiveWord) -> LiveWord {
@@ -248,7 +248,7 @@ pub fn LiveCaptionState.set_text_approx(mut st: LiveCaptionState, text: str) {
     let from = live_merge_from(st, tokens)
     let widths: Vec<f32> = []
     for i in from..tokens.len() {
-        widths.push(approx_text_w(tokens[i], LIVE_CAP_FONT_PT))
+        widths.push(system_text_w(tokens[i], LIVE_CAP_FONT_PT))
     }
     live_merge_apply(mut st, tokens, from, widths, 4.0)
 }

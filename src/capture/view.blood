@@ -88,15 +88,14 @@ priv enum CapturesUiAction {
     OpenScreenRecordingSettings
 }
 
-priv const capv_seg_offset_x: f32 = 88.0
 priv const capv_rail_y: f32 = DS_PAGE_CLIP_Y + DS_SPACE_3
 priv const capv_rail_h: f32 = 30.0
 priv const capv_rail_gap: f32 = 16.0
 priv const capv_body_top: f32 = capv_rail_y + capv_rail_h + DS_SPACE_3
 priv const capv_settings_base_y: f32 = DS_HEADER_H + DS_SECTION_DY + DS_SPACE_2
 priv const capv_row_h: f32 = 64.0
-priv const capv_row_radius: f32 = 12.0
-priv const capv_row_overhang: f32 = 8.0
+/// Selection and hover fill a row to its column; its content sits this far inside.
+priv const capv_row_pad: f32 = 8.0
 priv const capv_thumb_w: f32 = 64.0
 priv const capv_thumb_h: f32 = 40.0
 priv const capv_thumb_gap: f32 = 14.0
@@ -148,7 +147,7 @@ priv fn capv_header_clip(width: f32) -> ui.Rect {
 /// `[Captures | Settings]` segmented pill positioned beside the pane title in the fixed header.
 priv fn captures_mode_seg_rect(width: f32) -> ui.Rect {
     let w = segmented_w(capv_mode_seg_labels())
-    ui.Rect.new(pane_content_x(width) + capv_seg_offset_x, DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
+    ui.Rect.new(pane_header_tabs_x(pane_content_x(width), WindowTab.Captures), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
 }
 
 priv fn capv_header_labels_fit(width: f32) -> bool {
@@ -194,10 +193,10 @@ priv fn capv_tab_count(cs: CapturesUiState, idx: u64) -> u64 {
 
 priv fn capv_tab_w(cs: CapturesUiState, idx: u64) -> f32 {
     let lbl = CapturesFilter.from_index(idx).label()
-    let w = approx_text_w(lbl, DS_FONT_SUB) * 1.07
+    let w = approx_text_w(lbl, DS_FONT_SUB) * GEIST_MEDIUM
     if cs.rows.len() > 0 {
         let cstr = "${capv_tab_count(cs, idx)}"
-        w += 4.0 + approx_text_w(cstr, DS_FONT_MICRO)
+        w += 6.0 + tabular_text_w(cstr, DS_FONT_MICRO)
     }
     w
 }
@@ -285,7 +284,7 @@ priv fn capv_list_rect_n(width: f32, scroll_y: f32, n: u64, offset: f32) -> ui.R
 /// Bounds of visible capture row `pos` (0-based within filtered rows).
 priv fn captures_row_rect(width: f32, scroll_y: f32, cs: CapturesUiState, pos: u64) -> ui.Rect {
     let y = capv_body_top + capv_list_offset(cs) - scroll_y + pos.to_f32() * capv_row_h
-    ui.Rect.new(pane_content_x(width), y, pane_content_w(width), capv_row_h)
+    ui.Rect.new(pane_content_x(width) + capv_row_pad, y, pane_content_w(width) - capv_row_pad * 2.0, capv_row_h)
 }
 
 /// Trailing affordance `k` of a row: 0 = copy, 1 = reveal, 2 = trash, 3 = route, 4 = edit/open.
@@ -429,7 +428,7 @@ priv fn capv_thumb_tint(kind: CaptureKind, pal: Palette) -> ui.Color {
 priv fn capv_draw_thumb(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row: ui.Rect, kind: CaptureKind, clip: ui.Rect, pal: Palette) {
     let t = ui.Rect.new(row.x, row.y + (row.h - capv_thumb_h) * 0.5, capv_thumb_w, capv_thumb_h)
     let tint = capv_thumb_tint(kind, pal)
-    fb.quads.push(ui.engine.quad(t, clip, ui.engine.QUAD_RECT, 0u32, capv_row_radius - capv_row_overhang, 1.0, color_lerp(pal.group_bg, tint, 0.10), color_lerp(pal.group_border, tint, 0.18), 0.0, 0.0, 0.0, 1.0))
+    fb.quads.push(ui.engine.quad(t, clip, ui.engine.QUAD_RECT, 0u32, DS_R_BADGE, 1.0, color_lerp(pal.group_bg, tint, 0.10), color_lerp(pal.group_border, tint, 0.18), 0.0, 0.0, 0.0, 1.0))
     let sym = if kind is CaptureKind.Recording { "play.fill" } else if kind is CaptureKind.Annotation { "pencil.tip" } else { "photo" }
     push_symbol(mut fb, mut tb, ui.Rect.new(t.x + (t.w - 18.0) * 0.5, t.y + (t.h - 18.0) * 0.5, 18.0, 18.0), clip, sym, DS_FONT_EMPTY, ICON_WEIGHT_MEDIUM, tint)
 }
@@ -445,15 +444,15 @@ priv fn capv_draw_row(
     clip: ui.Rect,
     pal: Palette,
 ) {
-    let pill = ui.Rect.new(row.x - capv_row_overhang, row.y + 4.0, row.w + capv_row_overhang * 2.0, row.h - 8.0)
+    let pill = ui.Rect.new(row.x - capv_row_pad, row.y + 3.0, row.w + capv_row_pad * 2.0, row.h - 6.0)
     let fx = ptr.on(pill)
     let hot = !(fx is .Idle)
     let selected = idx == selected_idx
     if selected {
-        fill_rect(mut fb, pill, clip, capv_row_radius, pal.list_sel)
+        fill_rect(mut fb, pill, clip, DS_R_CARD, pal.list_sel)
     } else if hot {
         let fill = if fx is .Press { color_lerp(pal.row_hover, pal.button_press, 0.5) } else { pal.row_hover }
-        fill_rect(mut fb, pill, clip, capv_row_radius, fill)
+        fill_rect(mut fb, pill, clip, DS_R_CARD, fill)
     }
     capv_draw_thumb(mut fb, mut tb, row, item.kind, clip, pal)
     let is_annot = item.kind is CaptureKind.Annotation
@@ -461,7 +460,7 @@ priv fn capv_draw_row(
     let first_act_x = captures_row_action_rect(row, first_k).x
     let has_age = item.age.len() > 0
     let show_actions = hot || selected
-    let age_w = if has_age { approx_text_w(item.age, DS_FONT_CAPTION) * 1.1 + 2.0 } else { 0.0 }
+    let age_w = if has_age { tabular_text_w(item.age, DS_FONT_CAPTION) + 4.0 } else { 0.0 }
     let title_right = if has_age { row.x + row.w - age_w - DS_SPACE_3 } else { row.x + row.w }
     let detail_right = if show_actions { first_act_x - DS_SPACE_3 } else { row.x + row.w }
     let tx = row.x + capv_thumb_w + capv_thumb_gap
@@ -469,7 +468,7 @@ priv fn capv_draw_row(
     let dw = hex_dsp.f32_max(detail_right - tx, 40.0)
     let top = row.y + (row.h - 38.0) * 0.5
     let title = capv_strip_ext(item.name)
-    push_text(mut fb, mut tb, ui.Rect.new(tx, top, tw, 19.0), clip, meeting_truncate_w(title, tw, 13.5, 1.05), 13.5, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, pal.label_primary)
+    push_text(mut fb, mut tb, ui.Rect.new(tx, top, tw, 19.0), clip, meeting_truncate_w(title, tw, DS_FONT_BODY, GEIST_MEDIUM), DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_primary)
     push_text(mut fb, mut tb, ui.Rect.new(tx, top + 21.0, dw, 16.0), clip, meeting_truncate_w(item.detail, dw, DS_FONT_SUB, 1.0), DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
     if has_age {
         let age_ink = if selected { pal.label_secondary } else { pal.label_tertiary }
@@ -522,7 +521,7 @@ priv fn capv_draw_filter_rail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, w
         let active = k == active_idx
         let hot = !(ptr.on(slop(tr, 4.0)) is .Idle)
         let lbl = CapturesFilter.from_index(k).label()
-        let lbl_w = approx_text_w(lbl, DS_FONT_SUB) * 1.07
+        let lbl_w = approx_text_w(lbl, DS_FONT_SUB) * GEIST_MEDIUM
         let ink = if active || hot { pal.label_primary } else { pal.label_secondary }
         let ty = text_top(tr.y, tr.h - 2.0, DS_FONT_SUB)
         push_text(mut fb, mut tb, ui.Rect.new(tr.x, ty, lbl_w + 4.0, 16.0), clip, lbl, DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, ink)
@@ -530,7 +529,7 @@ priv fn capv_draw_filter_rail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, w
             let cstr = "${capv_tab_count(cs, k)}"
             let cink = if active || hot { pal.label_secondary } else { pal.label_tertiary }
             let cy = text_top(tr.y, tr.h - 2.0, DS_FONT_MICRO)
-            push_text(mut fb, mut tb, ui.Rect.new(tr.x + lbl_w + 4.0, cy, tr.w - lbl_w, 15.0), clip, cstr, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_LEFT, cink)
+            push_text(mut fb, mut tb, ui.Rect.new(tr.x + lbl_w + 6.0, cy, tr.w - lbl_w, 16.0), clip, cstr, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_LEFT, cink)
         }
         if active {
             fill_rect(mut fb, ui.Rect.new(tr.x, rail_bot - 2.0, tr.w, 2.0), clip, 1.0, pal.accent_ink)
@@ -575,13 +574,12 @@ priv fn draw_captures_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, widt
         push_symbol(mut fb, mut tb, ui.Rect.new(b.x + DS_ROW_PX, cy - 9.0, 18.0, 18.0), clip, "exclamationmark.triangle.fill", DS_FONT_TITLE, ICON_WEIGHT_MEDIUM, pal.warning)
         let show_btn = host_overlays_supported()
         let btn = captures_screen_banner_button(width, scroll_y)
-        let tx = b.x + DS_ROW_PX + 18.0 + DS_SPACE_3
+        let tx = b.x + DS_ROW_PX + DS_ROW_ICON_W
         let tw = if show_btn { btn.x - DS_SPACE_3 - tx } else { b.x + b.w - DS_ROW_PX - tx }
-        let top = b.y + (b.h - 33.0) * 0.5
         let banner_title = if std.os.macos() { "Screen Recording access needed" } else if show_btn { "Screen capture access needed" } else { "Screen capture unavailable on Linux" }
         let banner_sub = if show_btn { "Needed for screenshots, OCR, and screen recordings." } else { "Missing grim (Wayland) or maim/scrot (X11). Overlays not yet supported." }
-        push_text(mut fb, mut tb, ui.Rect.new(tx, top, tw, 18.0), clip, banner_title, DS_FONT_BODY, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, pal.label_primary)
-        push_text(mut fb, mut tb, ui.Rect.new(tx, top + 18.0, tw, 15.0), clip, banner_sub, DS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
+        push_text(mut fb, mut tb, text_line(tx, cy - DS_ROW_TITLE_DY, tw, DS_FONT_BODY), clip, banner_title, DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_primary)
+        push_text(mut fb, mut tb, text_line(tx, cy + DS_ROW_DETAIL_DY, tw, DS_FONT_SUB), clip, banner_sub, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
         if show_btn {
             draw_push_button(mut fb, mut tb, btn, clip, "", "Open Settings", ButtonTone.OnCard, ptr.on(btn), pal)
         }
@@ -605,7 +603,7 @@ priv fn draw_captures_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, widt
         }
         return
     }
-    let list_clip = rect_intersect(ui.Rect.new(area.x - capv_row_overhang - 2.0, area.y, area.w + capv_row_overhang * 2.0 + 4.0, area.h), clip)
+    let list_clip = rect_intersect(area, clip)
     if list_clip.h <= 0.0 { return }
     for pos in 0..n {
         let row = captures_row_rect(width, scroll_y, cs, pos)
@@ -682,7 +680,7 @@ priv fn captures_pane_click(width: f32, height: f32, scroll_y: f32, cs: Captures
         return .None
     }
     let area = capv_list_rect_n(width, scroll_y, n, capv_list_offset(cs))
-    let hit_area = ui.Rect.new(area.x - capv_row_overhang, area.y, area.w + capv_row_overhang * 2.0, area.h)
+    let hit_area = area
     if !rect_contains(hit_area, x, y) { return .None }
     let pos = std.f32.floor((y - area.y) / capv_row_h).to_u64()
     if pos >= n { return .None }

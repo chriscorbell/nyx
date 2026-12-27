@@ -7,8 +7,7 @@ priv fn mdv_test_center(r: ui.Rect) -> (f32, f32) {
 
 priv fn mdv_test_mode_card(width: f32, scroll_y: f32, i: u64) -> ui.Rect {
     let lay = modes_add_layout(width)
-    let y = lay.list_top - scroll_y + i.to_f32() * (84.0 + DS_SPACE_3)
-    ui.Rect.new(pane_content_x(width), y, pane_content_w(width), 84.0)
+    mdv_mode_card_rect(pane_content_x(width), pane_content_w(width), lay.list_top - scroll_y, i)
 }
 
 priv fn mdv_test_mode_trash(card: ui.Rect) -> ui.Rect {
@@ -20,8 +19,8 @@ priv fn mdv_test_style_click(card: ui.Rect, idx: u64) -> (f32, f32) {
     let w1 = segment_w("Polished")
     let w2 = segment_w("Casual")
     let w3 = segment_w("Notes")
-    let sx = card.x + DS_ROW_PX
-    let sy = card.y + DS_ROW_H + (DS_ROW_H - DS_SEG_H) * 0.5
+    let sx = card.x + DS_ROW_PX + DS_SEG_INSET
+    let sy = card.y + DS_ROW_H
     let cy = sy + DS_SEG_H * 0.5
     let x = if idx == 0u64 {
         sx + w0 * 0.5
@@ -36,7 +35,7 @@ priv fn mdv_test_style_click(card: ui.Rect, idx: u64) -> (f32, f32) {
 }
 
 priv fn mdv_test_toggle_click(card: ui.Rect, which: u64) -> (f32, f32) {
-    let y = card.y + DS_ROW_H + (DS_ROW_H - DS_BUTTON_H) * 0.5
+    let y = card.y + DS_ROW_H
     let right = card.x + card.w - DS_ROW_PX
     let w_cjk = push_button_w("", "CJK")
     let w_send = push_button_w("", "Send")
@@ -91,11 +90,10 @@ test "modes pane clicks switch subtabs, add entries, and clip list clicks to the
     let w = DS_WINDOW_W
     let h = DS_WINDOW_H
     let ms = ModesUiState {}
-    let hdr_w = segment_w("Modes") + segment_w("Commands")
-    let hdr = pane_header_accessory_rect(w, hdr_w, DS_SEG_H)
+    let hdr = mdv_header_seg_rect(w)
     let hy = hdr.y + DS_SEG_H * 0.5
-    let x_cmd = hdr.x + segment_w("Modes") + segment_w("Commands") * 0.5
-    let x_modes = hdr.x + segment_w("Modes") * 0.5
+    let x_cmd = hdr.x + DS_SEG_INSET + segment_w("Modes") + segment_w("Commands") * 0.5
+    let x_modes = hdr.x + DS_SEG_INSET + segment_w("Modes") * 0.5
     assert modes_pane_click(w, h, 0.0, ms, x_cmd, hy) == .Some(ModesUiAction.SetSubTab { sub: ModesSubTab.Commands })
     assert modes_pane_click(w, h, 0.0, ms, x_modes, hy) == .Some(ModesUiAction.SetSubTab { sub: ModesSubTab.Modes })
     ms.subtab = ModesSubTab.Commands
@@ -108,10 +106,11 @@ test "modes pane clicks switch subtabs, add entries, and clip list clicks to the
     ms.subtab = ModesSubTab.Modes
     assert modes_pane_click(w, h, 0.0, ms, ax, ay) == .Some(ModesUiAction.AddEntry)
     ms.modes.push(DictationMode { id: "global", name: "Global", is_global: true })
-    let clipped = mdv_test_mode_card(w, 160.0, 0)
-    let (cx, cy) = mdv_test_style_click(clipped, 0)
-    assert cy < DS_PAGE_CLIP_Y
-    assert modes_pane_click(w, h, 160.0, ms, cx, cy) == .None
+    // Scrolled until the first card's controls are behind the add bar.
+    let scroll = mdv_card_h
+    let (cx, cy) = mdv_test_style_click(mdv_test_mode_card(w, scroll, 0), 0)
+    assert cy < lay.list_top - DS_SPACE_1
+    assert modes_pane_click(w, h, scroll, ms, cx, cy) == .None
     let (nx, ny) = mdv_test_style_click(mdv_test_mode_card(w, 0.0, 0), 0)
     assert modes_pane_click(w, h, 0.0, ms, nx, ny) == .Some(ModesUiAction.SetModeStyle { index: 0, style: DictationStyle.Verbatim })
 }
