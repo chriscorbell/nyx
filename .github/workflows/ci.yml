@@ -125,11 +125,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # The runner image already has what these two need, so they run while apt works.
+      # The "Finish" steps below wait for them.
+      - name: Start building transcribe.cpp and installing the Blood toolchain
+        run: |
+          set -euo pipefail
+          CMAKE_GENERATOR=Ninja bash scripts/ci-background.sh start transcribe bash scripts/build-transcribe.sh linux-x86_64 --install
+          bash scripts/ci-background.sh start toolchain bash scripts/install-toolchain.sh
+
       - name: Install Linux build dependencies
         run: |
           set -euo pipefail
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-upgrade \
             build-essential clang clang-19 cmake ninja-build pkg-config \
             curl unzip jq dpkg-dev \
             libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
@@ -141,16 +149,14 @@ jobs:
           chmod 0700 "$cache_dir"
           printf 'BLOOD_CACHE_DIR=%s\n' "$cache_dir" >> "$GITHUB_ENV"
 
-      - name: Install pinned Blood toolchain
+      - name: Finish installing pinned Blood toolchain
         run: |
           set -euo pipefail
-          bash scripts/install-toolchain.sh
+          bash scripts/ci-background.sh finish toolchain
           bash scripts/bootstrap.sh
 
-      - name: Build pinned transcribe.cpp (linux-x86_64)
-        run: |
-          set -euo pipefail
-          CMAKE_GENERATOR=Ninja bash scripts/build-transcribe.sh linux-x86_64 --install
+      - name: Finish building pinned transcribe.cpp (linux-x86_64)
+        run: bash scripts/ci-background.sh finish transcribe
 
       - name: Run workspace tests
         if: startsWith(matrix.part, 'test-')
