@@ -7,6 +7,7 @@ namespace hex
 pub enum OnboardingStep {
     Welcome
     Demo
+    Writing
     Microphone
     Accessibility
     ModelWait
@@ -18,6 +19,7 @@ pub fn OnboardingStep.slug(s: OnboardingStep) -> str {
     match s {
         OnboardingStep.Welcome => "welcome"
         OnboardingStep.Demo => "demo"
+        OnboardingStep.Writing => "writing"
         OnboardingStep.Microphone => "microphone"
         OnboardingStep.Accessibility => "accessibility"
         OnboardingStep.ModelWait => "model_wait"
@@ -30,6 +32,7 @@ pub fn OnboardingStep.from_slug(raw: str) -> Option<OnboardingStep> {
     let t = std.text.lower(raw.trim())
     if t == "welcome" { .Some(.Welcome) }
     else if t == "demo" { .Some(.Demo) }
+    else if t == "writing" { .Some(.Writing) }
     else if t == "microphone" || t == "mic" { .Some(.Microphone) }
     else if t == "model_wait" || t == "download" { .Some(.ModelWait) }
     else if t == "try_it" || t == "try" { .Some(.TryIt) }
@@ -64,6 +67,8 @@ priv enum PracticeObservation {
 priv enum OnboardingAction {
     PickSlot { slot: u64 }
     PickInstalled { path: str }
+    /// The writing model, or basic cleanup with `.None`. It is fetched once the page is left.
+    PickWriting { slot: Option<u64> }
     Continue
     /// Back to the list of models.
     Back
@@ -94,6 +99,7 @@ priv enum OnboardingEffect {
     None
     StartDownload { slot: u64 }
     CancelDownload
+    UseWriting { slot: Option<u64> }
     PickModelFile
     OpenPrivacy { pane: PrivacyPane }
     ToggleLogin
@@ -114,6 +120,8 @@ pub struct OnboardingEnv {
     priv model_state: AsrReadyState = AsrReadyState.Loading
     priv download: ModelDownloadSnap = ModelDownloadSnap {}
     priv no_model: bool = false
+    /// Writing models can run here.
+    priv writes: bool = false
 }
 
 /// The model is on this computer, so the practice can open while it still loads.
@@ -150,6 +158,9 @@ pub struct OnboardingState {
     priv picked: bool = false
     /// The model was here all along: no download follows along the top.
     priv had_model: bool = false
+    /// The writing model picked so far, and whether its page is done with.
+    priv writing: Option<u64> = Option<u64>.None
+    priv wrote: bool = false
     priv mic_asked: bool = false
     priv mic_denied: bool = false
     priv ax_asked: bool = false

@@ -40,6 +40,7 @@ pub struct OnbReady {
     priv login: OnbLogin
     priv toggle: ui.Rect
     priv next: Vec<OnbSpot>
+    priv later_y: f32
 }
 
 priv fn onb_ready(v: OnbCanvas, login: OnbLogin, brand: str) -> OnbReady {
@@ -57,7 +58,7 @@ priv fn onb_ready(v: OnbCanvas, login: OnbLogin, brand: str) -> OnbReady {
         (OnboardingAction.TryAgain, "Try again", OnbButtonSpec { kind: .Neutral }),
         (OnboardingAction.Finish { open_settings: false }, "Start using ${brand}", OnbButtonSpec { kind: .Contrast }),
     ])
-    OnbReady { mark_y: top, copy_y, home, ask_y, ask_x, login, toggle: ui.Rect.new(ask_x + q_w + 12.0, ask_y, button_w, ONB_BUTTON_H), next }
+    OnbReady { mark_y: top, copy_y, home, ask_y, ask_x, login, toggle: ui.Rect.new(ask_x + q_w + 12.0, ask_y, button_w, ONB_BUTTON_H), next, later_y: home.y + home.h + 20.0 + ask + ONB_BUTTON_H + 18.0 }
 }
 
 pub fn OnbReady.spots(lay: OnbReady) -> Vec<OnbSpot> {
@@ -112,8 +113,8 @@ priv fn draw_login(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas
 }
 
 /// "Hex is ready". The mark grows out of `from`, the meter it was a moment ago, or else drops in.
-/// `login_on` is how long ago launching at login was switched on.
-priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas, lay: OnbReady, brand: str, labels: [str], verb: str, from: Option<ui.Rect>, login_on: f32) {
+/// `login_on` is how long ago launching at login was switched on, and `later` what is still coming.
+priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas, lay: OnbReady, brand: str, labels: [str], verb: str, from: Option<ui.Rect>, login_on: f32, later: str) {
     let p = v.p
     let c = p.c
     let cx = v.w * 0.5
@@ -145,5 +146,6 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
     }
     let next = onb_mark(fb)
     for s in lay.next { s.draw(mut fb, mut tb, v, c.bg_deep) }
+    if later.len() > 0 { onb_text_mid(mut fb, mut tb, p, cx, lay.later_y, later, ONB_SMALL, c.muted) }
     onb_settle(mut fb, next, v.arrive(v.now, cx, lay.next[0].rect.y + 14.0))
 }

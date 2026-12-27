@@ -163,7 +163,7 @@ jobs:
           export SOURCE_DATE_EPOCH
           ver="0.0.0-dev-${GITHUB_RUN_NUMBER}"
           deb_ver="${ver//-/\~}"
-          pkg_dir="Hex-linux-x64"
+          pkg_dir="Nyx-linux-x64"
           tar_name="${pkg_dir}.tar.gz"
           deb_name="${pkg_dir}.deb"
           work="$RUNNER_TEMP/linux-pkg"
@@ -212,12 +212,12 @@ jobs:
           Installed-Size: ${installed_kb}
           Maintainer: Nyx contributors <chriscorbell@users.noreply.github.com>
           Homepage: https://github.com/chriscorbell/nyx
-          Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1, curl
+          Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libssl3t64 | libssl3, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1, curl
           Recommends: mesa-vulkan-drivers, libasound2t64 | libasound2, libpulse0, libdbus-1-3, wl-clipboard, wtype, xdg-utils
-          Description: Hex voice dictation (Blood beta)
+          Description: Nyx voice dictation (beta)
            Local voice dictation and transcription written in Blood.
            Installs under /opt/nyx with a /usr/bin/nyx symlink so it can
-           coexist alongside the stable hex package.
+           coexist alongside the hex package.
           CONTROL
           chmod 0644 "$deb_root/DEBIAN/control"
           dpkg-deb --root-owner-group --build "$deb_root" "$out_dir/$deb_name"
@@ -232,6 +232,7 @@ jobs:
           test -f "$tar_dsp"
           test -f "$unpack/$pkg_dir/lib/libwgpu_native.so"
           test -f "$unpack/$pkg_dir/share/nyx/icons/ruby.png"
+          "$unpack/$pkg_dir/lib/nyx/polish/llama-server" --version
           test -f "$unpack/$pkg_dir/share/nyx/shaders/hex_hud.wgsl"
 
           tar_dyn="$(readelf -d "$tar_bin")"

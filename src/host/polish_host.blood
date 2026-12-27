@@ -8,12 +8,12 @@ priv fn host_self_path() -> str needs { std.sys.Process } {
     std.sys.Process.self_path() ?? ""
 }
 
-/// Where llama-server is: in the app bundle, or beside a development build. Empty when this copy of
+/// Where llama-server is: in the app bundle, installed next to `bin`, or beside a development build. Empty when this copy of
 /// Nyx came without it.
 priv fn host_polish_server_path(exe_path: str) -> str needs { std.sys.Fs } {
     if exe_path.len() == 0 { return "" }
     let here = path_dirname(exe_path)
-    for dir in ["${path_dirname(here)}/Helpers/polish", "${here}/polish/engine"] {
+    for dir in ["${path_dirname(here)}/Helpers/polish", "${path_dirname(here)}/lib/nyx/polish", "${here}/polish/engine"] {
         let path = path_join(dir, POLISH_SERVER_NAME)
         let found = try {
             let _ = std.sys.Fs.stat(path)?
@@ -65,4 +65,16 @@ priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, k
     } catch {
         std.sys.IoError { .. } => .None
     }
+}
+
+/// How much memory this computer has, and which chip if it's a Mac.
+priv fn host_polish_hardware() -> PolishHardware needs { std.sys.Process, std.sys.Fs } {
+    if std.os.macos() {
+        let said = host_command_output("/usr/sbin/sysctl", ["-n", "hw.memsize", "machdep.cpu.brand_string"]) ?? ""
+        return polish_hardware_from_sysctl(said)
+    }
+    if std.os.linux() {
+        return polish_hardware_from_meminfo((try std.sys.Fs.read_text("/proc/meminfo")).ok() ?? "")
+    }
+    PolishHardware {}
 }

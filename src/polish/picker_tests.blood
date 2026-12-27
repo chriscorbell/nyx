@@ -1,0 +1,146 @@
+/// Choosing a writing model: what the settings list offers and does, how a pick is fetched and goes into
+/// use, and how the computer is read.
+namespace hex
+
+priv const M_PRO: str = "25769803776\nApple M5 Pro\n"
+
+/// Settings on a computer with room for both models and neither downloaded.
+priv fn picker_snap() -> SettingsSnap {
+    let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.default())
+    snap.polish = PolishSnap { available: true, hardware: polish_hardware_from_sysctl(M_PRO) }
+    snap
+}
+
+/// Presses choice `i` of the open list.
+priv fn press_choice(mut st: HistoryUiState, snap: SettingsSnap, i: u64) -> HistoryUiAction {
+    st.picker = .Polish
+    let r = picker_row_rect(general_layout(st.width, snap, general_open_target(st)).polish_list, i)
+    general_click(mut st, snap, r.x + 60.0, r.y + 10.0)
+}
+
+test "polish hardware: chip and memory" {
+    let mac = polish_hardware_from_sysctl(M_PRO)
+    assert mac == PolishHardware { memory_gb: 24, chip: "Apple M5 Pro" }
+    assert polish_hardware_from_sysctl("") == PolishHardware {}
+    // A 16 GB computer reports less, because its firmware keeps some.
+    assert polish_hardware_from_meminfo("MemTotal:       15958000 kB\nMemFree: 1 kB\n") == PolishHardware { memory_gb: 16 }
+    assert polish_hardware_from_meminfo("nothing here") == PolishHardware {}
+}
+
+test "polish list: the row is there only with an engine, and opens its list" {
+    let st = HistoryUiState.new()
+    let snap = picker_snap()
+    let lay = general_layout(st.width, snap, general_open_target(st))
+    assert lay.polish_row.h > 0.0 && lay.mic_row.y > lay.polish_row.y
+    assert general_click(mut st, snap, lay.polish_row.x + 40.0, lay.polish_row.y + 10.0) == .RefreshDevices
+    assert st.picker == .Polish
+
+    snap.polish.available = false
+    st.picker = .Closed
+    let bare = general_layout(st.width, snap, general_open_target(st))
+    assert bare.polish_row.h == 0.0 && bare.mic_row.y == bare.model_row.y + DS_ROW_H
+    assert general_click(mut st, snap, bare.mic_row.x + 40.0, bare.mic_row.y + 1.0) == .RefreshDevices
+    assert st.picker == .Mic
+}
+
+test "polish list: what a press does, and what the row says" {
+    let st = HistoryUiState.new()
+    let snap = picker_snap()
+    let big: Option<u64> = .Some(MODEL_SLOT_POLISH_4B)
+    let small: Option<u64> = .Some(MODEL_SLOT_POLISH_2B)
+    assert polish_row_label(snap) == "Basic cleanup"
+    // A model that has to be fetched keeps the list open.
+    assert press_choice(mut st, snap, 0) == .Polish { act: .Pick { slot: big } }
+    assert st.picker == .Polish
+
+    snap.polish.wanted = big
+    assert polish_row_label(snap) == "Waiting its turn"
+    snap.download = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_POLISH_4B, bytes_done: 42, bytes_total: 100 }
+    assert polish_row_label(snap) == "Downloading 42%"
+    assert press_choice(mut st, snap, 0) == .Polish { act: .Stop }
+    snap.download = ModelDownloadSnap {}
+    snap.polish.stopped = true
+    assert polish_row_label(snap) == "Download stopped"
+    assert press_choice(mut st, snap, 0) == .Polish { act: .Pick { slot: big } }
+
+    // One that is here takes effect at once, and so does going without.
+    snap.polish = PolishSnap { chosen: big, on_disk: 3, state: .Ready, ..snap.polish }
+    snap.polish.wanted = .None
+    assert polish_row_label(snap) == "Qwen3.5 4B"
+    assert press_choice(mut st, snap, 1) == .Polish { act: .Pick { slot: small } }
+    assert st.picker == .Closed
+    assert press_choice(mut st, snap, 2) == .Polish { act: .Pick { slot: .None } }
+    snap.polish.on_disk = 2
+    assert polish_row_label(snap) == "Not downloaded"
+    snap.cleanup_enabled = false
+    assert polish_row_label(snap) == "Off"
+
+    // Too big for the computer: nothing happens, unless it is here already.
+    snap.polish.on_disk = 0
+    snap.polish.hardware.memory_gb = 8
+    assert press_choice(mut st, snap, 0) == HistoryUiAction.None
+    assert polish_needs_label(MODEL_SLOT_POLISH_4B) == "Needs 16 GB of memory" && polish_needs_label(MODEL_SLOT_POLISH_2B) == "Needs 8 GB of memory"
+    snap.polish.on_disk = 1
+    assert press_choice(mut st, snap, 0) == .Polish { act: .Pick { slot: big } }
+}
+
+test "polish pick: fetched after speech, used once it lands, remembered between launches" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.StatusHost } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = polish_app(mut db)
+        let tmp = std.r#test.TempDir.with_prefix("nyx-polish-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        app.settings.nyx_home = home.clone()
+        app.polish.server_path = "/engine/llama-server"
+        let slot: Option<u64> = .Some(MODEL_SLOT_POLISH_2B)
+        assert !PolishSnap { asked: load_text_setting(mut db, "polish_model") is .Some }.asked
+
+        apply_polish_act(mut app, .Pick { slot }, mut db)
+        assert app.settings.polish.wanted == slot && app.settings.polish.chosen is .None && app.settings.polish.asked
+        assert load_text_setting(mut db, "polish_wanted") == .Some("qwen3.5-2b")
+        // No speech model yet: that one goes first.
+        assert polish_fetches(app) is .None
+        app.history.models = [InstalledModel { path: "/m/a.gguf", filename: "a.gguf", display_name: "A", size_mb: 1, active: true }]
+        assert polish_fetches(app) == slot
+
+        // A failure waits to be asked again.
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, DL_STATE_FAILED, mut db)
+        assert app.settings.polish.stopped && polish_fetches(app) is .None
+        apply_polish_act(mut app, .Pick { slot }, mut db)
+        assert polish_fetches(app) == slot
+
+        // It lands. A link stands in for 1.3 GB.
+        std.sys.Fs.make_dir_all(polish_models_dir(home))?
+        std.sys.Fs.symlink("/nowhere", polish_model_path(home, MODEL_SLOT_POLISH_2B))?
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, DL_STATE_DONE, mut db)
+        assert app.settings.polish.chosen == slot && app.settings.polish.wanted is .None && polish_fetches(app) is .None
+        assert app.polish.model_path == polish_model_path(home, MODEL_SLOT_POLISH_2B) && app.polish.restart
+        assert load_text_setting(mut db, "polish_model") == .Some("qwen3.5-2b") && load_text_setting(mut db, "polish_wanted") == .Some("")
+
+        // Moving up keeps the small one at work meanwhile, and giving up keeps it for good.
+        apply_polish_act(mut app, .Pick { slot: .Some(MODEL_SLOT_POLISH_4B) }, mut db)
+        assert app.settings.polish.chosen == slot && app.settings.polish.wanted == .Some(MODEL_SLOT_POLISH_4B)
+        assert app.polish.model_path == polish_model_path(home, MODEL_SLOT_POLISH_2B)
+        apply_polish_act(mut app, .Stop, mut db)
+        assert app.settings.polish.chosen == slot && app.settings.polish.wanted is .None
+
+        // Basic cleanup ends the engine and counts as an answer.
+        apply_polish_act(mut app, .Pick { slot: .None }, mut db)
+        assert app.polish.model_path == "" && load_text_setting(mut db, "polish_model") == .Some("")
+        assert onb_writing_start(app.settings.polish) is .None
+    }
+}
+
+test "polish download: speech and cleanup models cut in" {
+    let rt = ModelDownloadRuntime { active_job_id: 3 }
+    let snap = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_POLISH_4B }
+    assert dl_cuts_in(rt, snap, MODEL_SLOT_PARAKEET) && dl_cuts_in(rt, snap, MODEL_SLOT_CLEANUP)
+    assert !dl_cuts_in(rt, snap, MODEL_SLOT_POLISH_2B)
+    snap.slot = MODEL_SLOT_COHERE
+    assert !dl_cuts_in(rt, snap, MODEL_SLOT_PARAKEET)
+    rt.active_job_id = 0
+    snap.slot = MODEL_SLOT_POLISH_4B
+    assert !dl_cuts_in(rt, snap, MODEL_SLOT_PARAKEET)
+}

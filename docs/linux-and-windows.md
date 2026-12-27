@@ -24,6 +24,18 @@ churning `src/host/*.blood` while the ports stabilize).
 - **Linux:** `$XDG_DATA_HOME/hex` (when absolute), else `~/.local/share/hex`
 - **Windows:** `%APPDATA%/hex` (else `%USERPROFILE%/AppData/Roaming/hex`) for roaming data; `shared_hex_local_dir_env()` uses `%LOCALAPPDATA%/hex` (else `%USERPROFILE%/AppData/Local/hex`) for machine-local models
 
+## Writing model engine
+
+`scripts/install-toolchain.sh` also runs `scripts/fetch-polish-engine.sh`, which downloads a pinned llama.cpp release
+build, checks its SHA-256 and keeps `llama-server` with its libraries in `.build/polish/engine`.
+
+| Platform | Engine | Notes |
+|---|---|---|
+| macOS `arm64` | Metal | Bundled in `Contents/Helpers/polish`. |
+| Linux `x86_64` | Vulkan, or CPU without a GPU | Installed in `lib/nyx/polish`. Needs OpenSSL 3 (`libssl3`). |
+| Linux `arm64` | Vulkan, or CPU without a GPU | Not yet run. |
+| macOS `x86_64`, Windows | None yet | Setup and Settings offer basic cleanup only. |
+
 ## Building `transcribe.cpp` static libs
 
 Static archives are never committed (`.build/` and `libs/hex_host/vendor/` are gitignored).

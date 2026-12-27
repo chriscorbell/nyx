@@ -10,10 +10,11 @@ Measured on Linux x86_64 with a 32-core CPU unless noted:
 
 | Check | Result |
 |---|---|
-| Test suite | 791/791 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
+| Test suite | 811/811 pass, 0 lint findings, C host tests clean under address and undefined-behavior sanitizers |
 | Release build | 33 s compile, 18 MB binary |
 | Parakeet 0.6B, CPU only | 11.0 s of speech in 491 ms, 12.0 s in 538 ms |
-| macOS on an M5 Pro | 791/791 pass, dev app builds and signs in 26 s |
+| macOS on an M5 Pro | 811/811 pass, dev app builds and signs in 20 s |
+| Writing model on an M5 Pro | Qwen3.5 4B gets 146 of 149 test dictations right, about 240 ms median |
 | Windows, live microphones, live paste | Not tested in this fork yet |
 
 Upstream reports a 96 ms median from end of capture to paste for Parakeet on macOS.
@@ -28,7 +29,11 @@ Upstream reports a 96 ms median from end of capture to paste for Parakeet on mac
    reformat, but it can't write new words. It ships only as a CoreML bundle, so Linux and Windows
    have stubs.
 
-No language model is involved anywhere. These are real outputs of the rule stage, with the filler,
+3. **Writing model, Apple silicon and Linux, English only, optional.** Qwen3.5 4B or 2B, picked in setup
+   or Settings and run by a bundled `llama-server` in its own process. It rewrites the raw transcript,
+   and the result is pasted only if it passes the meaning check in time. Otherwise steps 1 and 2 stand.
+
+The table shows why step 3 exists. These are real outputs of the rule stage alone, with the filler,
 tech-word and spoken-formatting switches on (typed input, without the punctuation a speech model
 would add):
 
@@ -39,12 +44,11 @@ would add):
 | first we need to fix the login bug second update the docs and third ship the release | First we need to fix the login bug second update the docs and third ship the release | A three-item numbered list |
 | let's use post gress and type script with next js | Let's use post gress and type script with next js | Let's use Postgres and TypeScript with Next.js. |
 
-Smart Cleanup should handle much of row 1 on macOS. Nothing in the app can do rows 2 and 3.
+Smart Cleanup handles much of row 1 on macOS. Rows 2 and 3 need the writing model.
 
 ### Gaps against Hex 3
 
 - Meeting summaries and chapters can be stored, searched and shown, but nothing generates them.
-- There is no rewrite step. Hex 3 has an optional one that goes through OpenCode.
 
 ## Principles
 
@@ -93,7 +97,8 @@ words; zero changed numbers, names or negations on the benchmark set.
 - [x] Own name, bundle IDs and data folder, with upstream's update feed removed.
 - [x] Repeatable upstream sync that renames before it merges.
 - [x] Faster test script, and a macOS build-and-test loop over SSH.
-- [ ] CI on `main`: Linux passes. Windows failed on a rename bug, now fixed but not yet rerun.
+- [ ] CI on `main`: Linux passes. Windows passes its 793 Blood tests, then failed one audio test on
+  timing; that test now waits longer.
 - [ ] Own icon and artwork, replacing Hex's.
 - [ ] Own model folder. Nyx still reads and writes Hex 3's shared one.
 
@@ -106,10 +111,18 @@ words; zero changed numbers, names or negations on the benchmark set.
 - [ ] Time it on a base M-series Mac with 8 or 16 GB, and on Linux and Windows.
 
 ### 2. Polish
+- [x] A bundled engine in its own process, with a time limit, a meaning check and a fallback.
+- [x] Setup and Settings offer the tested models, suggest one for the computer's chip and memory, and
+  download it after the speech model.
+- [ ] Bundle the engine on Windows and Intel Macs. They only have basic cleanup today.
+- [ ] Suggest a model by measuring its speed on the computer. Plain M-series chips get the 2B by
+  estimate, and Linux gets no suggestion.
 - Add Apple's on-device model to the comparison.
 - Fix the two cleanup bugs the benchmark found: "Wait 30 seconds" losing "Wait", and "so, so sorry"
   losing a "so".
-- Helper process, deadlines, meaning check, fallback, early polishing of finished segments.
+- Polish finished segments while the user is still talking.
+- Teach the meaning check to catch more dropped negations, hedges and clauses. `guard_test.py` counts
+  what it misses.
 - Settings: one clear level control, per-app overrides, and a live before-and-after preview.
 - A shortcut to restore the raw words, and "polish the selected text" by voice.
 

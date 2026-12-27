@@ -84,6 +84,8 @@ priv struct ModelDownloadRuntime {
     active_job_id: u64 = 0
     handled_job_id: u64 = 0
     last_pct: u64 = 0
+    /// A model that cut in on a Polish download and starts once that one has let go.
+    next_slot: Option<u64> = Option<u64>.None
 }
 
 priv fn dl_action_allowed(rt: ModelDownloadRuntime, act: ModelDownloadAction) -> bool {
@@ -91,6 +93,11 @@ priv fn dl_action_allowed(rt: ModelDownloadRuntime, act: ModelDownloadAction) ->
         ModelDownloadAction.Start { slot } => rt.active_job_id == 0 && (slot != MODEL_SLOT_CLEANUP || cleanup_model_download_supported())
         ModelDownloadAction.Cancel => true
     }
+}
+
+/// Speech and cleanup models don't wait for a Polish model, which is bigger and only makes text nicer.
+priv fn dl_cuts_in(rt: ModelDownloadRuntime, snap: ModelDownloadSnap, slot: u64) -> bool {
+    rt.active_job_id != 0 && slot_is_polish(snap.slot) && !slot_is_polish(slot)
 }
 
 priv fn dl_reserve_job(mut rt: ModelDownloadRuntime) -> Option<u64> {
@@ -173,10 +180,17 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
             app.history.dirty = true
         }
         ModelDownloadAction.Start { slot } => {
+            if dl_cuts_in(app.downloads, app.settings.download, slot) {
+                // The Polish model keeps what it has and goes on afterwards.
+                app.downloads.next_slot = .Some(slot)
+                host_download_cancel()
+                return
+            }
             if !dl_action_allowed(app.downloads, act) { return }
             let .Some(m) = core_download_model(slot) else { return }
-            let dir = live_hex_models_dir(app.settings)
+            let dir = if slot_is_polish(slot) { polish_models_dir(app.settings.nyx_home) } else { live_hex_models_dir(app.settings) }
             if dir.len() == 0 {
+                if slot_is_polish(slot) { app.settings.polish.stopped = true }
                 app.history.status_note = "Could not locate models folder"
                 app.history.dirty = true
                 return
@@ -192,6 +206,7 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
                 std.sys.Stdio.eprintln("[nyx] model_download start slot=${slot} file=${m.filename} bytes=${m.bytes}")
             } else {
                 app.settings.download.failed_slot = slot + 1
+                if slot_is_polish(slot) { app.settings.polish.stopped = true }
                 app.history.status_note = "Could not start download for ${m.display_name}"
                 app.history.dirty = true
             }
@@ -199,15 +214,27 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
     }
 }
 
-priv fn step_model_downloads(mut app: LiveRuntime)
-    needs { hex_host.StatusHost, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+/// Starts a download that had to wait for its turn.
+priv fn start_waiting_download(mut app: LiveRuntime)
+    needs { hex_host.StatusHost, hex_host.PasteHost, std.sys.Env, std.sys.Stdio }
+{
+    let cut_in = Option.take(mut app.downloads.next_slot)
+    let next = if cut_in is .Some { cut_in } else { polish_fetches(app) }
+    if next is .Some(slot) { apply_model_download_action(mut app, .Start { slot }) }
+}
+
+priv fn step_model_downloads(mut app: LiveRuntime, mut db: bsqlite.Database)
+    needs { hex_host.StatusHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Env, std.sys.Stdio }
 {
     let warming = app.cleanup_loader.is_active()
     if warming != app.settings.download.cleanup_warming {
         app.settings.download.cleanup_warming = warming
         app.history.dirty = true
     }
-    if app.downloads.active_job_id == 0 { return }
+    if app.downloads.active_job_id == 0 {
+        start_waiting_download(mut app)
+        return
+    }
     let (st, jid, slot, done_b, total_b, err_msg) = host_download_poll()
     if jid != app.downloads.active_job_id || jid == app.downloads.handled_job_id { return }
 
@@ -219,10 +246,15 @@ priv fn step_model_downloads(mut app: LiveRuntime)
     }
 
     if dl_finalize(mut app.downloads, mut app.settings.download, st, jid, slot, warming) {
+        app.history.dirty = true
+        if st == DL_STATE_CANCELLED && app.downloads.next_slot is .Some { return }
+        if slot_is_polish(slot) { polish_download_ended(mut app, slot, st, mut db) }
         if st == DL_STATE_DONE {
             if core_download_model(slot) is .Some(m) {
                 std.sys.Stdio.eprintln("[nyx] model_download done slot=${slot} file=${m.filename}")
-                if m.kind == DL_KIND_GGUF {
+                if slot_is_polish(slot) {
+                    app.history.status_note = "Downloaded ${m.display_name}"
+                } else if m.kind == DL_KIND_GGUF {
                     let models_dir = live_hex_models_dir(app.settings)
                     app.history.models = discover_models_in(app.settings.model_path, models_dir, app.settings.nyx_home)
                     app.menu.last_refresh_ns = 0
@@ -249,6 +281,5 @@ priv fn step_model_downloads(mut app: LiveRuntime)
             app.history.status_note = reason.clone()
             std.sys.Stdio.eprintln("[nyx] model_download failed slot=${slot}: ${reason}")
         }
-        app.history.dirty = true
     }
 }

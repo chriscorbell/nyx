@@ -28,6 +28,8 @@ pub fn OnboardingState.begin(mut s: OnboardingState, step: OnboardingStep, env: 
         s.picked = true
     }
     let now = OnboardingEnv { model_installed: s.had_model, ..env }
+    // Resuming past the page means it was answered.
+    s.wrote = !(step is .Welcome || step is .Demo || step is .Writing)
     s.step = match step {
         .Welcome => if s.had_model { OnboardingStep.Demo } else { OnboardingStep.Welcome }
         .Demo | .Ready => step
@@ -59,6 +61,7 @@ pub fn OnboardingState.page(s: OnboardingState) -> OnbPage {
     match s.step {
         .Welcome => if s.choosing { .Models } else { .Setup }
         .Demo => .Demo
+        .Writing => .Writing
         .Microphone => .Microphone
         .Accessibility => .Accessibility
         .ModelWait => if s.stage.sketch is .Some { .Sketch } else { .Waiting }
@@ -76,7 +79,8 @@ pub fn OnboardingState.captures_practice(s: OnboardingState) -> bool {
 /// The first thing setup still needs, or the practice once it needs nothing.
 @budget(max_heap_allocs: 0)
 priv fn OnboardingState.needs(s: OnboardingState, env: OnboardingEnv) -> OnboardingStep {
-    if !env.perms.mic_ok { .Microphone }
+    if env.writes && !s.wrote { .Writing }
+    else if !env.perms.mic_ok { .Microphone }
     else if !env.perms.ax_ok { .Accessibility }
     else if !env.model_here() { .ModelWait }
     else { .TryIt }
@@ -111,6 +115,10 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
             if slot >= MODEL_SPEECH_CATALOG_COUNT { return .None }
             s.selected_slot = slot
             s.pick("", env)
+        }
+        .PickWriting { slot } => {
+            if s.step is .Writing { s.writing = slot }
+            .None
         }
         .PickInstalled { path } => if path.len() > 0 { s.pick(path, env) } else { .None }
         .Grant { pane } => {
@@ -179,6 +187,11 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
                     s.enter(.Demo)
                 }
                 .Demo => s.enter(s.needs(env))
+                .Writing => {
+                    s.wrote = true
+                    s.enter(s.needs(env))
+                    return .UseWriting { slot: s.writing }
+                }
                 .TryIt => s.enter(if env.granted() { .Ready } else { s.needs(env) })
                 .Ready => { return s.press(.Finish { open_settings: false }, env, models) }
                 .Microphone | .Accessibility | .ModelWait => ()
@@ -238,6 +251,7 @@ pub fn OnboardingState.poll(mut s: OnboardingState, env: OnboardingEnv, now_ns: 
     match s.step {
         .Welcome => { if !s.choosing && s.stage.now() >= SETUP_HOLD { s.enter(.Demo) } }
         .Demo => { if s.stage.page is .Demo && s.stage.played() { s.enter(s.needs(env)) } }
+        .Writing => ()
         .Microphone => { if s.stage.floated_off(env.perms.mic_ok) { s.enter(s.needs(env)) } }
         .Accessibility => {
             if s.stage.floated_off(env.granted()) { s.enter(if s.practised { .Ready } else { s.needs(env) }) }

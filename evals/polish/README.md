@@ -60,6 +60,22 @@ today's cleanup. Times cover the model only, after it has loaded and warmed up.
 
 Times are from the fresh cases. *Measured without the draft model, which gives the same text faster.
 
+### The models Nyx offers
+
+Setup offers Qwen3.5 in builds that carry their own draft model, so each is one file. Measured the same
+way, on the raw transcript, checked:
+
+| Model | Tuning cases | Fresh cases | All | Median | 95th percentile | File | Offered |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Qwen3.5 9B | 107 of 112 | 35 of 37 | 95% | 366 ms | 1205 ms | 5.9 GB | No, it isn't better than the 4B |
+| Qwen3.5 4B | 109 | 37 | 98% | 240 ms | 817 ms | 2.8 GB | Yes |
+| Qwen3.5 2B | 98 | 33 | 88% | 131 ms | 472 ms | 1.3 GB | Yes |
+| Qwen3.5 0.8B | 83 | 26 | 73% | 102 ms | 375 ms | 0.8 GB | No, it's no better than going without |
+| Today's cleanup, no model | 88 | 24 | 75% | 3 ms | 7 ms | 33 MB | Yes, as "Basic cleanup" |
+
+The "All" column is what the app shows. It lives in `src/polish/catalog.blood`; change it only from a
+new run. `parity.py` checks that the app's meaning check and prompt match the Python ones here.
+
 What it shows:
 
 - **The 4B-class models are a tie.** Qwen3.5 4B and Gemma 4 E4B differ by a case or two, which this many

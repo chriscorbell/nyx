@@ -569,4 +569,5 @@ mv -f "$STAMP.tmp" "$STAMP"
 install_pkg_bundle
 install_transcribe_pkg
 install_wgpu_native
+bash "$ROOT/scripts/fetch-polish-engine.sh" >&2
 printf 'Installed Nyx toolchain (Blood %s, pkg %s) into %s\n' "$BLOOD_VER" "$REV" "$DEST" >&2

@@ -1,11 +1,18 @@
 /// What the settings window and first-run setup know about Polish. Zero `hex_host` imports.
 namespace hex
 
+@derive(Eq, Show)
 pub struct PolishSnap {
     /// This copy of Nyx came with the engine.
     priv available: bool = false
-    /// The chosen model's slot. `.None` is basic cleanup.
+    /// Someone picked a model or basic cleanup before, rather than nobody having asked yet.
+    priv asked: bool = false
+    /// The model in use. `.None` is basic cleanup.
     priv chosen: Option<u64> = Option<u64>.None
+    /// Picked and on its way. It takes over from `chosen` once its file is here.
+    priv wanted: Option<u64> = Option<u64>.None
+    /// The download of `wanted` failed. Picking it again tries again.
+    priv stopped: bool = false
     /// One bit for each model on this computer, the first slot lowest.
     priv on_disk: u64 = 0
     priv state: PolishState = PolishState.Off
@@ -15,4 +22,27 @@ pub struct PolishSnap {
 @budget(max_heap_allocs: 0)
 pub fn PolishSnap.has(p: PolishSnap, slot: u64) -> bool {
     slot_is_polish(slot) && (p.on_disk >> (slot - POLISH_FIRST_SLOT)) & 1 == 1
+}
+
+/// The model to show as picked: the one on its way, or else the one in use.
+@budget(max_heap_allocs: 0)
+pub fn PolishSnap.picked(p: PolishSnap) -> Option<u64> {
+    if p.wanted is .Some { p.wanted } else { p.chosen }
+}
+
+/// Whether this computer can take the model. One that is already here can always be picked.
+pub fn PolishSnap.offers(p: PolishSnap, slot: u64) -> bool {
+    match polish_model(slot) {
+        .Some(m) => p.has(slot) || p.hardware.fits(m)
+        .None => false
+    }
+}
+
+/// What to do about Polish, from the settings window or first-run setup.
+@derive(Copy, Eq, Show)
+priv enum PolishAct {
+    /// Use this model, fetching it first if it isn't here, or basic cleanup with `.None`.
+    Pick { slot: Option<u64> }
+    /// Give up on the model that is on its way and keep what is in use.
+    Stop
 }

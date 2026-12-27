@@ -742,6 +742,16 @@ if [ -d "$ROOT/resources/sounds" ]; then
   cp -R "$ROOT/resources/sounds" "$APP_DIR/Contents/Resources/sounds"
 fi
 cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/Contents/Resources/"
+# The engine for writing models. Nothing but code may go in Helpers, or signing fails.
+POLISH_ENGINE="$ROOT/.build/polish/engine"
+if grep -Fq " macos-arm64 " "$POLISH_ENGINE/.stamp" 2>/dev/null && lipo -archs "$STAGED_BIN" | grep -Fq arm64; then
+  mkdir -p "$APP_DIR/Contents/Helpers/polish"
+  cp "$POLISH_ENGINE/llama-server" "$POLISH_ENGINE"/*.dylib "$APP_DIR/Contents/Helpers/polish/"
+  chmod -R u+w "$APP_DIR/Contents/Helpers/polish"
+  cp "$POLISH_ENGINE/LICENSE" "$APP_DIR/Contents/Resources/LICENSE-llama.cpp"
+else
+  echo "build.sh: no engine for writing models here (scripts/fetch-polish-engine.sh); $APP_NAME will only offer basic cleanup" >&2
+fi
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -799,6 +809,10 @@ if [ "$UNSIGNED" != "1" ]; then
     fi
     # Notarization checks the DSP library's timestamp independently of the app.
     codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR/Contents/Frameworks/libhex_dsp.dylib"
+    for helper in "$APP_DIR/Contents/Helpers/polish/"*.dylib "$APP_DIR/Contents/Helpers/polish/llama-server"; do
+      [ -f "$helper" ] || continue
+      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
+    done
     codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$APP_DIR"
     codesign --verify --deep --strict --verbose=1 "$APP_DIR" 2>&1 | sed 's/^/build.sh: /'
     verify_entitlements "$APP_DIR"

@@ -17,13 +17,17 @@ when you ask for them. An app updater will come later and will follow the same r
 - **Dictate anywhere.** Hold a shortcut, or double-tap for hands-free. The words appear as you speak.
 - **Clean up speech.** Fixes capitals and spacing. On macOS it can also remove filler words, false
   starts and spoken corrections, and format numbers and emails.
+- **Fix the writing.** An optional language model on your computer corrects grammar and punctuation,
+  drops what you took back, and lays out lists. Setup suggests one that suits your hardware. Every
+  rewrite is checked against what you said, and when the check finds a changed number, name or meaning,
+  Nyx pastes the plain cleanup instead. It catches most changes, not all, so reread what matters.
+  English only for now, on Apple silicon and Linux.
 - **Modes.** Different styles and word replacements for each app or website.
 - **History.** Searchable, with the raw transcript kept next to the final text.
 - **Meetings.** Records and transcribes calls, with search.
 - **Capture.** Screenshots, screen recording and narrated annotations.
 
-Grammar fixes, automatic formatting and full rewriting are being built now. See the
-[roadmap](docs/ROADMAP.md).
+What comes next is in the [roadmap](docs/ROADMAP.md).
 
 | Platform | State |
 |---|---|

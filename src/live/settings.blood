@@ -290,7 +290,11 @@ priv fn load_live_startup_settings(
         retention: load_retention(mut db, recordings_dir),
         cleanup_available,
         cleanup_enabled: load_bool_setting(mut db, "cleanup_enabled", true),
-        polish: PolishSnap { chosen: polish_slot_from_id(load_text_setting(mut db, "polish_model") ?? "") },
+        polish: PolishSnap {
+            asked: load_text_setting(mut db, "polish_model") is .Some
+            chosen: polish_slot_from_id(load_text_setting(mut db, "polish_model") ?? "")
+            wanted: polish_slot_from_id(load_text_setting(mut db, "polish_wanted") ?? "")
+        },
         auto_submit_mask: as_mask,
         auto_submit_extra: as_extra,
         paste_last_binding: match load_text_setting(mut db, "paste_last_hotkey") { .Some(v) => parse_paste_last_setting(v), .None => .Some(HotkeyBinding.paste_last_default()) },

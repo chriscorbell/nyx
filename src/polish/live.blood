@@ -23,6 +23,7 @@ priv fn polish_is_pending(app: LiveRuntime) -> bool { app.polish.job is .Some }
 priv fn polish_launch(mut app: LiveRuntime) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     app.polish.exe_path = host_self_path()
     app.polish.server_path = host_polish_server_path(app.polish.exe_path)
+    if app.polish.server_path.len() > 0 { app.settings.polish.hardware = host_polish_hardware() }
     polish_sync_model(mut app)
     if app.settings.polish.chosen is .Some(slot) {
         std.sys.Stdio.eprintln("[nyx] polish model=${slot} engine=${app.settings.polish.available} on_disk=${app.settings.polish.has(slot)}")
@@ -57,16 +58,54 @@ priv fn polish_scan_models(nyx_home: str) -> u64 needs { std.sys.Fs } {
     bits
 }
 
-/// Chooses a model, or basic cleanup with `.None`, and remembers it.
-priv fn polish_choose(mut app: LiveRuntime, slot: Option<u64>, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    let id = match slot {
-        .Some(s) => match polish_model(s) { .Some(m) => m.id.clone(), .None => "" }
-        .None => ""
+/// Does what was asked for and remembers it. A model that isn't here yet is fetched, and what is in use
+/// stays in use until it lands.
+priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
+    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    app.settings.polish.stopped = false
+    app.settings.polish.asked = true
+    match act {
+        .Stop => { app.settings.polish.wanted = .None }
+        .Pick { slot } => {
+            let fetch = slot is .Some(s) && !app.settings.polish.has(s)
+            app.settings.polish.wanted = if fetch { slot } else { .None }
+            if !fetch { app.settings.polish.chosen = slot }
+        }
     }
-    app.settings.polish.chosen = polish_slot_from_id(id)
-    save_setting_quiet(mut db, "polish_model", id)
+    polish_save(app, mut db)
     polish_sync_model(mut app)
+    let d = app.settings.download
+    if d.is_active() && slot_is_polish(d.slot) && app.settings.polish.wanted != .Some(d.slot) { host_download_cancel() }
     app.history.dirty = true
+}
+
+priv fn polish_save(app: LiveRuntime, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    save_setting_quiet(mut db, "polish_model", polish_slot_id(app.settings.polish.chosen))
+    save_setting_quiet(mut db, "polish_wanted", polish_slot_id(app.settings.polish.wanted))
+}
+
+/// The model to fetch now, if one was picked and isn't here. Speech comes first: without a speech model
+/// there is nothing to polish.
+priv fn polish_fetches(app: LiveRuntime) -> Option<u64> {
+    let p = app.settings.polish
+    if !p.available || p.stopped || (app.models.active_handle == 0 && app.history.models.len() == 0) { return .None }
+    if p.wanted is .Some(slot) && !p.has(slot) { .Some(slot) } else { .None }
+}
+
+/// The download of a Polish model ended. The model that was being waited for goes into use.
+priv fn polish_download_ended(mut app: LiveRuntime, slot: u64, state: u64, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    if app.settings.polish.wanted != .Some(slot) { return }
+    if state == DL_STATE_DONE && app.settings.polish.has(slot) {
+        app.settings.polish.chosen = .Some(slot)
+        app.settings.polish.wanted = .None
+    } else if state == DL_STATE_CANCELLED {
+        app.settings.polish.wanted = .None
+    } else {
+        app.settings.polish.stopped = true
+    }
+    polish_save(app, mut db)
+    polish_sync_model(mut app)
 }
 
 /// Runs the engine and finishes waiting dictations. Never blocks: it reads what is there.

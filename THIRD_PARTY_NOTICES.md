@@ -1,8 +1,9 @@
 # Third-Party Notices
 
 This application's own source is covered by the root `LICENSE`. The notices
-below cover the compiled components statically linked into the macOS binary and
-the speech and cleanup models downloaded on demand under their own licenses.
+below cover the compiled components linked into the binary or shipped beside it,
+and the speech, cleanup and writing models downloaded on demand under their own
+licenses.
 No model weights are bundled inside the application.
 
 ## Models Downloaded on Demand
@@ -41,6 +42,17 @@ https://huggingface.co/answerdotai/ModernBERT-base), licensed under the Apache
 License 2.0. Downloaded on demand as `HexCleanupTagger-3-macos.zip` from
 https://github.com/anomalyco/hex/releases/tag/model-cleanup-tagger-3 when Smart
 Cleanup is enabled.
+
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+### Qwen3.5 4B and 2B
+
+Alibaba Cloud's Qwen3.5 (`Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-2B`), converted to
+GGUF and quantized (`Q4_K_M`) by Unsloth. Apache License 2.0. Downloaded only
+when picked as the writing model, as `Qwen3.5-4B-Q4_K_M.gguf` from
+https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF/tree/86835bf9949e4d14d6860f7910b1340ad4f271a9
+or `Qwen3.5-2B-Q4_K_M.gguf` from
+https://huggingface.co/unsloth/Qwen3.5-2B-MTP-GGUF/tree/e05864f8066d874d5f85aaff007ae57a2a7d1efe.
 
 License: https://www.apache.org/licenses/LICENSE-2.0
 
@@ -116,6 +128,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### llama.cpp
+
+Writing models run in `llama-server`, an unmodified release build of llama.cpp
+(`b13729`, https://github.com/ggml-org/llama.cpp) shipped beside the app with
+its libraries. MIT License, Copyright (c) 2023-2026 The ggml authors; the text
+is the same as ggml's below, and its `LICENSE` file is included.
 
 ### ggml (via transcribe.cpp)
 

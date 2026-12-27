@@ -102,12 +102,15 @@ test "guide: every page says what it is for" {
     let chat_label = if std.os.macos() { "iMessage" } else { "Messages" }
     let tray = if std.os.macos() { "menu bar" } else { "system tray" }
     let start_when = if std.os.macos() { "when your Mac starts" } else { "when you sign in" }
-    let pages: [(str, f32, str); 18] = [
+    let pages: [(str, f32, str); 21] = [
         ("onboarding", SETTLED, "Setting up Nyx|Downloading|English|speech model|8%|59 of 731 MB|Nyx hears you on this computer. Your voice never leaves it."),
         ("onboarding-setup-failed", SETTLED, "Couldn't reach huggingface.co|Use a model file…|Try again|Continue without a model|Dictation won't work until you add a model in Settings."),
         ("onboarding-models", SETTLED, "Choose a speech model|Nyx found speech models already on this computer.|Recommended|On this computer|Continue"),
         ("onboarding-models-pick", SETTLED, "Downloading… 42%"),
         ("onboarding-demo", 26.6, "With Nyx"),
+        ("onboarding-writing", SETTLED, "Choose a writing model|Qwen3.5 4B|Most accurate · 98% right in our tests · 2.8 GB download|Recommended|Qwen3.5 2B|Basic cleanup|Recommended for your Apple M5 Pro with 24 GB of memory.|Continue|31%"),
+        ("onboarding-writing-small", SETTLED, "Needs 16 GB of memory · 98% right in our tests|Recommended for your Apple M2 with 8 GB of memory."),
+        ("onboarding-writing-other", SETTLED, "We haven't measured a computer like yours yet. You can try a model and switch back any time."),
         ("onboarding-mic", SETTLED, "Let Nyx hear you|Nyx listens only while you hold your shortcut.|Microphone|Allow|English|31%"),
         ("onboarding-mic-denied", SETTLED, mic_denied_copy),
         ("onboarding-mic-granted", 0.4, "Allowed"),
@@ -119,7 +122,7 @@ test "guide: every page says what it is for" {
         ("onboarding-try", 0.5, "With Nyx|Hold|${opt_key}|and answer the one that's lit.|Done|Skip|It only records while you hold ${opt_key}."),
         ("onboarding-try", SETTLED, "Sam next door|are you near the store? could you grab some milk|${chat_label}|Not recording"),
         ("onboarding-try-tap", SETTLED, "Rather not hold it? Tap to start, tap again to stop.|Use tap to start"),
-        ("onboarding-ready", SETTLED, "Nyx is ready|Hold|${opt_key}|anywhere, then talk.|Lives quietly in your ${tray}|Open Nyx ${start_when}?|Launch at login|Try again|Start using Nyx"),
+        ("onboarding-ready", SETTLED, "Nyx is ready|Hold|${opt_key}|anywhere, then talk.|Lives quietly in your ${tray}|Open Nyx ${start_when}?|Launch at login|Try again|Start using Nyx|Qwen3.5 4B is still downloading. Nyx uses basic cleanup until it's here."),
         ("onboarding-ready-login", SETTLED, "Nyx opens ${start_when}.|Launches at login|It'll be there before your coffee is."),
     ]
     let missing = ""
@@ -163,9 +166,9 @@ priv fn onb_test_sound(fb: ui.engine.FrameBuffers, seen: [OnbSeen]) {
 
 test "guide: every moment draws, dark and light, with and without its shaders" {
     let fb = ui.engine.FrameBuffers.new()
-    let moments: [(str, f32, f32); 14] = [
+    let moments: [(str, f32, f32); 15] = [
         ("onboarding", 1.0, 0.2), ("onboarding-setup-stalled", 0.5, 0.25), ("onboarding-models-pick", 1.0, 0.2), ("onboarding-demo", 36.0, 0.3),
-        ("onboarding-demo-turn", 1.0, 0.1), ("onboarding-mic-turn", 1.0, 0.1), ("onboarding-mic-granted", 1.4, 0.1), ("onboarding-ax-turn", 1.0, 0.1),
+        ("onboarding-demo-turn", 1.0, 0.1), ("onboarding-writing-turn", 1.0, 0.1), ("onboarding-mic-turn", 1.0, 0.1), ("onboarding-mic-granted", 1.4, 0.1), ("onboarding-ax-turn", 1.0, 0.1),
         ("onboarding-download-turn", 1.0, 0.1), ("onboarding-sketch-turn", 16.0, 0.4), ("onboarding-try-turn", 1.0, 0.1), ("onboarding-try-tap", 3.0, 0.3),
         ("onboarding-ready-turn", 1.2, 0.1), ("onboarding-ready-login", 0.8, 0.1),
     ]

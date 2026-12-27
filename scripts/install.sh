@@ -37,6 +37,13 @@ if [ "$(uname -s)" = "Linux" ]; then
     find "$SHARE_DIR" -type f -exec chmod 0644 {} +
   fi
 
+  if [ -x "$ROOT/.build/polish/engine/llama-server" ]; then
+    rm -rf "$LIB_DIR/nyx/polish"
+    install -d -m 0755 "$LIB_DIR/nyx/polish"
+    install -m 0755 "$ROOT/.build/polish/engine/"{llama-server,*.so*} "$LIB_DIR/nyx/polish/"
+    install -m 0644 "$ROOT/.build/polish/engine/LICENSE" "$LIB_DIR/nyx/polish/"
+  fi
+
   echo "install.sh: installed $BIN_DIR/nyx (resources: $SHARE_DIR)"
   exit 0
 fi
