@@ -92,6 +92,9 @@ uint64_t hex_mac_output_set_muted(uint64_t muted);
 uint64_t hex_mac_output_is_running_somewhere(void);
 uint64_t hex_mac_media_send_play_pause(void);
 uint64_t hex_mac_media_pause(void);
+// What the last hex_mac_media_pause found. PAUSED is only said once the player has stopped.
+enum { HEX_MEDIA_PAUSE_PENDING = 0, HEX_MEDIA_PAUSE_NOTHING = 1, HEX_MEDIA_PAUSE_PAUSED = 2 };
+uint64_t hex_mac_media_pause_result(void);
 uint64_t hex_mac_media_resume(void);
 
 // ---- CGEventTap hotkey listener (active w/ listen-only fallback) ----

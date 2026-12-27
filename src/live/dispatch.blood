@@ -609,6 +609,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 app.settings.stop_phrase_armed_gen = .None
                 app.settings.stop_phrase_armed_text = ""
                 audio_begin_capture(mut app.audio, pre_roll_ms)
+                live_media_begin(mut app, now_ns)
                 // Speech may already be in the ring. Align subsequent frames to
                 // the actual head length, even when the mic has only just opened.
                 app.machine.total_samples = app.audio.captured_16k.len()
@@ -637,7 +638,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             Command.StopCapture => {
                 app.media_gate.disarm()
                 app.hud.tail_ms = if app.hud.release_ns > 0 { (now_ns - app.hud.release_ns) / NS_PER_MS } else { 0 }
-                media_guard_on_stop(mut app.media, app.settings.silent_gate, now_ns)
+                live_media_end(mut app, now_ns)
             }
             Command.BeginStream { gen } => {
                 if stream_asr != 0 {
@@ -649,12 +650,13 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 }
             }
             Command.FeedStream { gen } => {
-                if stream_asr != 0 && !feed_unsent_audio(stream_asr, gen, mut app.audio) {
+                if !live_feed_stream(mut app, stream_asr, gen, now_ns) {
                     followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                 }
             }
             Command.FinishStream { gen } => {
                 app.hud.finish_ns = host_now_ns()
+                live_media_blank(mut app, now_ns, true)
                 let fed = stream_asr != 0 && feed_unsent_audio(stream_asr, gen, mut app.audio)
                 if !fed || !host_asr_submit_stream_finalize(stream_asr, gen) {
                     followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
@@ -670,11 +672,12 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if stream_asr != 0 && stream_asr != asr { host_asr_cancel_all(stream_asr, gen) }
                 app.chunks.reset()
                 app.pauses.reset()
-                media_guard_on_stop(mut app.media, app.settings.silent_gate, now_ns)
+                live_media_end(mut app, now_ns)
                 audio_clear_capture(mut app.audio)
             }
             Command.RunOffline { gen } => {
                 app.hud.finish_ns = host_now_ns()
+                live_media_blank(mut app, now_ns, true)
                 sync_asr_vocabulary(asr, app.machine.replacements.view_of(), app.settings.screen_vocab_enabled)
                 live_run_offline(mut app, gen, now_ns, mut followups)
             }

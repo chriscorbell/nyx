@@ -38,6 +38,14 @@ uint64_t hex_mac_media_pause(void) {
     return paused;
 }
 
+// The pause above has already waited for playerctl, so its answer is final.
+uint64_t hex_mac_media_pause_result(void) {
+    pthread_mutex_lock(&g_media_mu);
+    uint64_t result = g_media_paused_n > 0 ? HEX_MEDIA_PAUSE_PAUSED : HEX_MEDIA_PAUSE_NOTHING;
+    pthread_mutex_unlock(&g_media_mu);
+    return result;
+}
+
 uint64_t hex_mac_media_resume(void) {
     pthread_mutex_lock(&g_media_mu);
     uint64_t resumed = 0u;

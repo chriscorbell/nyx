@@ -112,6 +112,7 @@ priv struct LiveRuntime {
     media: MediaGuard
     cues: CaptureCues = CaptureCues {}
     media_gate: MediaEngageGate = MediaEngageGate {}
+    media_head: MediaHead = MediaHead {}
     paste_gate: PasteGate
     auto_submit: AutoSubmitGate
     pending_paste: Option<PendingPaste> = Option<PendingPaste>.None
@@ -405,6 +406,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
                 wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, .Some(app.audio.reopen_after_ns))
             }
             wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.machine.next_deadline_ns())
+            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.media_head.next_deadline_ns())
             if app.pending_paste is .Some(pp) {
                 let pp_due = pending_paste_deadline_ns(pp.due_ns, app.paste_gate.wait_ns(pre_ns), pre_ns)
                 wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, .Some(pp_due))
@@ -603,9 +605,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
 
         let engage = app.media_gate.take_trigger(now_ns)
         flush_start_feedback(mut app, engage, now_ns)
-        if engage && app.machine.phase is .Recording {
-            media_guard_on_start(mut app.media, app.settings.media_policy, app.settings.silent_gate, now_ns)
-        }
+        live_step_media(mut app, engage, now_ns)
 
         // Clipboard item reads can synchronously call another process. Do them
         // after the first HUD frame, still on key-down and before the next poll.

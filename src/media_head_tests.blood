@@ -1,0 +1,123 @@
+/// What the microphone caught of your media before it stopped stays out of the take; what you said doesn't.
+namespace hex
+
+priv const MH_KEY: u64 = 5_000 * NS_PER_MS
+priv const MH_PRE_ROLL: u64 = 3_840
+
+priv fn mh_at(ms: u64) -> u64 {
+    MH_KEY + ms * NS_PER_MS
+}
+
+/// `ms` of a tone. `swing` makes it rise and fall the way speech does.
+priv fn mh_sound(mut out: Vec<f32>, ms: u64, level: f32, swing: bool) {
+    for i in 0..ms * 16 {
+        let loud = !swing || (i / 1_280) % 2 == 0
+        let s = if i % 32 < 16 { level } else { 0.0f32 - level }
+        out.push(if loud { s } else { s * 0.1f32 })
+    }
+}
+
+priv fn mh_ring(before: f32, swing: bool, pre_roll: f32) -> hex_dsp.AudioRing {
+    let pcm: Vec<f32> = []
+    mh_sound(mut pcm, 760, before, swing)
+    mh_sound(mut pcm, 240, pre_roll, swing)
+    let ring = hex_dsp.AudioRing.new(16_384)
+    ring.push_overwrite(pcm.view_of())
+    ring
+}
+
+test "media is silenced at the key press, and blanked from the pre-roll until it has stopped" {
+    let h = MediaHead {}
+    h.begin(.Heard, MH_PRE_ROLL, MH_KEY)
+    assert h.take_engage() && !h.take_engage()
+    assert h.holds(MH_KEY) && h.take_blank(MH_KEY, false) == 0
+    h.stopped(mh_at(95))
+    // The room is still ringing, so recognition keeps waiting.
+    assert h.holds(mh_at(154)) && h.take_blank(mh_at(154), false) == 0
+    assert !h.holds(mh_at(155))
+    assert h.take_blank(mh_at(155), false) == MH_PRE_ROLL + 155 * 16
+    assert h.take_blank(mh_at(156), false) == 0 && !h.holds(mh_at(156))
+}
+
+test "nothing is held back or blanked when nothing plays, or the microphone can't hear it" {
+    let idle = MediaHead {}
+    idle.begin(.Heard, MH_PRE_ROLL, MH_KEY)
+    idle.nothing_playing()
+    assert !idle.holds(mh_at(1)) && idle.take_blank(mh_at(400), true) == 0
+    // Headphones: the media still pauses at the key press, but the pre-roll is all yours.
+    let phones = MediaHead {}
+    phones.begin(.Unheard, MH_PRE_ROLL, MH_KEY)
+    assert phones.take_engage()
+    phones.stopped(mh_at(90))
+    assert !phones.holds(mh_at(1)) && phones.take_blank(mh_at(400), true) == 0
+    // Lowering the volume keeps waiting for your voice.
+    let duck = MediaHead {}
+    duck.begin(.LeftAlone, MH_PRE_ROLL, MH_KEY)
+    assert !duck.take_engage() && !duck.holds(MH_KEY)
+    assert media_silenced_at_key(.PauseMedia, false) && !media_silenced_at_key(.PauseMedia, true)
+    assert media_silenced_at_key(.MuteOutput, true) && !media_silenced_at_key(.DuckOutput, false) && !media_silenced_at_key(.DoNothing, false)
+}
+
+test "a slow player never costs more than a quarter second of your words" {
+    let h = MediaHead {}
+    h.begin(.Heard, MH_PRE_ROLL, MH_KEY)
+    assert h.holds(mh_at(249)) && !h.holds(mh_at(250))
+    h.stopped(mh_at(900))
+    assert !h.holds(mh_at(900))
+    assert h.take_blank(mh_at(900), false) == MH_PRE_ROLL + 250 * 16
+    // Released before the blank was due: it is made anyway, once.
+    h.begin(.Heard, MH_PRE_ROLL, MH_KEY)
+    h.stopped(mh_at(180))
+    assert h.take_blank(mh_at(200), true) == MH_PRE_ROLL + 240 * 16
+    assert h.take_blank(mh_at(200), true) == 0
+}
+
+test "the second tap of a double-tap blanks only what is left of the media in its pre-roll" {
+    let h = MediaHead {}
+    h.begin(.Heard, MH_PRE_ROLL, MH_KEY)
+    h.stopped(mh_at(95))
+    assert h.take_blank(mh_at(160), false) > 0
+    // It went quiet at 155 ms and the second tap came at 200, so 45 ms of the pre-roll is already clean.
+    h.begin(.StillPaused, MH_PRE_ROLL, mh_at(200))
+    assert h.take_blank(mh_at(200), false) == MH_PRE_ROLL - 45 * 16
+    h.begin(.StillPaused, MH_PRE_ROLL, mh_at(500))
+    assert h.take_blank(mh_at(500), false) == 0
+    // A first tap the player hadn't answered yet is still waited for.
+    h.begin(.Heard, MH_PRE_ROLL, MH_KEY)
+    h.begin(.StillPaused, MH_PRE_ROLL, mh_at(80))
+    h.stopped(mh_at(100))
+    assert h.take_blank(mh_at(160), false) == MH_PRE_ROLL + 80 * 16
+    // The next take starts from nothing.
+    h.begin(.Unheard, MH_PRE_ROLL, mh_at(9_000))
+    assert !h.holds(mh_at(9_000)) && h.take_blank(mh_at(9_000), true) == 0
+}
+
+test "the microphone hears media that rises and falls before the pre-roll, not a fan or your own first word" {
+    assert media_is_heard(mh_ring(0.03, true, 0.03), MH_PRE_ROLL)
+    assert media_is_heard(mh_ring(0.004, true, 0.004), MH_PRE_ROLL)
+    assert !media_is_heard(mh_ring(0.008, false, 0.008), MH_PRE_ROLL)
+    assert !media_is_heard(mh_ring(0.0005, true, 0.0005), MH_PRE_ROLL)
+    assert !media_is_heard(mh_ring(0.004, false, 0.09), MH_PRE_ROLL)
+    // A microphone that only just opened can't tell, so nothing is taken for yours.
+    assert media_is_heard(hex_dsp.AudioRing.new(16_384), 0)
+}
+
+test "blanking silences the start of both recordings in place and fades the rest in" {
+    let ap = AudioPipeline.new()
+    let loud: Vec<f32> = []
+    mh_sound(mut loud, 100, 0.5, false)
+    for s in loud { ap.captured_16k.push(s) }
+    ap.take.phase = .Recording
+    for s in loud {
+        for _ in 0..3 { ap.take.pcm.push(s) }
+    }
+    audio_blank_head(mut ap, 800)
+    assert ap.captured_16k.len() == 1_600 && ap.take.pcm.len() == 4_800
+    for i in 0..800 { assert ap.captured_16k[i] == 0.0 }
+    for i in 0..2_400 { assert ap.take.pcm[i] == 0.0 }
+    assert std.f32.abs(ap.captured_16k[840]) == 0.25 && std.f32.abs(ap.take.pcm[2_520]) == 0.25
+    assert std.f32.abs(ap.captured_16k[880]) == 0.5 && std.f32.abs(ap.take.pcm[2_640]) == 0.5
+    // More than there is blanks what there is.
+    audio_blank_head(mut ap, 9_000)
+    assert ap.captured_16k.len() == 1_600 && ap.captured_16k[1_599] == 0.0
+}

@@ -61,12 +61,14 @@ static void test_media_pauses_what_plays_and_resumes_only_that(void) {
     media_set_status(dir, "music", "Paused");
     media_set_status(dir, "firefox.instance_1_2", "Stopped");
     assert(hex_mac_media_pause() == 0u);
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_NOTHING);
     assert(hex_mac_media_resume() == 0u);
     assert(media_has_status(dir, "music", "Paused") && media_has_status(dir, "firefox.instance_1_2", "Stopped"));
 
     // Only the player that was playing is paused and resumed, once.
     media_set_status(dir, "firefox.instance_1_2", "Playing");
     assert(hex_mac_media_pause() == 1u);
+    assert(hex_mac_media_pause_result() == HEX_MEDIA_PAUSE_PAUSED);
     assert(media_has_status(dir, "firefox.instance_1_2", "Paused"));
     assert(hex_mac_media_resume() == 1u);
     assert(media_has_status(dir, "firefox.instance_1_2", "Playing") && media_has_status(dir, "music", "Paused"));

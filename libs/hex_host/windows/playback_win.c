@@ -721,6 +721,9 @@ uint64_t hex_mac_media_pause(void) {
     return hex_mac_media_send_play_pause();
 }
 
+// Only asked after a pause was sent to something that was playing.
+uint64_t hex_mac_media_pause_result(void) { return HEX_MEDIA_PAUSE_PAUSED; }
+
 uint64_t hex_mac_media_resume(void) {
     if (hex_mac_output_is_running_somewhere()) return 0u;
     return hex_mac_media_send_play_pause();

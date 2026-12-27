@@ -1,0 +1,169 @@
+/// Keeps your media out of the start of a take. What is playing when the shortcut goes down is already in
+/// the pre-roll, and the microphone goes on hearing it until the player has stopped. That stretch is
+/// blanked before recognition hears it, but only when the microphone could hear the media at all:
+/// on headphones the pre-roll holds nothing but your own first syllable.
+namespace hex
+
+/// Output buffers and the room ring on for a moment after the player says it stopped.
+priv const MEDIA_HEAD_TAIL_NS: u64 = 60 * NS_PER_MS
+/// A slow player can overlap your first words. Losing those is worse than hearing some media.
+priv const MEDIA_HEAD_MAX_NS: u64 = 250 * NS_PER_MS
+/// Below this the microphone hears nothing a recognizer could turn into words.
+priv const MEDIA_HEARD_MIN_RMS: f32 = 0.0015f32
+/// Speech and music rise and fall within a second. A fan or a hiss doesn't.
+priv const MEDIA_HEARD_SWING: f32 = 2.0f32
+/// Less than this much sound from before the pre-roll says nothing either way.
+priv const MEDIA_HEARD_MIN_SAMPLES: u64 = 1_600
+/// Fades the take in after the blank, so its edge isn't heard as a click.
+priv const MEDIA_HEAD_FADE_SAMPLES: u64 = 80
+
+@derive(Copy, Eq, Show)
+priv enum MediaHeadPhase {
+    /// Nothing to blank, or already done.
+    Clear
+    /// Something may be playing, and the player hasn't answered yet.
+    Waiting
+    /// The player stopped. The blank is due at `clean_ns`.
+    Stopped
+}
+
+/// The media at the moment the shortcut goes down.
+@derive(Copy, Eq, Show)
+pub enum MediaAtKey {
+    /// The policy only lowers the volume, or does nothing. Lowering still waits for your voice.
+    LeftAlone
+    /// It is about to be silenced, and the microphone can't hear it.
+    Unheard
+    /// It is about to be silenced, and the microphone can hear it.
+    Heard
+    /// It is still paused from the first tap of a double-tap.
+    StillPaused
+}
+
+@derive(Copy)
+pub struct MediaHead {
+    priv phase: MediaHeadPhase = MediaHeadPhase.Clear
+    priv engage: bool = false
+    /// Pre-roll samples in front of the key press.
+    priv head: u64 = 0
+    priv key_ns: u64 = 0
+    /// When the microphone stopped hearing the media. Kept while it stays paused between two taps.
+    priv clean_ns: u64 = 0
+    /// The recognizer was kept waiting for the blank and is owed the audio so far.
+    priv owed_feed: bool = false
+    /// Between the taps of a double-tap the media stays paused until this.
+    priv resume_ns: u64 = 0
+}
+
+/// A take starts with `head` pre-roll samples in front of the key press.
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.begin(mut h: MediaHead, media: MediaAtKey, head: u64, key_ns: u64) {
+    h.resume_ns = 0
+    h.owed_feed = false
+    h.head = head
+    h.key_ns = key_ns
+    h.engage = !(media is .LeftAlone)
+    if media is .StillPaused {
+        if h.phase is .Clear && h.clean_ns > 0 { h.phase = .Stopped }
+        return
+    }
+    h.clean_ns = 0
+    h.phase = if media is .Heard { MediaHeadPhase.Waiting } else { MediaHeadPhase.Clear }
+}
+
+/// True once per take, on the tick that has to silence the media.
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.take_engage(mut h: MediaHead) -> bool {
+    let e = h.engage
+    h.engage = false
+    e
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.nothing_playing(mut h: MediaHead) {
+    if h.phase is .Waiting { h.phase = .Clear }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.stopped(mut h: MediaHead, now_ns: u64) {
+    if !(h.phase is .Waiting) { return }
+    h.phase = .Stopped
+    h.clean_ns = now_ns + MEDIA_HEAD_TAIL_NS
+}
+
+@budget(max_heap_allocs: 0)
+priv fn MediaHead.blank_end_ns(h: MediaHead) -> u64 {
+    let cap = h.key_ns + MEDIA_HEAD_MAX_NS
+    if h.phase is .Stopped && h.clean_ns < cap { h.clean_ns } else { cap }
+}
+
+/// Recognition waits while this is true, so it never hears the media.
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.holds(h: MediaHead, now_ns: u64) -> bool {
+    !(h.phase is .Clear) && now_ns < h.blank_end_ns()
+}
+
+/// Samples to blank at the start of the take, once, when they are all in. `finish` doesn't wait for the rest.
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.take_blank(mut h: MediaHead, now_ns: u64, finish: bool) -> u64 {
+    if !(h.phase is .Stopped) { return 0 }
+    let end = h.blank_end_ns()
+    if !finish && now_ns < end { return 0 }
+    h.phase = .Clear
+    if end >= h.key_ns { return h.head + media_head_samples(end - h.key_ns) }
+    let before = media_head_samples(h.key_ns - end)
+    if before < h.head { h.head - before } else { 0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn media_head_samples(ns: u64) -> u64 {
+    ns / 1_000 * 16 / 1_000
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.next_deadline_ns(h: MediaHead) -> Option<u64> {
+    if h.resume_ns > 0 { .Some(h.resume_ns) } else { .None }
+}
+
+/// Whether the media goes silent at the key press. Lowering it can't keep words out, so that still waits
+/// for your voice. So does pausing on Windows: resume is refused there until the player closes its
+/// audio stream, and a keyboard shortcut would leave the media paused.
+@budget(max_heap_allocs: 0)
+priv fn media_silenced_at_key(p: MediaPolicy, windows: bool) -> bool {
+    p is .MuteOutput || (p is .PauseMedia && !windows)
+}
+
+/// Whether the microphone was picking up something that rises and falls before the pre-roll began.
+priv fn media_is_heard(ring: hex_dsp.AudioRing, head: u64) -> bool {
+    provide { Arena } {
+        let buf: [f32] = std.slice.new<f32>(ring.len(), 0.0)
+        let n = ring.snapshot_tail(ring.len(), mut buf)
+        if n < head + MEDIA_HEARD_MIN_SAMPLES { return true }
+        let before = buf[0..n - head]
+        let lo = std.f32.MAX
+        let hi = 0.0f32
+        let i: u64 = 0
+        while i + hex_dsp.FRAME_SAMPLES <= before.len() {
+            let rms = hex_dsp.measure_chunk(before[i..i + hex_dsp.FRAME_SAMPLES]).rms
+            if rms < lo { lo = rms }
+            if rms > hi { hi = rms }
+            i += hex_dsp.FRAME_SAMPLES
+        }
+        hi >= MEDIA_HEARD_MIN_RMS && hi >= lo * MEDIA_HEARD_SWING
+    }
+}
+
+/// Silences the first `n` samples of the take in place, so every position after them stays valid.
+priv fn audio_blank_head(mut ap: AudioPipeline, n: u64) {
+    blank_and_fade(mut ap.captured_16k, n, MEDIA_HEAD_FADE_SAMPLES)
+    if ap.take.phase is .Recording { blank_and_fade(mut ap.take.pcm, n * 3, MEDIA_HEAD_FADE_SAMPLES * 3) }
+}
+
+priv fn blank_and_fade(mut pcm: Vec<f32>, n: u64, fade: u64) {
+    let end = if n < pcm.len() { n } else { pcm.len() }
+    for i in 0..end { pcm[i] = 0.0 }
+    for k in 0..fade {
+        if end + k >= pcm.len() { break }
+        pcm[end + k] = pcm[end + k] * (k.to_f32() / fade.to_f32())
+    }
+}
