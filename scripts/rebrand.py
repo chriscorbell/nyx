@@ -36,6 +36,18 @@ RULES = [
     (re.compile(r"my local Hex dictation history"), "my local Nyx dictation history"),
     (re.compile(r"BLOOD_HEX"), "NYX"),
     (re.compile(r"Blood[ -]Hex|BloodHex"), "Nyx"),
+    # "Hex" where it means this app. It stays where it means the other app, which Nyx can import from.
+    (re.compile(r"\bHex (?=(?:Screenshot|Recording|Meetings|Annotation|editor|contact sheet|config object|is up to date|is still recording|is recording)\b)"), "Nyx "),
+    (re.compile(r"\bHex (?=\$\{cap_kind_label)"), "Nyx "),
+    (re.compile(r"(?<=Open in )Hex\b|(?<=open )Hex(?= again)"), "Nyx"),
+    (re.compile(r'(?<=@")Hex(?=")'), "Nyx"),
+    (re.compile(r"\[hex-annotate\b"), "[nyx-annotate"),
+    (re.compile(r"\bhex-meetings\b"), "nyx-meetings"),
+    # The names of the dictation pill's styles.
+    (re.compile(r'"Hex (?=(?:Pearl|Ember)")'), '"'),
+    (re.compile(r"(?<= · )HEX (?=PEARL|EMBER)"), ""),
+    (re.compile(r"warm pearl phosphor · exact Hex physics"), "warm pearl phosphor"),
+    (re.compile(r"warm pearl · Hex match"), "warm pearl · original"),
     # `blood hex_dsp` is the compiler acting on a package, not the product name.
     (re.compile(r"blood hex(?!_)"), "nyx"),
     (re.compile(r"blood[-_]?hex"), "nyx"),
@@ -45,11 +57,47 @@ RULES = [
 ]
 
 
+# Exact text the app shows. These name products Nyx has nothing to do with, or a file type only Hex uses.
+WORDING = {
+    # Sending a screen annotation to a coding agent's session.
+    '"Checking OpenCode…"': '"Checking sessions…"',
+    '"OpenCode offline"': '"No sessions found"',
+    '"Couldn\'t undo (OpenCode unreachable)"': '"Couldn\'t undo (session unreachable)"',
+    '"Choose an OpenCode session"': '"Choose a session"',
+    '"No active OpenCode sessions", "Start OpenCode locally and refresh."': '"No active sessions", "Start one on this computer, then refresh."',
+    '"Checking OpenCode sessions…"': '"Checking sessions…"',
+    '"Refreshing OpenCode sessions…"': '"Refreshing sessions…"',
+    '"OpenCode loopback unreachable; queued for retry"': '"Session unreachable; queued for retry"',
+    '"OpenCode loopback unreachable; failed to save retry record"': '"Session unreachable; failed to save retry record"',
+    '"Invalid OpenCode endpoint"': '"Invalid session server address"',
+    '"Could not reach OpenCode server"': '"Could not reach the session server"',
+    '"OpenCode server not reachable"': '"Session server not reachable"',
+    '"Could not refresh OpenCode sessions"': '"Could not refresh sessions"',
+    '"No active OpenCode sessions found"': '"No active sessions found"',
+    # Vocabulary export. `.hexwords` files are JSON, and importing one still works.
+    '"square.and.arrow.up", ".hexwords"': '"square.and.arrow.up", "JSON"',
+    '"Export Vocabulary (.hexwords)", "vocabulary.hexwords", "hexwords"': '"Export Vocabulary", "vocabulary.json", "json"',
+    'term(s) to .hexwords"': 'term(s) to JSON"',
+    '"Could not export .hexwords file."': '"Could not export JSON file."',
+    "import a CSV or .hexwords file.": "import a CSV or JSON file.",
+    '"invalid or unsupported .hexwords v1 JSON"': '"invalid or unsupported vocabulary JSON"',
+    "Try “open code” → “OpenCode”": "Try “next js” → “Next.js”",
+    # Messages in the typing game during setup, and sample data for screenshots.
+    'from: "Dax", place: "#opencode", slack: true, body: "can you look at the effect PR before 5"': 'from: "Lena", place: "#eng", slack: true, body: "can you look at my PR before 5"',
+    'from: "Adam", place: "#hex", slack: true, body: "hex just typed my standup into figma"': 'from: "Omar", place: "#eng", slack: true, body: "the bot just typed my standup into figma"',
+    'from: "Frank", place: "#hex"': 'from: "Kai", place: "#eng"',
+    'app_bundle: "com.anomaly.opencode", model_name: model_label.clone()': 'app_bundle: "com.mitchellh.ghostty", model_name: model_label.clone()',
+    'st.rules = parse_replacements_setting("open code=>OpenCode\\nnyx=>Nyx': 'st.rules = parse_replacements_setting("next js=>Next.js\\nnyx=>Nyx',
+}
+
+
 def rebrand(text: str) -> str:
     for i, word in enumerate(PROTECTED):
         text = text.replace(word, f"\0{i}\0")
     for pattern, replacement in RULES:
         text = pattern.sub(replacement, text)
+    for shown, replacement in WORDING.items():
+        text = text.replace(shown, replacement)
     for i, word in enumerate(PROTECTED):
         text = text.replace(f"\0{i}\0", word)
     return text
