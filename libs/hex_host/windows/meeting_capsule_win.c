@@ -291,7 +291,7 @@ static void mc_draw(McState *st, HgGfx *g, float win_w, float win_h, float dpi, 
             }
             sp[k++] = (McRowSpec){ MC_TAG_COPY_PROMPT, c_pr ? 0xE73E : 0xE756, c_pr ? L"Copied agent prompt" : L"Copy agent prompt", false, c_pr ? 1 : 0 };
             sp[k++] = (McRowSpec){ MC_TAG_COPY, c_md ? 0xE73E : 0xE8C8, c_md ? L"Copied transcript" : L"Copy transcript", false, c_md ? 1 : 0 };
-            sp[k++] = (McRowSpec){ MC_TAG_OPEN, 0xE8A7, L"Open in Hex", false, 0 };
+            sp[k++] = (McRowSpec){ MC_TAG_OPEN, 0xE8A7, L"Open in Nyx", false, 0 };
             for (int i = 0; i < k; i++) {
                 int ord = bot ? (k - 1 - i) : i;
                 mc_draw_row(st, g, hg_rc(rx0, y + i * step, rw, MC_ROW_H), sp[i].tag, sp[i].ic, sp[i].l, dark, sp[i].lead, false, sp[i].tone, st->row_a[ord]);
@@ -332,7 +332,7 @@ static void mc_draw(McState *st, HgGfx *g, float win_w, float win_h, float dpi, 
         float wk = mc_btn_w(g, L"Keep recording", 12); rx -= wk; mc_draw_btn(st, g, hg_rc(rx, by, wk, 32), 16, L"Keep recording", MC_BTN_NEUTRAL, dark, MC_TAG_KEEP, hair, true);
         float lx = cx0 + 46, lw = fmaxf(20, rx - 10 - lx); wchar_t et[128], sb[64]; mc_ended_title(st->title, et, 128);
         if (cd) _snwprintf(sb, 64, L"Recording stops in %llu s", (unsigned long long)fmax(1.0, ceil(st->cd_rem)));
-        else wcscpy(sb, L"Hex is still recording.");
+        else wcscpy(sb, L"Nyx is still recording.");
         sb[63] = 0; hg_draw_text(g, et, hg_rc(lx, py + 5, lw, 19), 13, 500u, c_txt, 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
         hg_draw_text(g, sb, hg_rc(lx, py + 23, lw, 15), 11, 400u, c_fnt, 0, 2, HG_TF_ELLIPSIS | HG_TF_TABULAR | HG_TF_CLIP, 0);
     } else if (st->kind == 4) {
