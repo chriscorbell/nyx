@@ -660,6 +660,32 @@ int main(void) {
             else unsetenv("NYX_DSP_DYLIB");
         }
 
+        // Keys Nyx presses itself (Cmd+V) must pass through on_cg_event without queueing or waking.
+        {
+            HexHotkey sh;
+            memset(&sh, 0, sizeof(sh));
+            sh.active_tap = true;
+            atomic_init(&sh.wake_all, true);
+            uint64_t shh = (uint64_t)(uintptr_t)&sh;
+            // Arm a swallow chord matching Cmd+V (keycode 9, Cmd=Any) to prove tagged events bypass it.
+            uint64_t cmd_v_slot = (9uLL << 32) | (1uLL << 31) | 0x03uLL | (1uLL << 25);
+            assert(hk_chord_matches(9u, pack_cg_mods(kCGEventFlagMaskCommand), cmd_v_slot));
+            assert(hex_mac_hotkey_set_swallow_chords(shh, 0, 0, 0, 0, 0, 0, 0, cmd_v_slot) == 1u);
+            (void)take_wakes();
+            CGEventRef dn = CGEventCreateKeyboardEvent(NULL, 9, true);
+            CGEventRef up = CGEventCreateKeyboardEvent(NULL, 9, false);
+            CGEventSetFlags(dn, kCGEventFlagMaskCommand);
+            CGEventSetFlags(up, kCGEventFlagMaskCommand);
+            CGEventSetIntegerValueField(dn, kCGEventSourceUserData, HEX_SYNTHETIC_EVENT_TAG);
+            CGEventSetIntegerValueField(up, kCGEventSourceUserData, HEX_SYNTHETIC_EVENT_TAG);
+            assert(on_cg_event(NULL, kCGEventKeyDown, dn, &sh) == dn);
+            assert(on_cg_event(NULL, kCGEventKeyUp, up, &sh) == up);
+            CFRelease(dn);
+            CFRelease(up);
+            assert(atomic_load(&sh.w) == 0u);
+            assert(take_wakes() == 0u);
+        }
+
         run_audio_route_tests();
     }
     printf("ok: perf_host_tests (ASan + UBSan)\n");
