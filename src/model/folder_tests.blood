@@ -1,0 +1,95 @@
+namespace hex
+
+/// A models folder as Hex leaves it: two speech models, a helper, and the cleanup model.
+priv fn fold_make_hex(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let compiled = path_join(path_join(dir, "cleanup-v3"), "Tagger.mlmodelc")
+    std.sys.Fs.make_dir_all(path_join(compiled, "weights"))?
+    mdt_write_sparse(path_join(dir, "parakeet-1m.gguf"), 1_000_000)?
+    std.sys.write_text(path_join(dir, "parakeet-1m.gguf.verified.json"), "{}")?
+    mdt_write_sparse(path_join(dir, "cohere-2m.gguf"), 2_000_000)?
+    mdt_write_sparse(path_join(dir, "silero-vad.gguf"), 1_500_000)?
+    std.sys.write_text(path_join(dir, ".download.lock"), "")?
+    std.sys.write_text(path_join(path_join(dir, "cleanup-v3"), "runtime.json"), "{\"v\":3}")?
+    std.sys.write_text(path_join(path_join(dir, "cleanup-v3"), ".pin"), "abc")?
+    std.sys.write_text(path_join(path_join(dir, "cleanup-v3"), ".install.lock"), "")?
+    std.sys.write_text(path_join(path_join(compiled, "weights"), "weight.bin"), "weights")?
+}
+
+priv fn fold_there(dir: str, name: str) -> bool needs { std.sys.Fs } { model_file_there(path_join(dir, name)) }
+
+test "models from Hex keep working after Hex is removed" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("nyx-models-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let hex_dir = path_join(tmp.path(), "hex-models")
+        let own_dir = own_models_dir(path_join(tmp.path(), "nyx"))
+        fold_make_hex(hex_dir)?
+
+        assert adopt_models(hex_dir, own_dir) == 3
+        // Nothing is left to do the next time, and Hex still has everything.
+        assert adopt_models(hex_dir, own_dir) == 0
+        assert std.sys.Fs.list(hex_dir)?.len() == 6
+        for left_out in ["silero-vad.gguf", ".download.lock", ".cleanup-v3.linking"] {
+            assert !fold_there(own_dir, left_out)
+        }
+
+        std.sys.Fs.remove_tree(hex_dir)?
+        assert adopt_models(hex_dir, own_dir) == 0
+        let found = discover_models_in("", hex_dir, path_join(tmp.path(), "nyx"))
+        assert found.len() == 2 && found[0].filename == "parakeet-1m.gguf" && found[1].filename == "cohere-2m.gguf"
+        assert model_has_verified_receipt(found[0].path)
+        let bundle = find_cleanup_dir([own_dir.clone(), hex_dir])
+        assert bundle == path_join(own_dir, "cleanup-v3")
+        assert std.sys.Fs.read_text(path_join(bundle, ".pin"))? == "abc"
+        assert !fold_there(bundle, ".install.lock")
+        let weights = path_join(path_join(bundle, "Tagger.mlmodelc"), "weights")
+        assert std.sys.Fs.read_text(path_join(weights, "weight.bin"))? == "weights"
+    }
+}
+
+test "linking models never replaces what Nyx already has" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("nyx-models-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let hex_dir = path_join(tmp.path(), "hex-models")
+        let own_dir = path_join(tmp.path(), "own")
+        fold_make_hex(hex_dir)?
+        std.sys.Fs.make_dir_all(path_join(own_dir, "cleanup-v3"))?
+        // What a launch that was cut short leaves behind.
+        std.sys.Fs.make_dir_all(path_join(own_dir, ".cleanup-v3.linking"))?
+        mdt_write_sparse(path_join(own_dir, "parakeet-1m.gguf"), 1_200_000)?
+        std.sys.write_text(path_join(path_join(own_dir, "cleanup-v3"), "runtime.json"), "own")?
+
+        assert adopt_models(hex_dir, own_dir) == 1
+        assert model_file_bytes(path_join(own_dir, "parakeet-1m.gguf")) == 1_200_000
+        assert std.sys.Fs.read_text(path_join(path_join(own_dir, "cleanup-v3"), "runtime.json"))? == "own"
+
+        std.sys.Fs.remove_tree(path_join(own_dir, "cleanup-v3"))?
+        assert adopt_models(hex_dir, own_dir) == 1
+        assert fold_there(path_join(own_dir, "cleanup-v3"), ".pin") && !fold_there(own_dir, ".cleanup-v3.linking")
+
+        assert adopt_models(own_dir, own_dir) == 0
+        assert adopt_models("", own_dir) == 0 && adopt_models(hex_dir, "") == 0
+    }
+}
+
+test "a model saved from Hex's folder is used from Nyx's own" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("nyx-models-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let hex_dir = path_join(tmp.path(), "hex-models")
+        let own_dir = path_join(tmp.path(), "own")
+        std.sys.Fs.make_dir_all(own_dir)?
+        let own = path_join(own_dir, "cohere-2m.gguf")
+        mdt_write_sparse(own, 2_000_000)?
+        // Hex's copy doesn't have to be there anymore.
+        assert prefer_own_model(path_join(hex_dir, "cohere-2m.gguf"), own_dir, hex_dir) == own
+        for kept in [path_join(hex_dir, "parakeet-1m.gguf"), path_join(tmp.path(), "cohere-2m.gguf"), own.clone()] {
+            assert prefer_own_model(kept, own_dir, hex_dir) == kept
+        }
+        let dirs = [hex_dir.clone(), own_dir]
+        assert find_in_model_dirs(dirs, "cohere-2m.gguf") == own
+        assert find_in_model_dirs(dirs, "missing.gguf") == path_join(hex_dir, "missing.gguf")
+        assert find_cleanup_dir(dirs) == ""
+    }
+}

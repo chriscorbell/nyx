@@ -28,7 +28,6 @@ pub fn ComputeDevice.slug(d: ComputeDevice) -> str {
     }
 }
 
-
 pub fn ComputeDevice.from_slug(s: str) -> Option<ComputeDevice> {
     let t = s.trim()
     if t == "auto" || t == "" { .Some(.Auto) }
@@ -215,8 +214,7 @@ priv fn model_has_verified_receipt(model_path: str) -> bool needs { std.sys.Fs }
     false
 }
 
-/// Discovers local GGUF speech models read-only across an already-resolved `hex_models_dir`,
-/// optional `nyx_home/models`, and `active_path`'s parent directory.
+/// Finds speech models in Nyx's own folder, Hex's (`hex_models_dir`) and the folder of `active_path`.
 priv fn discover_catalog_models_in(hex_models_dir: str, nyx_home: str, active_path: str) -> Vec<CatalogModel> needs { std.sys.Fs } {
     let scanned: Vec<ScannedModel> = []
     let sources: Vec<CatalogSource> = []
@@ -246,8 +244,7 @@ priv fn discover_catalog_models_in(hex_models_dir: str, nyx_home: str, active_pa
     out
 }
 
-/// Discovers local GGUF speech models read-only across Hex, optional `nyx_home/models`,
-/// and `active_path`'s parent directory using the shared model scanner.
+/// `discover_catalog_models_in` with Hex's standard folder for `home_dir`.
 priv fn discover_catalog_models_with_home(home_dir: str, nyx_home: str, active_path: str) -> Vec<CatalogModel> needs { std.sys.Fs } {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
     discover_catalog_models_in(hex_models, nyx_home, active_path)

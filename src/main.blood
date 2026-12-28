@@ -17,14 +17,11 @@ priv fn env_or(key: str, fallback: str) -> str needs { std.sys.Env } {
     }
 }
 
-priv fn default_model_path() -> str needs { std.sys.Env } {
-    let models = shared_models_dir_env()
-    let fallback = if models.len() > 0 {
-        path_join(models, "parakeet-unified-en-0.6b-Q8_0.gguf")
-    } else {
-        "parakeet-unified-en-0.6b-Q8_0.gguf"
-    }
-    env_or("NYX_MODEL", fallback)
+priv const DEFAULT_MODEL_FILE: str = "parakeet-unified-en-0.6b-Q8_0.gguf"
+
+priv fn default_model_path() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let named = env_or("NYX_MODEL", "")
+    if named.len() > 0 { named } else { find_in_model_dirs(model_dirs_env(), DEFAULT_MODEL_FILE) }
 }
 
 /// State directory for a run whose own executable is `exe_path`: an installed Release bundle

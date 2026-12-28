@@ -143,14 +143,8 @@ test "cleanup post scans skip UTF-8 inside at/dot probes and still normalize ASC
 test "cleanup v3 real CoreML bundle end-to-end parity (when installed)" {
     if !std.os.macos() { return }
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, hex_host.CleanupHost, hex_host.AsrHost } {
-        let dir = default_cleanup_v3_dir()
-        if dir.len() == 0 { return }
-        let has_rt: bool = try {
-            let _ = std.sys.Fs.stat(path_join(dir, "runtime.json"))?
-            true
-        } catch { std.sys.IoError { .. } => false }
-        if !has_rt { return }
-        let loader = cleanup_start_default(false)
+        let loader = cleanup_start([installed_models_dir_env(), shared_models_dir_env()])
+        if loader.folder.len() == 0 { return }
         assert loader.handle != 0
         defer { loader.close() }
         let rt_opt: Option<CleanupRuntime> = .None
@@ -377,7 +371,7 @@ test "cleanup BPE flat merge table and .btok binary roundtrip are bit-for-bit to
 
     // Also verify real 50k-merge CleanupTaggerV3 tokenizer.json roundtrip when installed on disk.
     provide { std.sys.Host } {
-        let dir = default_cleanup_v3_dir()
+        let dir = find_cleanup_dir([installed_models_dir_env(), shared_models_dir_env()])
         if dir.len() > 0 {
             let tok_path = std.text.concat(dir, "/tokenizer.json")
             let real_opt: Option<str> = try { .Some(std.sys.Fs.read_text(tok_path)?) } catch {

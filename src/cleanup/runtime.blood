@@ -11,14 +11,6 @@ pub struct CleanupRuntime {
     priv folder: str
 }
 
-/// Resolves the default shared `cleanup-v3` bundle directory (reusing Hex's installed model with
-/// zero duplicate 33 MB weights on disk; strictly read-only).
-priv fn default_cleanup_v3_dir() -> str needs { std.sys.Env } {
-    let models = shared_models_dir_env()
-    if models.len() == 0 { return "" }
-    path_join(models, "cleanup-v3")
-}
-
 /// Resolves `~/.nyx-cache` for compiled `.btok` tokenizer caches (outside Hex's dir).
 priv fn cleanup_default_cache_dir() -> str needs { std.sys.Env } {
     let home = std.sys.home_dir() ?? ""
@@ -517,18 +509,12 @@ pub fn CleanupLoader.close(mut l: CleanupLoader) needs { hex_host.CleanupHost } 
     }
 }
 
-/// Starts non-blocking loading and warm-up of the shared `cleanup-v3` model if present on disk.
+/// Starts loading and warming up the first `cleanup-v3` model in `model_dirs`, if there is one.
 /// Keeps startup off the main thread; until `cleanup_poll_loader` succeeds, live takes bypass cleanup.
-priv fn cleanup_start_default(no_model: bool) -> CleanupLoader needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, std.sys.Stdio } {
-    if no_model || !cleanup_model_download_supported() { return CleanupLoader {} }
-    let dir = default_cleanup_v3_dir()
+priv fn cleanup_start(model_dirs: [str]) -> CleanupLoader needs { std.sys.Fs, hex_host.CleanupHost, std.sys.Stdio } {
+    if !cleanup_model_download_supported() { return CleanupLoader {} }
+    let dir = find_cleanup_dir(model_dirs)
     if dir.len() == 0 { return CleanupLoader {} }
-    let rt_path = std.text.concat(dir, "/runtime.json")
-    let has_rt: bool = try {
-        let _ = std.sys.Fs.stat(rt_path)?
-        true
-    } catch { std.sys.IoError { .. } => false }
-    if !has_rt { return CleanupLoader {} }
     let h = host_cleanup_open_async(dir)
     if h == 0 {
         std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${host_cleanup_last_error()})")

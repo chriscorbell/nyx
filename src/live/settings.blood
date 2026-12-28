@@ -203,6 +203,9 @@ priv fn live_hex_models_dir(ls: LiveSettings) -> str {
     if ls.hex_models_dir.len() > 0 { ls.hex_models_dir.clone() } else { shared_models_dir(ls.home_dir) }
 }
 
+/// The folders the live app looks for models in: its own, then Hex's.
+priv fn live_model_dirs(ls: LiveSettings) -> Vec<str> { [own_models_dir(ls.nyx_home), live_hex_models_dir(ls)] }
+
 @derive(Copy)
 priv struct LiveStartupFlags {
     model_pinned: bool
@@ -243,15 +246,17 @@ priv fn load_live_startup_settings(
     let hex_models_dir = if flags.use_env_hex_dirs { shared_models_dir_env() } else { shared_models_dir(home_dir) }
     let temp_dir = std.sys.temp_dir()
     // The companion's saved model pick wins unless the CLI / env pinned one (and it still exists).
-    let model_path: str = cli_model_path.clone()
-    if !model_pinned && load_text_setting(mut db, "model_path") is .Some(saved) {
+    let own_dir = own_models_dir(nyx_home)
+    let model_path: str = if model_pinned { cli_model_path.clone() } else { prefer_own_model(cli_model_path, own_dir, hex_models_dir) }
+    if !model_pinned && load_text_setting(mut db, "model_path") is .Some(named) {
+        let saved = prefer_own_model(named, own_dir, hex_models_dir)
         let exists: bool = try {
             let _ = std.sys.Fs.stat(saved)?
             true
         } catch { std.sys.IoError { .. } => false }
         if exists { model_path = saved }
     }
-    // A fresh installation may only have Cohere in Hex's model folder, or no model yet.
+    // A fresh installation may only have Cohere, or no model yet.
     // Never override an explicit model or an existing file.
     if !no_model && !model_pinned {
         let present = try {

@@ -136,8 +136,8 @@ test "unified model scanner shares MB rounding, 1M-byte floor, path join and NYX
 
         let catalog = discover_catalog_models_with_home(home, bh_home, p_custom)
         assert catalog.len() == 3
-        assert catalog[0].path == p_hex && catalog[0].size_mb == 1 && catalog[0].source == .Hex && !catalog[0].verified
-        assert catalog[1].path == p_bh && catalog[1].size_mb == 2 && catalog[1].source == .Nyx && catalog[1].verified
+        assert catalog[0].path == p_bh && catalog[0].size_mb == 2 && catalog[0].source == .Nyx && catalog[0].verified
+        assert catalog[1].path == p_hex && catalog[1].size_mb == 1 && catalog[1].source == .Hex && !catalog[1].verified
         assert catalog[2].path == p_custom && catalog[2].size_mb == 2 && catalog[2].source == .Custom && catalog[2].active
 
         // Trailing slash on dir does not emit duplicate separators and dedupes against prior scan.
@@ -150,6 +150,13 @@ test "unified model scanner shares MB rounding, 1M-byte floor, path join and NYX
         let slash_hex = "${hex_models}/parakeet-1m.gguf"
         let mixed = discover_models_with_home(slash_hex, home, bh_home)
         assert mixed.len() == 2 && mixed[0].active && path_eq(mixed[0].path, p_hex)
+
+        // A model that is in both folders is listed once, from Nyx's own.
+        let p_both = path_join(bh_models, "parakeet-1m.gguf")
+        mdt_write_sparse(p_both, 1_000_000)?
+        let both = discover_models_with_home("", home, bh_home)
+        assert both.len() == 2
+        assert both[0].path == p_both && both[1].path == p_bh
     }
 }
 
