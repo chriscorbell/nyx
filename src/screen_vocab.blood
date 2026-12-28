@@ -53,10 +53,18 @@ priv fn sv_is_identifier(tok: str) -> bool {
 }
 
 /// Whether `tok` is worth knowing: an identifier, or a word that isn't ordinary English, such as a name.
+/// "Open-source" is ordinary English too, and three small letters are more often half a word than a name.
 priv fn is_distinctive_term(tok: str) -> bool {
     if tok.len() < 3 || tok.len() > 48 { return false }
-    if sv_is_identifier(tok) { return tok.len() > 3 }
-    !known_is_plain(tok)
+    let small = std.text.lower(tok) == tok
+    if sv_is_identifier(tok) { return tok.len() > 3 && (!small || tok.contains("_") || !known_reads_plain(tok)) }
+    !(small && tok.len() == 3) && !known_is_plain(tok)
+}
+
+/// Whether the word ending at `end` is the first half of "didn't".
+priv fn sv_is_cut_word(context: str, end: u64) -> bool {
+    let rest = context[end..context.len()]
+    (rest.starts_with("'t") || rest.starts_with("’t")) && end > 0 && context.byte(end - 1) == 'n'
 }
 
 /// How many names from the screen are kept. The ones nearest the end, where the cursor is, come first.
@@ -76,7 +84,7 @@ priv fn extract_screen_terms(context: str) -> Vec<str> {
         while e > s && (context.byte(e - 1) == '-' || context.byte(e - 1) == '_') { e -= 1 }
         if e <= s { continue }
         let tok: str = context[s..e].clone()
-        if is_distinctive_term(tok) {
+        if is_distinctive_term(tok) && !sv_is_cut_word(context, i) {
             let pair = last_end > 0 && s == last_end + 1 && context.byte(last_end) == ' ' && sv_is_upper(tok.byte(0)) && found.len() > 0
             if pair && sv_is_upper(found[found.len() - 1].byte(0)) && !found[found.len() - 1].contains(" ") {
                 let both = "${found[found.len() - 1]} ${tok}"

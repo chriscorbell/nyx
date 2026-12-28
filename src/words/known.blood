@@ -29,6 +29,8 @@ priv struct KnownTerm {
     flat: str
     /// From the user's vocabulary or screen, not Nyx's own list.
     mine: bool
+    /// Only on the screen, which says less than the user's vocabulary.
+    seen: bool
     /// Another way it comes out, not its own spelling. A capital says nothing about these.
     alias: bool
 }
@@ -94,7 +96,7 @@ priv fn known_without_s(word: str) -> str {
 /// Whether most English speakers know `word` as a word, not a name.
 priv fn known_is_plain(word: str) -> bool {
     let low = std.text.lower(word)
-    if low.len() == 1 || polish_digit(low.byte(0)) { return true }
+    if low.len() == 1 || polish_digit(low.byte(0)) || low.ends_with("n't") { return true }
     known_in_list(COMMON_STEMS, polish_stem(low))
 }
 
@@ -132,12 +134,20 @@ priv fn known_is_spelling(rule: Replacement) -> bool {
     sound_flat(rule.find) == sound_flat(rule.replace) || sound_distance(sound_key(rule.find), sound_key(rule.replace), 50) <= 50
 }
 
-priv fn known_add(mut terms: Vec<KnownTerm>, text: str, said: str, mine: bool) {
+/// Where a known word comes from.
+@derive(Copy, Eq)
+priv enum KnownFrom {
+    User
+    Screen
+    Nyx
+}
+
+priv fn known_add(mut terms: Vec<KnownTerm>, text: str, said: str, source: KnownFrom) {
     let flat = sound_flat(said)
     if flat.len() < 2 { return }
     for t in terms { if t.flat == flat { return } }
     let alias = flat != sound_flat(text)
-    terms.push(KnownTerm { text: text.clone(), key: sound_key(said), flat, mine, alias })
+    terms.push(KnownTerm { text: text.clone(), key: sound_key(said), flat, mine: source != .Nyx, seen: source == .Screen, alias })
 }
 
 /// Every known word, the user's own first.
@@ -145,18 +155,18 @@ priv fn known_terms(rules: [Replacement], screen: [str]) -> Vec<KnownTerm> {
     let terms: Vec<KnownTerm> = []
     for r in rules {
         if !known_is_spelling(r) { continue }
-        known_add(mut terms, r.replace, r.replace, true)
-        known_add(mut terms, r.replace, r.find, true)
+        known_add(mut terms, r.replace, r.replace, .User)
+        known_add(mut terms, r.replace, r.find, .User)
     }
     for s in screen {
         // Ordinary words in capitals are buttons and headings.
         if split_identifier_parts(s).len() < 2 && known_is_plain(s) { continue }
-        known_add(mut terms, s, s, true)
+        known_add(mut terms, s, s, .Screen)
     }
     for line in TECH_WORDS.lines() {
         let halves = line.split(" = ")
-        known_add(mut terms, halves[0], halves[0], false)
-        if halves.len() > 1 { for said in halves[1].split(", ") { known_add(mut terms, halves[0], said, false) } }
+        known_add(mut terms, halves[0], halves[0], .Nyx)
+        if halves.len() > 1 { for said in halves[1].split(", ") { known_add(mut terms, halves[0], said, .Nyx) } }
     }
     terms
 }
@@ -255,8 +265,18 @@ priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, 
         }
     }
     let .Some(ti) = found else { return }
+    // "Endpoint" next to "endpoints" on the screen is another form of the word, not a misspelling.
+    if n == 1 && known_is_form(std.text.lower(base), std.text.lower(terms[ti].text)) { return }
+    // The speech model already had these letters from the screen to choose from, and heard others.
+    if n == 1 && terms[ti].seen && !sv_has_lower(base) && !sv_has_lower(terms[ti].text) { return }
     let how = if plain || n > 2 || (common && best > 5) { KnownMatch.Doubt } else { KnownMatch.Sure }
     hits.push(KnownHit { rank: 3 + best, from, to, term: "${terms[ti].text}${tail}", how })
+}
+
+/// Whether one word is the other with an ending: "deploy" and "deployed".
+priv fn known_is_form(a: str, b: str) -> bool {
+    if a.len() > b.len() { return known_is_form(b, a) }
+    b.starts_with(a) && polish_in(" s es d ed ing ", b[a.len()..b.len()])
 }
 
 priv fn sv_has_lower(s: str) -> bool {

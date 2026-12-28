@@ -92,6 +92,20 @@ test "known words: names on the screen count, its buttons and headings don't" {
     assert known_words("Restart the settings page.", [], ["Restart", "Settings"]).doubts.len() == 0
 }
 
+test "known words: a long page doesn't bend words that were heard right" {
+    let page = "We didn't ship the coding-agents page. The pic shows three endpoints, MTP and Ravenna.\nPriyanka couldn’t open hexmap or tidy_logs. It’s open-source."
+    let terms = extract_screen_terms(page)
+    for t in ["Ravenna", "Priyanka", "endpoints", "hexmap", "tidy_logs", "MTP"] { assert polish_has(terms.view_of(), t) }
+    for t in ["didn", "couldn", "pic", "coding-agents", "open-source"] { assert !polish_has(terms.view_of(), t) }
+    let right = "I didn't pick an endpoint. The coding agents couldn't reach it."
+    let got = known_words(right, [], terms.view_of())
+    assert got.text == right && got.doubts.len() == 0
+    // The speech model had the letters from the screen to choose from, and heard others.
+    let letters = known_words("Is it on the MBP now?", [], terms.view_of())
+    assert letters.text == "Is it on the MBP now?" && letters.doubts.len() == 0
+    assert known_words("Ask Prianka about Ravena.", [], terms.view_of()).text == "Ask Priyanka about Ravenna."
+}
+
 test "choosing: asks about one sentence, reads letters, and applies only clear answers" {
     let doubts: Vec<WordDoubt> = [doubt("packs", "Pax"), doubt("open ledger", "OpenLedger")]
     let text = "It rained. Ask packs to come over today. The open ledger export is broken, packs says."

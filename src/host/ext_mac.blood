@@ -162,9 +162,12 @@ priv fn host_ax_caret_prefix() -> Option<str> needs { hex_host.PasteHost } {
     }
 }
 
+/// Room for the text of a window and the text around the cursor.
+priv const SCREEN_TEXT_CAP: u64 = 33000
+
 priv fn host_ax_screen_context() -> Option<str> needs { hex_host.PasteHost } {
     provide { Arena } {
-        let buf: [u8] = std.slice.new<u8>(1024, 0u8)
+        let buf: [u8] = std.slice.new<u8>(SCREEN_TEXT_CAP, 0u8)
         let n = hex_host.PasteHost.ax_screen_context(mut buf)
         hex_host.slice_to_str_exact(buf, n)
     }

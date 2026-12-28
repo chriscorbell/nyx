@@ -1,4 +1,5 @@
 #import "hex_host.h"
+#import "ax_window.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
@@ -11,10 +12,16 @@
 static pthread_mutex_t g_ax_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t         g_ax_buf[192];
 static uint64_t        g_ax_len = 0;
-static uint8_t         g_ax_ctx_buf[1024];
+static uint8_t         g_ax_ctx_buf[8192];
 static uint64_t        g_ax_ctx_len = 0;
+static uint8_t         g_ax_page_buf[24576];
+static uint64_t        g_ax_page_len = 0;
 static atomic_uint_fast64_t g_ax_gen = 0;
 
+// Characters read before and after the cursor. A long dictation has to fit when its words are checked for fixes.
+#define HEX_AX_BACK 2000
+#define HEX_AX_AHEAD 2000
+#define HEX_AX_WINDOW_NS 400000000ULL
 #define HEX_AX_URL_SLOTS 8u
 typedef struct {
     uint64_t token;
@@ -29,10 +36,17 @@ static atomic_uint_fast64_t g_ax_url_seq = 0;
 static atomic_uint_fast64_t g_ax_url_sec_gen = 0;
 
 static pthread_mutex_t g_corr_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint8_t         g_corr_buf[1024];
+static uint8_t         g_corr_buf[8192];
 static uint64_t        g_corr_len = 0;
 static bool            g_corr_ready = false;
 static atomic_uint_fast64_t g_corr_gen = 0;
+
+static void ax_forget_text_locked(void) {
+    g_ax_len = g_ax_ctx_len = g_ax_page_len = 0;
+    memset(g_ax_buf, 0, sizeof(g_ax_buf));
+    memset(g_ax_ctx_buf, 0, sizeof(g_ax_ctx_buf));
+    memset(g_ax_page_buf, 0, sizeof(g_ax_page_buf));
+}
 
 // Secure input can start after a prefetch, including while an AX IPC is in
 // flight. Invalidate both generations before allowing any cached text out.
@@ -40,9 +54,7 @@ static bool secure_input(void) {
     if (!IsSecureEventInputEnabled()) return false;
     pthread_mutex_lock(&g_ax_mu);
     atomic_fetch_add(&g_ax_gen, 1);
-    g_ax_len = g_ax_ctx_len = 0;
-    memset(g_ax_buf, 0, sizeof(g_ax_buf));
-    memset(g_ax_ctx_buf, 0, sizeof(g_ax_ctx_buf));
+    ax_forget_text_locked();
     pthread_mutex_unlock(&g_ax_mu);
     pthread_mutex_lock(&g_ax_url_mu);
     atomic_fetch_add_explicit(&g_ax_url_sec_gen, 1u, memory_order_acq_rel);
@@ -79,6 +91,18 @@ static dispatch_queue_t ax_url_queue(void) {
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
         q = dispatch_queue_create("com.chriscorbell.nyx.ax-url", attr);
+    });
+    return q;
+}
+
+// Reading a slow window must not hold up the text around the cursor or the clicks behind it.
+static dispatch_queue_t ax_window_queue(void) {
+    static dispatch_queue_t q = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+        q = dispatch_queue_create("com.chriscorbell.nyx.ax-window", attr);
     });
     return q;
 }
@@ -369,8 +393,8 @@ static void query_ax_snapshot_sync(
                 prefix_str = copy_range_string(el, sel.location - want_pre, want_pre);
             }
             if (ctx_out) {
-                CFIndex back = sel.location > 384 ? 384 : sel.location;
-                nearby_str = copy_range_string(el, sel.location - back, back + 128);
+                CFIndex back = sel.location > HEX_AX_BACK ? HEX_AX_BACK : sel.location;
+                nearby_str = copy_range_string(el, sel.location - back, back + HEX_AX_AHEAD);
             }
         }
 
@@ -388,8 +412,8 @@ static void query_ax_snapshot_sync(
                             prefix_str = [full substringWithRange:NSMakeRange(cur - want_pre, want_pre)];
                         }
                         if (ctx_out && !nearby_str) {
-                            NSUInteger back = cur > 384 ? 384 : cur;
-                            NSUInteger end = (cur + 128 <= flen) ? (cur + 128) : flen;
+                            NSUInteger back = cur > HEX_AX_BACK ? HEX_AX_BACK : cur;
+                            NSUInteger end = (cur + HEX_AX_AHEAD <= flen) ? (cur + HEX_AX_AHEAD) : flen;
                             if (end > cur - back) {
                                 nearby_str = [full substringWithRange:NSMakeRange(cur - back, end - (cur - back))];
                             }
@@ -423,16 +447,44 @@ static void query_ax_snapshot_sync(
     }
 }
 
+// The rest of the window takes longer than the text around the cursor, so it is read and published on its own.
+static void ax_read_window(uint64_t gen) {
+    const uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + HEX_AX_WINDOW_NS;
+    HexPageCurrent current = ^bool {
+        return atomic_load_explicit(&g_ax_gen, memory_order_acquire) == gen && !secure_input();
+    };
+    if (!current()) return;
+    @autoreleasepool {
+        AXUIElementRef sys = AXUIElementCreateSystemWide();
+        if (!sys) return;
+        CFTypeRef focused = NULL;
+        if (ax_apply_deadline(sys, deadline)) {
+            (void)AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute, &focused);
+        }
+        CFRelease(sys);
+        if (!focused) return;
+        NSString *text = nil;
+        if (CFGetTypeID(focused) == AXUIElementGetTypeID() && !element_is_secure((AXUIElementRef)focused)) {
+            text = copy_window_text((AXUIElementRef)focused, deadline, current);
+        }
+        CFRelease(focused);
+        if (text.length == 0) return;
+        pthread_mutex_lock(&g_ax_mu);
+        if (atomic_load_explicit(&g_ax_gen, memory_order_acquire) == gen) {
+            g_ax_page_len = copy_tail_utf8(text, g_ax_page_buf, sizeof(g_ax_page_buf));
+        }
+        pthread_mutex_unlock(&g_ax_mu);
+        (void)secure_input();
+    }
+}
+
 // Kicks off an off-thread AX lookup for only the requested fields (bit 0 = prefix, bit 1 = context).
 uint64_t hex_mac_ax_caret_prefetch(uint32_t mask) {
     bool want_pre = (mask & 1u) != 0;
     bool want_ctx = (mask & 2u) != 0;
     pthread_mutex_lock(&g_ax_mu);
     uint64_t my_gen = atomic_fetch_add_explicit(&g_ax_gen, 1u, memory_order_acq_rel) + 1u;
-    g_ax_len = 0;
-    g_ax_ctx_len = 0;
-    memset(g_ax_buf, 0, sizeof(g_ax_buf));
-    memset(g_ax_ctx_buf, 0, sizeof(g_ax_ctx_buf));
+    ax_forget_text_locked();
     pthread_mutex_unlock(&g_ax_mu);
     if ((!want_pre && !want_ctx) || secure_input() || !AXIsProcessTrusted()) return 0;
     dispatch_async(ax_queue(), ^{
@@ -457,6 +509,7 @@ uint64_t hex_mac_ax_caret_prefetch(uint32_t mask) {
         g_ax_ctx_len = want_ctx ? ctx_n : 0;
         pthread_mutex_unlock(&g_ax_mu);
     });
+    if (want_ctx) dispatch_async(ax_window_queue(), ^{ ax_read_window(my_gen); });
     return 1u;
 }
 
@@ -475,9 +528,15 @@ uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap) {
     if (!out || cap == 0 || secure_input()) return 0;
     uint64_t n = 0;
     pthread_mutex_lock(&g_ax_mu);
-    // ASR hints and post-decode vocabulary use the same generation.
-    n = hex_utf8_safe_prefix((const char *)g_ax_ctx_buf, g_ax_ctx_len, cap);
-    if (n > 0) memcpy(out, g_ax_ctx_buf, (size_t)n);
+    // ASR hints and post-decode vocabulary use the same generation. The text around the cursor goes last.
+    if (g_ax_page_len > 0 && g_ax_page_len + g_ax_ctx_len + 1 <= cap) {
+        memcpy(out, g_ax_page_buf, (size_t)g_ax_page_len);
+        out[g_ax_page_len] = '\n';
+        n = g_ax_page_len + 1;
+    }
+    uint64_t near = hex_utf8_safe_prefix((const char *)g_ax_ctx_buf, g_ax_ctx_len, cap - n);
+    if (near > 0) memcpy(out + n, g_ax_ctx_buf, (size_t)near);
+    n += near;
     pthread_mutex_unlock(&g_ax_mu);
     return n;
 }
