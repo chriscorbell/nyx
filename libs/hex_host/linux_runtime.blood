@@ -612,60 +612,6 @@ pub fn linux_frontmost_app_name(mut out: [u8]) -> u64 {
     }
 }
 
-priv fn linux_hypr_class_arg(cls: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(cls.len() + 12)
-    out.push_str("class:^")
-    for i in 0..cls.len() {
-        let b = cls.byte(i)
-        if b == '.' || b == '^' || b == '$' || b == '*' || b == '+' || b == '?'
-            || b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}'
-            || b == '|' || b == '\\'
-        {
-            out.push_byte('\\')
-        }
-        out.push_byte(b)
-    }
-    out.push_byte('$')
-    out.to_str() ?? ""
-}
-
-priv fn linux_activate_bundle_impl(cls: str) -> u64
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
-{
-    if cls.is_empty() || linux_has_control_byte(cls) { return 0 }
-    if linux_is_wayland() {
-        // Do not fall through to wmctrl/xdotool on Wayland (avoids targeting stale XWayland windows).
-        if std.sys.Env.var_non_empty("HYPRLAND_INSTANCE_SIGNATURE") is .Some && linux_has_cmd("hyprctl") {
-            let args: [str; 3] = ["dispatch", "focuswindow", linux_hypr_class_arg(cls)]
-            if linux_spawn_capture("hyprctl", args, 256, 1000) is .Some(raw) {
-                if (try std.text.from_utf8(raw)) is .Ok(out) {
-                    return if out.trim() == "ok" { 1 } else { 0 }
-                }
-            }
-        }
-        return 0
-    }
-    if !linux_is_x11() { return 0 }
-    if linux_has_cmd("wmctrl") {
-        let args: [str; 3] = ["-x", "-a", cls.clone()]
-        return if linux_spawn_wait("wmctrl", args, 1000) { 1 } else { 0 }
-    }
-    if linux_has_cmd("xdotool") {
-        let args: [str; 4] = ["search", "--class", cls.clone(), "windowactivate"]
-        return if linux_spawn_wait("xdotool", args, 1000) { 1 } else { 0 }
-    }
-    0
-}
-
-@target(os: "linux")
-@export("hex_mac_activate_bundle")
-pub fn linux_activate_bundle(bundle: [u8]) -> u64 {
-    let .Some(cls) = linux_decode_cstr(bundle, 255) else { return 0 }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-        linux_activate_bundle_impl(cls)
-    }
-}
-
 // ---- Random, POSIX file metadata/permissions, and atomic/exclusive/async writers ----
 
 @target(os: "linux")

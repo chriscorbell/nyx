@@ -3,7 +3,7 @@ namespace hex
 
 test "hex history: parses nested processing, optional/null fields and JSON escapes" {
     let json = "{\"version\":1,\"next_id\":2,\"entries\":[{\"id\":1,\"timestamp_ms\":1700000000000,\"kind\":\"dictation\",\"cancelled\":false,\"raw_text\":\"hello\",\"final_text\":\"Hello.\",\"application\":\"com.example.App\",\"processing\":{\"profile\":\"polished\",\"latency_ms\":6},\"audio_ms\":1200,\"inference_ms\":83,\"total_ms\":1289,\"recording_bytes\":0,\"model\":\"parakeet\"}]}"
-    let .Ok((recs, empty_n, cancel_n)) = parse_hex_history_json(json, false) else {
+    let .Ok((recs, empty_n, cancel_n)) = parse_hex_history_json(json) else {
         assert false
         return
     }
@@ -15,7 +15,7 @@ test "hex history: parses nested processing, optional/null fields and JSON escap
     assert r.duration_ms == 1200 && r.asr_ms == 83 && !r.cancelled
 
     let esc_json = "{\"entries\":[{\"timestamp_ms\":7,\"raw_text\":\"caf\\u00E9 \\uD83D\\uDE00\",\"final_text\":\"line1\\nline2 \\\"q\\\" \\\\ \\/\\t\"}]}"
-    let .Ok((esc_recs, e2, c2)) = parse_hex_history_json(esc_json, false) else {
+    let .Ok((esc_recs, e2, c2)) = parse_hex_history_json(esc_json) else {
         assert false
         return
     }
@@ -28,7 +28,7 @@ test "hex history: parses nested processing, optional/null fields and JSON escap
     assert er.final_text.contains("line1\nline2 \"q\" \\")
 
     let null_json = "{\"entries\":[{\"timestamp_ms\":9,\"raw_text\":\"raw only\",\"final_text\":null,\"application\":null,\"processing\":null,\"model\":null}]}"
-    let .Ok((null_recs, e3, c3)) = parse_hex_history_json(null_json, false) else {
+    let .Ok((null_recs, e3, c3)) = parse_hex_history_json(null_json) else {
         assert false
         return
     }
@@ -40,7 +40,7 @@ test "hex history: parses nested processing, optional/null fields and JSON escap
 
 test "hex history: decoy entries text inside string, empty and cancelled skipping" {
     let decoy = "{\"note\":\"\\\"entries\\\":[fake]\",\"entries\":[{\"timestamp_ms\":5,\"raw_text\":\"hi\",\"final_text\":\"Hi\"},{\"timestamp_ms\":6,\"raw_text\":\"  \",\"final_text\":\"\"},{\"timestamp_ms\":7,\"cancelled\":true,\"raw_text\":\"bye\",\"final_text\":\"Bye\"},{\"timestamp_ms\":8,\"raw_text\":\"only raw\",\"final_text\":\"  \"}]}"
-    let .Ok((recs, empty_n, cancel_n)) = parse_hex_history_json(decoy, false) else {
+    let .Ok((recs, empty_n, cancel_n)) = parse_hex_history_json(decoy) else {
         assert false
         return
     }
@@ -48,29 +48,22 @@ test "hex history: decoy entries text inside string, empty and cancelled skippin
     assert recs[0u64].final_text == "Hi"
     assert recs[1u64].final_text == "only raw"
 
-    let .Ok((with_cancel, e2, c2)) = parse_hex_history_json(decoy, true) else {
-        assert false
-        return
-    }
-    assert with_cancel.len() == 3 && e2 == 1 && c2 == 0
-    assert with_cancel[1u64].cancelled && with_cancel[1u64].final_text == "Bye"
-
-    assert parse_hex_history_json("not json at all", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"unterminated", false) is .Err
+    assert parse_hex_history_json("not json at all") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"unterminated") is .Err
 }
 
 test "hex history: rejects malformed, truncated and overflowing entries" {
-    assert parse_hex_history_json("{\"version\":1}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":99999999999999999999999,\"raw_text\":\"x\"}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"raw_text\":\"x\"}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":0,\"raw_text\":\"x\"}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":-5,\"raw_text\":\"x\"}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\",\"cancelled\":truefoo}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"hi\",\"cancelled\":", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"hi\",\"cancelled\":true", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"audio_ms\":-1,\"raw_text\":\"x\"}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"bad\\q\"}]}", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]}", false) is .Ok
+    assert parse_hex_history_json("{\"version\":1}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":99999999999999999999999,\"raw_text\":\"x\"}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"raw_text\":\"x\"}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":0,\"raw_text\":\"x\"}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":-5,\"raw_text\":\"x\"}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\",\"cancelled\":truefoo}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"hi\",\"cancelled\":") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"hi\",\"cancelled\":true") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"audio_ms\":-1,\"raw_text\":\"x\"}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"bad\\q\"}]}") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]}") is .Ok
 }
 
 test "hex history: sqlite import dedupes within batch and re-import" {
@@ -227,9 +220,9 @@ test "hex settings import: unicode escapes, long/reordered outputs and null soun
 }
 
 test "hhi_json_is_complete_object rejects truncated, mismatched, and trailing payloads" {
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]} garbage", false) is .Err
-    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}],\"tail\":1", false) is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}]} garbage") is .Err
+    assert parse_hex_history_json("{\"entries\":[{\"timestamp_ms\":1,\"raw_text\":\"x\"}],\"tail\":1") is .Err
 }
 
 test "hex import: rejects oversize settings/history files and invalid UTF-8 history" {
@@ -257,7 +250,7 @@ test "hex import: rejects oversize settings/history files and invalid UTF-8 hist
 
         let bad_utf8 = "${root}/bad-utf8.json"
         std.sys.Fs.write(bad_utf8, [0xFFu8, 0xFEu8, 0x80u8])?
-        let utf8_ok = match import_hex_history_from_path(bad_utf8, mut db, false) {
+        let utf8_ok = match import_hex_history_from_path(bad_utf8, mut db) {
             .Err(msg) => msg.contains("UTF-8")
             .Ok(_) => false
         }
@@ -269,7 +262,7 @@ test "hex import: rejects oversize settings/history files and invalid UTF-8 hist
             defer std.sys.close_quiet(move fd)
             std.sys.Fs.truncate(fd, MAX_HEX_HISTORY_BYTES + 1)?
         }
-        let big_h_ok = match import_hex_history_from_path(big_hist, mut db, false) {
+        let big_h_ok = match import_hex_history_from_path(big_hist, mut db) {
             .Err(msg) => msg.contains("64 MiB")
             .Ok(_) => false
         }
@@ -475,8 +468,8 @@ test "import_hex_history_from_path uses bounded fd read for missing, dir, valid,
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
 
-        assert import_hex_history_from_path("/mem/hist/missing.json", mut db, false) is .Err(em) && em == "Hex history.json not found"
-        assert import_hex_history_from_path("/mem/hist", mut db, false) is .Err(ed) && ed == "could not read Hex history.json"
+        assert import_hex_history_from_path("/mem/hist/missing.json", mut db) is .Err(em) && em == "Hex history.json not found"
+        assert import_hex_history_from_path("/mem/hist", mut db) is .Err(ed) && ed == "could not read Hex history.json"
 
         std.sys.Fs.write("/mem/hist/cap.bin", std.bytes.of_str("12345678"))?
         assert read_file_bounded_bytes("/mem/hist/cap.bin", 8) is .Ok
@@ -484,7 +477,7 @@ test "import_hex_history_from_path uses bounded fd read for missing, dir, valid,
 
         let body = r#"{"entries":[{"timestamp_ms":1700000001000,"raw_text":"hi","final_text":"Hi.","application":"com.example","model":"parakeet","audio_ms":500,"inference_ms":20}]}"#
         std.sys.Fs.write("/mem/hist/history.json", std.bytes.of_str(body))?
-        let res = import_hex_history_from_path("/mem/hist/history.json", mut db, false)
+        let res = import_hex_history_from_path("/mem/hist/history.json", mut db)
         assert res is .Ok
         if res is .Ok(st) {
             assert st.imported == 1 && st.parsed == 1

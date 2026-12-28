@@ -234,7 +234,7 @@ priv fn step_live_meeting_for_app(mut app: LiveRuntime, asr: u64, now_ns: u64, m
     let prev_slug = app.meetings.menu_state.state_slug()
     let prev_offer = app.meetings.active_offer.clone()
     let now_ms = host_epoch_ms().to_u64()
-    if app.models.unloaded_idle && app.meetings.pending_chunks.len() > 0 { let _ = labs_ensure_model_loaded(mut app, now_ns) }
+    if app.models.unloaded_idle && app.meetings.pending_chunks.len() > 0 { let _ = wake_speech_model(mut app, now_ns) }
     let m_asr = if asr != 0 { asr } else { app.models.active_handle }
     step_live_meeting(mut app.meetings, m_asr, dict_busy, mut app.machine.gen, now_ms, now_ns)
     if app.meetings.last_completed_dir.len() > 0 {
@@ -373,6 +373,7 @@ priv fn apply_meeting_ui_action(
         | MeetingUiAction.SetDefaultPolicy
         | MeetingUiAction.SetRetention
         | MeetingUiAction.ToggleStopOnEnd
+        | MeetingUiAction.ToggleMenuBarTimer
         | MeetingUiAction.ToggleDescriptiveFilenames
         | MeetingUiAction.ToggleSpeakerNames
         | MeetingUiAction.CycleProviderPolicy => {

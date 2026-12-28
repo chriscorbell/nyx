@@ -1,0 +1,495 @@
+/// Signs that were said out loud: "slash compact" becomes "/compact", "my underscore variable" becomes
+/// "my_variable" and "milk comma eggs" becomes "milk, eggs". The name of a sign is an everyday word too
+/// ("slash the budget", "a dash of salt"), so it only turns into its sign where the words around it fit.
+/// Runs before anything rewrites the text. Zero hex_host imports.
+namespace hex
+
+priv const SIGN_ARTICLES: str = " a an the this that these those each every any some no another other "
+/// Words that hold a sentence together. None of them is a folder, a command or a tag.
+priv const SIGN_SMALL: str = " a an the and or but so if then than that this these those it it's its i i'm i'll i've i'd we we're we'll we've you you're you'll your he he's she she's they they're him her his them us me my our their is isn't are aren't was wasn't were be been being am do does did don't doesn't didn't has have had can can't could will won't would should may might must not no of to in on at by for from with without about into onto over under after before between through during until while because when where what who how why which as there here just really very enough instead also too again now only even all both "
+
+priv const SLASH_PRONOUNS: str = " he him his she her hers they them theirs "
+priv const SLASH_PAIRS: str = " and/or either/or on/off in/out if/when to/from before/after "
+/// What people slash when they mean "cut".
+priv const SLASH_CUTS: str = " price prices cost costs budget budgets spending job jobs staff staffing headcount tax taxes rate rates tariffs hours pay wages salaries salary fees fares funding aid benefits bonuses emissions output production inventory expenses expense overhead bills debt deficit waste spend unnecessary tire tires throat throats wrist wrists "
+priv const SLASH_NOUNS: str = " command commands key keys character characters sign signs symbol mark marks wound wounds fiction menu menus up down back off "
+/// A slash after one of these starts something new ("run slash compact") instead of joining it to the word.
+priv const SLASH_BEFORE: str = " run running ran use using used type typing typed try trying enter entering call calling called named do did hit open opening visit see check add send sending paste write invoke execute then in at from on is was are the a an with by of via under into for like my your our this that endpoint route path url page command folder directory "
+priv const SLASH_GOING: str = " go goes going navigate navigates point points route routes redirect redirects request requests get post call calls back "
+
+priv const UNDERSCORE_NOT_AFTER: str = " a an the this that each every any some no another i we you they he she it can't cannot can could would will should must to don't please also not me us use using type typing put add insert need needs with without press want findings results trends events numbers figures studies reports "
+priv const UNDERSCORE_NOT_BEFORE: str = " enough that how why the a an this these those our your my his her their its it instead character characters key keys sign symbol between before after and or because when where what as once again there here "
+
+priv const MARK_NOT_AFTER: str = " a an the this that these those each every any some no another first second third last final next missing extra trailing leading oxford serial add use put insert type need remove delete press with without by of is her his my your their our and or before after in to for from about at as into like than big huge giant word words called named character key healthy ascending descending transverse sigmoid "
+priv const MARK_NOT_BEFORE: str = " separated delimited key keys is isn't are was goes go belongs splice splices after before between in inside here there missing instead cancer surgery screening cleanse polyp polyps disease infection health exam tissue problems pain issues "
+
+priv const SIGN_TOOLS: str = " git npm npx pnpm yarn docker cargo brew tar ssh scp curl wget ls rm cp mv chmod chown python python3 node go make kubectl grep sed awk pip uv bun deno ffmpeg "
+/// Words that show a command line is being said, so "dash v" is a flag.
+priv const SHELL_WORDS: str = " run running type typing flag flags option options command commands pass passing "
+priv const MAIL_WORDS: str = " email emails emailed e-mail mail mailed send sent forward forwarded cc bcc address contact invite write reply reach "
+priv const MAIL_BEFORE: str = " to email e-mail mail cc bcc contact invite forward is and or address at as "
+/// "Send it to someone at example.com" isn't an address.
+priv const MAIL_PEOPLE: str = " people person someone somebody anyone anybody everyone everybody folks friend friends guy guys team staff office desk page site website "
+priv const MAIL_HOSTS: str = " gmail.com outlook.com hotmail.com yahoo.com icloud.com proton.me protonmail.com me.com aol.com fastmail.com live.com msn.com hey.com "
+
+/// What a website's name ends in when it's said as "dot com". The shorter list keeps "the dot to" a dot.
+priv const SITE_ENDINGS: str = " com org net io dev ai app edu gov gg xyz co uk "
+/// Files and folders that start with a dot.
+priv const DOT_FILES: str = " env gitignore gitattributes gitmodules npmrc nvmrc bashrc zshrc zprofile bash_profile profile ssh github vscode dockerignore editorconfig prettierrc eslintrc claude "
+/// What comes before one, and never is the first half of a file's name.
+priv const DOT_FILE_AFTER: str = " add open edit create delete remove check see read copy update load put ignore commit rename move called named file folder source "
+
+/// One word and the punctuation around it.
+pub struct SignWord {
+    lead: str = ""
+    core: str
+    trail: str = ""
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sign_opens(b: u8) -> bool { b == '(' || b == '[' || b == '{' || b == '"' }
+
+@budget(max_heap_allocs: 0)
+priv fn sign_closes(b: u8) -> bool {
+    b == ',' || b == '.' || b == '!' || b == '?' || b == ';' || b == ':' || b == ')' || b == ']' || b == '}' || b == '"'
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sign_ends_sentence(trail: str) -> bool { trail.contains(".") || trail.contains("!") || trail.contains("?") }
+
+pub fn SignWord.of(raw: str) -> SignWord {
+    let s: u64 = 0
+    let e = raw.len()
+    while s < e && sign_opens(raw.byte(s)) { s += 1 }
+    while e > s && sign_closes(raw.byte(e - 1)) { e -= 1 }
+    SignWord { lead: raw[0..s].clone(), core: raw[s..e].clone(), trail: raw[e..raw.len()].clone() }
+}
+
+pub fn SignWord.low(w: SignWord) -> str { std.text.lower(w.core) }
+
+@budget(max_heap_allocs: 0)
+priv fn last_dot(s: str) -> Option<u64> {
+    let i = s.len()
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == '.' { return .Some(i) }
+    }
+    .None
+}
+
+/// A file, folder, website or home folder: something a slash or a dot goes on from.
+priv fn sign_is_path(core: str) -> bool {
+    if core.contains("/") || core.starts_with("~") { return true }
+    let dot = last_dot(core) ?? return false
+    dot + 1 < core.len()
+}
+
+/// Whether `core` could be the name of something, and not a word that holds the sentence together.
+priv fn sign_is_name(core: str) -> bool {
+    if core.len() == 0 || polish_in(SIGN_SMALL, std.text.lower(core)) { return false }
+    let b = core.byte(0)
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '/' || b == '~' || b == '_' || b == '-' || b == '*' || b >= 0x80u8
+}
+
+/// Reads the words from left to right and writes them out with the signs in place.
+priv struct SignReader {
+    words: Vec<SignWord>
+    out: Vec<SignWord> = []
+    /// A "/command" was already written, so "and slash clear" is another one.
+    commands: bool = false
+    /// The sentence so far talks about mail, so "dana at example.com" is an address.
+    mail: bool = false
+    /// The sentence so far has a command line in it, so "dash v" is a flag.
+    shell: bool = false
+}
+
+priv fn SignReader.low(r: SignReader, i: u64) -> str {
+    if i < r.words.len() { r.words[i].low() } else { "" }
+}
+
+/// Lowercase text of the last word written, or "" at the start.
+priv fn SignReader.before(r: SignReader) -> str {
+    let n = r.out.len()
+    if n == 0 { "" } else { r.out[n - 1].low() }
+}
+
+/// Whether the next word starts a sentence.
+priv fn SignReader.fresh(r: SignReader) -> bool {
+    let n = r.out.len()
+    n == 0 || sign_ends_sentence(r.out[n - 1].trail)
+}
+
+/// "Dot env" at `i`, with how many words it takes.
+priv fn SignReader.dot_file(r: SignReader, i: u64) -> Option<(SignWord, u64)> {
+    if r.low(i) != "dot" || r.words[i].trail.len() > 0 || i + 1 >= r.words.len() { return .None }
+    let next = r.words[i + 1]
+    if next.low() == "git" && i + 2 < r.words.len() && r.words[i + 2].low() == "ignore" {
+        return .Some((SignWord { core: ".gitignore", trail: r.words[i + 2].trail.clone() }, 3))
+    }
+    if !polish_in(DOT_FILES, next.low()) { return .None }
+    .Some((SignWord { core: ".${next.low()}", trail: next.trail.clone() }, 2))
+}
+
+/// "Docs dot example dot com" at `i`, with how many words it takes.
+priv fn SignReader.site(r: SignReader, i: u64) -> Option<(SignWord, u64)> {
+    if i + 2 >= r.words.len() { return .None }
+    let first = r.words[i]
+    if first.trail.len() > 0 || r.low(i + 1) != "dot" || !sign_is_name(first.core) { return .None }
+    let core = first.core.clone()
+    let end = i + 1
+    while end + 1 < r.words.len() && r.low(end) == "dot" && r.words[end].trail.len() == 0 && sign_is_name(r.words[end + 1].core) {
+        core = "${core}.${r.words[end + 1].core}"
+        end += 2
+        if r.words[end - 1].trail.len() > 0 { break }
+    }
+    let last = r.words[end - 1]
+    if end < i + 3 || !polish_in(SITE_ENDINGS, last.low()) { return .None }
+    .Some((SignWord { lead: first.lead.clone(), core: std.text.lower(core), trail: last.trail.clone() }, end - i))
+}
+
+/// The name at `i` with how many words it takes.
+priv fn SignReader.name_at(r: SignReader, i: u64) -> Option<(SignWord, u64)> {
+    if i >= r.words.len() { return .None }
+    if r.dot_file(i) is .Some(found) { return .Some(found) }
+    let w = r.words[i]
+    if w.low() == "dot" && w.trail.len() == 0 && i + 1 < r.words.len() && sign_is_name(r.words[i + 1].core) {
+        let next = r.words[i + 1]
+        return .Some((SignWord { core: ".${next.core}", trail: next.trail.clone() }, 2))
+    }
+    if sign_is_name(w.core) { .Some((w.clone(), 1)) } else { .None }
+}
+
+/// Glues `sign` and `next` to the last word.
+priv fn SignReader.join(mut r: SignReader, sign: str, next: SignWord) {
+    let last = r.out.len() - 1
+    let core = "${r.out[last].core}${sign}${next.core}"
+    r.out[last] = SignWord { lead: r.out[last].lead.clone(), core, trail: next.trail.clone() }
+}
+
+/// Writes `sign` right before `next`.
+priv fn SignReader.prefix(mut r: SignReader, sign: str, next: SignWord) {
+    r.out.push(SignWord { lead: next.lead.clone(), core: "${sign}${next.core}", trail: next.trail.clone() })
+}
+
+/// Puts a comma, colon or the like after the last word, in place of what the speech model put there.
+priv fn SignReader.mark(mut r: SignReader, sign: str) {
+    let last = r.out.len() - 1
+    let trail = r.out[last].trail.clone()
+    while trail.len() > 0 && sign_closes(trail.byte(trail.len() - 1)) && !trail.ends_with(")") && !trail.ends_with("\"") {
+        trail = trail[0..(trail.len() - 1)].clone()
+    }
+    r.out[last] = SignWord { lead: r.out[last].lead.clone(), core: r.out[last].core.clone(), trail: "${trail}${sign}" }
+}
+
+/// Whether the last word can take a joined sign: it's there, and no sentence ended on it.
+priv fn SignReader.open_end(r: SignReader) -> bool {
+    let n = r.out.len()
+    n > 0 && r.out[n - 1].core.len() > 0 && !sign_ends_sentence(r.out[n - 1].trail) && !r.out[n - 1].trail.contains(":")
+}
+
+priv fn SignReader.slash(mut r: SignReader, i: u64) -> u64 {
+    let before = r.before()
+    if before == "back" { return r.backslash(i) }
+    if before == "forward" { return 0 }
+    let after = r.low(i + 1)
+    if r.open_end() && after.len() > 0 {
+        let pronouns = polish_in(SLASH_PRONOUNS, before) && polish_in(SLASH_PRONOUNS, after)
+        if pronouns || polish_in(SLASH_PAIRS, "${before}/${after}") {
+            r.join("/", r.words[i + 1].clone())
+            return 2
+        }
+    }
+    let (next, used) = r.name_at(i + 1) ?? return 0
+    if polish_in(SLASH_NOUNS, after) || (polish_in(SLASH_CUTS, after) && !sign_is_path(r.before())) { return 0 }
+    let n = r.out.len()
+    let pause = n > 0 && r.out[n - 1].trail.contains(",") && r.words[i].trail.len() == 0
+    let going = before == "to" && n > 1 && polish_in(SLASH_GOING, r.out[n - 2].low())
+    let another = r.commands && (before == "and" || before == "or" || before == "then")
+    if r.fresh() || pause || going || another || polish_in(SLASH_BEFORE, before) {
+        r.prefix("/", next)
+        r.commands = true
+        return used + 1
+    }
+    if !r.open_end() || !sign_is_name(r.out[n - 1].core) { return 0 }
+    r.join("/", next)
+    used + 1
+}
+
+/// "C colon backslash Users". `i` is the word right before the name that follows.
+priv fn SignReader.backslash(mut r: SignReader, i: u64) -> u64 {
+    // "Back slash" is two words, and the first one is already written.
+    let split = r.before() == "back"
+    let n = r.out.len() - (if split { 1 } else { 0 })
+    if n == 0 || i + 1 >= r.words.len() || !sign_is_name(r.words[i + 1].core) { return 0 }
+    let last = r.out[n - 1]
+    if last.trail.len() > 0 || !(sign_is_name(last.core) && !last.core.contains("/")) { return 0 }
+    r.out.truncate(n)
+    r.join("\\", r.words[i + 1].clone())
+    2
+}
+
+priv fn SignReader.underscore(mut r: SignReader, i: u64) -> u64 {
+    if i + 1 >= r.words.len() || !r.open_end() || r.words[i + 1].core.len() == 0 { return 0 }
+    if polish_in(UNDERSCORE_NOT_AFTER, r.before()) || polish_in(UNDERSCORE_NOT_BEFORE, r.low(i + 1)) { return 0 }
+    r.join("_", r.words[i + 1].clone())
+    2
+}
+
+priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {
+    if r.low(i + 1) == r.low(i) && i + 2 < r.words.len() && r.words[i + 2].core.len() > 0 {
+        r.prefix("--", r.words[i + 2].clone())
+        return 3
+    }
+    if i + 1 >= r.words.len() { return 0 }
+    let next = r.words[i + 1].clone()
+    let before = r.before()
+    let tool = polish_in(SIGN_TOOLS, before)
+    let letter = next.core.len() == 1 && ascii_letter(next.core.byte(0))
+    if (letter && r.shell && !polish_in(SIGN_ARTICLES, before)) || (tool && sign_is_name(next.core)) {
+        r.prefix("-", SignWord { core: std.text.lower(next.core), trail: next.trail })
+        return 2
+    }
+    if !r.open_end() || !sign_is_name(next.core) { return 0 }
+    let last = r.out[r.out.len() - 1].core.clone()
+    let hyphen = r.low(i) == "hyphen" && !polish_in(SIGN_ARTICLES, before) && (before == "well" || sign_is_name(last))
+    if !hyphen && !last.contains("/") && !last.starts_with("-") { return 0 }
+    r.join("-", next)
+    2
+}
+
+/// "Hashtag launch" and "at sign robin", where the sign is `width` words long.
+priv fn SignReader.tag(mut r: SignReader, i: u64, sign: str, width: u64) -> u64 {
+    if polish_in(SIGN_ARTICLES, r.before()) { return 0 }
+    if i + width >= r.words.len() || !sign_is_name(r.words[i + width].core) { return 0 }
+    r.prefix(sign, r.words[i + width].clone())
+    width + 1
+}
+
+/// Whether `core` is a website's name: letters and dots that end in one people use.
+priv fn sign_is_domain(core: str) -> bool {
+    let dot = last_dot(core) ?? return false
+    if dot == 0 || !(itn_is_web_tld(core[(dot + 1)..core.len()]) || cpost_is_email_tld(core[(dot + 1)..core.len()])) { return false }
+    for i in 0..core.len() {
+        if !ascii_word_byte(core.byte(i)) && core.byte(i) != '.' && core.byte(i) != '-' { return false }
+    }
+    true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sign_all_digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    s.len() > 0
+}
+
+/// "Dana at example.com": an address when it looks like one, or when the sentence is about mail.
+priv fn SignReader.mail_at(mut r: SignReader, i: u64) -> u64 {
+    if i + 1 >= r.words.len() || !r.open_end() || r.words[i].trail.len() > 0 { return 0 }
+    let (host, used) = r.site(i + 1) ?? (r.words[i + 1].clone(), 1)
+    let n = r.out.len()
+    if !sign_is_domain(host.low()) || r.out[n - 1].trail.len() > 0 { return 0 }
+    // "Robin dot hale" is one name here.
+    let from = n - 1
+    let name = r.before()
+    while from > 1 && r.out[from - 1].low() == "dot" && r.out[from - 1].trail.len() == 0 && sign_is_name(r.out[from - 2].core) && r.out[from - 2].trail.len() == 0 {
+        name = "${r.out[from - 2].low()}.${name}"
+        from -= 2
+    }
+    if polish_in(SIGN_SMALL, name) || polish_in(MAIL_PEOPLE, name) { return 0 }
+    let made: bool = false
+    for k in 0..name.len() {
+        let b = name.byte(k)
+        if !ascii_word_byte(b) && b != '.' && b != '_' && b != '-' && b != '+' { return 0 }
+        if !ascii_letter(b) { made = true }
+    }
+    let named = r.mail && from > 0 && polish_in(MAIL_BEFORE, r.out[from - 1].low())
+    if !made && !polish_in(MAIL_HOSTS, host.low()) && !named { return 0 }
+    let lead = r.out[from].lead.clone()
+    r.out.truncate(from)
+    r.out.push(SignWord { lead, core: "${name}@${host.low()}", trail: host.trail })
+    used + 1
+}
+
+/// A comma, semicolon or colon that was said, `width` words long.
+priv fn SignReader.comma(mut r: SignReader, i: u64, sign: str, width: u64) -> u64 {
+    if r.out.len() == 0 || r.out[r.out.len() - 1].core.len() == 0 { return 0 }
+    if polish_in(MARK_NOT_AFTER, r.before()) || polish_in(MARK_NOT_BEFORE, r.low(i + width)) { return 0 }
+    r.mark(sign)
+    width
+}
+
+/// "Localhost colon 3000", "five colon 30" and "C colon backslash" have nothing between their parts.
+priv fn SignReader.colon(mut r: SignReader, i: u64) -> u64 {
+    if r.open_end() && r.out[r.out.len() - 1].trail.len() == 0 {
+        let last = r.out[r.out.len() - 1].core.clone()
+        let next = r.low(i + 1)
+        let port = next.len() > 0 && sign_all_digits(next) && (sign_all_digits(last) || r.before() == "localhost" || sign_is_domain(r.before()))
+        if port {
+            r.join(":", r.words[i + 1].clone())
+            return 2
+        }
+        if last.len() == 1 && ascii_letter(last.byte(0)) && (next == "backslash" || next == "slash" || (next == "back" && r.low(i + 2) == "slash")) {
+            r.join(":", SignWord { core: "" })
+            return 1
+        }
+    }
+    r.comma(i, ":", 1)
+}
+
+/// "Question mark" at the end of a sentence.
+priv fn SignReader.ending(mut r: SignReader, i: u64, sign: str) -> u64 {
+    if r.out.len() == 0 || polish_in(MARK_NOT_AFTER, r.before()) { return 0 }
+    if i + 2 < r.words.len() && !sign_ends_sentence(r.words[i + 1].trail) { return 0 }
+    r.mark(sign)
+    2
+}
+
+priv fn sign_bracket(name: str) -> Option<(str, str)> {
+    match name {
+        "paren" | "parens" | "parenthesis" | "parentheses" | "peren" => .Some(("(", ")"))
+        "bracket" | "brackets" => .Some(("[", "]"))
+        "brace" | "braces" => .Some(("{", "}"))
+        _ => .None
+    }
+}
+
+/// "Open paren optional close paren": both have to be there.
+priv fn SignReader.bracket(mut r: SignReader, i: u64) -> u64 {
+    let (open, close) = sign_bracket(r.low(i + 1)) ?? return 0
+    let end = i + 3
+    while end + 1 < r.words.len() {
+        let shuts = r.low(end) == "close" || r.low(end) == "closed"
+        if shuts && sign_bracket(r.low(end + 1)) is .Some((o, _)) && o == open {
+            // What's inside is read like the rest once the names of the brackets are gone.
+            let first = r.words[i + 2].clone()
+            r.words[i + 2] = SignWord { lead: "${open}${first.lead}", core: first.core, trail: first.trail }
+            let last = r.words[end - 1].clone()
+            let trail = if last.trail == "," { "" } else { last.trail.clone() }
+            r.words[end - 1] = SignWord { lead: last.lead, core: last.core, trail: "${trail}${close}${r.words[end + 1].trail}" }
+            let _ = r.words.remove(end + 1) ?? SignWord { core: "" }
+            let _ = r.words.remove(end) ?? SignWord { core: "" }
+            return 2
+        }
+        end += 1
+    }
+    0
+}
+
+/// Words that hold a sign without being its name. The speech model writes "example.com/slash pricing" and
+/// "and/slash or" by itself, and a website's name has its dots further on.
+priv fn SignReader.half_written(mut r: SignReader, i: u64) -> u64 {
+    if r.site(i) is .Some((site, used)) {
+        r.out.push(site)
+        return used
+    }
+    let w = r.words[i].clone()
+    let low = w.low()
+    if low.ends_with("/slash") && i + 1 < r.words.len() && r.words[i + 1].core.len() > 0 {
+        r.out.push(SignWord { lead: w.lead, core: w.core[0..(w.core.len() - 6)].clone() })
+        r.join("/", r.words[i + 1].clone())
+        return 2
+    }
+    // "git commit-m" is a flag.
+    let n = w.core.len()
+    if n > 2 && w.core.byte(n - 2) == '-' && ascii_letter(w.core.byte(n - 1)) && polish_in(SIGN_TOOLS, r.before()) {
+        r.out.push(SignWord { lead: w.lead, core: w.core[0..(n - 2)].clone() })
+        r.out.push(SignWord { core: std.text.lower(w.core[(n - 2)..n]), trail: w.trail })
+        return 1
+    }
+    0
+}
+
+priv fn SignReader.dot(mut r: SignReader, i: u64) -> u64 {
+    // "src/words dot blood" and ".env dot example": inside a path or a file's name a dot is always a dot.
+    let inside = r.open_end() && (r.out[r.out.len() - 1].core.contains("/") || r.out[r.out.len() - 1].core.contains("\\") || r.out[r.out.len() - 1].core.starts_with("."))
+    if inside && i + 1 < r.words.len() && sign_is_name(r.words[i + 1].core) {
+        r.join(".", r.words[i + 1].clone())
+        return 2
+    }
+    let (file, used) = r.dot_file(i) ?? return 0
+    if !r.fresh() && !polish_in(SIGN_SMALL, r.before()) && !polish_in(DOT_FILE_AFTER, r.before()) { return 0 }
+    r.out.push(file)
+    used
+}
+
+/// How many words from `i` on were a sign and are now written, or 0.
+priv fn SignReader.read(mut r: SignReader, i: u64) -> u64 {
+    match r.low(i) {
+        "slash" => r.slash(i)
+        "forward" => {
+            let named = polish_in(SIGN_ARTICLES, r.before())
+            let used = if r.low(i + 1) == "slash" && !named { r.slash(i + 1) } else { 0 }
+            if used > 0 { used + 1 } else { 0 }
+        }
+        "underscore" => r.underscore(i)
+        "dash" | "hyphen" => r.dash(i)
+        "hashtag" => r.tag(i, "#", 1)
+        "hash" => if r.low(i + 1) == "sign" || r.low(i + 1) == "tag" { r.tag(i, "#", 2) } else { 0 }
+        "at" => if r.low(i + 1) == "sign" { r.tag(i, "@", 2) } else { r.mail_at(i) }
+        "comma" => r.comma(i, ",", 1)
+        "semicolon" => r.comma(i, ";", 1)
+        "semi" => if r.low(i + 1) == "colon" { r.comma(i, ";", 2) } else { 0 }
+        "colon" => r.colon(i)
+        "backslash" => if r.out.len() > 0 { r.backslash(i) } else { 0 }
+        "question" => if r.low(i + 1) == "mark" { r.ending(i, "?") } else { 0 }
+        "exclamation" => if r.low(i + 1) == "point" || r.low(i + 1) == "mark" { r.ending(i, "!") } else { 0 }
+        "open" => r.bracket(i)
+        "dot" => r.dot(i)
+        "read" => {
+            // "Read me dot md" is the one file everybody has.
+            if r.low(i + 1) != "me" || r.low(i + 2) != "dot" || r.low(i + 3) != "md" { return 0 }
+            r.out.push(SignWord { core: "README.md", trail: r.words[i + 3].trail.clone() })
+            4
+        }
+        "tilde" => {
+            if r.low(i + 1) != "slash" { return 0 }
+            r.out.push(SignWord { core: "~" })
+            1
+        }
+        _ => r.half_written(i)
+    }
+}
+
+priv fn spoken_signs_line(line: str) -> str {
+    let words: Vec<SignWord> = []
+    for w in split_words(line) { words.push(SignWord.of(w)) }
+    let r = SignReader { words: move words }
+    let changed = false
+    let i: u64 = 0
+    while i < r.words.len() {
+        let used = r.read(i)
+        if used == 0 {
+            r.out.push(r.words[i].clone())
+            used = 1
+        } else {
+            changed = true
+        }
+        i += used
+        if r.out.len() == 0 { continue }
+        if polish_in(MAIL_WORDS, r.before()) { r.mail = true }
+        if polish_in(SHELL_WORDS, r.before()) || polish_in(SIGN_TOOLS, r.before()) { r.shell = true }
+        if r.fresh() {
+            r.mail = false
+            r.shell = false
+        }
+    }
+    if !changed { return line.clone() }
+    let out = ""
+    for k in 0..r.out.len() {
+        if k > 0 { out.push(" ") }
+        out.push("${r.out[k].lead}${r.out[k].core}${r.out[k].trail}")
+    }
+    out
+}
+
+/// `text` with the signs that were said out loud in place of their names. Line breaks stay for
+/// `format_spoken_text`, which runs last.
+priv fn spoken_signs(text: str) -> str {
+    let out = ""
+    let first = true
+    for line in apply_spoken_quotes(text).split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        out.push(spoken_signs_line(line))
+    }
+    cpost_normalize_developer_tokens(out)
+}

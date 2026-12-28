@@ -62,7 +62,7 @@ priv struct HistoryDecode {
 priv fn queue_history_decode(mut app: LiveRuntime, row_id: i64, path: str, ctl: u64, now_ns: u64) -> bool
     needs { hex_host.AsrHost, std.sys.Fs }
 {
-    let _ = labs_ensure_model_loaded(mut app, now_ns)
+    let _ = wake_speech_model(mut app, now_ns)
     let asr = app.models.active_handle
     if app.machine.is_active() || app.retranscribe is .Some || asr == 0 { return false }
     let .Some(clip) = history_load_audio_clip(path) else { return false }
@@ -360,6 +360,13 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             app.history.dirty = true
             if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
         }
+        HistoryUiAction.ToggleShowMenuBarIcon => {
+            let next = !app.settings.show_menu_bar_icon
+            apply_live_show_menu_bar_icon(mut app, next)
+            save_bool_setting(mut db, "show_menu_bar_icon", next)
+            app.history.dirty = true
+            if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
+        }
         HistoryUiAction.OpenPrivacy { pane } => {
             if pane is .Microphone && host_mic_auth() is .NotDetermined {
                 host_mic_request_auth()
@@ -464,7 +471,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.ExtraSettings { act: eact } => apply_extra_settings_action(mut app, eact, now_ns, mut db, mut events)
         HistoryUiAction.VocabV2 { act: vact } => apply_vocab_v2_action(mut app, vact, mut db)
         HistoryUiAction.Modes { act: mact } => apply_modes_ui_action(mut app, mact, host_epoch_ms().to_u64(), mut db)
-        HistoryUiAction.Labs { act: lact } => apply_labs_action(mut app, lact, now_ns, mut db)
         HistoryUiAction.Onboarding { act: oact } => apply_onboarding_action(mut app, oact, mut db)
         HistoryUiAction.PreviewHud => {
             if now_ns < app.hud.preview_until_ns {

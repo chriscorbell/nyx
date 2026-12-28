@@ -125,18 +125,19 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         login_available: ls.login_available,
         login_enabled: ls.login_enabled,
         dock_icon_available: ls.dock_icon_available,
+        menu_bar_icon_available: hide_menu_bar_icon_supported(),
         show_dock_icon: ls.show_dock_icon,
+        show_menu_bar_icon: ls.show_menu_bar_icon,
         recording_hotkey: ls.recorder.active,
         recording_slot: ls.recording_slot,
         paste_last_hotkey: ls.paste_last_binding,
         cancel_hotkey: ls.cancel_binding,
         cancel_uses_escape: ls.cancel_uses_escape,
-        spoken_symbols_enabled: ls.spoken_symbols_enabled,
-        stop_phrase_enabled: ls.stop_phrase_enabled,
+        paste_mode: ls.paste_mode,
         ax_continuation_enabled: ls.ax_continuation_enabled,
         screen_vocab_enabled: ls.screen_vocab_enabled,
         ask_words_enabled: ls.ask_words_enabled,
-        app_modes_enabled: ls.app_modes_enabled, labs: ls.labs,
+        app_modes_enabled: ls.app_modes_enabled,
         shortcuts_paused: ls.pause.is_suspended(),
         caps_lock_dictation: ls.caps_lock_dictation,
         middle_mouse_dictation: ls.middle_mouse_dictation,
@@ -236,7 +237,6 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
             st.mic_value_w = host_measure_body(handle, micv, st.geist.face(ui.FACE_MEDIUM))
             st.mic_value_label = micv
         }
-    } else if st.tab is .Labs { labs_sync_field_rects(mut st, snap)
     } else if st.tab is .History {
         let line_w = hist_row_title_w(st.width)
         hist_sync_diff_cache(mut st)
@@ -351,8 +351,6 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.settings.perms_checked_ns = 0
         let _ = refresh_perms(mut app.settings, 1)
         if tab is .Meetings { refresh_meetings_ui(mut app, 0) }
-        app.history.stop_phrase_text = app.settings.stop_phrase_text.clone()
-        app.history.labs_ui.sync_from(app.settings.labs_texts)
         sync_modes_and_vocab_ui(mut app, mut db)
     }
 }

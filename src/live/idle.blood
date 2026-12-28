@@ -1,0 +1,73 @@
+/// What the live app does between dictations: keeps the menu fresh, frees the speech model on
+/// computers with little memory, and loads it again when it is needed.
+namespace hex
+
+/// A computer with this much memory or less gets the speech model's share back while nobody dictates.
+priv const SMALL_MEMORY_GB: u64 = 8
+priv const MODEL_IDLE_NS: u64 = 900_000_000_000
+
+/// True when the speech model has rested for 15 minutes on a computer that needs the memory.
+/// `memory_gb` is 0 when the size is unknown; then the model stays.
+@budget(max_heap_allocs: 0)
+priv fn model_may_rest(memory_gb: u64, last_used_ns: u64, now_ns: u64) -> bool {
+    memory_gb > 0 && memory_gb <= SMALL_MEMORY_GB && now_ns >= last_used_ns && now_ns - last_used_ns >= MODEL_IDLE_NS
+}
+
+priv fn idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
+    needs { hex_host.AsrHost, hex_host.StatusHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+{
+    poll_cleanup_startup(mut app)
+    reconcile_login_item(mut app.settings, mut app.menu, mut app.history, now_ns)
+    let cur_ms = host_asr_ready_state(app.models.active_handle)
+    if cur_ms != app.settings.last_model_state {
+        app.settings.last_model_state = cur_ms
+        app.menu.last_refresh_ns = 0
+        app.history.dirty = true
+    }
+    if app.settings.last_activity_ns == 0 { app.settings.last_activity_ns = now_ns }
+    let in_use = app.models.active_handle == 0 || app.models.is_warming() || app.retranscribe is .Some
+        || app.meetings.in_flight is .Some || !(app.meetings.menu_state is .Idle) || app.settings.model_path.len() == 0
+    if !in_use && model_may_rest(app.settings.polish.hardware.memory_gb, app.settings.last_activity_ns, now_ns) {
+        let dead = app.models.active_handle
+        app.models.active_handle = 0
+        app.models.unloaded_idle = true
+        host_asr_free(dead)
+        if app.models.draft_handle != 0 {
+            host_asr_free(app.models.draft_handle)
+            app.models.draft_handle = 0
+            app.models.draft_ready = false
+        }
+        app.menu.last_refresh_ns = 0
+        app.history.dirty = true
+        std.sys.Stdio.eprintln("[nyx] model_unloaded_idle")
+    }
+    sync_live_status_menu(app.status, now_ns, app.hud.mode, app.settings, app.models, app.audio, app.meetings, mut app.menu, mut db)
+}
+
+/// Loads the speech model again, only if `idle_tick` freed it (`--no-model` never loads one).
+/// Returns true if it started loading.
+priv fn wake_speech_model(mut app: LiveRuntime, now_ns: u64) -> bool needs { hex_host.AsrHost, std.sys.Fs } {
+    app.settings.last_activity_ns = now_ns
+    if !app.models.unloaded_idle || app.models.active_handle != 0 || app.models.is_warming() || app.settings.model_path.len() == 0 { return false }
+    if validate_gguf_model_file(app.settings.model_path) is .Err { return false }
+    let ah = host_asr_load_async(app.settings.model_path, app.settings.compute_device.use_gpu(), 0)
+    if ah == 0 { return false }
+    let _ = host_asr_set_language(ah, app.settings.model_lang)
+    app.models.finish_idle_reload(ah)
+    app.settings.last_model_state = AsrReadyState.Loading
+    if app.settings.live_preview { app.hud.preview_sync_pending = true }
+    app.menu.last_refresh_ns = 0
+    true
+}
+
+/// Records the meeting. The microphone's track is silent while the user dictates, since those words
+/// are for a text box and not for the call.
+priv fn capture_meeting_audio(mut app: LiveRuntime, dictating: bool, now_ns: u64) needs { std.sys.Fs, hex_host.AudioHost } {
+    let n = app.audio.tap_16k.len()
+    if dictating && n > 0 {
+        let silence: Vec<f32> = Vec.filled(n, 0.0f32)
+        capture_live_tracks(mut app.meetings, silence.view_of(), now_ns)
+    } else {
+        capture_live_tracks(mut app.meetings, app.audio.tap_16k.view_of(), now_ns)
+    }
+}

@@ -1,0 +1,93 @@
+/// Sounds people make while they think ("um", "uh") and nobody wants to read. Zero hex_host imports.
+namespace hex
+
+@budget(max_heap_allocs: 0)
+priv fn ascii_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+@budget(max_heap_allocs: 0)
+priv fn ascii_word_byte(b: u8) -> bool { ascii_letter(b) || (b >= '0' && b <= '9') }
+
+/// "Hmm", "ah" and "mhm" aren't here: they say something. Neither is "ER" or "UM", which are short for something.
+priv fn is_filler(w: SignWord) -> bool {
+    if w.core.len() < 2 || w.lead.len() > 0 || w.trail.contains("\"") || w.trail.contains(")") { return false }
+    let second = w.core.byte(1)
+    if second >= 'A' && second <= 'Z' { return false }
+    polish_in(" um umm ummm uh uhh uhhh uhm uhmm er erm ", w.low())
+}
+
+/// The sentence mark in `trail`, without what comes before it.
+priv fn sentence_mark(trail: str) -> str {
+    if trail.contains("?") { "?" } else if trail.contains("!") { "!" } else if trail.contains(".") { "." } else { "" }
+}
+
+/// How many words from `i` on say again what `kept` ends with, as after "we can, um, we can". Digits and
+/// numbers are often said twice on purpose.
+priv fn words_said_again(kept: [SignWord], words: [SignWord], i: u64) -> u64 {
+    let n: u64 = 3
+    while n > 0 {
+        let same = n <= kept.len() && i + n <= words.len() && for k in 0..n {
+            let had = kept[kept.len() - n + k]
+            let w = words[i + k].low()
+            if w.len() == 0 || had.low() != w || sign_ends_sentence(had.trail) || polish_in(POLISH_NUMBER_WORDS, w) || (w.byte(0) >= '0' && w.byte(0) <= '9') { break false }
+        } else {
+            true
+        }
+        if same { return n }
+        n -= 1
+    }
+    0
+}
+
+priv fn line_without_fillers(line: str) -> str {
+    let words: Vec<SignWord> = []
+    for raw in split_words(line) { words.push(SignWord.of(raw)) }
+    let kept: Vec<SignWord> = []
+    let dropped = false
+    let capital = false
+    let i: u64 = 0
+    while i < words.len() {
+        let w = words[i].clone()
+        i += 1
+        if !is_filler(w) {
+            if capital { w = SignWord { lead: w.lead, core: capitalize_ascii_first(w.core), trail: w.trail } }
+            capital = false
+            kept.push(w)
+            continue
+        }
+        dropped = true
+        if w.core.byte(0) >= 'A' && w.core.byte(0) <= 'Z' { capital = true }
+        if kept.len() == 0 { continue }
+        let last = kept[kept.len() - 1].clone()
+        let again = words_said_again(kept.view_of(), words.view_of(), i)
+        if again > 0 {
+            i += again
+            kept[kept.len() - 1] = SignWord { lead: last.lead, core: last.core, trail: words[i - 1].trail.clone() }
+            continue
+        }
+        let mark = sentence_mark(w.trail)
+        // "Can you, um, send" has a comma only because of the pause. "Bread, um, eggs" needs its own.
+        let pause = last.trail == "," && (mark.len() > 0 || i == words.len() || polish_in(SIGN_SMALL, last.low()) || polish_in(" why how to that of ", words[i].low()))
+        let trail = if pause { "" } else { last.trail.clone() }
+        if !sign_ends_sentence(trail) { trail.push(mark) }
+        kept[kept.len() - 1] = SignWord { lead: last.lead, core: last.core, trail }
+    }
+    if !dropped || kept.len() == 0 { return line.clone() }
+    let out = if line.starts_with(" ") { " " } else { "" }
+    for k in 0..kept.len() {
+        if k > 0 { out.push(" ") }
+        out.push("${kept[k].lead}${kept[k].core}${kept[k].trail}")
+    }
+    out
+}
+
+/// `text` without the sounds in between. A line that is nothing else stays as it is.
+priv fn without_fillers(text: str) -> str {
+    let out = ""
+    let first = true
+    for line in text.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        out.push(line_without_fillers(line))
+    }
+    out
+}

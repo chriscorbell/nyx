@@ -30,10 +30,11 @@ priv fn clean_cmd_load() -> Option<CleanupRuntime>
 }
 
 priv fn clean_text_record(rt: Option<CleanupRuntime>, line: str) -> CleanTextRecord needs { hex_host.CleanupHost, hex_host.AsrHost } {
-    let rules = process_transcript(line, [], ContinuationState.new(), 0, "cli")
+    let said = spoken_signs(line)
+    let rules = process_transcript(without_fillers(said), [], ContinuationState.new(), 0, "cli")
     let t0 = host_now_ns()
     let tagged: Option<str> = match rt {
-        .Some(r) => match r.clean(line, CleanupAsr.Parakeet, false) {
+        .Some(r) => match r.clean(said, CleanupAsr.Parakeet, false) {
             .Ok(s) => .Some(s)
             .Err(_) => .None
         }
@@ -42,7 +43,7 @@ priv fn clean_text_record(rt: Option<CleanupRuntime>, line: str) -> CleanTextRec
     let model_us = (host_now_ns() - t0) / 1_000
     match tagged {
         .Some(s) => CleanTextRecord {
-            text: line.clone(), rules, cleaned: process_transcript(s, [], ContinuationState.new(), 0, "cli"),
+            text: line.clone(), rules, cleaned: process_transcript(without_fillers(s), [], ContinuationState.new(), 0, "cli"),
             model_ran: true, model_us,
         }
         .None => CleanTextRecord { text: line.clone(), rules: rules.clone(), cleaned: rules, model_ran: false, model_us }

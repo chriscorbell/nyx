@@ -217,7 +217,6 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
 
     let cfg = DictationConfig.default()
     cfg.streaming_enabled = false
-    cfg.toggle_stop_immediately = ls.labs.toggle_stop_immediately
     let machine = DictationMachine.new(cfg)
     machine.set_replacements(history_load_replacements(mut db))
     sync_asr_vocabulary(asr, machine.replacements.view_of(), VocabularyUse {})
@@ -264,7 +263,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     app.word_ask.allow_window = !std.os.linux()
     app.word_ask.declined = declined_read(load_text_setting(mut db, DECLINED_KEY) ?? "")
     load_appearance(mut app.history, status, mut db)
-    labs_sync_runtime(mut app)
+    sync_live_status_visibility(mut app)
+    app.menu.last_refresh_ns = 0
     init_updater(mut app, mut db, db_path, host_now_ns())
     let upd_child: Option<std.sys.IoChild> = .None
     let polish_child: Option<std.sys.IoChild> = .None
@@ -321,7 +321,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             app.hud.preview_sync_pending = false
             sync_live_preview_mode(mut app)
         }
-        let hk_swallow_esc = escape_should_swallow(app.settings.matcher, EscapeEnv { phase: app.machine.phase, paused: app.settings.pause.is_suspended(), recording_hotkey: app.settings.recorder.active, now_ns: pre_ns, cancel_any_mode: app.settings.labs.cancel_any_mode, escape_cancels: app.settings.cancel_uses_escape })
+        let hk_swallow_esc = escape_should_swallow(EscapeEnv { phase: app.machine.phase, paused: app.settings.pause.is_suspended(), recording_hotkey: app.settings.recorder.active, escape_cancels: app.settings.cancel_uses_escape })
         if hk_swallow_esc != last_hk_active {
             host_hotkey_set_active(hk, hk_swallow_esc)
             last_hk_active = hk_swallow_esc
@@ -448,7 +448,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         app.settings.secure_input_active = host_hotkey_secure_input_active()
         app.audio.tap_open = mtg_rec
         let live_peak = audio_drain_tick(mut app.audio, is_rec, now_ns, mut events)
-        if mtg_rec { labs_capture_meeting_tracks(mut app, is_rec, now_ns) }
+        if mtg_rec { capture_meeting_audio(mut app, is_rec, now_ns) }
         if app.history_open {
             apply_history_action(mut app, hist_action, now_ns, mut db, mut events)
         }
@@ -539,7 +539,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         sync_live_status_visibility(mut app)
         let idle = !app.hud.visible && !gates.dictation_busy && !gates.pending_cleanup && !gates.pending_paste && !gates.paste_restore
         if idle {
-            labs_idle_tick(mut app, now_ns, mut db)
+            idle_tick(mut app, now_ns, mut db)
             asr = app.models.active_handle
         }
 

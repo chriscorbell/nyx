@@ -449,7 +449,7 @@ priv fn himp_apply_tx(preview: HexImportPreview, mut db: bsqlite.Database) -> He
         res.settings_applied += 1
     }
     if preview.hide_menu_bar_icon is .Some(v) {
-        history_set_setting(mut db, "hide_menu_bar_icon", bool_setting_val(v))?
+        history_set_setting(mut db, "show_menu_bar_icon", bool_setting_val(!v))?
         res.settings_applied += 1
     }
     if preview.hud_visible is .Some(v) {
@@ -523,10 +523,7 @@ priv fn sync_live_hex_import_preview(
         apply_live_keep_mic_open(mut app, v)
     }
     if preview.show_dock_icon is .Some(v) { apply_live_show_dock_icon(mut app, v) }
-    if preview.hide_menu_bar_icon is .Some(v) {
-        app.settings.labs.hide_menu_bar_icon = v
-        sync_live_status_visibility(mut app)
-    }
+    if preview.hide_menu_bar_icon is .Some(v) { apply_live_show_menu_bar_icon(mut app, !v) }
     if preview.avoid_bt_hfp is .Some(v) {
         apply_live_avoid_bt_hfp(mut app, v)
     }

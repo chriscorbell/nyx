@@ -62,7 +62,6 @@ priv struct DictationConfig {
     draft_stream_only: bool = false
     /// Minimum peak linear level required to bother running ASR (unless speech frames triggered).
     min_peak_level: f32 = 0.002
-    toggle_stop_immediately: bool = false
 }
 
 pub fn DictationConfig.default() -> DictationConfig {
@@ -471,7 +470,7 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
                 cmds.push(.PlayCue { kind: .Stop })
                 return cmds
             }
-            if m.cfg.release_tail_ms == 0 || (m.is_tap_mode && m.cfg.toggle_stop_immediately) {
+            if m.cfg.release_tail_ms == 0 {
                 enter_finalizing(mut m, t_ns, mut cmds)
             } else {
                 m.phase = .ReleaseTail

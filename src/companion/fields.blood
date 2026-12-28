@@ -9,8 +9,6 @@ priv const AX_MEETING_SEARCH: u64 = 104
 priv const AX_MEETING_TITLE: u64 = 105
 priv const AX_MODE_LEFT: u64 = 106
 priv const AX_MODE_RIGHT: u64 = 107
-priv const AX_LABS_SIG: u64 = 108
-priv const AX_LABS_CLIP: u64 = 109
 
 priv fn field_ink(pal: Palette) -> ui.FieldInk {
     ui.FieldInk { text: pal.label_primary, placeholder: pal.label_tertiary,
@@ -34,9 +32,6 @@ pub fn HistoryUiState.blur_fields(mut st: HistoryUiState) {
     st.meetings.title_field.blur()
     st.modes.left.blur()
     st.modes.right.blur()
-    st.labs_ui.focus_slot = 0u8
-    st.labs_ui.sig_field.blur()
-    st.labs_ui.clip_field.blur()
     st.find.field.blur()
     st.shortcuts.field.blur()
     st.blink.wake()
@@ -77,23 +72,6 @@ priv fn HistoryUiState.focus_mode_field(mut st: HistoryUiState, right: bool) {
     st.dirty = true
 }
 
-/// Focuses a Labs inline field (`1` signature, `2` clipboard trigger) with the caret at its end.
-pub fn HistoryUiState.focus_labs_field(mut st: HistoryUiState, slot: u8) {
-    st.labs_ui.focus_slot = slot
-    if slot == 1u8 {
-        let n = st.labs_ui.sig_field.value.len()
-        st.labs_ui.sig_field.select(n, n)
-        st.labs_ui.clip_field.blur()
-    } else {
-        let n = st.labs_ui.clip_field.value.len()
-        st.labs_ui.clip_field.select(n, n)
-        st.labs_ui.sig_field.blur()
-    }
-    st.blink.wake()
-    st.fields_dirty = true
-    st.dirty = true
-}
-
 priv fn meetings_search_available(st: HistoryUiState) -> bool {
     st.tab is .Meetings && !meetings_is_setup_mode(st) && (st.meetings.subview is .Recordings) && !meeting_pushed_detail(st)
 }
@@ -109,7 +87,6 @@ pub fn HistoryUiState.editing(st: HistoryUiState) -> bool {
         || (st.tab is .History && st.search_focus)
         || (meetings_search_available(st) && st.meetings.search_focus)
         || meetings_rename_active(st)
-        || (st.tab is .Labs && st.labs_ui.focus_slot != 0u8)
     )
 }
 
@@ -169,9 +146,6 @@ pub fn HistoryUiState.field_pointer(mut st: HistoryUiState, ev: ui.engine.HostEv
             if !inside || (st.meetings.search.value.len() > 0 && rect_contains(meeting_search_clear_rect(st.width), x, y)) { return false }
         }
         handled = st.meetings.search.pointer_event(meeting_search_viewport(st.width), ev)
-    } else if st.tab is .Labs && st.labs_ui.focus_slot != 0u8 && !down {
-        if st.labs_ui.focus_slot == 1u8 && st.labs_ui.sig_rect.w > 0.0 { handled = st.labs_ui.sig_field.pointer_event(vocab_viewport(st.labs_ui.sig_rect), ev) }
-        else if st.labs_ui.focus_slot == 2u8 && st.labs_ui.clip_rect.w > 0.0 { handled = st.labs_ui.clip_field.pointer_event(vocab_viewport(st.labs_ui.clip_rect), ev) }
     }
     if handled {
         st.blink.wake()
@@ -195,9 +169,6 @@ pub fn HistoryUiState.field_event(mut st: HistoryUiState, host: u64, ev: ui.engi
             st.focus_vocab(if id == AX_SPOKEN { .Spoken } else { .Replace })
         }
         if st.tab is .Modes && (id == AX_MODE_LEFT || id == AX_MODE_RIGHT) { st.focus_mode_field(id == AX_MODE_RIGHT) }
-        if st.tab is .Labs && (id == AX_LABS_SIG || id == AX_LABS_CLIP) {
-            st.focus_labs_field(if id == AX_LABS_SIG { 1u8 } else { 2u8 })
-        }
         // The rename field is the only editor while renaming: re-arm its caret and IME target.
         if meetings_rename_active(st) && id == AX_MEETING_TITLE {
             st.blink.wake()
@@ -231,9 +202,6 @@ pub fn HistoryUiState.field_event(mut st: HistoryUiState, host: u64, ev: ui.engi
         if ev.kind == ui.engine.EV_COMMIT { let _ = ui.field_ime_text(host, ev) }
         return .None
     }
-    // Labs owns its inline fields (`labs_pane_field_event` ran first). Its `.Pass` (say Cmd+C with
-    // no selection) must never fall through into a blurred vocabulary field and copy its text.
-    if st.tab is .Labs { return .None }
     let result = if st.tab is .History {
         st.query.handle(host, ev)
     } else if meetings_rename_active(st) {
@@ -279,10 +247,6 @@ pub fn HistoryUiState.layout_fields(mut st: HistoryUiState, host: u64) needs { u
         st.meetings.title_field.layout(host, font, vocab_viewport(meeting_rename_field_rect(st)).w)
     } else if meetings_search_available(st) {
         st.meetings.search.layout(host, font, meeting_search_viewport(st.width).w)
-    } else if st.tab is .Labs {
-        let fw = vocab_viewport(ui.Rect.new(0.0, 0.0, labs_field_w_for(st.width), DS_FIELD_H)).w
-        st.labs_ui.sig_field.layout(host, font, fw)
-        st.labs_ui.clip_field.layout(host, font, fw)
     }
     let modal_font = ui.FieldFont { size: MODAL_FIELD_FONT_PT, face: st.geist.face(ui.FACE_REGULAR) }
     if st.find.open {
@@ -300,7 +264,7 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
     st.fields_dirty = false
     let ime = ui.ImeCursor.inactive()
     let ax = sh.caps.has(ui.CAP_A11Y)
-    if ax && (st.ax_vocab || st.ax_search || st.meetings.ax_active || st.ax_modes || st.labs_ui.ax_active) {
+    if ax && (st.ax_vocab || st.ax_search || st.meetings.ax_active || st.ax_modes) {
         sh.a11y_focus = 0
         sh.a11y_focus_changed = true
     }
@@ -335,15 +299,6 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
     } else if meetings_search_available(st) {
         if st.editing() { ime = st.meetings.search.ime_cursor(meeting_search_viewport(st.width)) }
         if ax { st.meetings.search.describe(mut sh, AX_MEETING_SEARCH, "Search meetings", meeting_search_rect(st.width), st.editing()) }
-    } else if st.tab is .Labs {
-        let fs = st.window_active && st.labs_ui.focus_slot == 1u8
-        let fc = st.window_active && st.labs_ui.focus_slot == 2u8
-        if fs && st.labs_ui.sig_rect.w > 0.0 { ime = st.labs_ui.sig_field.ime_cursor(vocab_viewport(st.labs_ui.sig_rect)) }
-        if fc && st.labs_ui.clip_rect.w > 0.0 { ime = st.labs_ui.clip_field.ime_cursor(vocab_viewport(st.labs_ui.clip_rect)) }
-        if ax {
-            if st.labs_ui.sig_rect.w > 0.0 { st.labs_ui.sig_field.describe(mut sh, AX_LABS_SIG, "Signature text", st.labs_ui.sig_rect, fs) }
-            if st.labs_ui.clip_rect.w > 0.0 { st.labs_ui.clip_field.describe(mut sh, AX_LABS_CLIP, "Clipboard trigger phrase", st.labs_ui.clip_rect, fc) }
-        }
     }
     if ax {
         if st.ax_vocab && !(st.tab is .Vocabulary) {
@@ -362,12 +317,7 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
             sh.a11y_removed.push(AX_MODE_RIGHT)
         }
         st.meetings.ax_active = st.tab is .Meetings
-        if st.labs_ui.ax_active && !(st.tab is .Labs) {
-            sh.a11y_removed.push(AX_LABS_SIG)
-            sh.a11y_removed.push(AX_LABS_CLIP)
-        }
         st.ax_modes = st.tab is .Modes
-        st.labs_ui.ax_active = st.tab is .Labs
         if sh.a11y_removed.len() > 0 { sh.a11y_dirty = true }
     }
     let next = if !st.editing() { 0u64 }
@@ -375,7 +325,6 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
         else if meetings_rename_active(st) { AX_MEETING_TITLE }
         else if meetings_search_available(st) { AX_MEETING_SEARCH }
         else if st.tab is .Modes { if st.modes.focus_right { AX_MODE_RIGHT } else { AX_MODE_LEFT } }
-        else if st.tab is .Labs { if st.labs_ui.focus_slot == 1u8 { AX_LABS_SIG } else { AX_LABS_CLIP } }
         else if st.vocab_focus is .Spoken { AX_SPOKEN }
         else { AX_REPLACE }
     if st.ime_target != 0 && next != 0 && next != st.ime_target {

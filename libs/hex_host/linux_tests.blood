@@ -532,7 +532,7 @@ test "linux host: icon_rgba rejects bad slugs/bounds/symlinks and decodes PNGs t
     }
 }
 
-test "linux host: Sway get_tree JSON walk and Wayland activate_bundle" {
+test "linux host: Sway get_tree JSON walk" {
     // Nested tree with an unfocused decoy whose escaped title contains `"focused": true`,
     // and the real focused XWayland window inside `floating_nodes` with `app_id: null`.
     let tree = r#"{"id":1,"type":"root","focused":false,"nodes":[{"id":2,"type":"output","name":"eDP-1","focused":false,"nodes":[{"id":3,"type":"workspace","name":"1","focused":false,"nodes":[{"id":4,"focused":false,"app_id":"decoy","name":"note: \"focused\": true, \"app_id\": \"fake\"","pid":111,"nodes":[],"floating_nodes":[]}],"floating_nodes":[{"id":5,"focused":false,"app_id":null,"name":"other","nodes":[],"floating_nodes":[{"id":6,"focused":true,"app_id":null,"window_properties":{"class":"XTerm","instance":"xterm"},"name":"docs: \"focused\": true \u2014 tab","pid":7788,"nodes":[],"floating_nodes":[]}]}]}],"floating_nodes":[]}],"floating_nodes":[]}"#
@@ -570,23 +570,6 @@ test "linux host: Sway get_tree JSON walk and Wayland activate_bundle" {
     let hypr = r#"{"title":"x \"class\": \"fake\"","class":"real","pid":99}"#
     assert (linux_json_extract_str(hypr, "class") ?? "") == "real"
     assert (linux_json_extract_i64(hypr, "pid") ?? -1) == 99
-
-    assert linux_hypr_class_arg("org.gnome.Terminal") == "class:^org\\.gnome\\.Terminal$$"
-    assert linux_hypr_class_arg("app[1]+(a)") == "class:^app\\[1\\]\\+\\(a\\)$$"
-
-    // On Wayland without Hyprland, activate_bundle returns 0 instead of falling through to X11/XWayland.
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-        let patch = std.sys.EnvPatch.new()
-            .set("WAYLAND_DISPLAY", "wayland-0")?
-            .set("XDG_SESSION_TYPE", "wayland")?
-            .set("DISPLAY", ":0")?
-            .set("HYPRLAND_INSTANCE_SIGNATURE", "")?
-        provide { std.sys.Env.Overlay(move patch) } {
-            assert linux_activate_bundle_impl("firefox") == 0
-            assert linux_activate_bundle_impl("") == 0
-            assert linux_activate_bundle_impl("bad\ncls") == 0
-        }
-    }
 }
 
 test "linux host: curl exit errors, and dialog extension filters" {

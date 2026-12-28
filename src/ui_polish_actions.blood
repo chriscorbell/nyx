@@ -192,6 +192,10 @@ priv fn apply_extra_settings_action(mut app: LiveRuntime, act: ExtraSettingsActi
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
     match act {
+        ExtraSettingsAction.SetPasteMode { mode } => {
+            app.settings.paste_mode = mode
+            save_setting_quiet(mut db, PASTE_MODE_KEY, mode.slug())
+        }
         ExtraSettingsAction.ToggleContinuation => {
             app.settings.ax_continuation_enabled = !app.settings.ax_continuation_enabled
             save_setting_quiet(mut db, "ax_continuation_enabled", if app.settings.ax_continuation_enabled { "1" } else { "0" })

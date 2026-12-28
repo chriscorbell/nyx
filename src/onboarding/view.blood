@@ -25,6 +25,8 @@ priv struct OnbFacts {
     /// Why the model can't be had.
     why: str
     granted: bool
+    /// The mic stays open between dictations, so its light stays on.
+    mic_warm: bool
     login: OnbLogin
     options: Vec<OnboardingModelOption>
     polish: PolishSnap
@@ -42,6 +44,7 @@ priv fn OnbFacts.of(st: HistoryUiState, snap: SettingsSnap) -> OnbFacts {
         model
         why: onb_failure(model, st.status_note)
         granted: snap.perms.mic_ok && snap.perms.ax_ok
+        mic_warm: snap.keep_mic_open
         login: OnbLogin.of(snap)
         options
         polish: snap.polish.clone()
@@ -335,14 +338,11 @@ priv fn draw_onb_note(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCan
         .Mic => {
             let keys = onb_join_keys(f.labels, KeycapPlatform.current())
             let when = if f.verb == "Hold" { "while you hold" } else { "after you ${std.text.lower(f.verb)}" }
-            let mic_note = if std.os.macos() {
-                "macOS shows the mic as on because ${f.brand} keeps it warm, so dictation starts instantly."
-            } else if std.os.windows() {
-                "Windows shows the mic as on because ${f.brand} keeps it warm, so dictation starts instantly."
+            if f.mic_warm {
+                onb_foot(mut fb, mut tb, v, .Mic, "The mic light stays on because ${f.brand} keeps the mic ready.", "It only records ${when} ${keys}.")
             } else {
-                "Your mic may show as on because ${f.brand} keeps it warm, so dictation starts instantly."
+                onb_foot(mut fb, mut tb, v, .Mic, "The mic is on only ${when} ${keys}.", "")
             }
-            onb_foot(mut fb, mut tb, v, .Mic, mic_note, "It only records ${when} ${keys}.")
         }
     }
     onb_settle(mut fb, m, OnbPose { alpha: shown })

@@ -47,21 +47,6 @@ priv fn feed_unsent_audio(asr: u64, gen: u64, mut audio: AudioPipeline) -> bool 
     ok
 }
 
-priv fn is_hands_free_recording(app: LiveRuntime) -> bool {
-    app.machine.phase is .Recording && (app.machine.is_tap_mode || app.settings.matcher.locked_hands_free) && !app.settings.matcher.chord_held
-}
-
-priv fn arm_stop_phrase_finish(mut app: LiveRuntime, now_ns: u64, mut followups: Vec<Event>) {
-    app.settings.stop_phrase_armed_gen = .Some(app.machine.gen)
-    app.settings.stop_phrase_armed_text = app.settings.stop_phrase_text.clone()
-    if app.machine.phase is .Recording {
-        app.hud.release_ns = if now_ns > 0 { now_ns } else { 1u64 }
-    }
-    app.settings.matcher.clear_lock()
-    app.settings.matcher.chord_held = false
-    followups.push(Event.StopRequested { t_ns: now_ns })
-}
-
 priv fn accept_partial(app: LiveRuntime, update: HostAsrEvent, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
     if update.job_id != app.machine.gen || !app.machine.stream_started { return }
     if app.machine.live_text.len() == 0 && update.text.trim().len() > 0 && app.machine.started_ns > 0 && now_ns > app.machine.started_ns {
@@ -273,20 +258,22 @@ priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is
     }
     app.polish.style = mi.style
     app.polish.allowed = mode_allows
-    if !cleanup_should_run(gate, app.settings.model_lang, app.settings.model_label, raw) {
+    let signs = cleanup_is_english(app.settings.model_lang, app.settings.model_label) && !(mi.style is .Verbatim)
+    let said = if signs { spoken_signs(raw) } else { raw.clone() }
+    if !cleanup_should_run(gate, app.settings.model_lang, app.settings.model_label, said) {
         app.hud.last_cleanup_ms = 0
-        live_finish_text(mut app, raw, raw, job_id, is_stream, now_ns, mut events)
+        live_finish_text(mut app, said, said, job_id, is_stream, now_ns, mut events)
         return
     }
     let .Some(rt) = app.cleanup else {
         app.hud.last_cleanup_ms = 0
-        live_finish_text(mut app, raw, raw, job_id, is_stream, now_ns, mut events)
+        live_finish_text(mut app, said, said, job_id, is_stream, now_ns, mut events)
         return
     }
-    match cleanup_start_async(rt, raw, app.models.active_family, mi.style, job_id, is_stream) {
+    match cleanup_start_async(rt, said, app.models.active_family, mi.style, job_id, is_stream) {
         CleanupStart.Done { text } => {
             app.hud.last_cleanup_ms = 0
-            live_finish_text(mut app, raw, text, job_id, is_stream, now_ns, mut events)
+            live_finish_text(mut app, said, text, job_id, is_stream, now_ns, mut events)
         }
         CleanupStart.Pending { pc } => {
             let dl = pc.deadline_ns + 250 * NS_PER_MS
@@ -400,36 +387,13 @@ priv fn execute_paste_now(
     let page_url = if release_ns > 0 && app.settings.app_modes_enabled { target_url } else { "" }
     let mode_target = if release_ns > 0 { DictationModeTarget { bundle: target_bundle.clone(), name: live_target_app_name(app, target_bundle), url: page_url.clone() } } else { DictationModeTarget {} }
     let out_text = if release_ns > 0 { apply_live_dictation_mode(app.paste_picker, text, mode_target, app.settings.app_modes_enabled) } else { text.clone() }
-    if release_ns > 0 && app.settings.labs.clipboard_phrase_enabled && out_text.len() > 0 {
-        let clip_t = labs_read_clipboard_if_needed(out_text, app.settings)
-        if clip_t.len() > 0 { out_text = labs_expand_clipboard_phrase(out_text, app.settings.labs_texts.clipboard_phrase_text, clip_t) }
-    }
-    if release_ns > 0 && app.settings.labs.copy_only {
-        app.settings.return_deadline_ns = 0
+    if release_ns > 0 && app.settings.paste_mode is .CopyOnly {
         pb_drop_snap(mut pb, app.pending_snap)
         app.pending_snap = 0
         app.paste_gate.cancel_restore()
         let ok = pb_copy_user(mut pb, out_text)
         if !ok { events.push(Event.ErrorOccurred { message: "Copy failed", t_ns: now_ns }) }
         return
-    }
-    if release_ns > 0 {
-        match labs_check_return_to_app(mut app.settings, target_bundle, now_ns) {
-            ReturnToAppCheck.Proceed => ()
-            ReturnToAppCheck.Defer => {
-                let deferred = PendingPaste { text: text.clone(), due_ns: now_ns + PENDING_PASTE_GAP_NS, target_bundle: target_bundle.clone(), target_url: target_url.clone(), release_ns }
-                enqueue_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, move deferred)
-                return
-            }
-            ReturnToAppCheck.CopyFallback => {
-                pb_drop_snap(mut pb, app.pending_snap)
-                app.pending_snap = 0
-                app.paste_gate.cancel_restore()
-                let _ = pb_copy_user(mut pb, out_text)
-                events.push(Event.ErrorOccurred { message: "Copied (could not return to app)", t_ns: now_ns })
-                return
-            }
-        }
     }
     let (sent, post_cc) = pb_perform(mut pb, out_text)
     let t_pasted = pb_clock_ns(pb, now_ns)
@@ -438,7 +402,7 @@ priv fn execute_paste_now(
     std.sys.Stdio.eprintln("[nyx] paste paste_after_release_ms=${paste_ms} sent=${sent} clipboard_us=${clipboard_us} prepare_us=${app.hud.paste_prepare_us}")
     if sent {
         let _ = app.paste_gate.begin_paste(post_cc, t_pasted)
-        if release_ns > 0 && app.settings.labs.keep_on_clipboard {
+        if release_ns > 0 && app.settings.paste_mode is .PasteAndCopy {
             pb_drop_snap(mut pb, app.pending_snap)
             app.pending_snap = 0
             app.paste_gate.cancel_restore()
@@ -463,16 +427,7 @@ priv fn flush_start_feedback(mut app: LiveRuntime, voice: bool, now_ns: u64) nee
 
 /// `settled` text already has its known words right.
 priv fn live_shape_text(text: str, app_bundle: str, settings: LiveSettings, settled: bool) -> str needs { hex_host.PasteHost } {
-    let shaped = if settings.labs.spoken_formatting_enabled {
-        format_spoken_text(text)
-    } else if settings.cleanup_enabled {
-        apply_spoken_paired_quotes(text)
-    } else {
-        text.clone()
-    }
-    if settings.spoken_symbols_enabled && shaped.len() > 0 {
-        shaped = apply_spoken_symbols(shaped)
-    }
+    let shaped = format_spoken_text(text)
     if settings.screen_vocab_enabled && !settled && shaped.len() > 0 {
         if host_ax_screen_context() is .Some(sc_ctx) && sc_ctx.len() > 0 {
             let terms = extract_screen_terms(sc_ctx)
@@ -487,9 +442,6 @@ priv fn live_shape_text(text: str, app_bundle: str, settings: LiveSettings, sett
             shaped = caret_continuation_join(ax_pre, shaped)
         }
     }
-    if shaped.len() > 0 {
-        shaped = labs_apply_text_pipeline(shaped, settings.labs, settings.labs_texts, "")
-    }
     shaped
 }
 
@@ -499,50 +451,17 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             let _ = app.media_gate.on_audio(rms, speech, sample_count, t_ns)
         }
     }
-    let partial_for_stop: Option<str> = match event {
-        Event.PartialTranscript { gen, text } => if gen == app.machine.gen { .Some(text.clone()) } else { .None }
-        _ => .None
-    }
     if event is Event.PasteLastRequested { app_bundle: pl_bundle, .. } && app.machine.phase is .Idle {
         let _ = paste_live_latest(mut app, mut db, pl_bundle, now_ns)
         return
     }
     if event is Event.TargetAppChanged { refresh_dictation_target_url(mut app) }
-    let is_audio_ev = event is Event.AudioLevel
-    if event is Event.StartRequested { app_bundle: sb, .. } && (app.machine.phase is .Idle) {
-        app.settings.start_app_bundle = sb.clone()
-        app.settings.return_deadline_ns = 0
-        if app.models.unloaded_idle { let _ = labs_ensure_model_loaded(mut app, now_ns) }
-    }
-    let cancel_partial = if (event is Event.CancelRequested) && !(app.machine.phase is .Idle) { if app.machine.live_text.trim().len() > 0 { app.machine.live_text.clone() } else { app.hud.last_raw_asr.clone() } } else { "" }
-    let cancel_app = if cancel_partial.len() > 0 { app.machine.target_app.clone() } else { "" }
-    let cancel_started = if cancel_partial.len() > 0 { app.machine.started_ns } else { 0u64 }
+    if event is Event.StartRequested && app.machine.phase is .Idle && app.models.unloaded_idle { let _ = wake_speech_model(mut app, now_ns) }
     let pending: Option<PendingTranscript> = .None
     let cmds = app.machine.step_until_transcript(event, mut pending)
-    if cancel_partial.len() > 0 { labs_record_cancelled_if_enabled(mut app, cancel_partial, cancel_app, cancel_started, now_ns, mut db) }
-    if app.settings.stop_phrase_enabled && !app.settings.stop_detector.fired && is_hands_free_recording(app) {
-        if partial_for_stop is .Some(pt) {
-            if app.settings.stop_detector.observe("", pt, app.settings.stop_phrase_text) {
-                arm_stop_phrase_finish(mut app, now_ns, mut followups)
-            }
-        } else if is_audio_ev && app.settings.stop_detector.ended && app.machine.quiet_samples >= 6_400 {
-            if app.settings.stop_detector.observe(app.machine.live_text, "", app.settings.stop_phrase_text) {
-                arm_stop_phrase_finish(mut app, now_ns, mut followups)
-            }
-        }
-    }
     if pending is .Some(p) {
         let prepare_ns = host_now_ns()
-        let stop_used: Option<str> = if app.settings.stop_phrase_armed_gen == .Some(app.machine.gen) {
-            app.settings.stop_phrase_armed_gen = .None
-            let phr = app.settings.stop_phrase_armed_text.clone()
-            app.settings.stop_phrase_armed_text = ""
-            .Some(phr)
-        } else {
-            .None
-        }
-        let clean_text = stop_phrase_strip_finished(p.text, stop_used)
-        let shaped = live_shape_text(clean_text, app.machine.target_app, app.settings, app.machine.formatted)
+        let shaped = live_shape_text(p.text, app.machine.target_app, app.settings, app.machine.formatted)
         app.machine.commit_transcript(p, shaped, mut cmds)
         app.hud.paste_prepare_us = (host_now_ns() - prepare_ns) / 1000
     }
@@ -553,13 +472,10 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
         onboarding_observe_live_command(mut app, cmd)
         match cmd {
             Command.StartCapture { gen, pre_roll_ms } => {
-                if labs_ensure_model_loaded(mut app, now_ns) {
+                if wake_speech_model(mut app, now_ns) {
                     asr = app.models.active_handle
                     stream_asr = app.models.stream_handle()
                 }
-                app.settings.stop_detector.reset()
-                app.settings.stop_phrase_armed_gen = .None
-                app.settings.stop_phrase_armed_text = ""
                 audio_begin_capture(mut app.audio, pre_roll_ms)
                 live_media_begin(mut app, now_ns)
                 // Speech may already be in the ring. Align subsequent frames to
@@ -617,7 +533,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if stream_asr != 0 { host_asr_cancel_stream(stream_asr, gen) }
             }
             Command.CancelAsr { gen } => {
-                app.settings.return_deadline_ns = 0
+                app.hud.last_raw_asr = ""
                 app.media_gate.disarm()
                 host_asr_cancel_all(asr, gen)
                 if stream_asr != 0 && stream_asr != asr { host_asr_cancel_all(stream_asr, gen) }
@@ -646,7 +562,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if out_text.len() > 0 {
                     let rel_ns = app.hud.release_ns
                     let page_url_s = if remember_last || rel_ns > 0 { latch_dictation_target_url(mut app) } else { "" }
-                    if remember_last && !(rel_ns > 0 && app.settings.labs.copy_only) {
+                    if remember_last && !(rel_ns > 0 && app.settings.paste_mode is .CopyOnly) {
                         app.hud.last_pasted_text = out_text.clone()
                         app.hud.last_pasted_app = app_bundle.clone()
                         app.hud.last_pasted_ns = now_ns

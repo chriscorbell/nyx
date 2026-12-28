@@ -278,6 +278,36 @@ priv fn polish_sign_for(word: str, text: str) -> bool {
     text.contains(sign)
 }
 
+priv fn polish_times(text: str, sign: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.split(sign) { n += 1 }
+    n
+}
+
+/// The signs that `after` has more of than `before`.
+priv fn polish_new_signs(before: str, after: str) -> str {
+    let out = ""
+    for sign in ["/", "#", "_", "-", "@", "(", "\""] {
+        if polish_times(after, sign) > polish_times(before, sign) { out.push(sign) }
+    }
+    out
+}
+
+/// Whether one of the new `signs` is what this word names: "drop dash in" may become "drop-in".
+priv fn polish_sign_named(word: str, signs: str) -> bool {
+    let sign = match word {
+        "slash" => "/"
+        "hashtag" | "hash" => "#"
+        "underscore" => "_"
+        "dash" | "hyphen" => "-"
+        "quote" | "unquote" => "\""
+        "paren" | "parenthesis" => "("
+        "sign" => return signs.contains("@") || signs.contains("#")
+        _ => return false
+    }
+    signs.contains(sign)
+}
+
 /// Whether something was said right before `i` that ends there: the start of the text, or a comma or period.
 priv fn polish_fresh_start(s: str, i: u64) -> bool {
     if i == 0 { return true }
@@ -411,6 +441,44 @@ priv fn polish_names(text: str) -> Vec<str> {
         while end < n && text.byte(end) >= 'a' && text.byte(end) <= 'z' { end += 1 }
         if end > i + 1 { out.push(std.text.lower(text[i..end])) }
         i = end
+    }
+    out
+}
+
+/// Whether `w` is written for a computer: a path, an address, a file, a flag or a tag. "24/7" and "a.m." aren't.
+priv fn polish_is_code(w: str) -> bool {
+    let letters: u64 = 0
+    for i in 0..w.len() { if ascii_letter(w.byte(i)) { letters += 1 } }
+    if letters == 0 || w.len() < 2 { return false }
+    if w.contains("@") || w.contains("_") || w.contains("\\") { return true }
+    if (w.byte(0) == '#' || w.byte(0) == '-') && (ascii_letter(w.byte(1)) || w.byte(1) == '-') { return true }
+    if w.contains("/") { return w.len() > 3 }
+    let dot = last_dot(w) ?? return false
+    let ending = w.len() - dot - 1
+    if ending < 2 || ending > 10 || (dot > 0 && dot < 3) { return false }
+    for i in (dot + 1)..w.len() { if !ascii_letter(w.byte(i)) { return false } }
+    true
+}
+
+/// Whether `text` has this `code`, with its numbers as words or digits: "twenty four/seven" is 24/7.
+priv fn polish_writes_code(text: str, code: str) -> bool {
+    if text.contains(code) { return true }
+    if !code.contains("/") { return false }
+    let digits = ""
+    for part in code.split("/") {
+        if digits.len() > 0 { digits.push("/") }
+        let n = polish_numbers([part.clone()])
+        digits.push(if n.len() > 0 { n[0] } else { part })
+    }
+    text.contains(digits)
+}
+
+/// Everything in `text` that is written for a computer, lowercased.
+priv fn polish_codes(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in std.text.split_whitespace(text) {
+        let w = SignWord.of(raw)
+        if polish_is_code(w.core) { out.push(w.low()) }
     }
     out
 }

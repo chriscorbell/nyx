@@ -4,10 +4,9 @@ namespace hex
 priv const DEFAULT_TYPING_WPM: u32 = 45
 priv const MAX_TYPING_WPM: u64 = 10_000
 
-/// Keeps `ls.matcher`'s Escape-cancel flags in sync with `ls.labs` and `ls.cancel_uses_escape`.
+/// Tells `ls.matcher` whether Escape cancels.
 @budget(max_heap_allocs: 0)
 priv fn sync_matcher_flags(mut ls: LiveSettings) {
-    ls.matcher.cancel_any_mode = ls.labs.cancel_any_mode
     ls.matcher.escape_cancels = ls.cancel_uses_escape
 }
 
@@ -47,6 +46,7 @@ priv struct LiveSettings {
     login_checked_ns: u64 = 0
     dock_icon_available: bool = false
     show_dock_icon: bool = true
+    show_menu_bar_icon: bool = true
     dock_icon_applied: Option<bool> = .None
     perms: PermissionsSnap = PermissionsSnap {}
     perms_checked_ns: u64 = 0
@@ -67,12 +67,6 @@ priv struct LiveSettings {
     model_lang: str = "auto"
     compute_device: ComputeDevice = ComputeDevice.Auto
     asr_max_audio_ms: u64 = 0
-    spoken_symbols_enabled: bool = false
-    stop_phrase_enabled: bool = false
-    stop_phrase_text: str = DEFAULT_STOP_PHRASE
-    stop_detector: StopPhraseDetector = StopPhraseDetector.new()
-    stop_phrase_armed_gen: Option<u64> = .None
-    stop_phrase_armed_text: str = ""
     pause: ShortcutPauseMachine = ShortcutPauseMachine.new()
     held_keys: HeldKeyTracker = HeldKeyTracker.new()
     caps_lock_dictation: bool = false
@@ -84,7 +78,8 @@ priv struct LiveSettings {
     recordings_dir: str = ""
     save_audio_enabled: bool = false
     avoid_bt_hfp: bool = true
-    keep_mic_open: bool = true
+    /// Off, the microphone opens when dictation starts and its light stays off in between.
+    keep_mic_open: bool = false
     /// Shows upstream's "Import from Hex" buttons. Nyx never sets it: the import is a command,
     /// `nyx --import-hex`.
     hex_import_available: bool = false
@@ -92,11 +87,8 @@ priv struct LiveSettings {
     ask_words_enabled: bool = true
     app_modes_enabled: bool = true
     typing_wpm: u32 = DEFAULT_TYPING_WPM
-    labs: LabsSettings = LabsSettings {}
-    labs_texts: LabsTexts = LabsTexts {}
+    paste_mode: PasteMode = PasteMode.Paste
     last_activity_ns: u64 = 0
-    start_app_bundle: str = ""
-    return_deadline_ns: u64 = 0
     hud_hidden_since_ns: u64 = 0
 }
 
@@ -316,25 +308,21 @@ priv fn load_live_startup_settings(
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto
             .None => ComputeDevice.Auto
         },
-        spoken_symbols_enabled: load_bool_setting(mut db, "spoken_symbols_enabled", false),
-        stop_phrase_enabled: load_bool_setting(mut db, "stop_phrase_enabled", false),
         caps_lock_dictation: load_bool_setting(mut db, "caps_lock_dictation", false),
         middle_mouse_dictation: load_bool_setting(mut db, "middle_mouse_dictation", false),
-        stop_phrase_text: match load_text_setting(mut db, "stop_phrase_text") { .Some(v) => stop_phrase_accepted(v), .None => DEFAULT_STOP_PHRASE.clone() },
         ax_continuation_enabled: load_bool_setting(mut db, "ax_continuation_enabled", true),
         recordings_dir: recordings_dir.clone(),
         save_audio_enabled: load_bool_setting(mut db, "save_audio", false),
         avoid_bt_hfp: load_bool_setting(mut db, "avoid_bt_hfp", true),
-        keep_mic_open: load_bool_setting(mut db, "keep_mic_open", true),
+        keep_mic_open: load_bool_setting(mut db, "keep_mic_open", false),
         show_dock_icon: load_bool_setting(mut db, "show_dock_icon", true),
+        show_menu_bar_icon: load_bool_setting(mut db, "show_menu_bar_icon", true),
+        paste_mode: PasteMode.from_slug(load_text_setting(mut db, PASTE_MODE_KEY) ?? "") ?? PasteMode.Paste,
         screen_vocab_enabled: load_bool_setting(mut db, "screen_vocab_enabled", true),
         ask_words_enabled: load_bool_setting(mut db, "ask_words_enabled", true),
         app_modes_enabled: load_bool_setting(mut db, "app_modes_enabled", true),
         typing_wpm: load_typing_wpm(mut db),
     }
-    let (labs, labs_texts) = load_labs_settings(mut db)
-    ls.labs = labs
-    ls.labs_texts = labs_texts
     sync_matcher_flags(mut ls)
     let preset = SfxPreset.from_slug(load_text_setting(mut db, "sfx_preset") ?? "off") ?? SfxPreset.Off
     ls.sfx = SfxSet.load(ls.sounds_dir, preset, ls.sfx_volume, ls.silent_gate)
@@ -387,8 +375,6 @@ priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
     if key == "live_preview" { .Some(ls.live_preview) }
     else if key == "hud_visible" { .Some(ls.hud_visible) }
     else if key == "cleanup_enabled" { .Some(ls.cleanup_enabled) }
-    else if key == "spoken_symbols_enabled" { .Some(ls.spoken_symbols_enabled) }
-    else if key == "stop_phrase_enabled" { .Some(ls.stop_phrase_enabled) }
     else if key == "caps_lock_dictation" { .Some(ls.caps_lock_dictation) }
     else if key == "middle_mouse_dictation" { .Some(ls.middle_mouse_dictation) }
     else if key == "ax_continuation_enabled" { .Some(ls.ax_continuation_enabled) }
@@ -396,6 +382,7 @@ priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
     else if key == "avoid_bt_hfp" { .Some(ls.avoid_bt_hfp) }
     else if key == "keep_mic_open" { .Some(ls.keep_mic_open) }
     else if key == "show_dock_icon" { .Some(ls.show_dock_icon) }
+    else if key == "show_menu_bar_icon" { .Some(ls.show_menu_bar_icon) }
     else if key == "screen_vocab_enabled" { .Some(ls.screen_vocab_enabled) }
     else if key == "ask_words_enabled" { .Some(ls.ask_words_enabled) }
     else if key == "app_modes_enabled" { .Some(ls.app_modes_enabled) }
@@ -406,11 +393,7 @@ priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
 /// Returns `true` when `key` matched a pure flag; `live_preview` and `avoid_bt_hfp` have host effects.
 priv fn apply_live_bool_setting(mut ls: LiveSettings, key: str, enabled: bool) -> bool {
     if key == "cleanup_enabled" { ls.cleanup_enabled = enabled }
-    else if key == "spoken_symbols_enabled" { ls.spoken_symbols_enabled = enabled }
-    else if key == "stop_phrase_enabled" {
-        ls.stop_phrase_enabled = enabled
-        ls.stop_detector.reset()
-    } else if key == "caps_lock_dictation" { ls.caps_lock_dictation = enabled }
+    else if key == "caps_lock_dictation" { ls.caps_lock_dictation = enabled }
     else if key == "middle_mouse_dictation" {
         ls.middle_mouse_dictation = enabled
         if !enabled { ls.aux.reset_transient() }

@@ -133,7 +133,7 @@ test "design system radii stay concentric and General layout shifts for the bann
     assert general_click(mut st, snap, ka_sw.x + 8.0, ka_sw.y + 8.0) == .ToggleSaveAudio
     st.height = DS_WINDOW_H
     let rest_a = CompanionAnim.at_rest(snap, .Closed)
-    assert rest_a.avoid_bt_hfp.x == 1.0 && rest_a.keep_mic_open.x == 1.0 && rest_a.save_audio.x == 0.0
+    assert rest_a.avoid_bt_hfp.x == 1.0 && rest_a.keep_mic_open.x == 0.0 && rest_a.save_audio.x == 0.0
     snap.cleanup_available = false
     // Missing grants stack in the banner and each row's button opens its own pane.
     snap.perms = PermissionsSnap { mic_ok: true, ax_ok: false, input_ok: false }
@@ -503,28 +503,10 @@ test "shared add bar keeps fields, arrow slot and Add button disjoint" {
     }
 }
 
-test "a Labs field Pass never reaches blurred vocab fields and AX focus reaches every described field" {
+test "AX focus reaches every described field" {
     provide { ui.WindowHost } {
         let st = HistoryUiState.new()
         let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
-        st.vocab_spoken.set("secret phrase")
-        st.vocab_spoken.select_all()
-        st.tab = .Labs
-        st.focus_labs_field(1u8)
-        assert st.labs_ui.focus_slot == 1u8 && st.editing()
-        st.dirty = false
-        st.fields_dirty = false
-        // The empty Labs selection passes Cmd+C; it must not copy the selected vocab text.
-        let copy = ckey('c')
-        copy.mods = 1
-        assert companion_handle_event(mut st, snap, copy) == .None
-        assert !st.fields_dirty && !st.dirty
-        assert st.vocab_spoken.selected() == "secret phrase" && st.labs_ui.focus_slot == 1u8
-        // VoiceOver focus and press reach the Labs, Modes and rename fields sync_fields describes.
-        assert companion_handle_event(mut st, snap, cax(AX_LABS_CLIP, ui.engine.A11Y_ACT_FOCUS)) == .None
-        assert st.labs_ui.focus_slot == 2u8
-        assert companion_handle_event(mut st, snap, cax(AX_LABS_SIG, ui.engine.A11Y_ACT_PRESS)) == .None
-        assert st.labs_ui.focus_slot == 1u8
         st.tab = .Modes
         assert companion_handle_event(mut st, snap, cax(AX_MODE_RIGHT, ui.engine.A11Y_ACT_FOCUS)) == .None
         assert st.modes.focus_right

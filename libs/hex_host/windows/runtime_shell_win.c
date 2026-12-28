@@ -212,41 +212,6 @@ uint64_t hex_mac_win_frontmost(uint8_t *id_out, uint64_t id_cap,
     return 1u;
 }
 
-typedef struct {
-    const wchar_t *target;
-    size_t         target_len;
-    HWND           found;
-} ActivateCtx;
-
-static BOOL CALLBACK activate_enum_cb(HWND hwnd, LPARAM lp) {
-    ActivateCtx *ctx = (ActivateCtx *)lp;
-    if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
-    if ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return TRUE;
-    DWORD pid = 0;
-    (void)GetWindowThreadProcessId(hwnd, &pid);
-    wchar_t img[1024];
-    if (pid == 0 || !query_proc_image(pid, img, 1024u)) return TRUE;
-    const wchar_t *base = wide_basename(img);
-    size_t blen = wcslen(base);
-    bool exact = _wcsicmp(base, ctx->target) == 0;
-    bool stem = blen > 4u && _wcsicmp(base + blen - 4u, L".exe") == 0 &&
-                blen - 4u == ctx->target_len && _wcsnicmp(base, ctx->target, ctx->target_len) == 0;
-    if (exact || stem) { ctx->found = hwnd; return FALSE; }
-    return TRUE;
-}
-
-uint64_t hex_mac_win_activate_app(const uint8_t *id, uint64_t id_len) {
-    if (!id || id_len == 0 || id_len > 260u) return 0;
-    wchar_t *wid = hx_utf8_to_wide(id, id_len);
-    if (!wid) return 0;
-    ActivateCtx ctx = { wid, wcslen(wid), NULL };
-    (void)EnumWindows(activate_enum_cb, (LPARAM)&ctx);
-    free(wid);
-    if (!ctx.found) return 0;
-    if (IsIconic(ctx.found)) (void)ShowWindow(ctx.found, SW_RESTORE);
-    return (SetForegroundWindow(ctx.found) || GetForegroundWindow() == ctx.found) ? 1u : 0u;
-}
-
 // ---- Recycle Bin, Explorer reveal, and private NTFS DACL ----
 
 uint64_t hex_mac_win_trash_path(const uint8_t *path, uint64_t path_len) {

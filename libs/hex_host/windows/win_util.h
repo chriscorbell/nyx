@@ -118,7 +118,6 @@ uint64_t hex_mac_win_frontmost(uint8_t *id_out, uint64_t id_cap,
                                uint8_t *name_out, uint64_t name_cap,
                                uint8_t *title_out, uint64_t title_cap,
                                int64_t *meta_out, uint64_t meta_cap);
-uint64_t hex_mac_win_activate_app(const uint8_t *id, uint64_t id_len);
 uint64_t hex_mac_win_trash_path(const uint8_t *path, uint64_t path_len);
 uint64_t hex_mac_win_reveal_path(const uint8_t *path, uint64_t path_len);
 uint64_t hex_mac_win_chmod_private(const uint8_t *path, uint64_t path_len);

@@ -177,6 +177,7 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
     st.clear_confirm = demo.confirm && st.total_count > 0
     snap.login_available = true
     snap.dock_icon_available = std.os.macos()
+    snap.menu_bar_icon_available = hide_menu_bar_icon_supported()
     snap.cleanup_available = std.os.macos()
     snap.polish = PolishSnap { available: true, chosen: .Some(MODEL_SLOT_POLISH_4B), on_disk: 1, state: .Ready, hardware: PolishHardware { memory_gb: 24, chip: "Apple M5 Pro" } }
     snap.live_preview = true
@@ -193,14 +194,6 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
     if demo.recording && !(st.tab is .Meetings) {
         snap.recording_hotkey = true
         snap.recorder_mask = MOD_L_CTRL | MOD_L_OPT
-    }
-    if st.tab is .Labs && !demo.empty {
-        snap.labs.keep_on_clipboard = true
-        snap.labs.unload_idle = true
-        snap.labs.tech_words_enabled = true
-        snap.labs.strip_trailing_period = true
-        snap.labs.signature_enabled = true
-        st.labs_ui.sig_field.set("— sent with Nyx")
     }
     if demo.shortcuts { st.shortcuts.open_reset() }
     if demo.find > 0 {

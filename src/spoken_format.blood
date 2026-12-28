@@ -1,5 +1,4 @@
-/// Pure-Blood port of Hex's spoken formatting (spoken_formatting.rs) and
-/// spoken symbols (spoken_symbols.rs).
+/// Line breaks and quotation marks that were said out loud. The other signs are in `spoken_signs.blood`.
 namespace hex
 
 @derive(Copy, Eq)
@@ -8,25 +7,6 @@ priv enum SpfCommand {
     Line
     OpenQuote
     CloseQuote
-}
-
-@derive(Copy, Eq)
-priv enum SpfJoin {
-    Next
-    Both
-    Previous
-}
-
-/// Lowercase ASCII and fold Spanish accented vowels, matching the phrase lists.
-priv fn spf_fold_char(cp: u32) -> u32 {
-    if cp >= 65u32 && cp <= 90u32 { return cp + 32u32 }
-    if cp == 0xC1u32 || cp == 0xE1u32 { return 97u32 }
-    if cp == 0xC9u32 || cp == 0xE9u32 { return 101u32 }
-    if cp == 0xCDu32 || cp == 0xEDu32 { return 105u32 }
-    if cp == 0xD3u32 || cp == 0xF3u32 { return 111u32 }
-    if cp == 0xDAu32 || cp == 0xFAu32 || cp == 0xDCu32 || cp == 0xFCu32 { return 117u32 }
-    if cp == 0xD1u32 { return 0xF1u32 }
-    cp
 }
 
 priv fn apply_spoken_formatting(transcript: str) -> str {
@@ -50,29 +30,9 @@ priv fn format_spoken_text(input: str) -> str {
     if input.starts_with(" ") && !starts_line { " ${cur}" } else { cur }
 }
 
-/// Only an explicit, nonempty quote/end-quote pair; other commands stay literal.
-priv fn apply_spoken_paired_quotes(transcript: str) -> str {
+/// Only quotation marks, and only where both the opening and the closing one were said. Line breaks stay words.
+priv fn apply_spoken_quotes(transcript: str) -> str {
     spf_apply_commands(transcript, false)
-}
-
-priv fn apply_spoken_symbols(transcript: str) -> str {
-    let chars = spf_decode(transcript)
-    let out: Vec<u32> = Vec.with_capacity(chars.len())
-    let floor: u64 = 0
-    let index: u64 = 0
-    while index < chars.len() {
-        let word_start = index == 0 || !spf_is_alnum(chars[index - 1])
-        if word_start {
-            if spf_symbol_at(chars.view_of(), index) is .Some(info) {
-                let (symbol, join, end) = info
-                index = spf_emit_symbol(mut out, mut floor, symbol, join, chars.view_of(), end)
-                continue
-            }
-        }
-        out.push(chars[index])
-        index += 1
-    }
-    spf_render(out.view_of(), transcript)
 }
 
 priv fn spf_is_alnum(cp: u32) -> bool {
@@ -104,10 +64,6 @@ priv fn spf_is_ws(cp: u32) -> bool {
 
 priv fn spf_is_space_fmt(cp: u32) -> bool {
     spf_is_ws(cp) && cp != 10u32 && cp != 13u32
-}
-
-priv fn spf_is_space_sym(cp: u32) -> bool {
-    spf_is_ws(cp) && cp != 10u32
 }
 
 priv fn spf_ascii_lower_cp(cp: u32) -> u32 {
@@ -203,7 +159,7 @@ priv fn spf_match_phrase(chars: [u32], start: u64, phrase: str) -> Option<u64> {
         }
         while p < phrase.len() && phrase.byte(p) != ' ' {
             if pos >= chars.len() { return .None }
-            if spf_fold_char(chars[pos]) != phrase.byte(p).to_u32() { return .None }
+            if spf_ascii_lower_cp(chars[pos]) != phrase.byte(p).to_u32() { return .None }
             pos += 1
             p += 1
         }
@@ -214,14 +170,6 @@ priv fn spf_match_phrase(chars: [u32], start: u64, phrase: str) -> Option<u64> {
         }
     }
     .Some(pos)
-}
-
-priv fn spf_phrase_ok(chars: [u32], start: u64, phrase: str) -> Option<u64> {
-    if spf_match_phrase(chars, start, phrase) is .Some(end) {
-        if end < chars.len() && spf_is_alnum(chars[end]) { return .None }
-        return .Some(end)
-    }
-    .None
 }
 
 priv fn spf_is_word_cont(cp: u32) -> bool {
@@ -241,7 +189,7 @@ priv fn spf_word_at(chars: [u32], start: u64, word: str) -> Option<u64> {
     let k: u64 = 0
     while k < word.len() {
         if pos >= chars.len() { return .None }
-        if spf_fold_char(chars[pos]) != word.byte(k).to_u32() { return .None }
+        if spf_ascii_lower_cp(chars[pos]) != word.byte(k).to_u32() { return .None }
         pos += 1
         k += 1
     }
@@ -250,16 +198,8 @@ priv fn spf_word_at(chars: [u32], start: u64, word: str) -> Option<u64> {
 }
 
 priv fn spf_command_at(chars: [u32], start: u64) -> Option<(SpfCommand, u64)> {
-    let phrases = [
-        "new paragraph", "new line", "line break", "open quote", "close quote",
-        "nuevo parrafo", "nueva linea", "salto de linea",
-        "abrir comillas", "abre comillas", "cerrar comillas", "cierra comillas"
-    ]
-    let commands = [
-        SpfCommand.Para, SpfCommand.Line, SpfCommand.Line, SpfCommand.OpenQuote,
-        SpfCommand.CloseQuote, SpfCommand.Para, SpfCommand.Line, SpfCommand.Line,
-        SpfCommand.OpenQuote, SpfCommand.OpenQuote, SpfCommand.CloseQuote, SpfCommand.CloseQuote
-    ]
+    let phrases = ["new paragraph", "new line", "line break", "open quote", "close quote"]
+    let commands = [SpfCommand.Para, SpfCommand.Line, SpfCommand.Line, SpfCommand.OpenQuote, SpfCommand.CloseQuote]
     let i: u64 = 0
     while i < phrases.len() {
         if spf_fmt_phrase_ok(chars, start, phrases[i]) is .Some(end) {
@@ -268,6 +208,16 @@ priv fn spf_command_at(chars: [u32], start: u64) -> Option<(SpfCommand, u64)> {
         i += 1
     }
     .None
+}
+
+/// Whether "close quote" is said after `from`, on the same line.
+priv fn spf_quote_closes(chars: [u32], from: u64) -> bool {
+    let i = from
+    while i < chars.len() && chars[i] != 10u32 && chars[i] != 13u32 {
+        if !spf_is_word_cont(chars[i - 1]) && spf_fmt_phrase_ok(chars, i, "close quote") is .Some { return true }
+        i += 1
+    }
+    false
 }
 
 /// "A new line of shoes" talks about a line; it doesn't ask for one.
@@ -279,7 +229,7 @@ priv fn spf_is_named_thing(chars: [u32], start: u64, found: (SpfCommand, u64)) -
     let word = from
     while word > 0 && spf_is_alnum(chars[word - 1]) { word -= 1 }
     if word < from {
-        for w in ["a", "an", "the", "another", "any", "each", "every", "no", "per", "some", "my", "your", "our", "their", "its", "whole", "entire", "brand"] {
+        for w in ["a", "an", "the", "another", "any", "each", "every", "no", "per", "some", "my", "your", "our", "their", "its", "whole", "entire", "brand", "say", "says", "saying", "word", "words", "called"] {
             if spf_word_at(chars, word, w) == .Some(from) { return true }
         }
     }
@@ -290,32 +240,6 @@ priv fn spf_is_named_thing(chars: [u32], start: u64, found: (SpfCommand, u64)) -
         if spf_word_at(chars, next, w) is .Some { return true }
     }
     false
-}
-
-priv fn spf_symbol_at(chars: [u32], start: u64) -> Option<(u32, SpfJoin, u64)> {
-    let phrases = [
-        "hashtag", "hash sign", "at sign", "underscore", "hyphen", "slash",
-        "comma", "semicolon", "colon", "arroba", "guion bajo", "guion",
-        "punto y coma", "coma", "dos puntos"
-    ]
-    let symbols = [
-        35u32, 35u32, 64u32, 95u32, 45u32, 47u32, 44u32, 59u32,
-        58u32, 64u32, 95u32, 45u32, 59u32, 44u32, 58u32
-    ]
-    let joins = [
-        SpfJoin.Next, SpfJoin.Next, SpfJoin.Next, SpfJoin.Both, SpfJoin.Both,
-        SpfJoin.Both, SpfJoin.Previous, SpfJoin.Previous, SpfJoin.Previous,
-        SpfJoin.Next, SpfJoin.Both, SpfJoin.Both, SpfJoin.Previous,
-        SpfJoin.Previous, SpfJoin.Previous
-    ]
-    let i: u64 = 0
-    while i < phrases.len() {
-        if spf_phrase_ok(chars, start, phrases[i]) is .Some(end) {
-            return .Some((symbols[i], joins[i], end))
-        }
-        i += 1
-    }
-    .None
 }
 
 priv fn spf_prev_word_is_the(chars: [u32], from: u64, upto: u64) -> bool {
@@ -387,11 +311,10 @@ priv fn spf_unquote_after(chars: [u32], from: u64) -> Option<(u64, u64)> {
     .None
 }
 
-priv fn spf_trim_end(mut out: Vec<u32>, floor: u64, symbol: bool, also: str) {
-    while out.len() > floor {
+priv fn spf_trim_end(mut out: Vec<u32>, also: str) {
+    while out.len() > 0 {
         let last = out[out.len() - 1]
-        let space = if symbol { spf_is_space_sym(last) } else { spf_is_space_fmt(last) }
-        if !(space || spf_cp_in_ascii(last, also)) { break }
+        if !(spf_is_space_fmt(last) || spf_cp_in_ascii(last, also)) { break }
         let _ = out.pop() ?? 0u32
     }
 }
@@ -409,19 +332,6 @@ priv fn spf_skip_fmt(chars: [u32], index: u64, also: str) -> u64 {
     i
 }
 
-priv fn spf_skip_sym(chars: [u32], index: u64) -> u64 {
-    let i = index
-    while i < chars.len() {
-        let c = chars[i]
-        if spf_is_space_sym(c) || c == 44u32 || c == 46u32 {
-            i += 1
-        } else {
-            break
-        }
-    }
-    i
-}
-
 priv fn spf_out_ends_sentence(out: [u32]) -> bool {
     let n = out.len()
     while n > 0 && spf_is_ws(out[n - 1]) { n -= 1 }
@@ -430,21 +340,35 @@ priv fn spf_out_ends_sentence(out: [u32]) -> bool {
     c == 46u32 || c == 63u32 || c == 33u32
 }
 
+/// "Hi Sam," and "Best regards,": the comma at the end of such a line belongs there.
+priv fn spf_greets(out: [u32]) -> bool {
+    let start = out.len()
+    while start > 0 && out[start - 1] != 10u32 { start -= 1 }
+    while start < out.len() && spf_is_space_fmt(out[start]) { start += 1 }
+    let words: u64 = 1
+    for i in start..out.len() { if spf_is_space_fmt(out[i]) { words += 1 } }
+    if words > 5 { return false }
+    for w in ["dear", "hi", "hello", "hey", "morning", "good morning", "good afternoon", "good evening", "thanks", "thank you", "many thanks", "best", "regards", "kind regards", "sincerely", "cheers", "love", "yours"] {
+        if spf_fmt_phrase_ok(out, start, w) is .Some { return true }
+    }
+    false
+}
+
 priv fn spf_emit(mut out: Vec<u32>, command: SpfCommand, chars: [u32], end: u64) -> u64 {
     match command {
         SpfCommand.Para => {
-            spf_trim_end(mut out, 0, false, ",;")
+            spf_trim_end(mut out, if spf_greets(out.view_of()) { "" } else { ",;" })
             out.push(10u32)
             out.push(10u32)
             spf_skip_fmt(chars, end, ",.;:")
         }
         SpfCommand.Line => {
-            spf_trim_end(mut out, 0, false, ",;")
+            spf_trim_end(mut out, if spf_greets(out.view_of()) { "" } else { ",;" })
             out.push(10u32)
             spf_skip_fmt(chars, end, ",.;:")
         }
         SpfCommand.OpenQuote => {
-            spf_trim_end(mut out, 0, false, "")
+            spf_trim_end(mut out, "")
             if out.len() > 0 {
                 let last = out[out.len() - 1]
                 if last != 10u32 && last != 40u32 && last != 91u32 && last != 34u32 {
@@ -455,7 +379,7 @@ priv fn spf_emit(mut out: Vec<u32>, command: SpfCommand, chars: [u32], end: u64)
             spf_skip_fmt(chars, end, ",.:")
         }
         SpfCommand.CloseQuote => {
-            spf_trim_end(mut out, 0, false, ",")
+            spf_trim_end(mut out, ",")
             out.push(34u32)
             let next = spf_skip_fmt(chars, end, "")
             if next < chars.len() && spf_is_alnum(chars[next]) { out.push(32u32) }
@@ -464,37 +388,15 @@ priv fn spf_emit(mut out: Vec<u32>, command: SpfCommand, chars: [u32], end: u64)
     }
 }
 
-priv fn spf_emit_symbol(
-    mut out: Vec<u32>,
-    mut floor: u64,
-    symbol: u32,
-    join: SpfJoin,
-    chars: [u32],
-    end: u64,
-) -> u64 {
-    if join != SpfJoin.Next {
-        spf_trim_end(mut out, floor, true, ",")
-    }
-    out.push(symbol)
-    floor = out.len()
-    let next = spf_skip_sym(chars, end)
-    if join == SpfJoin.Previous && next < chars.len() {
-        let c = chars[next]
-        if c != 10u32 && c != 44u32 && c != 46u32 && c != 59u32 && c != 58u32
-            && c != 33u32 && c != 63u32 && c != 41u32 && c != 93u32 && c != 34u32 {
-            out.push(32u32)
-        }
-    }
-    next
-}
-
-priv fn spf_apply_commands(transcript: str, all_commands: bool) -> str {
+priv fn spf_apply_commands(transcript: str, breaks: bool) -> str {
     let chars = spf_decode(transcript)
     let out: Vec<u32> = Vec.with_capacity(chars.len())
     let index: u64 = 0
     let has_pending = false
     let pending_start: u64 = 0
     let pending_end: u64 = 0
+    // "Open quote" was written, so the next "close quote" is its other half.
+    let quoting = false
     while index < chars.len() {
         let word_start = true
         if index > 0 {
@@ -516,9 +418,15 @@ priv fn spf_apply_commands(transcript: str, all_commands: bool) -> str {
             index = spf_emit(mut out, SpfCommand.CloseQuote, chars.view_of(), end)
             continue
         }
-        if all_commands && word_start {
-            if spf_command_at(chars.view_of(), index) is .Some(pair) && !spf_is_named_thing(chars.view_of(), index, pair) {
-                let (command, end) = pair
+        if word_start && spf_command_at(chars.view_of(), index) is .Some(pair) {
+            let (command, end) = pair
+            let meant = match command {
+                SpfCommand.Para | SpfCommand.Line => breaks && !spf_is_named_thing(chars.view_of(), index, pair)
+                SpfCommand.OpenQuote => !quoting && spf_quote_closes(chars.view_of(), end)
+                SpfCommand.CloseQuote => quoting
+            }
+            if meant {
+                quoting = command is .OpenQuote || (quoting && !(command is .CloseQuote))
                 index = spf_emit(mut out, command, chars.view_of(), end)
                 continue
             }

@@ -61,8 +61,9 @@ priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
     }
     let cont = ContinuationState.new()
     let simple = known_words(clean_text_record(t.cleanup, r.heard).cleaned, rules, terms.view_of()).text
-    if t.port > 0 && polish_wants(r.heard) {
-        let known = known_words(r.heard, rules, terms.view_of())
+    let said_words = spoken_signs(r.heard)
+    if t.port > 0 && polish_wants(said_words) {
+        let known = known_words(format_spoken_text(said_words), rules, terms.view_of())
         let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: polish_budget_ms(polish_word_count(known.text), known.doubts.len()), doubts: known.doubts.clone(), used: known.used.clone() }
         let sent = PolishJob { id: 1, gen: 0, is_stream: false, heard: known, simpler: simple.clone(), asked_ns: 0, deadline_ns: 0 }
         let said = polish_rewrite(t.port, t.auth, ask)
@@ -75,7 +76,7 @@ priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
         }
         match polish_settle(sent, said) {
             .Pasted { text, declined, .. } => {
-                r.pasted = process_formatted_transcript(text, choose_rules(rules, declined.view_of()).view_of(), cont, 0, "cli")
+                r.pasted = process_formatted_transcript(format_spoken_text(text), choose_rules(rules, declined.view_of()).view_of(), cont, 0, "cli")
                 return .Ok(r)
             }
             .Simpler { text, why } => {
@@ -84,7 +85,7 @@ priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
             }
         }
     }
-    r.pasted = process_transcript(apply_screen_vocab(simple, terms.view_of()), rules, cont, 0, "cli")
+    r.pasted = process_transcript(apply_screen_vocab(format_spoken_text(simple), terms.view_of()), rules, cont, 0, "cli")
     .Ok(r)
 }
 

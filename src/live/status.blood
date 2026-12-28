@@ -78,11 +78,17 @@ priv fn set_status_visibility(status: u64, want: bool, mut st: LiveStatusState) 
     }
 }
 
-/// Reconciles `NSStatusItem.visible` with `hide_menu_bar_icon` and an active meeting.
+/// Reconciles `NSStatusItem.visible` with `show_menu_bar_icon` and an active meeting.
 priv fn sync_live_status_visibility(mut app: LiveRuntime) needs { hex_host.StatusHost } {
     let active = !(app.meetings.menu_state is .Idle)
-    let want = status_icon_shown(app.settings.labs.hide_menu_bar_icon, active)
+    let want = status_icon_shown(app.settings.show_menu_bar_icon, active)
     set_status_visibility(app.status, want, mut app.menu)
+}
+
+priv fn apply_live_show_menu_bar_icon(mut app: LiveRuntime, show: bool) needs { hex_host.StatusHost } {
+    app.settings.show_menu_bar_icon = show
+    sync_live_status_visibility(mut app)
+    app.menu.last_refresh_ns = 0
 }
 
 /// Rebuilds the native macOS menu bar dropdown only when its declarative spec actually changes.
@@ -118,7 +124,7 @@ priv fn sync_live_status_menu(
     let timer_ticked = st.last_timer_sec != active_timer_sec
     st.last_timer_sec = active_timer_sec
 
-    let show_meeting_ind = recording && meetings.settings.show_recording_indicator && !ls.labs.hide_meeting_menu_bar_timer
+    let show_meeting_ind = recording && meetings.settings.show_recording_indicator && meetings.settings.menu_bar_timer
     let changed = st.recording != recording
         || st.offer != offer
         || st.paused != paused
