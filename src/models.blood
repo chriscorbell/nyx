@@ -245,15 +245,12 @@ priv fn push_unique_model_dir(mut dirs: Vec<ModelDirSpec>, dir: str, source: Cat
     dirs.push(ModelDirSpec { dir: dir.clone(), source })
 }
 
-/// Builds the deduplicated ordered list of model directories (shared Hex models, Nyx home, active parent).
+/// The folders to look for speech models in, in order: Nyx's own, Hex's, then the one the current
+/// model is in.
 priv fn collect_model_search_dirs_in(hex_models_dir: str, nyx_home: str, active_path: str) -> Vec<ModelDirSpec> {
     let dirs: Vec<ModelDirSpec> = []
-    if hex_models_dir.len() > 0 {
-        push_unique_model_dir(mut dirs, hex_models_dir, .Hex)
-    }
-    if nyx_home.len() > 0 {
-        push_unique_model_dir(mut dirs, path_join(nyx_home, "models"), .Nyx)
-    }
+    push_unique_model_dir(mut dirs, own_models_dir(nyx_home), .Nyx)
+    push_unique_model_dir(mut dirs, hex_models_dir, .Hex)
     if active_path.len() > 0 {
         let parent = path_dirname(active_path)
         if parent.len() > 0 {
@@ -263,13 +260,18 @@ priv fn collect_model_search_dirs_in(hex_models_dir: str, nyx_home: str, active_
     dirs
 }
 
-/// Builds the deduplicated ordered list of model directories (Hex, Nyx home, active parent).
-priv fn collect_model_search_dirs(home_dir: str, nyx_home: str, active_path: str) -> Vec<ModelDirSpec> {
-    let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
-    collect_model_search_dirs_in(hex_models, nyx_home, active_path)
+/// Whether a file with this name can be a speech model: a `.gguf` that isn't a helper such as `silero`.
+priv fn is_speech_model_name(name: str) -> bool {
+    name.len() >= 6 && ends_with_ci(name, ".gguf") && !is_auxiliary_gguf(name)
 }
 
-/// Shared low-level scanner for non-auxiliary `.gguf` files meeting `MODEL_MIN_BYTES`.
+/// The size of the file at `path`, or 0 when it can't be read.
+priv fn model_file_bytes(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+}
+
+/// Adds the speech models in `dir` to `out`. A model that an earlier folder already had, with the same
+/// file name and size, is listed once.
 priv fn scan_gguf_models_in_dir(dir: str, mut out: Vec<ScannedModel>) needs { std.sys.Fs } {
     if dir.len() == 0 { return }
     let entries: Vec<std.sys.DirEntry> = try {
@@ -278,22 +280,18 @@ priv fn scan_gguf_models_in_dir(dir: str, mut out: Vec<ScannedModel>) needs { st
         std.sys.IoError { .. } => []
     }
     for e in entries {
-        if e.name.len() < 6 || !ends_with_ci(e.name, ".gguf") || is_auxiliary_gguf(e.name) { continue }
+        if !is_speech_model_name(e.name) { continue }
         let full = path_join(dir, e.name)
+        let sz_bytes = model_file_bytes(full)
+        if sz_bytes < MODEL_MIN_BYTES { continue }
         let already = for prev in out {
-            if path_eq(prev.path, full) {
+            if path_eq(prev.path, full) || prev.filename == e.name && prev.size_mb == model_size_mb(sz_bytes) {
                 break true
             }
         } else {
             false
         }
         if already { continue }
-        let sz_bytes: u64 = try {
-            std.sys.Fs.stat(full)?.len
-        } catch {
-            std.sys.IoError { .. } => 0
-        }
-        if sz_bytes < MODEL_MIN_BYTES { continue }
         let meta = read_gguf_model_meta(full)
         out.push(ScannedModel {
             path: full,
@@ -306,8 +304,8 @@ priv fn scan_gguf_models_in_dir(dir: str, mut out: Vec<ScannedModel>) needs { st
     }
 }
 
-/// Discovers installed GGUF speech models across an already-resolved `hex_models_dir`, optional
-/// `nyx_home/models`, and `active_path`'s directory, placing the active model first.
+/// Finds the installed speech models in Nyx's own folder, Hex's (`hex_models_dir`) and the folder of
+/// `active_path`, with the active model first.
 priv fn discover_models_in(active_path: str, hex_models_dir: str, nyx_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
     let scanned: Vec<ScannedModel> = []
     for spec in collect_model_search_dirs_in(hex_models_dir, nyx_home, active_path) {
@@ -365,8 +363,7 @@ priv fn discover_models_in(active_path: str, hex_models_dir: str, nyx_home: str)
     found
 }
 
-/// Discovers installed GGUF speech models across Hex's standard dir for `home_dir`, optional
-/// `nyx_home/models`, and `active_path`'s directory.
+/// `discover_models_in` with Hex's standard folder for `home_dir`.
 priv fn discover_models_with_home(active_path: str, home_dir: str, nyx_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
     discover_models_in(active_path, hex_models, nyx_home)

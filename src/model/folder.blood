@@ -1,0 +1,143 @@
+/// Nyx's own folder for speech models: `<state folder>/models`. Nyx downloads there and looks there
+/// first. Models that Hex already downloaded are linked in, which takes no disk space and never
+/// changes Hex's files, so Nyx keeps working after Hex is removed.
+namespace hex
+
+priv const CLEANUP_DIR_NAME: str = "cleanup-v3"
+priv const CLEANUP_LINKING_NAME: str = ".cleanup-v3.linking"
+/// The cleanup model is about a dozen files, three folders deep.
+priv const CLEANUP_LINK_DEPTH: u64 = 8
+priv const CLEANUP_LINK_FILES: u64 = 256
+
+/// Nyx's own models folder inside its state folder. Empty when there is no state folder.
+priv fn own_models_dir(nyx_home: str) -> str {
+    if nyx_home.len() == 0 { "" } else { path_join(nyx_home, "models") }
+}
+
+/// The installed app's models folder, which a development build can borrow from.
+priv fn installed_models_dir_env() -> str needs { std.sys.Env } {
+    let home = std.sys.home_dir() ?? ""
+    if home.len() == 0 { return "" }
+    own_models_dir(default_home_dir_for_exe_channel(home, "", "release"))
+}
+
+/// Models folders for a command-line run, in the order to look: this build's own, the installed
+/// app's, then Hex's.
+priv fn model_dirs_env() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
+    let dirs: Vec<str> = []
+    let state = env_or("NYX_HOME", "")
+    if state.len() == 0 {
+        let home = std.sys.home_dir() ?? ""
+        if home.len() > 0 { state = default_home_dir_for_exe_channel(home, exe_path(), env_or("NYX_CHANNEL", "")) }
+    }
+    for dir in [own_models_dir(state), installed_models_dir_env(), shared_models_dir_env()] {
+        if dir.len() > 0 { dirs.push(dir.clone()) }
+    }
+    dirs
+}
+
+priv fn model_file_there(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// `name` in the first of `dirs` that has it, else where it would go in the first folder.
+priv fn find_in_model_dirs(dirs: [str], name: str) -> str needs { std.sys.Fs } {
+    for dir in dirs {
+        let path = path_join(dir, name)
+        if model_file_there(path) { return path }
+    }
+    if dirs.len() > 0 { path_join(dirs[0], name) } else { name.clone() }
+}
+
+/// The first Cleanup v3 bundle in `dirs`. Empty when none is installed.
+priv fn find_cleanup_dir(dirs: [str]) -> str needs { std.sys.Fs } {
+    for dir in dirs {
+        if dir.len() == 0 { continue }
+        let bundle = path_join(dir, CLEANUP_DIR_NAME)
+        if model_file_there(path_join(bundle, "runtime.json")) { return bundle }
+    }
+    ""
+}
+
+/// The same model in Nyx's own folder when `path` is in Hex's and Nyx has it too. Hex's file may be
+/// gone by now. Any other path stays as it is.
+priv fn prefer_own_model(path: str, own_dir: str, hex_dir: str) -> str needs { std.sys.Fs } {
+    if own_dir.len() == 0 || !path_eq(path_dirname(path), hex_dir) { return path.clone() }
+    let own = path_join(own_dir, path_basename(path))
+    if model_file_there(own) { own } else { path.clone() }
+}
+
+/// Gives the file at `from` a second name at `to`. Both names hold the same data, and it stays until
+/// both are gone. False when the folders are on different disks.
+priv fn link_file(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Rebuilds the folder `from` at `to` with a link for every file. False when anything in it can't be
+/// linked or isn't a plain file or folder.
+priv fn link_tree(from: str, to: str, depth: u64, mut left: u64) -> bool needs { std.sys.Fs } {
+    if depth == 0 { return false }
+    let entries = try {
+        std.sys.Fs.make_dir_all(to)?
+        std.sys.Fs.list(from)?
+    } catch { std.sys.IoError { .. } => return false }
+    for e in entries {
+        if e.name.ends_with(".lock") { continue }
+        if left == 0 { return false }
+        left -= 1
+        let src = path_join(from, e.name)
+        let dst = path_join(to, e.name)
+        let ok = match e.kind {
+            .File => link_file(src, dst)
+            .Dir => link_tree(src, dst, depth - 1, mut left)
+            .Symlink | .Other => false
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Links the Cleanup v3 bundle into `own_dir`. It appears there complete or not at all.
+priv fn link_cleanup_model(from_dir: str, own_dir: str) -> bool needs { std.sys.Fs } {
+    let src = path_join(from_dir, CLEANUP_DIR_NAME)
+    let dst = path_join(own_dir, CLEANUP_DIR_NAME)
+    if model_file_there(dst) || !model_file_there(path_join(src, "runtime.json")) { return false }
+    let staging = path_join(own_dir, CLEANUP_LINKING_NAME)
+    let left = CLEANUP_LINK_FILES
+    try {
+        if std.sys.Fs.exists(staging)? { std.sys.Fs.remove_tree(staging)? }
+        let linked = link_tree(src, staging, CLEANUP_LINK_DEPTH, mut left)
+        if linked { std.sys.Fs.rename(staging, dst)? } else { std.sys.Fs.remove_tree(staging)? }
+        linked
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Links every speech model in `from_dir` that `own_dir` doesn't have yet, and the cleanup model.
+/// Returns how many it linked.
+priv fn adopt_models(from_dir: str, own_dir: str) -> u64 needs { std.sys.Fs } {
+    if from_dir.len() == 0 || own_dir.len() == 0 || path_eq(from_dir, own_dir) { return 0 }
+    let entries = try { std.sys.Fs.list(from_dir)? } catch { std.sys.IoError { .. } => return 0 }
+    if (try std.sys.Fs.make_dir_all(own_dir)) is .Err { return 0 }
+    let linked: u64 = 0
+    for e in entries {
+        if !(e.kind is .File) || !is_speech_model_name(e.name) { continue }
+        let theirs = path_join(from_dir, e.name)
+        let own = path_join(own_dir, e.name)
+        if model_file_there(own) || model_file_bytes(theirs) < MODEL_MIN_BYTES || !link_file(theirs, own) { continue }
+        linked += 1
+        // The note that its checksum was right. Without one, the next check just reads the file again.
+        let _ = link_file("${theirs}.verified.json", "${own}.verified.json")
+    }
+    if link_cleanup_model(from_dir, own_dir) { linked += 1 }
+    linked
+}
+
+/// Links the models that Hex, or the installed app next to a development build, already has.
+priv fn adopt_shared_models(nyx_home: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let own_dir = own_models_dir(nyx_home)
+    let linked = adopt_models(installed_models_dir_env(), own_dir) + adopt_models(shared_models_dir_env(), own_dir)
+    if linked > 0 { std.sys.Stdio.eprintln("[nyx] models_linked count=${linked}") }
+}

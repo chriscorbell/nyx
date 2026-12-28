@@ -16,9 +16,15 @@ churning `src/host/*.blood` while the ports stabilize).
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.23-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
 | Windows `x86_64` | Builds, links & passes full test suite and headless/ASR smoke tests (21 stubbed `hex_mac_*` symbols) | Verified on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. Only 21 stubs remain in `libs/hex_host/win_stubs.blood` (13 CoreML cleanup v3, 3 Slack AX speakers, 4 calendar). |
 
-## Shared data & model paths
+## Model folders
 
-`shared_hex_data_dir_env()` in `src/model/download.blood` matches regular Hex (`HEX_APPLICATION_SUPPORT_DIR` overrides all):
+Nyx keeps its speech models in `models` inside its state folder (`~/.nyx`, or `~/.nyx-dev` for a development build) and
+downloads new ones there. When it starts, it links in the models that Hex already downloaded, so they take no extra disk
+space and stay when Hex is removed (`src/model/folder.blood`). It never changes anything in Hex's folder. If the two
+folders are on different disks, it uses the models from Hex's folder.
+
+`shared_hex_data_dir_env()` in `src/model/download.blood` finds Hex's folder, for its models and for **Import from Hex 3**
+(`HEX_APPLICATION_SUPPORT_DIR` overrides all):
 
 - **macOS:** `~/Library/Application Support/hex`
 - **Linux:** `$XDG_DATA_HOME/hex` (when absolute), else `~/.local/share/hex`

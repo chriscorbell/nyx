@@ -167,7 +167,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let status = host_status_open()
     defer { host_status_close(status) }
 
-    let cleanup_loader = cleanup_start_default(no_model)
+    if !no_model { adopt_shared_models(resolve_nyx_home(env_or("NYX_HOME", ""), db_path)) }
     let (model_path, ls, hs) = load_live_startup_settings(
         mut db,
         launch.model_path,
@@ -183,6 +183,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     hs.layer_output = init_wl_out
     hs.layer_conn = move init_wl_conn
     if init_layer_shell { hs.caption_above = !hs.layer_top }
+    let cleanup_loader = if no_model { CleanupLoader {} } else { cleanup_start(live_model_dirs(ls)) }
 
     let hk = host_hotkey_start()
     if hk == 0 {

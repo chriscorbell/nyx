@@ -126,12 +126,7 @@ if hex_is_windows; then
     MODELS_DIR="$ROAMING_MODELS"
   fi
 elif [ "$(uname -s)" = "Linux" ]; then
-  BH_MODELS="${NYX_HOME:-$HOME/.nyx}/models"
-  if [ -d "$BH_MODELS" ]; then
-    MODELS_DIR="$BH_MODELS"
-  else
-    MODELS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hex/models"
-  fi
+  MODELS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hex/models"
 fi
 if [ -n "${HEX_APPLICATION_SUPPORT_DIR:-}" ]; then
   if hex_is_windows; then
@@ -139,6 +134,10 @@ if [ -n "${HEX_APPLICATION_SUPPORT_DIR:-}" ]; then
   else
     MODELS_DIR="$HEX_APPLICATION_SUPPORT_DIR/models"
   fi
+fi
+# Nyx's own folder comes first, unless a folder was named.
+if [ -z "${HEX_APPLICATION_SUPPORT_DIR:-}" ] && ls "${NYX_HOME:-$HOME/.nyx}/models"/*.gguf >/dev/null 2>&1; then
+  MODELS_DIR="${NYX_HOME:-$HOME/.nyx}/models"
 fi
 MODEL_ARGS=()
 if [ "$CHECK_MODELS" = "1" ] && [ -d "$MODELS_DIR" ]; then
