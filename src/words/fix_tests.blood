@@ -1,0 +1,69 @@
+/// Tests for noticing fixes: what counts as teaching Nyx a word, and when it has stopped changing.
+/// Every name here is invented.
+namespace hex
+
+priv fn fix(wrong: str, right: str) -> WordFix { WordFix { wrong: wrong.clone(), right: right.clone() } }
+
+test "fixes: names and tech words, wherever they are in the pasted text" {
+    let cases = [
+        // Pasted, the text box now, wrong, right.
+        ("Send it to Keelan today.", "Send it to Kaelen today.", "Keelan", "Kaelen"),
+        ("Send it to keel and today.", "Hi! Some older line.\nSend it to Kaelen today. And more after it.", "keel and", "Kaelen"),
+        ("Keelan is out this week.", "One thing first. Kaelen is out this week.", "Keelan", "Kaelen"),
+        ("The export goes to more rig", "The export goes to moonrig and then we wait", "more rig", "moonrig"),
+        ("Is Keelan's laptop back?", "Is Kaelen's laptop back?", "Keelan", "Kaelen"),
+        ("open dotscope please", "open DotScope please", "dotscope", "DotScope"),
+        ("I am testing cloud hacks right now", "I am testing Cloud Hex right now", "cloud hacks", "Cloud Hex"),
+        ("Restart the quill box pod now.", "Restart the quillbox pod now.", "quill box", "quillbox"),
+        ("the sow is ready to sign", "the SOW is ready to sign", "sow", "SOW"),
+    ]
+    for (pasted, now, wrong, right) in cases { assert word_fixes(pasted, now) == [fix(wrong, right)] }
+    assert word_fixes("Ask Keelan to restart more rig after lunch today.", "Ask Kaelen to restart moonrig after lunch today.") == [fix("Keelan", "Kaelen"), fix("more rig", "moonrig")]
+}
+
+test "fixes: editing isn't teaching" {
+    let cases = [
+        ("the weather is sunny today", "the weather is catastrophic today"),
+        ("We deploy on Friday morning.", "We deployed on Friday morning."),
+        ("I think their right about it.", "I think they're right about it."),
+        ("the plan is ready now", "The plan is ready now"),
+        ("Move it to Postgres next week.", "Move it to Kaelen next week."),
+        ("Send it to Kaelen today.", "Send it to Kaelen today."),
+        ("Send it to Kaelen today.", ""),
+        ("Send it to Kaelen today.", "Nothing here is the same as before."),
+        ("Yes please", "Yes please, and then ask Kaelen"),
+        ("Kaelen", "Kalen"),
+    ]
+    for (pasted, now) in cases { assert word_fixes(pasted, now).len() == 0 }
+}
+
+test "watching: asks once, after the word stops changing, and not about known or declined words" {
+    let rules = [Replacement { find: "nix", replace: "Nyx", whole_word: true }]
+    let w = FixWatch.new()
+    assert w.next_look_ns() == 0
+    w.start("Send it to Keelan today.", "com.example.chat", 1_000)
+    assert w.next_look_ns() == 1_000 + FIX_FIRST_LOOK_NS
+    assert w.look("Send it to Kael today.", rules, [], 2_000) is .None
+    assert w.look("Send it to Kaelen today.", rules, [], 3_000) is .None
+    assert w.look("Send it to Kaelen today.", rules, [], 4_000) == .Some(fix("Keelan", "Kaelen"))
+    assert w.look("Send it to Kaelen today.", rules, [], 5_000) is .None && w.look("Send it to Kaelen today.", rules, [], 6_000) is .None
+    assert w.next_look_ns() == 6_000 + FIX_LOOK_EVERY_NS
+
+    w.start("Send it to Keelan today.", "com.example.chat", 1_000)
+    let declined = declined_read(declined_text([fix("Keelan", "Kaelen")]))
+    for t in 2..5u64 { assert w.look("Send it to Kaelen today.", rules, declined.view_of(), t) is .None }
+    w.start("It says nix is ready.", "com.example.chat", 1_000)
+    for t in 2..5u64 { assert w.look("It says Nyx is ready.", rules, [], t) is .None }
+    w.start("It says Nyx is ready.", "com.example.chat", 1_000)
+    for t in 2..5u64 { assert w.look("It says Nix is ready.", rules, [], t) is .None }
+    w.start("ok", "com.example.chat", 1_000)
+    assert w.next_look_ns() == 0
+}
+
+test "watching: a long dictation in a long text box is quick to compare" {
+    let line = "we should look at the numbers again before the call on Monday and see what changed since then "
+    let pasted = ""
+    for _ in 0..14 { pasted.push(line) }
+    let now = "${pasted}${pasted}Ask Kaelen about it. ${pasted}"
+    assert word_fixes("${pasted}Ask Keelan about it.", now) == [fix("Keelan", "Kaelen")]
+}

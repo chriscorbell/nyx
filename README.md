@@ -24,6 +24,9 @@ downloaded until you click Update. A build you make yourself never checks.
   rewrite is checked against what you said, and when the check finds a changed number, name or meaning,
   Nyx pastes the plain cleanup instead. It catches most changes, not all, so reread what matters.
   English only for now, on Apple silicon and Linux.
+- **Names and tech words.** Spells them the way your vocabulary does. On macOS it also reads the names in
+  the window you're typing in, and when you correct a word after a paste, it asks whether to remember it.
+  It doesn't save the text it reads, and it adds no word without your yes.
 - **Modes.** Different styles and word replacements for each app or website.
 - **History.** Searchable, with the raw transcript kept next to the final text.
 - **Meetings.** Records and transcribes calls, with search. On Macs with Apple silicon it also writes a

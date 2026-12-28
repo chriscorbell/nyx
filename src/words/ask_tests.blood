@@ -1,0 +1,120 @@
+/// Tests for the question after a fix: where its buttons are, how long it stays, and what an answer changes.
+/// Every name here is invented.
+namespace hex
+
+priv fn ask_for_test(shot: AskShot) -> (AskState, f32) needs { ui.WindowHost } {
+    let a = ask_demo(shot)
+    let size = ask_measure(mut a, 0)
+    (a, size.0)
+}
+
+priv fn ask_center(a: AskState, win_w: f32, which: AskButton) -> (f32, f32) {
+    let r = ask_button_rect(ask_box(a, win_w), a.widths, which)
+    (r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+test "word question: every state fits its window and names both spellings" {
+    provide { ui.WindowHost } {
+        for tok in ["word-question", "word-question-hover", "word-question-long", "word-question-saved"] {
+            let .Some(shot) = AskShot.parse(tok) else {
+                assert false
+                return
+            }
+            let (a, w) = ask_for_test(shot)
+            let box = ask_box(a, w)
+            assert box.x >= ASK_ROOM - 1.0 && box.x + box.w <= w - ASK_ROOM + 1.0
+            let no = ask_button_rect(box, a.widths, .No)
+            let yes = ask_button_rect(box, a.widths, .Yes)
+            assert no.x + no.w <= yes.x && yes.x + yes.w <= box.x + box.w
+            if !a.saved { assert no.x > box.x + ASK_TEXT_X + 60.0 }
+            let fb = ui.engine.FrameBuffers.new()
+            let tb: Vec<u8> = []
+            build_word_ask_frame(mut fb, mut tb, a, w, ASK_H + ASK_ROOM * 2.0)
+            assert fb.runs.len() == (if a.saved { 1 } else { 4 })
+            a.fix = .None
+            build_word_ask_frame(mut fb, mut tb, a, w, ASK_H + ASK_ROOM * 2.0)
+            assert fb.runs.is_empty() && fb.quads.is_empty()
+        }
+        let (a, _) = ask_for_test(.Asking)
+        assert ask_title(a) == "Remember “Kaelen”?" && ask_detail(a) == "Nyx wrote “Keelan”"
+        assert AskShot.parse("word-question-bogus") is .None
+    }
+}
+
+test "word question: only a press and release on the same button answers" {
+    provide { ui.WindowHost } {
+        let (a, w) = ask_for_test(.Asking)
+        let (yx, yy) = ask_center(a, w, .Yes)
+        let (nx, ny) = ask_center(a, w, .No)
+        assert a.pointer(ui.engine.EV_MOVE, yx, yy, w) is .None && a.hover is .Yes && a.inside
+        assert a.pointer(ui.engine.EV_DOWN, yx, yy, w) is .None
+        assert a.pointer(ui.engine.EV_UP, yx, yy, w) is .Yes
+        assert a.pointer(ui.engine.EV_DOWN, nx, ny, w) is .None
+        assert a.pointer(ui.engine.EV_UP, yx, yy, w) is .None
+        assert a.pointer(ui.engine.EV_DOWN, nx, ny, w) is .None
+        assert a.pointer(ui.engine.EV_UP, nx, ny, w) is .No
+        let _ = a.pointer(ui.engine.EV_MOVE, 1.0, 1.0, w)
+        assert a.hover is .None && !a.inside
+        // The answer has been given.
+        a.saved = true
+        let _ = a.pointer(ui.engine.EV_DOWN, yx, yy, w)
+        assert a.pointer(ui.engine.EV_UP, yx, yy, w) is .None
+    }
+}
+
+test "word question: it leaves on its own, but not from under the pointer" {
+    let a = AskState {}
+    a.ask(WordFix { wrong: "Keelan", right: "Kaelen" }, 1_000)
+    assert word_ask_wait_ms(a, 500) == 8
+    let now: u64 = 1_000
+    for _ in 0..120 {
+        now += 8_333_333
+        assert !a.step(now)
+    }
+    assert a.shown.x > 0.99 && !a.leaving
+    a.inside = true
+    now = ASK_STAY_NS + 500
+    assert !a.step(now) && !a.leaving
+    now += ASK_LEAVE_NS - 1
+    assert !a.step(now) && !a.leaving
+    a.inside = false
+    now += ASK_LEAVE_NS
+    assert !a.step(now) && a.leaving
+    let gone = false
+    for _ in 0..120 {
+        now += 8_333_333
+        gone = a.step(now)
+        if gone { break }
+    }
+    assert gone
+    assert word_ask_wait_ms(AskState {}, 500) == 500
+}
+
+test "word question: yes adds the word, no is remembered, and an unanswered one waits in History" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = guide_app(mut db)
+        let name = WordFix { wrong: "Keelan", right: "Kaelen" }
+        // No window can be opened here.
+        word_ask_start(mut app, name, 1_000)
+        assert app.word_ask.now.fix is .None && app.history.suggestion == .Some(name.clone())
+
+        assert remember_fix(mut app, name, mut db)
+        assert app.history.suggestion is .None
+        let saved = parse_replacements_setting(history_get_setting(mut db, "replacements")? ?? "")
+        assert saved.len() == 1 && saved[0].find == "Keelan" && saved[0].replace == "Kaelen" && saved[0].whole_word
+        assert fix_known(name, app.machine.replacements.view_of())
+
+        // Without a writing model, "more rig" can't be told from the ordinary words, so only the name is learned.
+        assert remember_fix(mut app, WordFix { wrong: "more rig", right: "moonrig" }, mut db)
+        assert app.history.rules.len() == 2 && app.history.rules[1].find == "moonrig" && app.history.rules[1].replace == "moonrig"
+
+        let other = WordFix { wrong: "quill box", right: "quillbox" }
+        word_ask_later(mut app, other)
+        decline_fix(mut app, other, mut db)
+        decline_fix(mut app, other, mut db)
+        assert app.history.suggestion is .None && app.history.rules.len() == 2
+        assert declined_read(history_get_setting(mut db, DECLINED_KEY)? ?? "") == [other]
+    }
+}

@@ -53,10 +53,18 @@ priv fn sv_is_identifier(tok: str) -> bool {
 }
 
 /// Whether `tok` is worth knowing: an identifier, or a word that isn't ordinary English, such as a name.
+/// "Open-source" is ordinary English too, and three small letters are more often half a word than a name.
 priv fn is_distinctive_term(tok: str) -> bool {
     if tok.len() < 3 || tok.len() > 48 { return false }
-    if sv_is_identifier(tok) { return tok.len() > 3 }
-    !known_is_plain(tok)
+    let small = std.text.lower(tok) == tok
+    if sv_is_identifier(tok) { return tok.len() > 3 && (!small || tok.contains("_") || !known_reads_plain(tok)) }
+    !(small && tok.len() == 3) && !known_is_plain(tok)
+}
+
+/// Whether the word ending at `end` is the first half of "didn't".
+priv fn sv_is_cut_word(context: str, end: u64) -> bool {
+    let rest = context[end..context.len()]
+    (rest.starts_with("'t") || rest.starts_with("’t")) && end > 0 && context.byte(end - 1) == 'n'
 }
 
 /// How many names from the screen are kept. The ones nearest the end, where the cursor is, come first.
@@ -76,7 +84,7 @@ priv fn extract_screen_terms(context: str) -> Vec<str> {
         while e > s && (context.byte(e - 1) == '-' || context.byte(e - 1) == '_') { e -= 1 }
         if e <= s { continue }
         let tok: str = context[s..e].clone()
-        if is_distinctive_term(tok) {
+        if is_distinctive_term(tok) && !sv_is_cut_word(context, i) {
             let pair = last_end > 0 && s == last_end + 1 && context.byte(last_end) == ' ' && sv_is_upper(tok.byte(0)) && found.len() > 0
             if pair && sv_is_upper(found[found.len() - 1].byte(0)) && !found[found.len() - 1].contains(" ") {
                 let both = "${found[found.len() - 1]} ${tok}"
@@ -257,6 +265,8 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
             let core_low = std.text.lower(core)
             if !sv_is_stopword(core_low) {
                 let best_d: u64 = 99
+                // An ordinary word was most likely heard right. A long page always has one spelled almost the same.
+                let plain = known_is_plain(core_low)
                 for ti in 0..terms.len() {
                     let t = terms[ti]
                     let tl = term_lows[ti]
@@ -265,7 +275,7 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
                         best_d = 0
                         break
                     }
-                    if t.len() >= 5 && core_low.len() >= 5 && core_low.byte(0) == tl.byte(0) {
+                    if !plain && t.len() >= 5 && core_low.len() >= 5 && core_low.byte(0) == tl.byte(0) && !known_is_form(core_low, tl) {
                         let max_d: u64 = if t.len() >= 8 { 2 } else { 1 }
                         let d = bounded_edit_dist(core_low, tl, max_d)
                         if d <= max_d && d < best_d {

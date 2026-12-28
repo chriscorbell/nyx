@@ -133,6 +133,7 @@ priv struct LiveRuntime {
     downloads: ModelDownloadRuntime = ModelDownloadRuntime {}
     updater: UpdaterRuntime = UpdaterRuntime {}
     polish: PolishRuntime = PolishRuntime {}
+    word_ask: WordAsk = WordAsk {}
     summary: SummaryRuntime = SummaryRuntime {}
     scripting: ScriptingRuntime = ScriptingRuntime {}
     status: u64
@@ -285,6 +286,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         menu: LiveStatusState.new(),
     }
     init_blood_meeting_capsule(mut app.meetings, env_or("NYX_BLOOD_CAPSULE", ""))
+    app.word_ask.allow_window = !std.os.linux()
+    app.word_ask.declined = declined_read(load_text_setting(mut db, DECLINED_KEY) ?? "")
     app.capture.last_now_ms = host_epoch_ms().to_u64()
     drop_sweep_temp_files(dta_scratch_dir(app), app.capture.last_now_ms)
     init_blood_shot_editor(mut app.capture, env_or("NYX_BLOOD_SHOT_EDITOR", ""))
@@ -301,6 +304,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         host_jsc_unload()
         host_download_cancel()
         close_blood_meeting_capsule(mut app.meetings)
+        close_word_ask(mut app.word_ask)
         host_meeting_capsule_close()
         close_live_local_api(mut app.local_api)
         close_live_paste_picker(mut app.paste_picker)
@@ -390,7 +394,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
                 || app.history.playing_id >= 0
                 || app.settings.login_sync_pending
                 || app.settings.pending_click is .Some
-                || loop_st.corr_watch.inflight
+                || loop_st.fixes.looking
                 || drop_needs_bg_poll(app.drop)
             let wait_ms: u64 = live_base_wait_ms(LiveWaitFlags {
                 fast,
@@ -430,6 +434,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, aux_dl)
             wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, meeting_next_deadline_ns(app.meetings, app.history.meetings))
             wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, drop_next_deadline_ns(app.drop))
+            if loop_st.fixes.next_look_ns() > 0 { wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, .Some(loop_st.fixes.next_look_ns())) }
+            wait_ms = word_ask_wait_ms(app.word_ask.now, wait_ms)
             app.hud.handoff.poll_ns = host_now_ns()
             let (n_ev, n_comp) = if comp_open {
                 poll_hud_and_companion_live(app.panel.host_handle(), wait_ms, mut hud_evs, mut comp_evs, mut app.companion, mut app.history, mut loop_st.hist_tb, mut loop_st.preview_scope, snap, app.settings.model_label, host_epoch_ms(), appearance_scope_visible(app.history, app.settings.hud_visible, app.settings.live_preview) || loop_st.anim_live)
@@ -593,7 +599,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             events.push(Event.Tick { t_ns: now_ns })
             live_step_events(mut app, move events, mic_auth, now_ns, mut db)
         }
-        live_step_post_paste(mut app, mut loop_st.corr_watch, now_ns, mut db)
+        live_step_post_paste(mut app, mut loop_st.fixes, now_ns, mut db)
+        step_word_ask(mut app, now_ns, mut db)
         if std.os.linux() && app.hud.layer_shell {
             let wl_preview = now_ns < app.hud.preview_until_ns && app.hud.mode is .Hidden
             let wl_eff = effective_hud_mode(app.hud.mode, app.settings.hud_visible, wl_preview, app.history.appearance.state, app.settings.live_preview)

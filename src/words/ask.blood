@@ -1,0 +1,382 @@
+/// The small question that comes up after someone fixes a word: "Remember “Kaelen”?" It sits where the dictation
+/// pill was, never takes the keyboard, and goes away on its own.
+namespace hex
+
+priv const ASK_H: f32 = 44.0
+/// Clear space around the prompt for its shadow and the short slide in.
+priv const ASK_ROOM: f32 = 12.0
+priv const ASK_TEXT_X: f32 = 16.0
+priv const ASK_GAP: f32 = 18.0
+priv const ASK_TEXT_MAX: f32 = 300.0
+priv const ASK_SLIDE: f32 = 6.0
+priv const ASK_OMEGA: f32 = 26.0
+priv const ASK_STAY_NS: u64 = 12_000_000_000
+/// How long it waits after the pointer leaves, and how long the answer stays.
+priv const ASK_LEAVE_NS: u64 = 4_000_000_000
+priv const ASK_SAVED_NS: u64 = 1_600_000_000
+
+@derive(Copy, Eq, Show)
+pub enum AskButton {
+    None
+    No
+    Yes
+}
+
+@derive(Copy)
+priv struct AskWidths {
+    text: f32 = 0.0
+    no: f32 = 0.0
+    yes: f32 = 0.0
+}
+
+/// The question on the screen and how far its answer is.
+pub struct AskState {
+    priv fix: Option<WordFix> = Option<WordFix>.None
+    /// Answered yes. It says so for a moment.
+    priv saved: bool = false
+    priv leaving: bool = false
+    priv until_ns: u64 = 0
+    priv last_ns: u64 = 0
+    priv shown: Spring = Spring {}
+    priv hover: AskButton = AskButton.None
+    priv pressed: AskButton = AskButton.None
+    priv inside: bool = false
+    priv dirty: bool = false
+    priv widths: AskWidths = AskWidths {}
+}
+
+pub struct WordAsk {
+    priv now: AskState = AskState {}
+    priv declined: Vec<WordFix> = []
+    priv win: ui.Window = ui.Window.headless(ui.tokens.Theme.Dark)
+    priv tb: Vec<u8> = []
+    /// Set once the app has its windows. Tests and headless runs never open one.
+    priv allow_window: bool = false
+    priv w: f32 = 0.0
+    priv h: f32 = 0.0
+}
+
+priv fn ask_title(a: AskState) -> str {
+    let .Some(f) = a.fix else { return "" }
+    if a.saved { "Nyx will remember “${f.right}”" } else { "Remember “${f.right}”?" }
+}
+
+priv fn ask_detail(a: AskState) -> str {
+    let .Some(f) = a.fix else { return "" }
+    if a.saved { "" } else { "Nyx wrote “${f.wrong}”" }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ask_width(w: AskWidths, saved: bool) -> f32 {
+    let text = ASK_TEXT_X + hex_dsp.f32_clamp(w.text, 60.0, ASK_TEXT_MAX)
+    if saved { return std.f32.ceil(text + 20.0 + ASK_TEXT_X) }
+    std.f32.ceil(text + ASK_GAP + w.no + w.yes + MCAP_PAD * 2.0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ask_button_rect(box: ui.Rect, w: AskWidths, which: AskButton) -> ui.Rect {
+    let yes = ui.Rect.new(box.x + box.w - MCAP_PAD - w.yes, box.y + MCAP_PAD, w.yes, MCAP_ROW_H)
+    if which is .Yes { yes } else { ui.Rect.new(yes.x - MCAP_PAD - w.no, yes.y, w.no, MCAP_ROW_H) }
+}
+
+/// The prompt inside its window.
+@budget(max_heap_allocs: 0)
+priv fn ask_box(a: AskState, win_w: f32) -> ui.Rect {
+    let w = ask_width(a.widths, a.saved)
+    ui.Rect.new(std.f32.round((win_w - w) * 0.5), ASK_ROOM + (1.0 - a.shown.x) * ASK_SLIDE, w, ASK_H)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ask_button_at(a: AskState, win_w: f32, x: f32, y: f32) -> AskButton {
+    if a.fix is .None || a.saved || a.leaving { return .None }
+    let box = ask_box(a, win_w)
+    if rect_contains(ask_button_rect(box, a.widths, .Yes), x, y) { return .Yes }
+    if rect_contains(ask_button_rect(box, a.widths, .No), x, y) { return .No }
+    .None
+}
+
+/// Follows the pointer. Returns the button that was clicked.
+@budget(max_heap_allocs: 0)
+pub fn AskState.pointer(mut a: AskState, kind: u32, x: f32, y: f32, win_w: f32) -> AskButton {
+    let at = ask_button_at(a, win_w, x, y)
+    a.inside = rect_contains(ask_box(a, win_w), x, y)
+    if a.hover != at {
+        a.hover = at
+        a.dirty = true
+    }
+    if kind == ui.engine.EV_DOWN {
+        a.pressed = at
+        a.dirty = true
+    } else if kind == ui.engine.EV_UP {
+        let held = a.pressed
+        a.pressed = .None
+        a.dirty = true
+        if held == at { return at }
+    }
+    .None
+}
+
+pub fn AskState.ask(mut a: AskState, fix: WordFix, now_ns: u64) {
+    a.fix = .Some(fix.clone())
+    a.saved = false
+    a.leaving = false
+    a.until_ns = now_ns + ASK_STAY_NS
+    a.last_ns = 0
+    a.shown = Spring {}
+    a.hover = .None
+    a.pressed = .None
+    a.inside = false
+    a.widths = AskWidths {}
+    a.dirty = true
+}
+
+/// Moves on by one frame. Returns true when it is gone.
+@budget(max_heap_allocs: 0)
+pub fn AskState.step(mut a: AskState, now_ns: u64) -> bool {
+    if a.inside && !a.saved && a.until_ns < now_ns + ASK_LEAVE_NS { a.until_ns = now_ns + ASK_LEAVE_NS }
+    if now_ns >= a.until_ns { a.leaving = true }
+    let dt = if a.last_ns == 0 || now_ns <= a.last_ns { 0.008_333 } else { hex_dsp.f32_clamp((now_ns - a.last_ns).to_f32() / 1_000_000_000.0, 0.0, 0.05) }
+    a.last_ns = now_ns
+    if a.shown.step(if a.leaving { 0.0 } else { 1.0 }, ASK_OMEGA, dt) { a.dirty = true }
+    a.leaving && a.shown.x <= 0.01
+}
+
+/// The most time the app may sleep while the question is up: a frame while it moves, and a moment otherwise.
+@budget(max_heap_allocs: 0)
+priv fn word_ask_wait_ms(a: AskState, wait_ms: u64) -> u64 {
+    if a.fix is .None { return wait_ms }
+    let most: u64 = if a.leaving || a.shown.x < 1.0 { 8 } else { 24 }
+    if wait_ms > most { most } else { wait_ms }
+}
+
+priv fn build_word_ask_frame(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, a: AskState, w: f32, h: f32) {
+    fb.clear()
+    tb.clear()
+    if a.fix is .None { return }
+    let pal = Palette.dark()
+    let full = ui.Rect.new(0.0, 0.0, w, h)
+    let op = ui.clamp01(a.shown.x)
+    if op <= 0.004 { return }
+    let box = ask_box(a, w)
+    let body = mcap_shell_body(pal, true)
+    let rim = color_with_alpha(pal.pill_rim, 0.16)
+    fb.quads.push(ui.engine.quad(box, full, ui.engine.QUAD_RECT, ui.engine.QUAD_SQUIRCLE, MCAP_RADIUS, 0.75, body, rim, 9.0, 3.0, 0.34, op))
+    let x = box.x + ASK_TEXT_X
+    let detail = ask_detail(a)
+    let mid = box.y + ASK_H * 0.5
+    if a.saved {
+        mcap_draw_icon(mut fb, .Check, ui.Rect.new(x - 2.0, mid - 7.5, 15.0, 15.0), full, pal.diff_added_ink, op, true)
+        push_text(mut fb, mut tb, text_line(x + 20.0, mid, a.widths.text + 8.0, SYS_FONT_BODY), full, ask_title(a), SYS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
+        return
+    }
+    let yes = ask_button_rect(box, a.widths, .Yes)
+    let no = ask_button_rect(box, a.widths, .No)
+    let room = no.x - ASK_GAP * 0.5 - x
+    push_text(mut fb, mut tb, text_line(x, box.y + 15.0, room, SYS_FONT_BODY), full, ask_title(a), SYS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
+    push_text(mut fb, mut tb, text_line(x, box.y + 30.5, room, SYS_FONT_MICRO), full, detail, SYS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_secondary, op))
+    ask_draw_button(mut fb, mut tb, no, full, a, .No, pal, op)
+    ask_draw_button(mut fb, mut tb, yes, full, a, .Yes, pal, op)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ask_label(which: AskButton) -> str { if which is .Yes { "Remember" } else { "No" } }
+
+priv fn ask_draw_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, a: AskState, which: AskButton, pal: Palette, op: f32) {
+    let yes = which is .Yes
+    mcap_draw_btn_bg(mut fb, r, clip, MCAP_ROW_RADIUS, if yes { .Submit } else { .Neutral }, true, a.hover == which, a.pressed == which, pal, op)
+    push_text(mut fb, mut tb, text_line(r.x, r.y + r.h * 0.5, r.w, SYS_FONT_CONTROL), clip, ask_label(which), SYS_FONT_CONTROL, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, color_with_alpha(if yes { pal.page_bg } else { pal.label_primary }, op))
+}
+
+/// The question for offscreen pictures.
+@derive(Copy, Eq)
+pub enum AskShot {
+    Asking
+    Hovered
+    Long
+    Saved
+}
+
+pub fn AskShot.parse(tok: str) -> Option<AskShot> {
+    match tok {
+        "word-question" => .Some(.Asking)
+        "word-question-hover" => .Some(.Hovered)
+        "word-question-long" => .Some(.Long)
+        "word-question-saved" => .Some(.Saved)
+        _ => .None
+    }
+}
+
+/// The question at rest, as `shot` shows it.
+priv fn ask_demo(shot: AskShot) -> AskState {
+    let a = AskState {}
+    let fix = if shot is .Long { WordFix { wrong: "the quarterly review an exporter", right: "TheQuarterlyReviewAndExporterService" } } else { WordFix { wrong: "Keelan", right: "Kaelen" } }
+    a.ask(fix, 0)
+    a.saved = shot is .Saved
+    if shot is .Hovered { a.hover = .Yes }
+    a.shown.x = 1.0
+    a
+}
+
+/// Measures the texts with the real font, or an estimate without a window. Returns the size of the window.
+priv fn ask_measure(mut a: AskState, handle: u64) -> (f32, f32) needs { ui.WindowHost } {
+    let title = ask_line_w(handle, ask_title(a), SYS_FONT_BODY, ui.FACE_MEDIUM)
+    let detail = ask_line_w(handle, ask_detail(a), SYS_FONT_MICRO, ui.FACE_REGULAR)
+    a.widths = AskWidths {
+        text: hex_dsp.f32_max(title, detail),
+        no: ask_line_w(handle, ask_label(.No), SYS_FONT_CONTROL, ui.FACE_MEDIUM) + 28.0,
+        yes: ask_line_w(handle, ask_label(.Yes), SYS_FONT_CONTROL, ui.FACE_MEDIUM) + 24.0,
+    }
+    (ask_width(a.widths, a.saved) + ASK_ROOM * 2.0, ASK_H + ASK_ROOM * 2.0)
+}
+
+priv fn ask_line_w(handle: u64, text: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } {
+    let real = mcap_measure(handle, text, size, face)
+    std.f32.ceil(if real > 0.0 { real } else { system_text_w(text, size) * 1.12 }) + 2.0
+}
+
+/// Opens the window at the size of the question, where the pill was. False when it can't be shown.
+priv fn ask_place(mut a: WordAsk, anchor: Option<HudAnchor>) -> bool needs { ui.WindowHost } {
+    if !a.win.is_open() {
+        a.win = ui.Window.open(320.0, ASK_H + ASK_ROOM * 2.0, "Nyx Question", .Dark, ui.SurfaceMode.OverlayHud { start_hidden: true, ignores_mouse: false })
+        if !a.win.is_open() { return false }
+        a.win.core.sidebar_w = 0.0
+        let _ = a.win.set_window_level(.Floating)
+        let _ = a.win.set_screen_share_private(true)
+    }
+    let (w, h) = ask_measure(mut a.now, a.win.host_handle())
+    if w != a.w || h != a.h {
+        a.win.set_logical_size(w.to_u32(), h.to_u32())
+        a.w = w
+        a.h = h
+    }
+    let .Some(dm) = a.win.display_at_pointer() else { return false }
+    let f = std.simd.f32x4.to_array(dm.frame)
+    let hd = ui_display_to_hex(dm, f[1] + f[3])
+    let at = resolve_hud_placement(hd, anchor, w, h, 0.0)
+    a.win.set_panel_origin(at.origin.x, hex_origin_to_panel_y(dm, hd, at.origin.y, h))
+}
+
+/// Asks about `fix`, or leaves it in History when no window can be shown.
+priv fn word_ask_start(mut app: LiveRuntime, fix: WordFix, now_ns: u64) needs { ui.WindowHost } {
+    if !app.word_ask.allow_window {
+        word_ask_later(mut app, fix)
+        return
+    }
+    app.word_ask.now.ask(fix, now_ns)
+    if !ask_place(mut app.word_ask, app.hud.anchor_pref) {
+        app.word_ask.now.fix = .None
+        word_ask_later(mut app, fix)
+    }
+}
+
+/// An unanswered question waits in History.
+priv fn word_ask_later(mut app: LiveRuntime, fix: WordFix) {
+    app.history.suggestion = .Some(fix.clone())
+    app.history.dirty = true
+}
+
+/// Shows the question, takes the answer, and hides it again.
+priv fn step_word_ask(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database) needs { ui.WindowHost, std.sys.Fs } {
+    let .Some(fix) = app.word_ask.now.fix.clone() else { return }
+    let answer = ask_poll(mut app.word_ask)
+    if answer is .Yes {
+        if remember_fix(mut app, fix, mut db) {
+            let _ = app.panel.haptic(ui.HAPTIC_ALIGNMENT)
+            app.word_ask.now.saved = true
+            app.word_ask.now.until_ns = now_ns + ASK_SAVED_NS
+            let _ = ask_place(mut app.word_ask, app.hud.anchor_pref)
+        } else {
+            word_ask_later(mut app, fix)
+            app.word_ask.now.leaving = true
+        }
+        app.word_ask.now.dirty = true
+    } else if answer is .No {
+        decline_fix(mut app, fix, mut db)
+        app.word_ask.now.saved = false
+        app.word_ask.now.leaving = true
+    } else if app.machine.is_active() && !app.word_ask.now.leaving {
+        // The pill needs the place.
+        if !app.word_ask.now.saved { word_ask_later(mut app, fix) }
+        app.word_ask.now.leaving = true
+    } else if now_ns >= app.word_ask.now.until_ns && !app.word_ask.now.leaving && !app.word_ask.now.saved {
+        word_ask_later(mut app, fix)
+    }
+    let gone = app.word_ask.now.step(now_ns)
+    ask_paint(mut app.word_ask, gone)
+    if gone { app.word_ask.now.fix = .None }
+}
+
+priv fn ask_poll(mut a: WordAsk) -> AskButton needs { ui.WindowHost } {
+    if !a.win.is_open() { return .None }
+    let clicked = AskButton.None
+    provide { Arena } {
+        let evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(32, zero_host_event())
+        let n = a.win.poll(0, mut evs)
+        for i in 0..n {
+            let ev = evs[i]
+            if ev.kind != ui.engine.EV_MOVE && ev.kind != ui.engine.EV_DOWN && ev.kind != ui.engine.EV_UP { continue }
+            let hit = a.now.pointer(ev.kind, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, a.w)
+            if !(hit is .None) { clicked = hit }
+        }
+    }
+    clicked
+}
+
+priv fn ask_paint(mut a: WordAsk, gone: bool) needs { ui.WindowHost } {
+    if !a.win.is_open() { return }
+    if gone {
+        a.win.set_visible(false)
+        return
+    }
+    if !a.now.dirty { return }
+    build_word_ask_frame(mut a.win.core.fb, mut a.tb, a.now, a.w, a.h)
+    let _ = a.win.flush(a.tb.view_of(), ui.engine.FrameKind.Paint, a.now.leaving || a.now.shown.x < 1.0)
+    a.win.set_visible(true)
+    a.now.dirty = false
+}
+
+priv fn close_word_ask(mut a: WordAsk) needs { ui.WindowHost } {
+    if a.win.is_open() { a.win.close() }
+    a.now.fix = .None
+}
+
+/// Looks at the text box while a paste is watched, and asks about a fix once it has settled.
+priv fn step_fixes(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64) needs { ui.WindowHost, hex_host.PasteHost } {
+    if fixes.until_ns == 0 { return }
+    if app.machine.is_active() || now_ns >= fixes.until_ns {
+        fixes.stop()
+        return
+    }
+    if fixes.looking {
+        if host_ax_correction_poll() is .Some(text) {
+            let rules = app.machine.replacements.view_of()
+            if fixes.look(text, rules, app.word_ask.declined.view_of(), now_ns) is .Some(f) { word_ask_start(mut app, f, now_ns) }
+        }
+        return
+    }
+    if now_ns < fixes.look_ns || app.word_ask.now.fix is .Some { return }
+    fixes.look_ns = now_ns + FIX_LOOK_EVERY_NS
+    // Someone may switch to another app and come back.
+    if host_frontmost_bundle() != fixes.app { return }
+    host_ax_correction_prefetch()
+    fixes.looking = true
+}
+
+/// Adds a fix to the vocabulary. Without a writing model nothing would tell an ordinary word from the name, so
+/// then only the name is learned.
+priv fn remember_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
+    let find = if known_reads_plain(fix.wrong) && !polish_on(app) { fix.right.clone() } else { fix.wrong.clone() }
+    let next = rules_without(app.history.rules, .None, find)
+    next.push(Replacement { find, replace: fix.right.clone(), whole_word: true })
+    if !persist_rules(next, mut app.history, mut app.machine, mut db) { return false }
+    if app.history.suggestion is .Some(s) && s == fix { app.history.suggestion = .None }
+    true
+}
+
+/// Remembers not to ask about `fix` again.
+priv fn decline_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    if !fix_in(app.word_ask.declined.view_of(), fix) { app.word_ask.declined.push(fix.clone()) }
+    save_setting_quiet(mut db, DECLINED_KEY, declined_text(app.word_ask.declined.view_of()))
+    if app.history.suggestion is .Some(s) && s == fix { app.history.suggestion = .None }
+    app.history.dirty = true
+}

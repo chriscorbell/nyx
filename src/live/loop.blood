@@ -6,7 +6,7 @@ priv struct LiveLoopState {
     scope: DotScope
     preview_scope: DotScope
     preview_clock_s: f32 = 0.0
-    corr_watch: CorrectionWatch
+    fixes: FixWatch
     hud_tb: Vec<u8> = []
     hist_tb: Vec<u8> = []
     last_hud_paint_ns: u64 = 0
@@ -30,7 +30,7 @@ pub fn LiveLoopState.new(mut panel: ui.Window) -> LiveLoopState {
     LiveLoopState {
         scope: DotScope.new(ScopeTuning.default()),
         preview_scope: seed_demo_scope(.Listening, true),
-        corr_watch: CorrectionWatch.new(),
+        fixes: FixWatch.new(),
         hud_tb: move hud_tb,
         live_cap: LiveCaptionState.new(),
     }
@@ -224,14 +224,14 @@ priv fn pb_copy_user(mut pb: PasteBoard, text: str) -> bool needs { hex_host.Pas
 }
 
 /// Dispatches deferred paste, auto-submit return, clipboard restore, and off-thread correction polling.
-priv fn live_step_post_paste(mut app: LiveRuntime, mut corr_watch: CorrectionWatch, now_ns: u64, mut db: bsqlite.Database)
+priv fn live_step_post_paste(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64, mut db: bsqlite.Database)
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
 {
     let pb = pb_host()
-    live_step_post_paste_with(mut app, mut corr_watch, now_ns, mut db, mut pb)
+    live_step_post_paste_with(mut app, mut fixes, now_ns, mut db, mut pb)
 }
 
-priv fn live_step_post_paste_with(mut app: LiveRuntime, mut corr_watch: CorrectionWatch, now_ns: u64, mut db: bsqlite.Database, mut pb: PasteBoard)
+priv fn live_step_post_paste_with(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64, mut db: bsqlite.Database, mut pb: PasteBoard)
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
 {
     // Dispatch deferred paste after settle window without blocking the UI thread.
@@ -309,38 +309,16 @@ priv fn live_step_post_paste_with(mut app: LiveRuntime, mut corr_watch: Correcti
         }
     }
 
-    // Learn from user corrections: ~4.5 s after paste, check off-thread AX text for a single-word fix.
     if app.hud.last_pasted_ns > 0 {
-        if app.settings.ax_continuation_enabled {
-            corr_watch.arm(0, app.hud.last_pasted_text, app.hud.last_pasted_app, app.hud.last_pasted_ns)
-        }
+        if app.settings.ask_words_enabled && host_ax_context_supported() { fixes.start(app.hud.last_pasted_text, app.hud.last_pasted_app, app.hud.last_pasted_ns) } else { fixes.stop() }
         app.hud.last_pasted_ns = 0
         app.hud.last_pasted_text = ""
         app.hud.last_pasted_app = ""
     }
+    step_fixes(mut app, mut fixes, now_ns)
     if app.history.playing_id >= 0 && !host_play_is_active() {
         app.history.playing_id = -1
         app.history.dirty = true
-    }
-    if corr_watch.pending && !app.machine.is_active() {
-        if !corr_watch.inflight && now_ns >= corr_watch.check_at_ns {
-            if host_frontmost_bundle() == corr_watch.app_bundle {
-                host_ax_correction_prefetch()
-                corr_watch.inflight = true
-            } else {
-                corr_watch.clear()
-            }
-        } else if corr_watch.inflight {
-            if host_ax_correction_poll() is .Some(after_txt) {
-                if after_txt.len() > 0 {
-                    if detect_single_correction(corr_watch.pasted_text, after_txt, app.machine.replacements.view_of()) is .Some((wrong, right)) {
-                        app.history.suggestion = .Some(VocabSuggestion { wrong, right, entry_id: corr_watch.entry_id })
-                        app.history.dirty = true
-                    }
-                }
-                corr_watch.clear()
-            }
-        }
     }
 }
 

@@ -314,23 +314,17 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             app.history.dirty = true
         }
         HistoryUiAction.AcceptSuggestion => {
-            if app.history.suggestion is .Some(sug) {
-                let wrong = sug.wrong.clone()
-                let right = sug.right.clone()
-                let next = rules_without(app.history.rules, .None, wrong)
-                next.push(Replacement { find: wrong.clone(), replace: right.clone(), whole_word: true })
-                if !persist_rules(next, mut app.history, mut app.machine, mut db) { return }
-                app.history.suggestion = .None
+            if app.history.suggestion.clone() is .Some(fix) {
+                if !remember_fix(mut app, fix, mut db) { return }
                 hist_clamp_both(mut app.history)
-                app.history.status_note = "Added “${wrong}” → “${right}”"
+                app.history.status_note = "Added “${fix.right}” to your vocabulary"
                 app.history.dirty = true
                 if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
             }
         }
         HistoryUiAction.DismissSuggestion => {
-            app.history.suggestion = .None
+            if app.history.suggestion.clone() is .Some(fix) { decline_fix(mut app, fix, mut db) }
             hist_clamp_both(mut app.history)
-            app.history.dirty = true
         }
         HistoryUiAction.ToggleCleanup => {
             let next = !app.settings.cleanup_enabled

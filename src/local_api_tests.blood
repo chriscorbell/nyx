@@ -588,7 +588,7 @@ test "step_live_local_api defers Stop + Quit through actual paste and clipboard 
 
         // Drive the real live_step_post_paste_with against an in-memory clipboard (no OS pasteboard).
         let pb = pb_memory("original-clip")
-        let cw = CorrectionWatch.new()
+        let cw = FixWatch.new()
         live_step_post_paste_with(mut app, mut cw, 800 * NS_PER_MS, mut db, mut pb)
         let g_wait = step_live_deferred_quit(mut app)
         assert g_wait.pending_paste && !g_wait.paste_restore && pb.mem.pastes.len() == 0
@@ -641,7 +641,7 @@ test "drain_asr_events_with drops stale OfflineFinal and holds Stop + Quit until
         let _ = app.machine.step(.Tick { t_ns: 600 * NS_PER_MS })
         assert app.machine.phase == .Finalizing && step_live_deferred_quit(mut app).dictation_busy && app.running
         let pb = pb_memory("original-clip")
-        let cw = CorrectionWatch.new()
+        let cw = FixWatch.new()
         // Stale gen alone is ignored by drain_asr_events_with; nothing pastes and quit stays deferred.
         let stale_q = asr_poller_memory([HostAsrEvent { job_id: stale_gen, kind: .OfflineFinal, elapsed_us: 4_000, ready_to_poll_us: 10, text: "stale ghost" }])
         let stale_evs: Vec<Event> = []

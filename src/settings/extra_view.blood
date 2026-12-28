@@ -34,6 +34,7 @@ priv enum ExtraSettingsAction {
     ToggleCommands
     ToggleContinuation
     ToggleScreenVocab
+    ToggleAskWords
     ToggleAppModes
     ToggleShortcutsPaused
     ToggleCapsLockDictation
@@ -67,7 +68,7 @@ priv fn extra_settings_next_stop_phrase(current: str) -> str {
 
 @budget(max_heap_allocs: 0)
 priv fn extra_settings_output_row_count() -> u64 {
-    if host_ax_context_supported() { 5 } else { 3 }
+    if host_ax_context_supported() { 6 } else { 3 }
 }
 
 @budget(max_heap_allocs: 0)
@@ -77,8 +78,9 @@ priv fn extra_settings_output_row_action(i: u64) -> Option<ExtraSettingsAction> 
             0 => .Some(.ToggleCommands)
             1 => .Some(.ToggleContinuation)
             2 => .Some(.ToggleScreenVocab)
-            3 => .Some(.ToggleAppModes)
-            4 => .Some(.ToggleShortcutsPaused)
+            3 => .Some(.ToggleAskWords)
+            4 => .Some(.ToggleAppModes)
+            5 => .Some(.ToggleShortcutsPaused)
             _ => .None
         }
     }
@@ -324,7 +326,8 @@ priv fn draw_extra_settings(
         match extra_settings_output_row_action(i) {
             .Some(.ToggleCommands) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "command", "Spoken commands", "Say \"new line\", \"scratch that\", or \"send\"", anim.commands, ptr, pal)
             .Some(.ToggleContinuation) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "text.append", "Smart continuation", "Match spacing and capitalization at the cursor", anim.continuation, ptr, pal)
-            .Some(.ToggleScreenVocab) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "eye", "Screen vocabulary", "Favor names and terms currently visible on screen", anim.screen_vocab, ptr, pal)
+            .Some(.ToggleScreenVocab) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "eye", "Names on screen", "Read the window you're typing in to spell its names right", anim.screen_vocab, ptr, pal)
+            .Some(.ToggleAskWords) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "pencil", "Learn from fixes", "When you correct a word, ask whether to remember it", anim.ask_words, ptr, pal)
             .Some(.ToggleAppModes) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "slider.horizontal.3", "App-specific modes", "Switch writing style automatically by active app", anim.app_modes, ptr, pal)
             .Some(.ToggleShortcutsPaused) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "pause.circle", "Pause shortcuts", "Temporarily ignore all dictation shortcuts", anim.shortcuts_paused, ptr, pal)
             _ => {}
