@@ -11,7 +11,7 @@ priv fn live_finish_text(mut app: LiveRuntime, raw: str, cleaned: str, gen: u64,
     let simpler = if english { known_words(plain, app.machine.replacements.view_of(), app.polish.screen.view_of()).text } else { plain }
     let wanted = polish_on(app) && english
         && gen == app.machine.gen && !events_has_cancel(events.view_of())
-    if !wanted || !polish_wants(raw) {
+    if !wanted || !polish_wants(raw, app.polish.pace_ms) {
         app.machine.formatted = false
         emit_cleanup_finished(is_stream, gen, simpler, now_ns, mut events)
         return
@@ -39,11 +39,13 @@ priv fn polish_note_screen(mut app: LiveRuntime) needs { hex_host.PasteHost } {
 priv fn polish_is_pending(app: LiveRuntime) -> bool { app.polish.job is .Some }
 
 /// Finds the engine at launch, and starts from the saved choice of model.
-priv fn polish_launch(mut app: LiveRuntime) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+priv fn polish_launch(mut app: LiveRuntime) needs { hex_host.StatusHost, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     app.polish.exe_path = host_self_path()
     app.polish.server_path = host_polish_server_path(app.polish.exe_path)
     app.settings.polish.hardware = host_polish_hardware()
     polish_sync_model(mut app)
+    // With a model in use, its helper says which card there is.
+    if !std.os.macos() && !app.polish.may_run() { app.settings.polish.hardware.card = polish_best_card(host_polish_cards(app.polish.server_path).view_of()) }
     if app.settings.polish.chosen is .Some(slot) {
         std.sys.Stdio.eprintln("[nyx] polish model=${slot} engine=${app.settings.polish.available} on_disk=${app.settings.polish.has(slot)}")
     }
@@ -175,6 +177,8 @@ priv fn polish_start(mut app: LiveRuntime, now_ns: u64) -> Option<std.sys.IoChil
 priv fn polish_publish(mut app: LiveRuntime) {
     if app.settings.polish.state == app.polish.state { return }
     app.settings.polish.state = app.polish.state
+    app.settings.polish.pace_ms = if app.polish.state is .Ready { app.polish.pace_ms } else { 0 }
+    if app.polish.state is .Ready && app.polish.card.name.len() > 0 { app.settings.polish.hardware.card = app.polish.card.clone() }
     app.history.dirty = true
 }
 

@@ -39,6 +39,8 @@ priv struct HearTools {
     cleanup: Option<CleanupRuntime>
     port: u64
     auth: str
+    /// What a short dictation takes the writing model here, or 0.
+    pace_ms: u64
 }
 
 priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
@@ -62,9 +64,9 @@ priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
     let cont = ContinuationState.new()
     let simple = known_words(clean_text_record(t.cleanup, r.heard).cleaned, rules, terms.view_of()).text
     let said_words = spoken_signs(r.heard)
-    if t.port > 0 && polish_wants(said_words) {
+    if t.port > 0 && polish_wants(said_words, t.pace_ms) {
         let known = known_words(format_spoken_text(said_words), rules, terms.view_of())
-        let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: polish_budget_ms(polish_word_count(known.text), known.doubts.len()), doubts: known.doubts.clone(), used: known.used.clone() }
+        let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: polish_budget_ms(polish_word_count(known.text), known.doubts.len(), t.pace_ms), doubts: known.doubts.clone(), used: known.used.clone() }
         let sent = PolishJob { id: 1, gen: 0, is_stream: false, heard: known, simpler: simple.clone(), asked_ns: 0, deadline_ns: 0 }
         let said = polish_rewrite(t.port, t.auth, ask)
         r.rewrite = said.text.clone()
@@ -137,14 +139,17 @@ priv fn cmd_hear(jobs_path: str, with: HearWith, use_gpu: bool) -> u8
         return 1u8
     }
     defer { if asr != 0 { host_asr_free(asr) } }
-    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load(), port: 0, auth: "" }
+    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load(), port: 0, auth: "", pace_ms: 0 }
+    let l = polish_engine_launch(host_polish_server_path(host_self_path()), with.writing_model)
     let code = if with.writing_model.len() == 0 {
         hear_all(t, jobs.view_of())
-    } else if summary_start_server(host_polish_server_path(host_self_path()), with.writing_model, 2) is .Some(server) {
-        t.port = server.port
-        t.auth = server.auth.clone()
+    } else if move polish_start_best(l) is .Some((server, timing)) {
+        let PolishServer { child, port, auth } = server
+        t.port = port
+        t.auth = auth
+        t.pace_ms = timing.pace_ms
+        let _ = polish_warm(port, t.auth, l)
         let done = hear_all(t, jobs.view_of())
-        let SummaryServer { child, .. } = server
         child.abort()
         done
     } else {

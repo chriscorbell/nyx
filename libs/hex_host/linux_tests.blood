@@ -619,3 +619,30 @@ test "linux host: read_bundle_version reads stamped VERSION and fails closed" {
         assert linux_read_bundle_version(sym_dir) is .None
     }
 }
+
+test "linux host: reads the memory, and stops and resumes a process" {
+    assert linux_memory_from("MemTotal:       15958000 kB\nMemFree: 1 kB\n") == 16_340_992_000
+    assert linux_memory_from("nothing here") == 0
+    if !std.os.linux() { return }
+    assert linux_memory_bytes() > 0
+    assert linux_freeze_process(1, 1) == 0
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live } {
+        let cmd = std.sys.command("sleep")
+        cmd.args = ["5"]
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        defer { child.abort() }
+        let pid = child.pid().to_u64()
+        assert linux_freeze_process(pid, 1) == 1 && linux_state_soon(pid, "T")
+        assert linux_freeze_process(pid, 0) == 1 && linux_state_soon(pid, "S")
+    }
+}
+
+/// Whether a process gets into a state of `/proc/PID/stat` within a second.
+priv fn linux_state_soon(pid: u64, state: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..100 {
+        let stat = (try std.sys.Fs.read_text("/proc/${pid}/stat")).ok() ?? return false
+        if stat.contains(") ${state} ") { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}

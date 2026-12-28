@@ -568,3 +568,19 @@ uint64_t hex_mac_win_is_reparse(const uint8_t *path, uint64_t path_len) {
     free(wpath);
     return (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) ? 1u : 0u;
 }
+
+// Windows has no public call for this. NtSuspendProcess has been in ntdll since Windows XP.
+uint64_t hex_mac_freeze_process(uint64_t pid, uint64_t frozen) {
+    typedef LONG(NTAPI *FreezeFn)(HANDLE);
+    if (pid == 0 || pid > UINT32_MAX) return 0;
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    FARPROC proc = nt ? GetProcAddress(nt, frozen ? "NtSuspendProcess" : "NtResumeProcess") : NULL;
+    if (!proc) return 0;
+    FreezeFn fn = NULL;
+    memcpy(&fn, &proc, sizeof(fn));
+    HANDLE h = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, (DWORD)pid);
+    if (!h) return 0;
+    LONG status = fn(h);
+    CloseHandle(h);
+    return status >= 0 ? 1u : 0u;
+}

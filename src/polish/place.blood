@@ -1,0 +1,118 @@
+/// Where the writing model runs: on the graphics card or on the processor. Neither is always the better place. A gaming
+/// card beats any processor, but the graphics built into a laptop share its memory, are little quicker and take much
+/// longer to start. So the first start of a model times both, unless there is a fast card, and `speed.json` next to the models remembers the answer.
+/// Macs always use Metal. Zero `hex_host` imports.
+namespace hex
+
+/// The pinned release in `scripts/fetch-polish-engine.sh`. What an engine keeps or was timed at counts for that one only.
+priv const POLISH_ENGINE_VERSION: str = "b13729"
+
+@derive(Copy, Eq, Show)
+pub enum PolishPlace {
+    Processor
+    Graphics
+}
+
+/// A graphics card, as `llama-server --list-devices` tells it.
+@derive(Eq, Show, std.Json)
+pub struct PolishCard {
+    priv name: str = ""
+    priv memory_mb: u64 = 0
+}
+
+/// What the first start of a model found out.
+@derive(Eq, Show, std.Json)
+priv struct PolishTiming {
+    /// The model's file.
+    model: str
+    /// The engine and the cards it was timed with. With others it is timed again.
+    with: str
+    graphics: bool
+    /// What a short dictation took, in milliseconds.
+    pace_ms: u64
+}
+
+@derive(std.Json)
+priv struct PolishTimings {
+    timings: Vec<PolishTiming> = []
+}
+
+/// Reads lines such as `  Vulkan0: NVIDIA GeForce RTX 4070 (12282 MiB, 11500 MiB free)`.
+priv fn polish_cards(said: str) -> Vec<PolishCard> {
+    let out: Vec<PolishCard> = []
+    for line in said.lines() {
+        if !line.starts_with("  ") { continue }
+        let colon = try { line.find(": ")? } catch { NotFound => continue }
+        let open = try { std.text.rfind(line, " (")? } catch { NotFound => continue }
+        if open <= colon + 2 { continue }
+        let digits = ""
+        for i in (open + 2)..line.len() {
+            if !polish_digit(line.byte(i)) { break }
+            digits.push(line[i..(i + 1)])
+        }
+        let memory_mb = (try std.num.parse_u64(digits)).ok() ?? continue
+        out.push(PolishCard { name: line[(colon + 2)..open].trim().clone(), memory_mb })
+    }
+    out
+}
+
+/// A card of its own with enough memory for the bigger model. The graphics built into a processor report half of the
+/// computer's memory as theirs, so their size says nothing.
+pub fn PolishCard.is_fast(c: PolishCard) -> bool {
+    let own = c.name.contains("NVIDIA") || c.name.contains("Radeon RX") || c.name.contains("Radeon(TM) RX") || c.name.contains("Radeon PRO W")
+        || c.name.contains("Arc(TM) A7") || c.name.contains("Arc(TM) B") || c.name.contains("Arc(tm) A7") || c.name.contains("Arc(tm) B")
+    own && c.memory_mb >= 6_000
+}
+
+/// The card to name to the user: a fast one if there is one.
+priv fn polish_best_card(cards: [PolishCard]) -> PolishCard {
+    for c in cards { if c.is_fast() { return c.clone() } }
+    if cards.len() > 0 { cards[0].clone() } else { PolishCard {} }
+}
+
+/// What a timing depends on besides the model.
+priv fn polish_timed_with(cards: [PolishCard]) -> str {
+    let out = POLISH_ENGINE_VERSION.clone()
+    for c in cards { out.push(" | ${c.name}") }
+    out
+}
+
+/// The better place after both were timed. 0 is a place where the model didn't start. The card has to be quicker by half,
+/// because the speech model may want it at the same time and because it takes longer to start.
+@budget(max_heap_allocs: 0)
+priv fn polish_better_place(processor_ms: u64, graphics_ms: u64) -> PolishPlace {
+    if graphics_ms > 0 && (processor_ms == 0 || graphics_ms * 3 <= processor_ms * 2) { .Graphics } else { .Processor }
+}
+
+priv fn polish_timing_in(text: str, model: str, with: str) -> Option<PolishTiming> {
+    let all = std.json.decode<PolishTimings>(text) ?? return .None
+    for t in all.timings { if t.model == model && t.with == with { return .Some(t.clone()) } }
+    .None
+}
+
+/// The file's text with `add` in place of what it said about the same model.
+priv fn polish_timing_put(text: str, move add: PolishTiming) -> str {
+    let old = std.json.decode<PolishTimings>(text) ?? PolishTimings {}
+    let out = PolishTimings {}
+    for t in old.timings { if t.model != add.model { out.timings.push(t.clone()) } }
+    out.timings.push(add)
+    std.json.encode(out)
+}
+
+priv fn polish_speed_file(model_path: str) -> str { path_join(path_dirname(model_path), "speed.json") }
+
+/// Where this computer runs the model, and how quick it is there. `.None` until it was timed.
+priv fn polish_timing_load(model_path: str, cards: [PolishCard]) -> Option<PolishTiming> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(polish_speed_file(model_path))).ok() ?? return .None
+    polish_timing_in(text, path_basename(model_path), polish_timed_with(cards))
+}
+
+/// Best effort. Without the file the next start times the model again.
+priv fn polish_timing_save(model_path: str, move add: PolishTiming) needs { std.sys.Fs } {
+    let file = polish_speed_file(model_path)
+    let old = (try std.sys.Fs.read_text(file)).ok() ?? ""
+    let _ = try {
+        std.sys.write_text(file, polish_timing_put(old, move add))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

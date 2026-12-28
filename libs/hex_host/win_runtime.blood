@@ -409,6 +409,16 @@ pub fn win_reveal_path(path: [u8], select_file: u64) -> u64 {
     }
 }
 
+/// `MEMORYSTATUSEX` is eight 64-bit words: its own size in the low half of the first, all the memory in the second.
+@target(os: "windows")
+@export("hex_mac_memory_bytes")
+pub fn win_memory_bytes() -> u64 {
+    let status: [u64; 8] = [64, 0, 0, 0, 0, 0, 0, 0]
+    provide { Win32Api } {
+        if Win32Api.global_memory_status_ex(mut status) != 0 { status[1] } else { 0 }
+    }
+}
+
 @target(os: "windows")
 @export("hex_mac_system_is_dark")
 pub fn win_system_is_dark() -> u64 {

@@ -52,7 +52,7 @@ priv shareable extern service WinShim {
     fn send_paste(shift: u64) -> u64 = "hex_mac_win_send_paste"
 }
 
-/// Collision-free flat Win32 imports (`advapi32`, `shell32`, `user32`).
+/// Collision-free flat Win32 imports (`advapi32`, `kernel32`, `shell32`, `user32`).
 /// None of these symbols are declared by Blood `std`, preventing LLVM shard-record conflicts.
 @target(os: "windows")
 priv shareable extern service Win32Api {
@@ -95,6 +95,7 @@ priv shareable extern service Win32Api {
         show_cmd: i32,
     ) -> u64 = "ShellExecuteW"
     fn get_clipboard_sequence_number() -> u32 = "GetClipboardSequenceNumber"
+    fn global_memory_status_ex(@ptr mut status: [u64]) -> i32 = "GlobalMemoryStatusEx"
 }
 
 // ---- Process-lifetime state (anchored in a `std.hot` shared box) ----

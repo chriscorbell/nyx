@@ -257,6 +257,12 @@ uint64_t hex_mac_paste_picker_close(void);
 uint64_t hex_mac_paste_picker_is_open(void);
 uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap);
 
+// ---- The computer ----
+// Memory in bytes, or 0 if it can't be found out.
+uint64_t hex_mac_memory_bytes(void);
+// Stops a process where it is, or lets it go on. 1 when it did.
+uint64_t hex_mac_freeze_process(uint64_t pid, uint64_t frozen);
+
 // ---- System appearance, file pickers ----
 uint64_t hex_mac_system_is_dark(void);
 uint64_t hex_mac_system_has_backdrop(void);

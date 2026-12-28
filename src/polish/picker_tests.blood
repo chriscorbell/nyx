@@ -2,12 +2,12 @@
 /// use, and how the computer is read.
 namespace hex
 
-priv const M_PRO: str = "25769803776\nApple M5 Pro\n"
+priv fn m_pro() -> PolishHardware { PolishHardware { memory_gb: 24, threads: 15, chip: "Apple M5 Pro" } }
 
 /// Settings on a computer with room for both models and neither downloaded.
 priv fn picker_snap() -> SettingsSnap {
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.default())
-    snap.polish = PolishSnap { available: true, hardware: polish_hardware_from_sysctl(M_PRO) }
+    snap.polish = PolishSnap { available: true, hardware: m_pro() }
     snap
 }
 
@@ -18,13 +18,11 @@ priv fn press_choice(mut st: HistoryUiState, snap: SettingsSnap, i: u64) -> Hist
     general_click(mut st, snap, r.x + 60.0, r.y + 10.0)
 }
 
-test "polish hardware: chip and memory" {
-    let mac = polish_hardware_from_sysctl(M_PRO)
-    assert mac == PolishHardware { memory_gb: 24, chip: "Apple M5 Pro" }
-    assert polish_hardware_from_sysctl("") == PolishHardware {}
+test "polish hardware: memory in the size it was sold in" {
+    assert polish_whole_gb(25_769_803_776) == 24
     // A 16 GB computer reports less, because its firmware keeps some.
-    assert polish_hardware_from_meminfo("MemTotal:       15958000 kB\nMemFree: 1 kB\n") == PolishHardware { memory_gb: 16 }
-    assert polish_hardware_from_meminfo("nothing here") == PolishHardware {}
+    assert polish_whole_gb(16_340_992_000) == 16
+    assert polish_whole_gb(0) == 0
 }
 
 test "polish list: the row is there only with an engine, and opens its list" {
@@ -69,6 +67,7 @@ test "polish list: what a press does, and what the row says" {
     assert polish_row_label(snap) == "Qwen3.5 4B"
     assert press_choice(mut st, snap, 1) == .Polish { act: .Pick { slot: small } }
     assert st.picker == .Closed
+    assert polish_pace_label(213) == "About 0.2 s here" && polish_pace_label(758) == "About 0.8 s here" && polish_pace_label(2_100) == "Slow here"
     assert press_choice(mut st, snap, 2) == .Polish { act: .Pick { slot: .None } }
     snap.polish.on_disk = 2
     assert polish_row_label(snap) == "Not downloaded"

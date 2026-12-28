@@ -48,8 +48,9 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
   finds something (`again.blood`), and the live wiring. Measure changes to any of them with `tools/writing_bench` on
   `evals/writing`, and never tune on its fresh dictations. The model runs in `nyx --internal-polish-engine`, which owns
   a bundled `llama-server` on loopback with a random port and key. Never link llama.cpp into the app: its `ggml`
-  clashes with `transcribe.cpp`'s. `scripts/fetch-polish-engine.sh` pins the engine. Never paste model output that
-  skipped `polish_check`.
+  clashes with `transcribe.cpp`'s. `scripts/fetch-polish-engine.sh` pins the engine, and `POLISH_ENGINE_VERSION` in
+  `place.blood` has to match it. On Windows and Linux the first start times the processor and the graphics card
+  (`place.blood`, `start.blood`). Never paste model output that skipped `polish_check`.
 - **`src/words/` (names and tech words):** finds what the speech model misspelled, from the user's vocabulary, the screen
   and `tech.blood`. A spelling that means nothing in English is fixed outright; ordinary words that only sound like a
   known one go to the writing model as a choice between two versions (`choose.blood`), before the rewrite. Measure

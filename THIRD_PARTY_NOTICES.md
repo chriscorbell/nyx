@@ -156,7 +156,11 @@ SOFTWARE.
 Writing models run in `llama-server`, an unmodified release build of llama.cpp
 (`b13729`, https://github.com/ggml-org/llama.cpp) shipped beside the app with
 its libraries. MIT License, Copyright (c) 2023-2026 The ggml authors; the text
-is the same as ggml's below, and its `LICENSE` file is included.
+is the same as ggml's below.
+
+Its Windows build comes with the LLVM OpenMP runtime (`libomp.dll`), under the
+Apache License 2.0 with LLVM Exceptions. The text is included as
+`LICENSE-LLVM-OpenMP`.
 
 ### ggml (via transcribe.cpp)
 

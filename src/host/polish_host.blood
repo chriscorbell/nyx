@@ -56,34 +56,38 @@ priv fn host_spawn_summary_helper(exe_path: str, server_path: str, job: SummaryJ
 }
 
 /// Stops a process where it is, or lets it go on.
-priv fn host_freeze_process(pid: u64, frozen: bool) needs { std.sys.Process } {
-    let (stop, go): (i32, i32) = if std.os.macos() { (17, 19) } else { (19, 18) }
-    let _ = try {
-        std.sys.Process.kill(pid, if frozen { stop } else { go })?
-        true
-    } catch { std.os.Errno { .. } => false }
+priv fn host_freeze_process(pid: u64, frozen: bool) needs { hex_host.StatusHost } {
+    let _ = hex_host.StatusHost.freeze_process(pid, if frozen { 1 } else { 0 })
 }
 
-/// How much a llama-server keeps in memory: `slots` requests that each fit `context` tokens.
-@derive(Copy)
-priv struct PolishServerSize {
-    context: u64
-    slots: u64
+/// The graphics cards the engine can use. It takes about a tenth of a second to say.
+priv fn host_polish_cards(server_path: str) -> Vec<PolishCard> needs { std.sys.Process } {
+    if server_path.len() == 0 { return [] }
+    polish_cards(host_command_output(server_path, ["--list-devices"]) ?? "")
 }
 
 /// Starts llama-server on this computer's own loopback address. The key goes in the environment, where
 /// other users can't read it, and every request has to carry it.
-priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, key: str, size: PolishServerSize) -> Option<std.sys.IoChild>
+priv fn host_spawn_polish_server(l: PolishLaunch, place: PolishPlace, port: u64, key: str) -> Option<std.sys.IoChild>
     needs { std.sys.Process, std.sys.Env }
 {
-    let cmd = std.sys.command(server_path)
+    let cmd = std.sys.command(l.server_path)
     cmd.args = [
-        "-m", model_path.clone(), "--host", "127.0.0.1", "--port", "${port}",
-        "-c", "${size.context * size.slots}", "-np", "${size.slots}", "-ngl", "99", "--jinja",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "6",
+        "-m", l.model_path.clone(), "--host", "127.0.0.1", "--port", "${port}",
+        "-c", "${l.context * l.slots}", "-np", "${l.slots}", "--jinja", "--spec-type", "draft-mtp",
         "--cache-ram", "0", "--offline", "--no-ui", "--no-slots", "--log-disable",
         "--sleep-idle-seconds", "900",
     ]
+    // Guessing further ahead pays off on a graphics card, where checking six words takes hardly longer than one.
+    let more: Vec<str> = match place {
+        .Graphics => ["-ngl", "99", "--spec-draft-n-max", "6"]
+        .Processor => ["--device", "none", "--spec-draft-n-max", "3"]
+    }
+    for a in more { cmd.args.push(a.clone()) }
+    if l.keep_dir.len() > 0 {
+        cmd.args.push("--slot-save-path")
+        cmd.args.push(l.keep_dir.clone())
+    }
     let env: Vec<str> = ["LLAMA_API_KEY=${key}", "LC_ALL=C"]
     for name in ["PATH", "HOME", "TMPDIR", "XDG_RUNTIME_DIR", "SystemRoot", "TEMP", "LOCALAPPDATA"] {
         if std.sys.Env.var(name) is .Some(v) { env.push("${name}=${v}") }
@@ -99,13 +103,8 @@ priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, k
 }
 
 /// How much memory this computer has, and which chip if it's a Mac.
-priv fn host_polish_hardware() -> PolishHardware needs { std.sys.Process, std.sys.Fs } {
-    if std.os.macos() {
-        let said = host_command_output("/usr/sbin/sysctl", ["-n", "hw.memsize", "machdep.cpu.brand_string"]) ?? ""
-        return polish_hardware_from_sysctl(said)
-    }
-    if std.os.linux() {
-        return polish_hardware_from_meminfo((try std.sys.Fs.read_text("/proc/meminfo")).ok() ?? "")
-    }
-    PolishHardware {}
+priv fn host_polish_hardware() -> PolishHardware needs { std.sys.Process, hex_host.StatusHost, std.os.Libc } {
+    let memory_gb = polish_whole_gb(hex_host.StatusHost.memory_bytes())
+    let chip = if std.os.macos() { host_command_output("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"]) ?? "" } else { "" }
+    PolishHardware { memory_gb, threads: std.os.cpu_count(), chip: chip.trim().clone() }
 }

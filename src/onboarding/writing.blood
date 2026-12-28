@@ -56,9 +56,13 @@ priv fn onb_writing_about(p: PolishSnap, slot: Option<u64>) -> str {
 /// Why that one is suggested, or why none is.
 priv fn onb_writing_note(p: PolishSnap) -> str {
     let h = p.hardware
-    if h.chip.len() > 0 && h.memory_gb > 0 && polish_recommended(h) is .Some { return "Recommended for your ${h.chip} with ${h.memory_gb} GB of memory." }
-    if polish_recommended(h) is .None && h.chip.starts_with("Apple") { return "This computer has little memory to spare, so basic cleanup suits it best." }
-    "We haven't measured a computer like yours yet. You can try a model and switch back any time."
+    let suggested = polish_recommended(h)
+    if suggested is .Some && h.memory_gb > 0 {
+        if h.card.is_fast() { return "Recommended for your ${h.card.name}." }
+        return "Recommended for ${if h.chip.len() > 0 { "your ${h.chip}" } else { "a computer" }} with ${h.memory_gb} GB of memory."
+    }
+    if h.memory_gb > 0 && (h.threads > 0 || h.chip.len() > 0) { return "This computer has little to spare, so basic cleanup suits it best." }
+    "You can try a model here and switch back any time."
 }
 
 /// "Choose a writing model".
