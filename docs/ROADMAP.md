@@ -73,7 +73,7 @@ All of these have to work on both.
 - [x] **The writing model.** The first start finds out whether the processor or the graphics card runs it better.
 - [x] **The small cleanup model.** With it, basic cleanup gets 75% of our test dictations right, up from 57%.
 - [x] **Meetings** with recording, transcripts and summaries.
-- [ ] **Names in calls**, as in Teams and Slack on the Mac. Works with a [copy of a Teams call window](MEETINGS.md#who-said-what) on both. Still needs a real call and a Slack huddle.
+- [ ] **Names in calls**, as in Teams and Slack on the Mac. Works in [real Teams calls](MEETINGS.md#who-said-what) on both. Still needs a Slack huddle.
 
 ### 5. Release
 

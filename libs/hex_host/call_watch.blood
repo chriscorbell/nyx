@@ -234,7 +234,7 @@ priv fn call_watch_loop(
         let from = CallShim.now_ns()
         let n = CallShim.look(if teams { 1 } else { 0 }, mut buf)
         let took = CallShim.now_ns() - from
-        let list = slice_to_str_exact(buf, n) ?? "X\n"
+        let list = if n == 0 { "" } else { slice_to_str_exact(buf, n) ?? "X\n" }
         let snap = call_snapshot(list, teams, from, took / 1_000_000)
         std.sync.Shared.with_mutex(waiting) { mut w =>
             if w.len() >= CALL_MAX_WAITING { let _ = w.remove(0) ?? "" }
