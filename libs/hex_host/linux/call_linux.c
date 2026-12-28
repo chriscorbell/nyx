@@ -22,10 +22,9 @@
 
 #define HX_AT_ROLE_MENU_ITEM  35u
 #define HX_AT_ROLE_TABLE_CELL 56u
+#define HX_AT_ROLE_TOOL_BAR   63u
 #define HX_AT_ROLE_DOCUMENT   95u
 #define HX_AT_ROLE_STATIC     116u
-// The clock Teams shows during a call.
-#define HX_TEAMS_CLOCK_ID     "call-duration-custom"
 
 #define HX_AT_TYPE_BOOL       ((int)'b')
 #define HX_AT_CALL_MS         250
@@ -35,6 +34,8 @@
 #define HX_AT_MAX_WINDOWS     4u
 #define HX_AT_MAX_APPS        96u
 #define HX_AT_MAX_TILES       128u
+#define HX_AT_MAX_BARS        16u
+#define HX_AT_MAX_BAR_TEXTS   8u
 #define HX_AT_MAX_CHILDREN    64u
 #define HX_AT_MAX_DEPTH       16u
 
@@ -197,8 +198,8 @@ static bool at_put_ints(const HxPortalDbus *db, HxPortalDbusIter *it, const int3
     return db->iter_close(it, &arr) && ok;
 }
 
-// Asks for the elements under `r` with a role, or with an id when `id` is given.
-static size_t at_find(HxAt *a, const HxAtRef *r, uint32_t role, const char *id, HxAtRef *out, size_t cap) {
+// Asks for the elements under `r` with a role.
+static size_t at_find(HxAt *a, const HxAtRef *r, uint32_t role, HxAtRef *out, size_t cap) {
     const HxPortalDbus *db = a->db;
     void *msg = db->msg_new_call(r->bus, r->path, HX_AT_COLLECTION, "GetMatches");
     if (!msg) return 0;
@@ -206,19 +207,14 @@ static size_t at_find(HxAt *a, const HxAtRef *r, uint32_t role, const char *id, 
     const int32_t all = 1, any = 2, none_wanted[4] = { 0 }, limit = (int32_t)cap;
     const uint32_t no = 0, yes = 1, in_order = 1;
     int32_t roles[4] = { 0 };
-    if (!id) roles[role / 32u] = (int32_t)(1u << (role % 32u));
-    HxPortalDbusIter it, rule, list, entry;
+    roles[role / 32u] = (int32_t)(1u << (role % 32u));
+    HxPortalDbusIter it, rule, list;
     db->iter_init_append(msg, &it);
     bool ok = db->iter_open(&it, HX_DBUS_TYPE_STRUCT, NULL, &rule) != 0;
     ok = ok && at_put_ints(db, &rule, none_wanted, 2) && db->iter_append_basic(&rule, HX_DBUS_TYPE_INT32, &all);
     ok = ok && db->iter_open(&rule, HX_DBUS_TYPE_ARRAY, "{ss}", &list);
-    if (ok && id) {
-        const char *key = "id";
-        ok = db->iter_open(&list, HX_DBUS_TYPE_DICT, NULL, &entry) && db->iter_append_basic(&entry, HX_DBUS_TYPE_STRING, &key) &&
-             db->iter_append_basic(&entry, HX_DBUS_TYPE_STRING, &id) && db->iter_close(&list, &entry);
-    }
     ok = ok && db->iter_close(&rule, &list) && db->iter_append_basic(&rule, HX_DBUS_TYPE_INT32, &all);
-    ok = ok && at_put_ints(db, &rule, roles, 4) && db->iter_append_basic(&rule, HX_DBUS_TYPE_INT32, id ? &all : &any);
+    ok = ok && at_put_ints(db, &rule, roles, 4) && db->iter_append_basic(&rule, HX_DBUS_TYPE_INT32, &any);
     ok = ok && db->iter_open(&rule, HX_DBUS_TYPE_ARRAY, "s", &list) && db->iter_close(&rule, &list);
     ok = ok && db->iter_append_basic(&rule, HX_DBUS_TYPE_INT32, &all) && db->iter_append_basic(&rule, HX_AT_TYPE_BOOL, &no);
     ok = ok && db->iter_close(&it, &rule) && db->iter_append_basic(&it, HX_DBUS_TYPE_UINT32, &in_order);
@@ -271,6 +267,20 @@ static void at_put(HxAt *a, const HxAtRef *r, size_t win, unsigned depth, char k
     at_print(a, "E\t%zu\t%u\t%c\t%s\t%s\t%s\n", win, depth, kind ? kind : 'g', cls, id, name);
     for (size_t i = 0; i < n; i++) at_put(a, &kids[i], win, depth + 1u, 0);
     free(kids);
+}
+
+// Writes the texts in each toolbar of a window. One of them is Teams' clock.
+static void at_put_bars(HxAt *a, const HxAtRef *window, size_t win) {
+    HxAtRef bars[HX_AT_MAX_BARS], texts[HX_AT_MAX_BAR_TEXTS];
+    size_t n = at_find(a, window, HX_AT_ROLE_TOOL_BAR, bars, HX_AT_MAX_BARS);
+    for (size_t i = 0; i < n; i++) {
+        at_print(a, "E\t%zu\t0\tk\t\t\t\n", win);
+        size_t count = at_find(a, &bars[i], HX_AT_ROLE_STATIC, texts, HX_AT_MAX_BAR_TEXTS);
+        for (size_t k = 0; k < count; k++) {
+            char name[512] = "";
+            if (at_name(a, &texts[k], name, sizeof(name))) at_print(a, "E\t%zu\t1\tt\t\t\t%s\n", win, name);
+        }
+    }
 }
 
 // ---- Connection ----
@@ -369,13 +379,13 @@ uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap) {
     size_t seen = 0;
     for (size_t w = 0; w < a->window_count; w++) {
         uint32_t role = teams ? HX_AT_ROLE_MENU_ITEM : HX_AT_ROLE_TABLE_CELL;
-        size_t n = at_find(a, &a->windows[w], role, NULL, tiles, HX_AT_MAX_TILES);
+        size_t n = at_find(a, &a->windows[w], role, tiles, HX_AT_MAX_TILES);
         if (n == 0) continue;
         seen += n;
         // A Linux app doesn't tell whether its window is in sight, so Teams' clock has to.
         at_print(a, "W\t%zu\t0\t0\n", w);
         for (size_t i = 0; i < n; i++) at_put(a, &tiles[i], w, 0, teams ? 'm' : 'c');
-        if (teams && at_find(a, &a->windows[w], 0, HX_TEAMS_CLOCK_ID, tiles, 1) == 1) at_put(a, &tiles[0], w, 0, 'k');
+        if (teams) at_put_bars(a, &a->windows[w], w);
     }
     free(tiles);
     if (seen == 0 || a->incomplete) a->window_count = 0;
@@ -402,7 +412,7 @@ uint64_t hex_mac_linux_call_pages(const uint8_t *browser, uint64_t browser_len, 
         char title[512], url[1024], other[1024];
         at_wake(&a, &a.windows[i]);
         HxAtRef page;
-        if (at_find(&a, &a.windows[i], HX_AT_ROLE_DOCUMENT, NULL, &page, 1) == 1) {
+        if (at_find(&a, &a.windows[i], HX_AT_ROLE_DOCUMENT, &page, 1) == 1) {
             void *reply = at_call(&a, &page, HX_AT_DOCUMENT, "GetAttributes", NULL, NULL);
             at_attributes(&a, reply, "URI", url, sizeof(url), "DocURL", other, sizeof(other));
             at_free(&a, reply);

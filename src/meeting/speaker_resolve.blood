@@ -578,6 +578,16 @@ priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, he
     rt.speakers.eligible = false
 }
 
+/// Which call shows its speakers' names: `true` for Teams, `false` for Slack. `linked` is the call this
+/// recording belongs to, and the only one that knows about calls in a browser.
+priv fn call_with_names(linked: str, on_mic: [ActiveMicApp]) -> Option<bool> {
+    if linked == SLACK_BUNDLE_ID || linked == TEAMS_BUNDLE_ID { return .Some(linked == TEAMS_BUNDLE_ID) }
+    for a in on_mic {
+        if a.canonical_key == SLACK_BUNDLE_ID || a.canonical_key == TEAMS_BUNDLE_ID { return .Some(a.canonical_key == TEAMS_BUNDLE_ID) }
+    }
+    .None
+}
+
 priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { std.sys.Fs, hex_host.AudioHost } {
     if !(rt.menu_state is .Recording) || !rt.settings.speaker_names {
         if rt.speakers.watch != 0 { meeting_speakers_stop(mut rt) }
@@ -585,17 +595,12 @@ priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { s
     }
     if !rt.speakers.eligible { return }
     if rt.speakers.waiting_for_app {
-        if now_ns < rt.speakers.next_probe_ns { return }
-        rt.speakers.next_probe_ns = now_ns + SPEAKER_CALL_APP_WAIT_NS
-        let apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
-        let teams: Option<bool> = for a in apps {
-            if a.canonical_key == SLACK_BUNDLE_ID || a.canonical_key == TEAMS_BUNDLE_ID {
-                break .Some(a.canonical_key == TEAMS_BUNDLE_ID)
-            }
-        } else {
-            .None
+        let apps: Vec<ActiveMicApp> = []
+        if now_ns >= rt.speakers.next_probe_ns {
+            rt.speakers.next_probe_ns = now_ns + SPEAKER_CALL_APP_WAIT_NS
+            apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
         }
-        let .Some(is_teams) = teams else { return }
+        let .Some(is_teams) = call_with_names(rt.detector.rec_watch_key, apps.view_of()) else { return }
         rt.speakers.waiting_for_app = false
         meeting_speakers_watch(mut rt, is_teams)
     }

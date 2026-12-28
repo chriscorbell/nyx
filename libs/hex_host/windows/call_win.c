@@ -30,10 +30,9 @@ enum {
     HX_CALL_QUIET_MS = 2000, HX_CALL_QUIET_MAX_MS = 15000,
     UIA_ControlTypePropertyId = 30003, UIA_NamePropertyId = 30005,
     UIA_AutomationIdPropertyId = 30011, UIA_ClassNamePropertyId = 30012,
-    UIA_MenuItemControlTypeId = 50011, UIA_TextControlTypeId = 50020, UIA_DataItemControlTypeId = 50029,
+    UIA_MenuItemControlTypeId = 50011, UIA_TextControlTypeId = 50020, UIA_ToolBarControlTypeId = 50021,
+    UIA_DataItemControlTypeId = 50029,
 };
-// The clock Teams shows during a call.
-#define HX_TEAMS_CLOCK_ID L"call-duration-custom"
 #define call_rel(p) do { if (p) (p)->lpVtbl->Release(p); } while (0)
 
 typedef struct { uint8_t *out; uint64_t cap, pos; bool incomplete; } HxCallList;
@@ -46,7 +45,7 @@ static struct {
     bool                      com;
     IUIAutomation            *client;
     IUIAutomationCacheRequest *wanted;
-    IUIAutomationCondition   *people[2]; // Slack's tiles, and Teams' tiles with its clock.
+    IUIAutomationCondition   *people[2]; // Slack's tiles, and Teams' tiles with the toolbars, where its clock is.
     HxQuietWindow             quiet[HX_CALL_MAX_WINDOWS];
 } g_call;
 
@@ -96,13 +95,11 @@ static void call_put(HxCallList *l, IUIAutomationElement *el, unsigned win, unsi
 
 // ---- UI Automation ----
 
-static IUIAutomationCondition *call_is(IUIAutomation *u, PROPERTYID prop, LONG number, const wchar_t *text) {
+static IUIAutomationCondition *call_is(IUIAutomation *u, CONTROLTYPEID type) {
     IUIAutomationCondition *c = NULL;
     VARIANT v; VariantInit(&v);
-    if (text) { v.vt = VT_BSTR; v.bstrVal = SysAllocString(text); } else { v.vt = VT_I4; v.lVal = number; }
-    if (FAILED(IUIAutomation_CreatePropertyCondition(u, prop, v, &c))) c = NULL;
-    VariantClear(&v);
-    return c;
+    v.vt = VT_I4; v.lVal = type;
+    return SUCCEEDED(IUIAutomation_CreatePropertyCondition(u, UIA_ControlTypePropertyId, v, &c)) ? c : NULL;
 }
 
 void hex_mac_call_look_end(void) {
@@ -118,13 +115,13 @@ static bool call_open(void) {
         g_call.com = true;
     }
     IUIAutomation *u = g_call.client = hx_win_uia_new(HX_CALL_TIMEOUT_MS);
-    IUIAutomationCondition *tile = NULL, *clock = NULL, *everything = NULL;
+    IUIAutomationCondition *tile = NULL, *bar = NULL, *everything = NULL;
     bool ok = false;
     if (u) {
-        g_call.people[0] = call_is(u, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId, NULL);
-        tile = call_is(u, UIA_ControlTypePropertyId, UIA_MenuItemControlTypeId, NULL);
-        clock = call_is(u, UIA_AutomationIdPropertyId, 0, HX_TEAMS_CLOCK_ID);
-        ok = g_call.people[0] && tile && clock && SUCCEEDED(IUIAutomation_CreateOrCondition(u, tile, clock, &g_call.people[1])) &&
+        g_call.people[0] = call_is(u, UIA_DataItemControlTypeId);
+        tile = call_is(u, UIA_MenuItemControlTypeId);
+        bar = call_is(u, UIA_ToolBarControlTypeId);
+        ok = g_call.people[0] && tile && bar && SUCCEEDED(IUIAutomation_CreateOrCondition(u, tile, bar, &g_call.people[1])) &&
              SUCCEEDED(IUIAutomation_get_RawViewCondition(u, &everything)) &&
              SUCCEEDED(IUIAutomation_CreateCacheRequest(u, &g_call.wanted)) && g_call.wanted;
     }
@@ -136,7 +133,7 @@ static bool call_open(void) {
              SUCCEEDED(IUIAutomationCacheRequest_put_TreeScope(g_call.wanted, TreeScope_Subtree)) &&
              SUCCEEDED(IUIAutomationCacheRequest_put_AutomationElementMode(g_call.wanted, AutomationElementMode_None));
     }
-    call_rel(tile); call_rel(clock); call_rel(everything);
+    call_rel(tile); call_rel(bar); call_rel(everything);
     if (!ok) hex_mac_call_look_end();
     return ok;
 }
@@ -170,6 +167,17 @@ static HxQuietWindow *call_quiet(HWND hwnd, uint64_t now) {
     return slot;
 }
 
+// Whether a search for people found any. Browsers have toolbars without a call too.
+static bool call_has_people(IUIAutomationElementArray *found, int n) {
+    CONTROLTYPEID type = UIA_ToolBarControlTypeId;
+    for (int i = 0; i < n && type == UIA_ToolBarControlTypeId; i++) {
+        IUIAutomationElement *el = NULL;
+        if (SUCCEEDED(IUIAutomationElementArray_GetElement(found, i, &el)) && el) (void)IUIAutomationElement_get_CachedControlType(el, &type);
+        call_rel(el);
+    }
+    return type != UIA_ToolBarControlTypeId;
+}
+
 uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap) {
     if (!out || cap < 256u || !call_open()) return 0;
     HxCallWindows w = { .teams = teams != 0 };
@@ -187,6 +195,7 @@ uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap) {
         HRESULT hr = IUIAutomationElement_FindAllBuildCache(root, TreeScope_Descendants, g_call.people[w.teams], g_call.wanted, &tiles);
         if (SUCCEEDED(hr) && tiles) (void)IUIAutomationElementArray_get_Length(tiles, &n);
         else if (IsWindow(w.found[i])) l.incomplete = true;
+        if (!call_has_people(tiles, n)) n = 0;
         if (n > 0) {
             // Teams keeps its small call window above the others.
             bool compact = w.teams && (GetWindowLongPtrW(w.found[i], GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
