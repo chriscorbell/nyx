@@ -206,23 +206,26 @@ elif [ "$(uname -s)" = Linux ]; then
     -Ilibs/hex_host/linux -Ilibs/hex_host/mac -Ilibs/hex_host/vendor/transcribe/include
   )
   echo "test.sh: compiling and running Linux C11 host tests (silent, non-invasive)..."
-  "$CC" "${LIN_CFLAGS[@]}" ${LIN_SAN_FLAGS[@]+"${LIN_SAN_FLAGS[@]}"} \
+  "$CC" "${LIN_CFLAGS[@]}" -DHX_EVDEV_DIR='""' ${LIN_SAN_FLAGS[@]+"${LIN_SAN_FLAGS[@]}"} \
     libs/hex_host/linux/*.c libs/hex_host/asr_shim.c \
     libs/hex_host/linux/tests/test_linux_host.c \
-    -lm -ldl -o "$LIN_TEST_DIR/test_linux_host"
-  "$LIN_TEST_DIR/test_linux_host"
+    -lm -ldl -lxcb -o "$LIN_TEST_DIR/test_linux_host"
+  "$CC" "${LIN_CFLAGS[@]}" -DHX_EVDEV_DIR='""' ${LIN_SAN_FLAGS[@]+"${LIN_SAN_FLAGS[@]}"} \
+    libs/hex_host/linux/*.c libs/hex_host/linux/tests/test_portal_linux.c \
+    -lm -ldl -lxcb -o "$LIN_TEST_DIR/test_portal_linux"
+  if command -v dbus-run-session >/dev/null 2>&1; then
+    # A private bus with a mock desktop on it: the tray, the shortcuts and the paste permission.
+    NYX_TEST_SNI_DBUS=1 dbus-run-session -- "$LIN_TEST_DIR/test_linux_host"
+    NYX_TEST_PORTAL_DBUS=1 dbus-run-session -- "$LIN_TEST_DIR/test_portal_linux"
+  else
+    "$LIN_TEST_DIR/test_linux_host"
+    "$LIN_TEST_DIR/test_portal_linux"
+  fi
   echo "test.sh: Linux C11 host tests passed."
 elif hex_is_windows; then
   # Prevent a caller-exported _LINK_ (e.g. /DELAYLOAD:vulkan-1.dll) from leaking into C11 test links.
   unset _LINK_ || true
-  CC="${BLOOD_CC:-clang}"
-  case "$CC" in
-    [A-Za-z]:*|*\\*) CC="$(cygpath -u "$CC")" ;;
-  esac
-  if ! command -v "$CC" >/dev/null 2>&1 && [ ! -x "$CC" ]; then
-    echo "test.sh: clang not found ($CC); put LLVM clang on PATH or set BLOOD_CC." >&2
-    exit 1
-  fi
+  CC="$(pick_windows_clang)"
   WIN_TEST_DIR="$ROOT/.build/win-host-tests"
   rm -rf "$WIN_TEST_DIR"
   mkdir -p "$WIN_TEST_DIR/uia-scratch"

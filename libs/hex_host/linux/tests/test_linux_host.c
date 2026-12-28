@@ -114,6 +114,16 @@ static void test_clocks_and_anchor(void) {
 }
 
 static void test_keycodes(void) {
+    // The key that stops a lone Alt from opening menus must have no symbol and no meaning to Nyx.
+    unsigned long syms[2 * 12] = { 0 };
+    assert(hx_spare_keycode(syms, 8 + KEY_F13, 12, 2) == 8 + KEY_F13 + 11);
+    syms[2 * 11 + 1] = 0x41;
+    assert(hx_spare_keycode(syms, 8 + KEY_F13, 12, 2) == 8 + KEY_F13 + 10);
+    assert(hx_spare_keycode(syms, 8 + KEY_LEFTALT, 1, 2) == 0);
+    assert(hx_spare_keycode(syms, 8 + KEY_A, 4, 2) == 0);
+    assert(hx_spare_keycode(NULL, 8, 1, 1) == 0);
+    assert(hx_mask_wanted(1u << 2) && hx_mask_wanted(1u << 1) && !hx_mask_wanted(1u << 5));
+    hx_mask_tap(&(HxMaskTap){ 0 });
     assert(hx_evdev_to_ansi_keycode(KEY_A) == 0);
     assert(hx_evdev_to_ansi_keycode(KEY_V) == 9);
     assert(hx_evdev_to_ansi_keycode(KEY_ENTER) == 36);
@@ -337,7 +347,7 @@ static void test_asr_hotkey_tray_and_headless_x11(void) {
     assert(hex_mac_hotkey_is_active(0) == 0);
     uint64_t hk = hex_mac_hotkey_start();
     assert(hk != 0);
-    assert(hex_mac_hotkey_is_active(hk) == hex_mac_hotkey_trusted());
+    assert(hex_mac_hotkey_is_active(hk) == hex_mac_hotkey_trusted() && (HX_EVDEV_DIR[0] != '\0' || hex_mac_hotkey_trusted() == 0));
     assert(hex_mac_hotkey_set_wake_filter(hk, 0, 0, 0, 0, 0, 0) == 1);
     assert(hex_mac_hotkey_set_swallow_chords(hk, 0, 0, 0, 0, 0, 0, 0, 0) == 1);
     assert(hex_mac_hotkey_stop(hk) == 1);
@@ -622,139 +632,18 @@ static void test_evdev_per_device_mods_and_hotplug(void) {
     assert(unlink(evp) == 0 && rmdir(dir) == 0);
 }
 
-static bool sni_dbus_call(const char *dest, const char *method, const char *a1, const char *a2,
-                          char *out, size_t cap) {
-    char dest_arg[128];
-    snprintf(dest_arg, sizeof(dest_arg), "--dest=%s", dest);
-    char *argv[10] = {
-        "dbus-send", "--session", "--print-reply", dest_arg,
-        "/StatusNotifierItem", (char *)method, (char *)a1, (char *)a2, NULL, NULL
-    };
-    ssize_t n = hx_spawn_capture(argv, out, cap, 2000);
-    return n > 0;
-}
+#include "test_tray_linux.h"
 
-static void test_sni_mode_mapping_and_dbus(void) {
-    assert(strcmp(hx_sni_mode_icon(0), "nyx-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(1), "nyx-active-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(2), "nyx-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(3), "dialog-error-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(4), "nyx-active-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(5), "call-start-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(99), "nyx-symbolic") == 0);
 
-    assert(strcmp(hx_sni_mode_title(0), "Nyx") == 0);
-    assert(strcmp(hx_sni_mode_title(1), "Nyx (Listening)") == 0);
-    assert(strcmp(hx_sni_mode_title(2), "Nyx (Processing)") == 0);
-    assert(strcmp(hx_sni_mode_title(3), "Nyx (Error)") == 0);
-    assert(strcmp(hx_sni_mode_title(4), "Nyx (Recording)") == 0);
-    assert(strcmp(hx_sni_mode_title(5), "Nyx (Call Detected)") == 0);
-    assert(strcmp(hx_sni_mode_title(99), "Nyx") == 0);
-
-    // Optional live smoke test against a caller-supplied private dbus-daemon --session.
-    const char *run_dbus = getenv("NYX_TEST_SNI_DBUS");
-    if (!run_dbus || strcmp(run_dbus, "1") != 0) return;
-    assert(getenv("DBUS_SESSION_BUS_ADDRESS") != NULL);
-
-    typedef struct { const char *name; const char *message; unsigned flags; void *pad[5]; } DbErr;
-    void *lib = dlopen("libdbus-1.so.3", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
-    assert(lib != NULL);
-    void (*err_init)(DbErr *) = dlsym(lib, "dbus_error_init");
-    uint32_t (*err_is_set)(const DbErr *) = dlsym(lib, "dbus_error_is_set");
-    void (*err_free)(DbErr *) = dlsym(lib, "dbus_error_free");
-    void *(*bus_get)(int, DbErr *) = dlsym(lib, "dbus_bus_get_private");
-    void (*set_exit)(void *, uint32_t) = dlsym(lib, "dbus_connection_set_exit_on_disconnect");
-    void (*add_match)(void *, const char *, DbErr *) = dlsym(lib, "dbus_bus_add_match");
-    void (*conn_flush)(void *) = dlsym(lib, "dbus_connection_flush");
-    uint32_t (*conn_rw)(void *, int) = dlsym(lib, "dbus_connection_read_write");
-    void *(*conn_pop)(void *) = dlsym(lib, "dbus_connection_pop_message");
-    uint32_t (*is_sig)(void *, const char *, const char *) = dlsym(lib, "dbus_message_is_signal");
-    void (*msg_unref)(void *) = dlsym(lib, "dbus_message_unref");
-    void (*conn_close)(void *) = dlsym(lib, "dbus_connection_close");
-    void (*conn_unref)(void *) = dlsym(lib, "dbus_connection_unref");
-    assert(err_init && err_is_set && err_free && bus_get && add_match && conn_flush &&
-           conn_rw && conn_pop && is_sig && msg_unref && conn_close && conn_unref);
-
-    DbErr err;
-    err_init(&err);
-    void *obs = bus_get(0, &err);
-    assert(obs != NULL && !err_is_set(&err));
-    if (set_exit) set_exit(obs, 0u);
-    add_match(obs, "type='signal',interface='org.kde.StatusNotifierItem',path='/StatusNotifierItem'", &err);
-    assert(!err_is_set(&err));
-    conn_flush(obs);
-
-    uint64_t tray = hex_mac_status_open();
-    assert(tray != 0);
-    char dest[96], buf[4096];
-    snprintf(dest, sizeof(dest), "org.kde.StatusNotifierItem-%d-1", (int)getpid());
-    bool ready = false;
-    for (int i = 0; i < 40 && !ready; i++) {
-        if (sni_dbus_call(dest, "org.freedesktop.DBus.Introspectable.Introspect", NULL, NULL, buf, sizeof(buf)) &&
-            strstr(buf, "NewIcon") && strstr(buf, "NewTitle")) {
-            ready = true;
-        } else {
-            hex_mac_sleep_ms(25);
-        }
-    }
-    assert(ready);
-    assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
-                         "string:org.kde.StatusNotifierItem", "string:IconName", buf, sizeof(buf)));
-    assert(strstr(buf, "\"nyx-symbolic\"") != NULL);
-
-    int new_icon = 0, new_title = 0;
-    // 0 -> 1 (Listening): both IconName and Title change.
-    assert(hex_mac_status_set_mode(tray, 1u) == 1u);
-    for (int i = 0; i < 40 && (new_icon < 1 || new_title < 1); i++) {
-        assert(conn_rw(obs, 50));
-        void *m;
-        while ((m = conn_pop(obs)) != NULL) {
-            if (is_sig(m, "org.kde.StatusNotifierItem", "NewIcon")) new_icon++;
-            if (is_sig(m, "org.kde.StatusNotifierItem", "NewTitle")) new_title++;
-            msg_unref(m);
-        }
-    }
-    assert(new_icon == 1 && new_title == 1);
-    assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.GetAll",
-                         "string:org.kde.StatusNotifierItem", NULL, buf, sizeof(buf)));
-    assert(strstr(buf, "nyx-active-symbolic") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
-    assert(strstr(buf, "IconThemePath") != NULL);
-
-    // 1 -> 4 (Recording): same IconName, new Title -> only NewTitle fires.
-    assert(hex_mac_status_set_mode(tray, 4u) == 1u);
-    for (int i = 0; i < 40 && new_title < 2; i++) {
-        assert(conn_rw(obs, 50));
-        void *m;
-        while ((m = conn_pop(obs)) != NULL) {
-            if (is_sig(m, "org.kde.StatusNotifierItem", "NewIcon")) new_icon++;
-            if (is_sig(m, "org.kde.StatusNotifierItem", "NewTitle")) new_title++;
-            msg_unref(m);
-        }
-    }
-    assert(new_icon == 1 && new_title == 2);
-    assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
-                         "string:org.kde.StatusNotifierItem", "string:Title", buf, sizeof(buf)));
-    assert(strstr(buf, "Nyx (Recording)") != NULL);
-
-    // 4 -> 0 (Idle): both IconName and Title change back.
-    assert(hex_mac_status_set_mode(tray, 0u) == 1u);
-    for (int i = 0; i < 40 && (new_icon < 2 || new_title < 3); i++) {
-        assert(conn_rw(obs, 50));
-        void *m;
-        while ((m = conn_pop(obs)) != NULL) {
-            if (is_sig(m, "org.kde.StatusNotifierItem", "NewIcon")) new_icon++;
-            if (is_sig(m, "org.kde.StatusNotifierItem", "NewTitle")) new_title++;
-            msg_unref(m);
-        }
-    }
-    assert(new_icon == 2 && new_title == 3);
-
-    assert(hex_mac_status_close(tray) == 1u);
-    conn_close(obs);
-    conn_unref(obs);
-    err_free(&err);
-    dlclose(lib);
-    printf("ok: SNI live D-Bus signals verified (NewIcon=%d, NewTitle=%d)\n", new_icon, new_title);
+static void test_x11_display_and_scale(void) {
+    // Only a server on this computer is worth asking.
+    assert(hx_x11_local_display(":0") == 0 && hx_x11_local_display(":12.1") == 12);
+    assert(hx_x11_local_display("unix:3") == 3);
+    assert(hx_x11_local_display("far:0") == -1 && hx_x11_local_display(":") == -1);
+    assert(hx_x11_local_display(":0x") == -1 && hx_x11_local_display(NULL) == -1);
+    assert(hx_x11_scale("Xcursor.size:\t24\nXft.dpi:\t144\n") == 1.5f);
+    assert(hx_x11_scale("Xft.dpi: 96") == 1.0f && hx_x11_scale("*Xft.dpi: 192") == 1.0f);
+    assert(hx_x11_scale("Xft.dpi: 9600") == 4.0f && hx_x11_scale(NULL) == 1.0f);
 }
 
 static void test_wayland_output_index_headless(void) {
@@ -778,7 +667,9 @@ static void test_wayland_output_index_headless(void) {
 int main(void) {
     test_clocks_and_anchor();
     test_wayland_output_index_headless();
+    test_x11_display_and_scale();
     test_kde_active_window_headless();
+    test_audio_join_or_detach();
     test_keycodes();
     test_middle_mouse_drag();
     test_x11_middle_mouse_drag();

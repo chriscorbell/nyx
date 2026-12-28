@@ -168,6 +168,12 @@ priv fn refresh_perms(mut ls: LiveSettings, now_ns: u64) -> bool needs { hex_hos
     if ls.perms_checked_ns != 0 && now_ns < ls.perms_checked_ns + gap { return false }
     ls.perms_checked_ns = now_ns
     let next = PermissionsSnap { mic_ok: host_mic_auth() is .Authorized, ax_ok: host_paste_ax_trusted(), input_ok: host_hotkey_trusted() }
+    if std.os.linux() && next.missing_count() > 0 {
+        next.desktop = desktop_refresh(mut ls.desktop, next.ax_ok)
+    } else {
+        next.desktop = ls.desktop.grant
+    }
+    if next.desktop.no_keys { next.input_ok = false }
     let changed = next != ls.perms
     ls.perms = next
     changed
@@ -299,6 +305,33 @@ priv fn companion_uses_opaque_sidebar(is_windows: bool, has_backdrop: bool) -> b
     is_windows && !has_backdrop
 }
 
+/// Room for the title bar and the edges a Linux desktop adds around a window.
+priv const WINDOW_EDGES_PT: f32 = 40.0
+
+/// The size of a `(w, h)` window that has to fit on `(room_w, room_h)`. Setup is taller than a small
+/// laptop's screen, and its buttons are at the bottom.
+@budget(max_heap_allocs: 0)
+priv fn window_size_that_fits(size: (f32, f32), room: (f32, f32)) -> (f32, f32) {
+    let (w, h) = size
+    let (room_w, room_h) = room
+    if room_w <= 0.0 || room_h <= 0.0 { return size }
+    (
+        min_f32(w, hex_dsp.f32_max(DS_WINDOW_MIN_W, std.f32.floor(room_w))),
+        min_f32(h, hex_dsp.f32_max(DS_WINDOW_MIN_H, std.f32.floor(room_h - WINDOW_EDGES_PT))),
+    )
+}
+
+/// The Mac and Windows keep a new window on the screen themselves.
+priv fn fit_companion_to_display(mut app: LiveRuntime) needs { ui.WindowHost } {
+    let .Some(dm) = app.companion.window_display() else { return }
+    let vis = std.simd.f32x4.to_array(dm.visible)
+    let (w, h) = window_size_that_fits((app.history.width, app.history.height), (vis[2], vis[3]))
+    if w == app.history.width && h == app.history.height { return }
+    app.history.width = w
+    app.history.height = h
+    app.companion.set_logical_size(w.to_u32(), h.to_u32())
+}
+
 priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsqlite.Database) needs { ui.WindowHost, hex_host.StatusHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Fs, std.sys.Stdio } {
     let _ = set_tab(mut app.history, tab)
     let win_title = app.settings.app_name.clone()
@@ -322,6 +355,7 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.history_open = app.companion.is_open()
         app.companion.core.sidebar_w = 0.0
         if app.history_open {
+            if std.os.linux() { fit_companion_to_display(mut app) }
             app.history.companion_shader_ready = false
             app.history.companion_shader_pending = load_companion_shader(mut app.companion, host_bundle_resources_dir() ?? "")
             load_app_mark(mut app.history, mut app.companion)
@@ -353,4 +387,12 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         if tab is .Meetings { refresh_meetings_ui(mut app, 0) }
         sync_modes_and_vocab_ui(mut app, mut db)
     }
+}
+
+test "a new window fits on a small laptop's screen" {
+    assert window_size_that_fits((980.0, 760.0), (1920.0, 1053.0)) == (980.0, 760.0)
+    assert window_size_that_fits((980.0, 760.0), (1366.0, 741.0)) == (980.0, 701.0)
+    // Never smaller than the window can be, and left alone when the desktop doesn't say.
+    assert window_size_that_fits((980.0, 760.0), (300.0, 200.0)) == (DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)
+    assert window_size_that_fits((980.0, 760.0), (0.0, 0.0)) == (980.0, 760.0)
 }

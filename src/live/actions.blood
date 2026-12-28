@@ -14,6 +14,18 @@ priv fn set_binding(nb: HotkeyBinding, active: bool, mut ls: LiveSettings, mut h
     hist_st.dirty = true
 }
 
+/// Gets the permission `pane` stands for, or takes the user to where it's given.
+priv fn open_privacy(mut ls: LiveSettings, pane: PrivacyPane) needs { hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost } {
+    if std.os.linux() && !(pane is .Microphone) {
+        desktop_allow(mut ls, host_now_ns())
+    } else if pane is .Microphone && host_mic_auth() is .NotDetermined {
+        host_mic_request_auth()
+    } else {
+        let _ = host_open_settings_pane(pane)
+    }
+    ls.perms_checked_ns = 0
+}
+
 /// Applies a hotkey recorder outcome from the global key tap.
 priv fn apply_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut db: bsqlite.Database) needs { ui.WindowHost, std.sys.Fs } {
     if !(app.settings.recording_slot is .Primary) {
@@ -240,7 +252,9 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             }
         }
         HistoryUiAction.ToggleRecordHotkey => {
-            if app.settings.recorder.active && app.settings.recording_slot is .Primary {
+            if app.settings.desktop.grant.owns_keys() {
+                desktop_open_settings(mut app)
+            } else if app.settings.recorder.active && app.settings.recording_slot is .Primary {
                 cancel_hotkey_recording(mut app)
             } else {
                 app.settings.recording_slot = .Primary
@@ -368,12 +382,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
         }
         HistoryUiAction.OpenPrivacy { pane } => {
-            if pane is .Microphone && host_mic_auth() is .NotDetermined {
-                host_mic_request_auth()
-            } else {
-                let _ = host_open_settings_pane(pane)
-            }
-            app.settings.perms_checked_ns = 0
+            open_privacy(mut app.settings, pane)
         }
         HistoryUiAction.RefreshDevices => refresh_devices(mut app.history, app.settings, app.audio)
         HistoryUiAction.SelectModel { path } => {

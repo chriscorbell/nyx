@@ -1,0 +1,57 @@
+/// The listening pill in plain shapes, for windows that can't run Nyx's own shader (Linux): a rim
+/// that brightens with the voice, and four bars that move with it until the first word shows up.
+namespace hex
+
+priv const PLAIN_BARS: u64 = 4
+priv const PLAIN_BAR_W: f32 = 2.5
+priv const PLAIN_BAR_GAP: f32 = 2.5
+priv const PLAIN_BAR_MIN_H: f32 = 3.0
+priv const PLAIN_BAR_MAX_H: f32 = 17.0
+
+/// How tall bar `i` is. The two in the middle carry most of the voice, and each one swings at its
+/// own pace, so even a steady tone looks alive. Silence leaves four dots.
+@budget(max_heap_allocs: 0)
+priv fn plain_bar_h(i: u64, voice: f32, t: f32) -> f32 {
+    let mid = i == 1 || i == 2
+    let reach: f32 = if mid { 1.0 } else { 0.66 }
+    let swing = 0.74 + 0.26 * std.f32.sin(t * (8.0 + i.to_f32() * 1.3) + i.to_f32() * 2.1)
+    PLAIN_BAR_MIN_H + (PLAIN_BAR_MAX_H - PLAIN_BAR_MIN_H) * ui.clamp01(voice) * reach * swing
+}
+
+/// `words` goes from 0 to 1 as the words take the place of the bars.
+@derive(Copy)
+priv struct PlainOrb {
+    voice: f32
+    t: f32
+    words: f32
+    alpha: f32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn draw_plain_orb(mut fb: ui.engine.FrameBuffers, pill: ui.Rect, full: ui.Rect, o: PlainOrb, pal: Palette) {
+    let voice = ui.clamp01(o.voice)
+    fb.quads.push(ui.engine.quad(pill, full, ui.engine.QUAD_RECT, ui.engine.QUAD_SQUIRCLE, pill.h * 0.5, 1.0,
+        ui.Color.clear(), color_with_alpha(pal.pill_rim_active, 0.10 + 0.42 * voice), 0.0, 0.0, 0.0, o.alpha))
+    let a = o.alpha * (1.0 - ui.clamp01(o.words))
+    if a <= 0.01 { return }
+    let n = PLAIN_BARS.to_f32()
+    let left = pill.x + (pill.w - n * PLAIN_BAR_W - (n - 1.0) * PLAIN_BAR_GAP) * 0.5
+    for i in 0..PLAIN_BARS {
+        let h = plain_bar_h(i, voice, o.t)
+        let bar = ui.Rect.new(left + i.to_f32() * (PLAIN_BAR_W + PLAIN_BAR_GAP), pill.y + (pill.h - h) * 0.5, PLAIN_BAR_W, h)
+        fb.quads.push(ui.engine.quad(bar, full, ui.engine.QUAD_RECT, 0, PLAIN_BAR_W * 0.5, 0.0,
+            color_with_alpha(pal.pearl_core, 0.62 + 0.38 * voice), ui.Color.clear(), 0.0, 0.0, 0.0, a))
+    }
+}
+
+test "the bars rest as dots, grow with the voice and stay inside the pill" {
+    for i in 0..PLAIN_BARS {
+        for k in 0..40u64 {
+            let t = k.to_f32() * 0.05
+            assert plain_bar_h(i, 0.0, t) == PLAIN_BAR_MIN_H
+            let loud = plain_bar_h(i, 1.0, t)
+            assert loud > plain_bar_h(i, 0.3, t) && loud <= PLAIN_BAR_MAX_H + 0.01
+            assert plain_bar_h(i, 7.0, t) == loud
+        }
+    }
+}

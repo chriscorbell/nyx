@@ -12,9 +12,9 @@ churning `src/host/*.blood` while the ports stabilize).
 |---|---|---|
 | macOS `arm64` | Production / daily driver | Full feature set, Metal ASR, CoreML cleanup v3, Liquid Glass HUD. |
 | macOS `x86_64` (Intel) | Host & build script ready | All 39 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
-| Linux `x86_64` | Builds, links & passes full test suite, real Parakeet ASR, headless E2E, and Lavapipe renders (33 stubbed `hex_mac_*` symbols) | Verified on Blood 0.0.23 + `transcribe.cpp` `7e3eca5` (CPU) + `wgpu-native` `v29.0.1.1` + `pkg/ui` Linux (`f3fc22cb0b` `win2` snapshot) on Mesa Lavapipe: `scripts/test.sh` (761/761 Blood tests incl. `tools/icon`, 0 `blood lint` findings, plus `test_linux_host.c` under ASan/UBSan with `-Wall -Wextra -Werror`, also clean under `gcc` 13.3), `color-lint` (0 findings), `libhex_dsp.so` (56/56 exports, 45/45 poisoned, 512/512 sims, 500 GGUF fuzz trials via C11 ASan/UBSan `c_test.c`), `nyx` + `.build/resources/` staging and installed-prefix `ldd`/resource check (0 missing libs, no `.toolchain` path in `RUNPATH`), real Parakeet 0.6B Q8_0 ASR (offline, streaming, `--headless-daemon` + `ctl transcribe` -> `bsqlite` FTS5, 1 s silence = empty), `--setting` + `--import-hex` + `--history`, SNI tray `Properties`/`Introspectable`, honest capability gating for unsupported overlays/controls, and 2x `--headless-render` (no synthetic macOS traffic lights) in both stock `win2` fallback mode and with `anomalyco/blood#7029` (R3 `86383555`, unmerged) scratch-patched for async WGSL shader reload and invalid-WGSL rollback. 33 stubs remain in `libs/hex_host/linux_stubs.blood`; live X11/Wayland sessions and real audio/input/GPU hardware remain unverified. |
+| Linux `x86_64` | Dictation, rewriting, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the `.deb`. 33 stubs remain in `libs/hex_host/linux_stubs.blood`. Recording meetings and AMD or NVIDIA cards are untested. |
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.23-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
-| Windows `x86_64` | Builds, links & passes full test suite and headless/ASR smoke tests (21 stubbed `hex_mac_*` symbols) | Verified on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. Only 21 stubs remain in `libs/hex_host/win_stubs.blood` (13 CoreML cleanup v3, 3 Slack AX speakers, 4 calendar). |
+| Windows `x86_64` | Dictation, rewriting, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 25 stubs remain in `libs/hex_host/win_stubs.blood` (13 cleanup v3, 3 Slack speakers, 4 calendar, and 5 for things only Linux needs). |
 
 ## Model folders
 
@@ -58,6 +58,39 @@ up while nothing is being recorded, without listening (`src/audio_ready.blood`).
 took 8 to 17 ms on a laptop that needed 550 to 1,800 ms before. Windows shows its microphone icon only while Nyx listens,
 and a microphone that is just set up uses no processor time. Bluetooth headsets are left alone, because setting up their
 microphone can switch the headphones to call quality.
+
+## Linux desktops
+
+What an app may do differs a lot between Linux desktops, so Nyx goes about it differently on each.
+
+| | GNOME (Wayland) | KDE Plasma (Wayland) | X11 |
+|---|---|---|---|
+| Hears the key | GNOME watches it, after one question | KDE watches it, after one question | Directly |
+| First suggestion | Super+X | Super+X | Left Alt |
+| Pastes with | Shift+Insert | Ctrl+V, or Ctrl+Shift+V in terminals | Ctrl+V, Ctrl+Shift+V in terminals, Shift+Insert in xterm and rxvt |
+| Asks to press keys | Once | Once, and says so at every start | Never |
+| Shows the pill through | X11 (Xwayland) | Layer shell | X11 |
+| Tray icon | Needs the AppIndicator extension, which Ubuntu has | Yes | Yes |
+
+- **Shortcuts.** A Wayland app can't see keys pressed in other apps. The desktop's `GlobalShortcuts` portal watches Nyx's
+  for it (`libs/hex_host/linux/shortcuts_linux.c`, `src/hotkey/desktop.blood`). The user can change the keys later in the
+  desktop's own settings, and Nyx follows. Without the portal, Nyx reads `/dev/input`, which needs the `input` group.
+- **A key by itself.** The portals only take a key with a modifier, so a lone Alt works on X11 only. There, letting go of Alt
+  would open an app's menu and the text would be lost, so Nyx taps a key without a meaning while Alt is held
+  (`libs/hex_host/linux/keymap_linux.c`).
+- **Pasting.** `libs/hex_host/linux_paste.blood` puts the text on the clipboard, presses the keys through the
+  `RemoteDesktop` portal or `XTest`, and puts the old clipboard back. GNOME doesn't say which app has the keyboard, and
+  Shift+Insert is the one shortcut that also works in terminals. They paste the *selected* text with it, so the text goes
+  in both places. Setup asks for the permission, never the first dictation.
+- **Clipboard managers.** `wl-copy` 2.3 can ask them not to keep a text, and Nyx does. With an older one, KDE's clipboard
+  history keeps every dictation.
+- **Windows and the pill.** GNOME has no layer shell, so a Wayland window can't stay on top or keep out of the way of the
+  keyboard there. Nyx's windows use X11 on GNOME (`libs/hex_host/linux/windows_linux.c`). `NYX_WAYLAND_DISPLAY` keeps the
+  name of the Wayland display for everything else.
+- **Desktop entries.** The portals only listen to an app with a desktop entry. `scripts/install.sh` and the `.deb` install
+  the ones in `packaging/linux`, and Nyx adds its own when it finds none.
+- **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
+  `com.canonical.dbusmenu` (`menu_linux.c`).
 
 ## Building `transcribe.cpp` static libs
 
@@ -105,13 +138,12 @@ clipboard/paste, `curl` + `flock` + `std.crypto.Sha256` model downloads, XDG aut
 descriptor-relative atomic writes (`std.os.DirFd`), file dialogs,
 a pure-Blood PNG icon loader and premultiplied resizer (`linux_icon.blood`, serving `hex_mac_icon_rgba` for 8-bit
 non-interlaced color types 0/2/4/6 with CRC-32 + `std.compress.deflate.inflate_zlib` and no-symlink bounded reads),
-and 37 macOS-only capability stubs (`linux_stubs.blood`).
+and 33 stubs for what only the Mac has (`linux_stubs.blood`).
 
-Only five C11 files remain under `libs/hex_host/linux/` (`audio_linux.c`, `media_linux.c`, `hotkey_linux.c`,
-`runtime_linux.c`, and `util_linux.c`) for PipeWire/Pulse/ALSA audio, pausing media players through `playerctl`,
-X11/evdev hotkeys, clocks/UI wake, the Blood state anchor,
-and optional `dlopen` bridges (`libX11`, `libXtst`, and variadic `libdbus-1` StatusNotifierItem). They compile
-with standard `clang` or `gcc` (C11, `-D_GNU_SOURCE -Wall -Wextra -Werror -pthread`) and zero exotic `-dev` headers.
+The C11 files under `libs/hex_host/linux/` do what needs a system library: PipeWire, PulseAudio and ALSA audio, X11 and
+evdev keys, the portals, the tray and its menu, the pill's window on X11, and the Blood state anchor. They load `libX11`,
+`libXtst` and `libdbus-1` with `dlopen` and compile with `clang` or `gcc`
+(`-D_GNU_SOURCE -Wall -Wextra -Werror -pthread`). Only `libxcb` is linked.
 
 ### Build dependencies (Linux UI + `wgpu-native` v29)
 
@@ -148,22 +180,25 @@ On non-Apple/CPU builds, Parakeet buffered streaming defaults `chunk_ms` to `640
 ### Runtime dependencies (optional, probed at runtime)
 
 - **Audio:** `libpulse-simple.so.0` (PipeWire-Pulse or PulseAudio), `libasound.so.2` (ALSA), or `pw-record` / `parec`; `pactl` / `wpctl` for device listing, `.monitor` lookup, and volume; `pw-play` / `paplay` / `aplay` for fallback playback; `playerctl` for media play/pause; `ffmpeg` for audio-file decode to 16 kHz WAV.
-- **Hotkeys:** X11 `libX11.so.6` + `libXtst.so.6` (`XRecord`, `XQueryKeymap` fallback), or `/dev/input/event*` (`evdev`, requires `input` group membership on Wayland; tracks modifiers per device and watches `/dev/input` via `inotify` for `IN_CREATE | IN_ATTRIB` hotplug, deduplicated by `st_rdev`).
-- **Clipboard & paste:** Wayland `wl-copy` / `wl-paste` + `wtype` or `ydotool`; X11 `xclip` / `xsel` + `XTest` (`libXtst.so.6`) or `xdotool`. Sends `Ctrl+Shift+V` in terminals (override with `NYX_PASTE_SHIFT=0|1`). MIME writes bump the pasteboard change counter.
-- **Desktop / tray:** `libdbus-1.so.3` (StatusNotifierItem with the Nyx marks from `resources/icons/tray`, live mode-mapped `IconName`/`Title` and `NewIcon`/`NewTitle` signals), `hyprctl` / `swaymsg` (Wayland active-window JSON via `std.json.Cursor`; `activate_bundle` uses `hyprctl dispatch focuswindow` on Hyprland and never falls through to `wmctrl`/`xdotool` on Wayland), `xdg-open`, `gio` / `trash-put`, `curl` (HTTPS model downloads with `--speed-limit 1024 --speed-time 60` stall detection, exit-code error hints, and `std.crypto.Sha256` verification), `zenity` / `kdialog` (file dialogs with sanitized extension filters).
+- **Shortcuts:** the `GlobalShortcuts` portal through `libdbus-1.so.3`; `libX11.so.6` with `libXtst.so.6` on X11 (`XRecord`, or `XQueryKeymap` without it); or `/dev/input/event*`, which needs the `input` group, follows each keyboard's modifiers separately and notices keyboards plugged in later.
+- **Clipboard and paste:** `xclip`, `xsel` or `wl-copy` for the text. For the keys, `XTest` on X11, or else `wtype`, the `RemoteDesktop` portal or `ydotool`, in that order. Nyx keeps the portal's token in `$NYX_HOME/remote-desktop-token`, `$XDG_STATE_HOME/nyx/remote-desktop-token` or `~/.local/state/nyx/remote-desktop-token` (mode `0600`). When a key press may or may not have arrived, the text stays on the clipboard so it is never pasted twice. `NYX_PASTE_SHIFT=0|1` picks between Ctrl+V and Ctrl+Shift+V.
+- **Desktop / tray:** `libdbus-1.so.3` (StatusNotifierItem with the Nyx marks from `resources/icons/tray`, live mode-mapped `IconName`/`Title`, and a `com.canonical.dbusmenu` menu), `hyprctl` / `swaymsg` (Wayland active-window JSON via `std.json.Cursor`; `activate_bundle` uses `hyprctl dispatch focuswindow` on Hyprland and never falls through to `wmctrl`/`xdotool` on Wayland), `xdg-open`, `gio` / `trash-put`, `curl` (HTTPS model downloads with `--speed-limit 1024 --speed-time 60` stall detection, exit-code error hints, and `std.crypto.Sha256` verification), `zenity` / `kdialog` (file dialogs with sanitized extension filters).
 
 ### Compile-check and run the Linux host unit tests (ASan + UBSan)
 
 `scripts/test.sh` runs this suite automatically on Linux. To run it directly from the repo root (with `libs/hex_host/vendor/transcribe/include` present, using `clang` or `gcc`):
 
 ```sh
-clang -std=c11 -D_GNU_SOURCE -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+clang -std=c11 -D_GNU_SOURCE -DHX_EVDEV_DIR='""' -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -Wall -Wextra -Werror -pthread \
   -Ilibs/hex_host/linux -Ilibs/hex_host/mac -Ilibs/hex_host/vendor/transcribe/include \
   libs/hex_host/linux/*.c libs/hex_host/asr_shim.c \
-  libs/hex_host/linux/tests/test_linux_host.c -lm -ldl -o /tmp/test_linux_host
+  libs/hex_host/linux/tests/test_linux_host.c -lm -ldl -lxcb -o /tmp/test_linux_host
 /tmp/test_linux_host
 ```
+
+With `dbus-run-session` installed, `scripts/test.sh` also runs the tray, the shortcuts and the paste permission against a
+mock desktop on a private bus (`NYX_TEST_SNI_DBUS=1` and `NYX_TEST_PORTAL_DBUS=1`).
 
 Run the pure-Blood Linux host unit and export tests (also auto-scanned by `scripts/test.sh`):
 
@@ -182,8 +217,8 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/buil
 The Windows host pairs pure-Blood `@target(os: "windows")` modules (`libs/hex_host/win_{util,runtime,paste,net,stubs}.blood`,
 including WinHTTP model downloads and `HKCU\...\Run` autostart) with 12 C11 shims under `libs/hex_host/windows/`
 plus `libs/hex_host/asr_shim.c` (13 `c_sources` total, compiled with `-std=c11 -O3 -Wall -Wextra -Werror`).
-The Paste Picker and Meeting Capsule are native; only 21 stubs remain in `libs/hex_host/win_stubs.blood`
-(13 CoreML cleanup v3, 3 Slack AX speakers, 4 calendar, and 1 Wayland output probe).
+The Paste Picker and Meeting Capsule are native. 25 stubs remain in `libs/hex_host/win_stubs.blood`
+(13 cleanup v3, 3 Slack speakers, 4 calendar, and 5 for what only Linux needs).
 `libs/hex_host` stays strictly `.Net`-free. The loopback HTTP client and the control channel live in
 pure-Blood `libs/hex_net/` (on Windows, `libs/hex_net/ctl_win.blood` uses `127.0.0.1:0` loopback TCP with
 a 256-bit token endpoint file instead of `AF_UNIX`, which Blood 0.0.23 does not yet support on Windows).
@@ -228,19 +263,18 @@ Notes on the Windows build:
 ## Remaining parity work
 
 ### Linux
-- **Wayland portals & overlays:** `xdg-desktop-portal` GlobalShortcuts and RemoteDesktop (so Wayland users do not need the `input` group or `wtype`/`ydotool`), plus `wlr-layer-shell` / `pkg/ui` floating overlays for the HUD. The pure-Blood **Meeting Capsule** and **Paste Picker** are live by default on Linux (and opt-in on macOS/Windows via `NYX_BLOOD_CAPSULE=1` and `NYX_BLOOD_PASTE_PICKER=1`).
-- **Full SNI menu:** export `com.canonical.dbusmenu` on the StatusNotifierItem, and icon pixmaps for trays that ignore `IconThemePath` (currently registers, maps modes `0..6` to `IconName`/`Title`, serves its symbolic icons through `IconThemePath`, emits `NewIcon`/`NewTitle` signals on mode changes, and handles `Activate` / `SecondaryActivate`, `org.freedesktop.DBus.Properties`, and `org.freedesktop.DBus.Introspectable`).
 - **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All four custom shaders are ported to WGSL (`shaders/{hex_hud,keycap,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`), and `src/icon_fallback.blood` draws geometric vector fallbacks for SF Symbols. On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `nyx` builds and renders cleanly in fallback mode (without custom HUD optics, 3D keycap bevels, or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all four WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
-- **Remaining 33 stubbed ops (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 13 CoreML cleanup v3, 8 browser calls / Slack speakers / EventKit calendar, and 3 meeting capsule and 4 paste picker (both drawn in Blood instead).
-- **Unverified on real Linux hardware / desktop sessions:** live Wayland/X11/Xvfb windowing and `OverlayHud` compositing, real PipeWire/PulseAudio/ALSA microphone capture and playback, real `evdev`/`XRecord` global hotkeys, real `wl-copy`/`wtype`/`ydotool`/`xclip`/`XTest` clipboard and paste injection, live desktop D-Bus StatusNotifierItem tray interaction, and hardware Vulkan drivers (only Mesa Lavapipe was exercised). Also still open for follow-up: measuring the sidebar credit line via `WindowHost.measure_text` for arbitrary user fonts, `XInitThreads`/`XSetErrorHandler` around `libX11` queries, `xsel` secret-clipboard target checks, `linux_icon.blood` `tRNS` color-key chunks, and `hotkey_linux.c` `PointerDrag`/`PointerClick` and `reset_caps_lock`.
+- **Remaining 33 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 13 cleanup v3, 8 browser calls, Slack speakers and calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
+- **Not tried yet:** a real microphone (the desktop tests feed a virtual one), Bluetooth headsets, meetings, Sway and Hyprland, and AMD or NVIDIA cards.
+- **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super. On X11 the window has no icon of its own in its title bar.
 - **Live-window `ctl screenshot`:** upstream `pkg/ui/linux` (`f3fc22cb0b`) only allocates a readback `target_tex` for headless surfaces (`pkg/ui/linux/wgpu_linux.c:448-468`), and `ui_gpu_save_png` (`:1899-1900`) / `ui_gpu_read_pixels` (`:1879-1880`) return false/`0` when `!g->headless` (and `UI_PRESENT_OFFSCREEN` returns `ENOSYS` on windowed surfaces at `pkg/ui/linux/shell_linux.c:1636-1642`). `--headless-render` and `--headless-daemon` `ctl screenshot` work; live Wayland/X11 window screenshots need upstream `pkg/ui/linux` readback support.
-- **AT-SPI context & wake hook:** caret prefix / URL / correction reads via AT-SPI, adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
-- **Cleanup v3, calendar, packaging:** ONNX/CPU backend to replace CoreML cleanup v3, `.deb`/AppImage/tarball packaging + auto-updater, and Linux CI.
+- **AT-SPI context & wake hook:** names from the window, caret prefix, URL and fixes after a paste through AT-SPI (which could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
+- **Cleanup v3, calendar, packaging:** a CPU backend for the small cleanup model, calendar, AppImage and automatic updates. CI builds a `.deb` and a tarball, but nothing is released yet.
 - **Optional Vulkan link (custom `BLOOD_CC`):** `scripts/build.sh` now auto-links `-lggml-vulkan -lvulkan` via `.build/wgpu-cc` whenever `libs/hex_host/vendor/transcribe/lib/libggml-vulkan.a` exists (needs `libvulkan-dev` / `vulkan-icd-loader`); callers supplying a custom `BLOOD_CC` or invoking `blood build` directly still need upstream optional `linux: Link` support in `package.blood`.
 - **Linux `arm64`:** `scripts/install-toolchain.sh` and `scripts/build-transcribe.sh linux-arm64` are wired; verify `libs/hex_host/linux/` + `pkg/ui/linux` on `aarch64`.
 
 ### Windows (`libs/hex_host/windows/`)
 - **Upstream `pkg/ui/win` snapshot bump:** pinned `f3fc22cb0b` renders unmapped icons as `•` placeholders and leaves `CAP_SHADER_RELOAD` off (so staged `resources/shaders/*.hlsl` and `guide.hlsl` are not yet compiled at runtime). Bumping `pkg/` brings Fluent icons, HLSL shader reload, and DirectComposition fixes.
 - **Upstream Blood & `pkg/bsqlite` items:** allowlist `-Wl,/DELAYLOAD:<name>.dll` (and custom `.rc`/`.res` resources) in `windows: Link` so `_LINK_` and post-link `stamp_res.exe` can retire; raise or bypass the 16 MiB test verdict cache limit triggered by `ggml-vulkan.lib` (56 MB) and `transcribe.lib` (47 MB); support concurrent non-exclusive WAL readers on Windows (`pkg/bsqlite/storage/snapshot_guard.blood:544` currently returns `Error.Busy` while a writer holds `-shm`, so `nyx.com router` falls back to the default router dir while the live app holds `history.sqlite` open).
-- **Windows UI & feature parity:** the native Paste Picker and Meeting Capsule are wired into `nyx.exe`, leaving 21 stubs in `libs/hex_host/win_stubs.blood` (13 CoreML cleanup v3, 3 Slack AX speakers, 4 calendar, and 1 Wayland output probe). Remaining work: non-CoreML cleanup v3, Slack speaker detection, calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
+- **Windows UI & feature parity:** the native Paste Picker and Meeting Capsule are wired into `nyx.exe`, leaving the 25 stubs above. Remaining work: non-CoreML cleanup v3, Slack speaker detection, calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
 - **Packaging, signing, and CI:** installer/auto-updater, Authenticode signing, and a Windows CI workflow (separate `.github/` PR).

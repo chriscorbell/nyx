@@ -141,10 +141,16 @@ test "design system radii stay concentric and General layout shifts for the bann
     assert snap.perms.missing_at(1) == .Some(PrivacyPane.InputMonitoring) && snap.perms.missing_at(2) is .None
     let lay = general_layout(st.width, snap, general_open_target(st))
     assert lay.stage.y == DS_HEADER_H + DS_BANNER_H * 2.0 + DS_SPACE_4
-    let bb0 = general_banner_row_button(lay, 0)
-    let bb1 = general_banner_row_button(lay, 1)
-    assert general_click(mut st, snap, bb0.x + 6.0, bb0.y + 6.0) == .OpenPrivacy { pane: PrivacyPane.Accessibility }
-    assert general_click(mut st, snap, bb1.x + 6.0, bb1.y + 6.0) == (if std.os.linux() { HistoryUiAction.None } else { HistoryUiAction.OpenPrivacy { pane: .InputMonitoring } })
+    let bb0 = general_banner_row_button(lay, 0, "Open Settings")
+    let bb1 = general_banner_row_button(lay, 1, "Open Settings")
+    // On Linux there's only a button when the desktop can be asked.
+    let opens = !std.os.linux()
+    for _round in 0..2 {
+        assert general_click(mut st, snap, bb0.x + bb0.w - 6.0, bb0.y + 6.0) == (if opens { HistoryUiAction.OpenPrivacy { pane: .Accessibility } } else { .None })
+        assert general_click(mut st, snap, bb1.x + bb1.w - 6.0, bb1.y + 6.0) == (if opens { HistoryUiAction.OpenPrivacy { pane: .InputMonitoring } } else { .None })
+        snap.perms.desktop = DesktopGrant { watches: true, pastes: true }
+        opens = true
+    }
     // The Speech model row discloses an inline picker (asking for a rescan); a row picks a model.
     snap.perms = PermissionsSnap {}
     st.models = [InstalledModel { path: "/m/qwen.gguf", filename: "qwen.gguf", display_name: "Qwen", size_mb: 2048, active: false }]

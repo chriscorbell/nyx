@@ -24,6 +24,9 @@ pub const HK_EV_POINTER_CLICK: u64 = 7
 pub const HK_EV_CAPS_LOCK: u64 = 8
 pub const HK_EV_MIDDLE_MOUSE: u64 = 9
 pub const HK_EV_RESET: u64 = 10
+/// A shortcut the desktop watches for Nyx: `code` 0 dictates and 1 pastes the last dictation;
+/// `mods` is 1 when it went down and 0 when it went up.
+pub const HK_EV_DESKTOP: u64 = 11
 
 pub extern service AsrHost {
     fn init_logging(verbose: u64) = "hex_asr_init_logging"
@@ -116,7 +119,32 @@ pub extern service HotkeyHost {
     fn post_chord_breaker(mod_bits: u64) -> u64 = "hex_mac_hotkey_post_chord_breaker"
     fn poll(handle: u64, mut out_words: [u64]) -> u64 = "hex_mac_hotkey_poll"
     fn secure_input_active() -> u64 = "hex_mac_hotkey_secure_input_active"
+    // A Wayland app may not watch the keyboard by itself, but the desktop does it for one the user
+    // said yes to. All of these answer 0 where nobody has to be asked.
+    /// How far the user's answer has come in bits 0-7, and in bits 16-31 a count that goes up when
+    /// the keys change.
+    fn desktop_state() -> u64 = "hex_mac_desktop_state"
+    fn desktop_act(what: u64) -> u64 = "hex_mac_desktop_act"
+    /// Lets the next listener ask, suggesting these keys in the portal's words.
+    fn desktop_ask(dictate: [u8], paste: [u8]) -> u64 = "hex_mac_desktop_ask"
+    /// The keys the user settled on for shortcut `which`, in the desktop's words.
+    fn desktop_keys(which: u64, mut out: [u8]) -> u64 = "hex_mac_desktop_keys"
 }
+
+/// What `HotkeyHost.desktop_act` can do.
+pub const DESKTOP_OFFERS: u64 = 1
+pub const DESKTOP_ASK_PASTE: u64 = 2
+pub const DESKTOP_OPEN_SETTINGS: u64 = 3
+pub const DESKTOP_ADD_ENTRY: u64 = 4
+pub const DESKTOP_KEY_REPEAT: u64 = 5
+pub const DESKTOP_PASTE_ANSWER: u64 = 6
+/// Settles how windows reach the screen. Only once, before the first window or thread.
+pub const DESKTOP_CHOOSE_WINDOWS: u64 = 7
+/// Bits of `desktop_act(DESKTOP_OFFERS)`.
+pub const DESKTOP_OFFERS_SHORTCUTS: u64 = 1
+pub const DESKTOP_OFFERS_PASTE: u64 = 2
+/// The question about pasting is GNOME's, which calls it Remote Desktop and wants a switch turned on.
+pub const DESKTOP_OFFERS_GNOME: u64 = 4
 
 pub extern service PasteHost {
     fn ax_trusted() -> u64 = "hex_mac_ax_trusted"
@@ -354,6 +382,14 @@ pub fn frontmost_app_name() -> str needs { hex_host.PasteHost } {
     provide { Arena } {
         let buf: [u8] = std.slice.new<u8>(256, 0u8)
         let n = hex_host.PasteHost.frontmost_app_name(mut buf)
+        slice_to_str(buf, n)
+    }
+}
+
+pub fn desktop_shortcut_keys(which: u64) -> str needs { hex_host.HotkeyHost } {
+    provide { Arena } {
+        let buf: [u8] = std.slice.new<u8>(128, 0u8)
+        let n = hex_host.HotkeyHost.desktop_keys(which, mut buf)
         slice_to_str(buf, n)
     }
 }

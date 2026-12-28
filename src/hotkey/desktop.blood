@@ -1,0 +1,294 @@
+/// Shortcuts the desktop watches for Nyx. A Wayland app can't see keys pressed in other apps, so
+/// GNOME, KDE and others do it for one the user said yes to: Nyx suggests keys, the user keeps or
+/// changes them in the desktop's own dialog, and from then on the desktop says when they go down
+/// and up. Everything here is pure: the keys both ways, and the releases a desktop forgets.
+namespace hex
+
+/// How far the user's answer to the desktop's question has come.
+@derive(Copy, Eq, Show)
+priv enum DesktopAnswer {
+    Unasked
+    Asking
+    Allowed
+    Refused
+    /// The desktop only watches shortcuts for an app it has an entry for.
+    NoEntry
+    Failed
+}
+
+@budget(max_heap_allocs: 0)
+priv fn desktop_answer(code: u64) -> DesktopAnswer {
+    match code {
+        1 => .Asking
+        2 => .Allowed
+        3 => .Refused
+        4 => .NoEntry
+        5 => .Failed
+        _ => .Unasked
+    }
+}
+
+/// What a Wayland desktop can be asked for, and how that went.
+@derive(Copy, Eq, Show)
+pub struct DesktopGrant {
+    /// The desktop can watch shortcuts for Nyx, or press the paste keys.
+    priv watches: bool = false
+    priv pastes: bool = false
+    priv keys: DesktopAnswer = DesktopAnswer.Unasked
+    priv paste: DesktopAnswer = DesktopAnswer.Unasked
+    /// Allowed, but no keys are set for dictation.
+    priv no_keys: bool = false
+    /// GNOME asks about pasting in words that don't say what it is about.
+    priv gnome: bool = false
+}
+
+/// The keys are the desktop's to change, not Nyx's.
+@budget(max_heap_allocs: 0)
+pub fn DesktopGrant.owns_keys(g: DesktopGrant) -> bool { g.keys is .Allowed }
+
+/// The shortcuts, by the number the desktop's listener gives them.
+@derive(Copy, Eq, Show)
+priv enum DesktopShortcut {
+    Dictate
+    PasteLast
+}
+
+/// Stands for keys Nyx has no name for. The desktop still says when they are pressed.
+priv const KEY_DESKTOP: u16 = 0xF0
+priv const KEY_DESKTOP_PASTE: u16 = 0xF1
+/// Suggested for dictation when the shortcut in use can't be asked for: a desktop never watches a
+/// lone modifier such as Alt.
+priv const DESKTOP_DICTATE: str = "LOGO+x"
+priv const DESKTOP_PASTE_LAST: str = "ALT+SHIFT+v"
+
+/// The XKB name of a key, as the shortcuts portal wants it, or "" for one it can't be asked for.
+priv fn desktop_key_name(code: u16) -> str {
+    match code {
+        24 => "equal", 27 => "minus", 30 => "bracketright", 33 => "bracketleft", 39 => "apostrophe",
+        41 => "semicolon", 42 => "backslash", 43 => "comma", 44 => "slash", 47 => "period",
+        49 => "space", 50 => "grave", KEY_BACKSPACE => "BackSpace", KEY_ESCAPE => "Escape",
+        _ => {
+            let name = key_code_name(code)
+            if name.starts_with("Key") { "" } else if name.len() == 1 { std.text.lower(name) } else { name }
+        }
+    }
+}
+
+/// What to suggest for `b`, in the portal's words ("LOGO+x").
+priv fn desktop_trigger(b: HotkeyBinding) -> Option<str> {
+    let .Some(code) = b.key_code else { return .None }
+    let key = desktop_key_name(code)
+    if key.is_empty() || b.fn_key { return .None }
+    let out = ""
+    if !(b.ctrl is .Off) { out.push("CTRL+") }
+    if !(b.opt is .Off) { out.push("ALT+") }
+    if !(b.shift is .Off) { out.push("SHIFT+") }
+    if !(b.cmd is .Off) { out.push("LOGO+") }
+    // A plain letter would be gone from every other app.
+    if out.is_empty() && !is_function_keycode(code) { return .None }
+    out.push(key)
+    .Some(out)
+}
+
+/// Turns the keys a desktop names back into a shortcut: "Press <Super>x" on GNOME, "Meta+X" on
+/// KDE. `.None` when it has none; keys Nyx doesn't know stand as `unknown_key`.
+priv fn desktop_binding(raw: str, mode: HotkeyMode, unknown_key: u16) -> Option<HotkeyBinding> {
+    let text = raw.trim()
+    if text.is_empty() { return .None }
+    let unknown = HotkeyBinding { key_code: .Some(unknown_key), mode }
+    let b = HotkeyBinding { mode }
+    let rest = text
+    if (try text.find("<")) is .Ok(at) {
+        rest = text[at..text.len()]
+        while rest.starts_with("<") {
+            let .Ok(end) = try rest.find(">") else { return .Some(unknown) }
+            if !desktop_modifier(mut b, rest[1..end]) { return .Some(unknown) }
+            rest = rest[(end + 1)..rest.len()]
+        }
+    } else {
+        // KDE lists a second set of keys after a comma, and GNOME puts a word before a lone key.
+        if (try rest.find(", ")) is .Ok(at) { rest = rest[0..at] }
+        while (try rest.find(" ")) is .Ok(at) { rest = rest[(at + 1)..rest.len()] }
+        // The "+" can be the key itself ("Ctrl++").
+        while (try rest.find("+")) is .Ok(at) && at > 0 && at + 1 < rest.len() {
+            if !desktop_modifier(mut b, rest[0..at]) { return .Some(unknown) }
+            rest = rest[(at + 1)..rest.len()]
+        }
+    }
+    let .Some(code) = desktop_key_code(rest) else { return .Some(unknown) }
+    b.key_code = .Some(code)
+    .Some(b)
+}
+
+priv fn desktop_modifier(mut b: HotkeyBinding, name: str) -> bool {
+    let n = std.text.lower(name)
+    if n == "control" || n == "ctrl" || n == "primary" { b.ctrl = .Any }
+    else if n == "alt" || n == "mod1" { b.opt = .Any }
+    else if n == "shift" { b.shift = .Any }
+    else if n == "super" || n == "meta" || n == "logo" || n == "mod4" { b.cmd = .Any }
+    else { return false }
+    true
+}
+
+priv fn desktop_key_code(name: str) -> Option<u16> {
+    let n = std.text.lower(name)
+    if n.is_empty() { return .None }
+    if n == "esc" { return .Some(KEY_ESCAPE) }
+    if n == "enter" { return .Some(36) }
+    if n == "backspace" { return .Some(KEY_BACKSPACE) }
+    for code in 0..127u16 {
+        let own = key_code_name(code)
+        if own.starts_with("Key") { continue }
+        if std.text.lower(own) == n || std.text.lower(desktop_key_name(code)) == n { return .Some(code) }
+    }
+    .None
+}
+
+/// The modifiers down while `b` is held.
+@budget(max_heap_allocs: 0)
+priv fn desktop_mask(b: HotkeyBinding) -> u32 {
+    desktop_side(b.cmd, MOD_L_CMD, MOD_R_CMD) | desktop_side(b.opt, MOD_L_OPT, MOD_R_OPT)
+        | desktop_side(b.ctrl, MOD_L_CTRL, MOD_R_CTRL) | desktop_side(b.shift, MOD_L_SHIFT, MOD_R_SHIFT)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn desktop_side(side: ModSide, left: u32, right: u32) -> u32 {
+    match side { .Off => 0, .Left | .Any => left, .Right => right, .Both => left | right }
+}
+
+/// How a held key repeats on a desktop that counts on it, or all zero on one that doesn't.
+///
+/// GNOME (seen in 50.1) repeats "pressed" as long as the keys are down, but says nothing at all
+/// when a modifier goes up before the key. The repeats stopping is then the only sign.
+@derive(Copy, Eq, Show)
+pub struct DesktopRepeat {
+    delay_ns: u64 = 0
+    gap_ns: u64 = 0
+}
+
+/// Stopped repeats are believed after this long: a busy desktop is late now and then, and taking
+/// that for a release would cut the dictation short.
+priv const DESKTOP_QUIET_NS: u64 = 250_000_000
+
+@derive(Copy, Eq, Show)
+priv enum DesktopEdge {
+    None
+    Down
+    Up { t_ns: u64 }
+    /// Pressed again, so it also went up at `up_ns`, unnoticed.
+    Again { up_ns: u64 }
+    /// Went up some time before it would have repeated, by `by_ns` at the latest.
+    Lost { by_ns: u64 }
+}
+
+/// One shortcut's state, made of what the desktop says about it.
+@derive(Copy)
+pub struct DesktopKey {
+    down: bool = false
+    repeating: bool = false
+    /// The press was passed on already.
+    told: bool = false
+    since_ns: u64 = 0
+    last_ns: u64 = 0
+}
+
+/// Nyx can't see typing or clicks on such a desktop. A dictation this long after the one before is
+/// taken to go somewhere else, so it doesn't get a space in front to join them.
+priv const DESKTOP_SAME_PLACE_NS: u64 = 30_000_000_000
+
+/// Whether a press at `t_ns` follows soon enough to carry on where the last dictation ended.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.carries_on(k: DesktopKey, t_ns: u64) -> bool {
+    k.down || t_ns < k.last_ns + DESKTOP_SAME_PLACE_NS
+}
+
+/// Takes in one "pressed" or "released" from the desktop.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.hear(mut k: DesktopKey, pressed: bool, t_ns: u64, rep: DesktopRepeat) -> DesktopEdge {
+    if !pressed {
+        if !k.down { return .None }
+        k.down = false
+        k.last_ns = t_ns
+        return .Up { t_ns }
+    }
+    if !k.down {
+        k = DesktopKey { down: true, since_ns: t_ns, last_ns: t_ns }
+        return .Down
+    }
+    if rep.delay_ns == 0 {
+        // Without repeats, a second press can only mean the first one ended.
+        k.down = false
+        return .Up { t_ns }
+    }
+    let held = if t_ns > k.since_ns { t_ns - k.since_ns } else { 0 }
+    if !k.repeating && held < rep.delay_ns / 4 * 3 {
+        let up_ns = k.since_ns + held / 2
+        k.since_ns = t_ns
+        k.last_ns = t_ns
+        return .Again { up_ns }
+    }
+    k.repeating = true
+    k.last_ns = t_ns
+    .None
+}
+
+/// When the key counts as let go if nothing more is heard of it.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.due(k: DesktopKey, rep: DesktopRepeat) -> Option<u64> {
+    if !k.down || rep.delay_ns == 0 { return .None }
+    let quiet = if rep.gap_ns * 6 > DESKTOP_QUIET_NS { rep.gap_ns * 6 } else { DESKTOP_QUIET_NS }
+    .Some(if k.repeating { k.last_ns + quiet } else { k.since_ns + rep.delay_ns + quiet })
+}
+
+/// Notices a release the desktop didn't mention. Ask on every frame while the key is down.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.settle(mut k: DesktopKey, now_ns: u64, rep: DesktopRepeat) -> DesktopEdge {
+    let .Some(due) = k.due(rep) else { return .None }
+    if now_ns < due { return .None }
+    k.down = false
+    if k.repeating { .Up { t_ns: k.last_ns + rep.gap_ns } } else { .Lost { by_ns: k.since_ns + rep.delay_ns } }
+}
+
+/// Passes `edge` on as presses of `b`, as if Nyx had seen the keys itself.
+///
+/// `unsure` holds a press back until it repeats or ends: Paste Last means one thing tapped and
+/// another held, and a missed release would turn every tap into a hold.
+pub fn DesktopKey.tell(mut k: DesktopKey, edge: DesktopEdge, b: HotkeyBinding, unsure: bool, mut out: Vec<PolledHotkeyEvent>) {
+    match edge {
+        .None => {
+            if k.down && k.repeating && !k.told {
+                k.told = true
+                desktop_press(mut out, b, k.since_ns)
+            }
+        }
+        .Down => {
+            k.told = !unsure
+            if k.told { desktop_press(mut out, b, k.since_ns) }
+        }
+        .Up { t_ns } => {
+            if !k.told { desktop_press(mut out, b, k.since_ns) }
+            k.told = false
+            desktop_release(mut out, b, t_ns)
+        }
+        // Held as far as dictation goes, so that no words are lost. Paste Last was tapped.
+        .Lost { by_ns } => {
+            if !k.told { desktop_press(mut out, b, k.since_ns) }
+            desktop_release(mut out, b, if k.told { by_ns } else { k.since_ns })
+            k.told = false
+        }
+        .Again { up_ns } => {
+            if !k.told { desktop_press(mut out, b, up_ns) }
+            desktop_release(mut out, b, up_ns)
+            k.told = !unsure
+            if k.told { desktop_press(mut out, b, k.since_ns) }
+        }
+    }
+}
+
+priv fn desktop_press(mut out: Vec<PolledHotkeyEvent>, b: HotkeyBinding, t_ns: u64) {
+    if b.key_code is .Some(code) { out.push(.Key { ev: .KeyDown { code, mask: desktop_mask(b), is_repeat: false, t_ns } }) }
+}
+
+priv fn desktop_release(mut out: Vec<PolledHotkeyEvent>, b: HotkeyBinding, t_ns: u64) {
+    if b.key_code is .Some(code) { out.push(.Key { ev: .KeyUp { code, mask: desktop_mask(b), t_ns } }) }
+}

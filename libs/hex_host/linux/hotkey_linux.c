@@ -1,7 +1,8 @@
 // Linux global hotkey listener: X11 XRecord via dlopen (with XQueryKeymap fallback) and
-// Linux evdev (/dev/input/event*) fallback for Wayland sessions with input-group access.
+// Linux evdev (/dev/input/event*) for Wayland with input-group access, or the desktop (shortcuts_linux.c).
 // Emits canonical macOS ANSI keycodes and side-aware modifier bits matching src/hotkey.blood.
 #include "linux_util.h"
+#include "portal_linux.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -23,139 +24,6 @@
 #define HK_RING_MASK    (HK_RING_CAP - 1u)
 #define HK_MAX_EVDEV    32u
 
-// Matches src/hotkey.blood MOD_* bits.
-#define HX_MOD_L_CMD   (1uLL << 0)
-#define HX_MOD_R_CMD   (1uLL << 1)
-#define HX_MOD_L_OPT   (1uLL << 2)
-#define HX_MOD_R_OPT   (1uLL << 3)
-#define HX_MOD_L_CTRL  (1uLL << 4)
-#define HX_MOD_R_CTRL  (1uLL << 5)
-#define HX_MOD_L_SHIFT (1uLL << 6)
-#define HX_MOD_R_SHIFT (1uLL << 7)
-#define HX_MOD_FN      (1uLL << 8)
-
-// Maps evdev BTN_MIDDLE value (1=down, 0=up, 2=repeat) to HK_EV_MIDDLE_MOUSE phase
-// (0=MiddleDown, 1=MiddleDrag, 2=MiddleUp); returns -1 for ignored values such as repeat.
-int hx_evdev_middle_mouse_phase(int value) {
-    if (value == 1) return 0;
-    if (value == 0) return 2;
-    return -1;
-}
-
-static int hx_middle_check_drag(HxMiddlePress *st) {
-    // Guard |dx|/|dy| >= 4 before squaring so extreme deltas cannot overflow int64_t.
-    if (st->dx >= 4 || st->dx <= -4 || st->dy >= 4 || st->dy <= -4 ||
-        st->dx * st->dx + st->dy * st->dy >= HX_MIDDLE_DRAG_DIST_SQ) {
-        st->dragged = true;
-        return 1;
-    }
-    return -1;
-}
-
-// Tracks BTN_MIDDLE down/drag/up across evdev EV_KEY and EV_REL (REL_X/REL_Y) events, matching
-// mac/hotkey_mac.m: emits 0 on down (when enabled), 1 once when dx^2 + dy^2 >= 16 while held,
-// and 2 on release (resetting state, even if disabled mid-hold). Returns -1 when nothing emits.
-int hx_evdev_middle_mouse_event(HxMiddlePress *st, bool enabled, uint16_t type, uint16_t code, int32_t value) {
-    if (!st) return -1;
-    if (type == EV_KEY && code == BTN_MIDDLE) {
-        int phase = hx_evdev_middle_mouse_phase(value);
-        if (phase == 0) {
-            if (!enabled) return -1;
-            *st = (HxMiddlePress){ .dx = 0, .dy = 0, .down = true, .dragged = false };
-            return 0;
-        }
-        if (phase == 2) {
-            if (!st->down) return -1;
-            *st = (HxMiddlePress){ 0 };
-            return 2;
-        }
-        return -1;
-    }
-    if (type == EV_REL && (code == REL_X || code == REL_Y)) {
-        if (!st->down || st->dragged) return -1;
-        if (code == REL_X) st->dx += (int64_t)value;
-        else st->dy += (int64_t)value;
-        return hx_middle_check_drag(st);
-    }
-    return -1;
-}
-
-// Tracks X11 wire xEvent middle-button (button 2) ButtonPress (4), ButtonRelease (5), and
-// MotionNotify (6) using rootX/rootY (INT16 at bytes 20..23). Reuses hx_evdev_middle_mouse_event
-// for press/release state and hx_middle_check_drag for the shared HX_MIDDLE_DRAG_DIST_SQ threshold.
-// data_bytes is in bytes (XRecordInterceptData.data_len is in 4-byte units).
-int hx_x11_middle_mouse_event(HxMiddlePress *st, bool enabled, const uint8_t *data, size_t data_bytes) {
-    if (!st || !data || data_bytes < 2u) return -1;
-    uint8_t type = data[0] & 0x7Fu;
-    if (type == 6u) {
-        if (!st->down || st->dragged || !st->x11_has_pos || data_bytes < 24u) return -1;
-        int16_t rx = 0, ry = 0;
-        memcpy(&rx, data + 20, sizeof(rx));
-        memcpy(&ry, data + 22, sizeof(ry));
-        st->dx = (int64_t)rx - (int64_t)st->x11_x;
-        st->dy = (int64_t)ry - (int64_t)st->x11_y;
-        return hx_middle_check_drag(st);
-    }
-    if (data[1] != 2u) return -1;
-    if (type == 4u) {
-        if (data_bytes < 24u) return -1;
-        int phase = hx_evdev_middle_mouse_event(st, enabled, EV_KEY, BTN_MIDDLE, 1);
-        if (phase == 0) {
-            memcpy(&st->x11_x, data + 20, sizeof(st->x11_x));
-            memcpy(&st->x11_y, data + 22, sizeof(st->x11_y));
-            st->x11_has_pos = true;
-        }
-        return phase;
-    }
-    if (type == 5u) return hx_evdev_middle_mouse_event(st, enabled, EV_KEY, BTN_MIDDLE, 0);
-    return -1;
-}
-
-uint64_t hx_evdev_mod_bit(uint32_t code) {
-    switch (code) {
-        case KEY_LEFTMETA:   return HX_MOD_L_CMD;
-        case KEY_RIGHTMETA:  return HX_MOD_R_CMD;
-        case KEY_LEFTALT:    return HX_MOD_L_OPT;
-        case KEY_RIGHTALT:   return HX_MOD_R_OPT;
-        case KEY_LEFTCTRL:   return HX_MOD_L_CTRL;
-        case KEY_RIGHTCTRL:  return HX_MOD_R_CTRL;
-        case KEY_LEFTSHIFT:  return HX_MOD_L_SHIFT;
-        case KEY_RIGHTSHIFT: return HX_MOD_R_SHIFT;
-        case KEY_FN:         return HX_MOD_FN;
-        default:             return 0;
-    }
-}
-
-// Maps Linux evdev KEY_* (and X11 evdev keycode - 8) to canonical ANSI keycode in src/hotkey.blood.
-int hx_evdev_to_ansi_keycode(uint32_t code) {
-    switch (code) {
-        case KEY_A: return 0;   case KEY_S: return 1;   case KEY_D: return 2;   case KEY_F: return 3;
-        case KEY_H: return 4;   case KEY_G: return 5;   case KEY_Z: return 6;   case KEY_X: return 7;
-        case KEY_C: return 8;   case KEY_V: return 9;   case KEY_B: return 11;  case KEY_Q: return 12;
-        case KEY_W: return 13;  case KEY_E: return 14;  case KEY_R: return 15;  case KEY_Y: return 16;
-        case KEY_T: return 17;  case KEY_1: return 18;  case KEY_2: return 19;  case KEY_3: return 20;
-        case KEY_4: return 21;  case KEY_6: return 22;  case KEY_5: return 23;  case KEY_EQUAL: return 24;
-        case KEY_9: return 25;  case KEY_7: return 26;  case KEY_MINUS: return 27; case KEY_8: return 28;
-        case KEY_0: return 29;  case KEY_RIGHTBRACE: return 30; case KEY_O: return 31;
-        case KEY_U: return 32;  case KEY_LEFTBRACE: return 33;  case KEY_I: return 34;
-        case KEY_P: return 35;  case KEY_ENTER: return 36;      case KEY_L: return 37;
-        case KEY_J: return 38;  case KEY_APOSTROPHE: return 39; case KEY_K: return 40;
-        case KEY_SEMICOLON: return 41; case KEY_BACKSLASH: return 42; case KEY_COMMA: return 43;
-        case KEY_SLASH: return 44;     case KEY_N: return 45;   case KEY_M: return 46;
-        case KEY_DOT: return 47;       case KEY_TAB: return 48; case KEY_SPACE: return 49;
-        case KEY_GRAVE: return 50;     case KEY_BACKSPACE: return 51; case KEY_ESC: return 53;
-        case KEY_CAPSLOCK: return 57;
-        case KEY_F5: return 96;  case KEY_F6: return 97;  case KEY_F7: return 98;  case KEY_F3: return 99;
-        case KEY_F8: return 100; case KEY_F9: return 101; case KEY_F11: return 103; case KEY_F13: return 105;
-        case KEY_F14: return 107; case KEY_F10: return 109; case KEY_F12: return 111; case KEY_F15: return 113;
-        case KEY_INSERT: return 114; case KEY_HOME: return 115; case KEY_PAGEUP: return 116;
-        case KEY_DELETE: return 117; case KEY_END: return 119;  case KEY_PAGEDOWN: return 121;
-        case KEY_F4: return 118; case KEY_F2: return 120; case KEY_F1: return 122;
-        case KEY_LEFT: return 123; case KEY_RIGHT: return 124; case KEY_DOWN: return 125; case KEY_UP: return 126;
-        default: return -1;
-    }
-}
-
 typedef struct { uint64_t kind, key_code, mods, t_ns; } HkEvent;
 
 typedef struct HexHotkey {
@@ -169,9 +37,10 @@ typedef struct HexHotkey {
     atomic_bool          stop, active_tap, session_active, overflow;
     atomic_bool          caps_lock_enabled, middle_mouse_enabled, wake_all;
     atomic_uint_fast64_t wake_mod_keys_lo, wake_mod_keys_hi;
-    atomic_uint_fast64_t wake_plain_keys_lo, wake_plain_keys_hi, wake_bare_mods;
+    atomic_uint_fast64_t wake_plain_keys_lo, wake_plain_keys_hi, wake_bare_mods, mask_mods;
     atomic_uint_fast64_t live_mods, w, r;
     HxMiddlePress        middle;
+    HxMaskTap            mask;
     HkEvent              ring[HK_RING_CAP];
 } HexHotkey;
 
@@ -210,7 +79,7 @@ static bool hk_bare_mod_matches(uint64_t mods, uint64_t spec) {
 static bool hk_should_wake(const HexHotkey *h, uint64_t kind, uint64_t kc, uint64_t mods, uint64_t used, bool ovf) {
     if (ovf || used >= (HK_RING_CAP / 2u)) return true;
     if (atomic_load_explicit(&h->wake_all, memory_order_acquire)) return true;
-    if (kind == 8u || kind == 9u || kind == 10u) return true;
+    if (kind == 8u || kind == 9u || kind == 10u || kind == 11u) return true;
     if (kind == 3u) return hk_bare_mod_matches(mods, atomic_load_explicit(&h->wake_bare_mods, memory_order_acquire));
     if (kind == 1u) {
         if (kc >= 128u) return true;
@@ -326,7 +195,12 @@ static void on_xrecord(char *priv, HxXRecData *d) {
             int phase = hx_x11_middle_mouse_event(&h->middle, mid_on, d->data, data_bytes);
             if (phase >= 0) push_event(h, 9u, (uint64_t)phase, atomic_load_explicit(&h->live_mods, memory_order_relaxed));
         } else if ((type == 2 || type == 3) && detail >= 8) {
+            uint64_t spec = atomic_load_explicit(&h->mask_mods, memory_order_acquire);
+            bool held = hk_bare_mod_matches(atomic_load_explicit(&h->live_mods, memory_order_relaxed), spec);
             handle_evdev_key(h, (uint32_t)(detail - 8), type == 2 ? 1 : 0);
+            uint64_t mods = atomic_load_explicit(&h->live_mods, memory_order_relaxed);
+            if (!held && hx_mask_wanted(mods) && !(mods & ~(spec & 0x1FFuLL)) && hk_bare_mod_matches(mods, spec))
+                hx_mask_tap(&h->mask);
         } else if ((type == 4 || type == 5) && (detail == 1 || detail == 3)) {
             handle_evdev_key(h, detail == 1 ? BTN_LEFT : BTN_RIGHT, type == 4 ? 1 : 0);
         }
@@ -359,6 +233,7 @@ static bool run_x11_loop(HexHotkey *h) {
         int (*free_ctx)(void *, unsigned long) = dlsym(xtst, "XRecordFreeContext");
         int (*xfree)(void *) = dlsym(x11, "XFree");
         g_xrec_free_data = dlsym(xtst, "XRecordFreeData");
+        h->mask = hx_mask_open(x11, xtst, ctrl);
 
         int maj = 0, min = 0;
         if (qver && alloc_r && create_ctx && enable_async && proc_rep && disable_ctx && free_ctx &&
@@ -464,7 +339,7 @@ static bool evdev_try_add(const char *name, int *fds, dev_t *rdevs, uint32_t *de
     while (slot < HK_MAX_EVDEV && fds[slot] >= 0) slot++;
     if (slot == HK_MAX_EVDEV) return false;
     char path[64];
-    if (snprintf(path, sizeof(path), "/dev/input/%s", name) >= (int)sizeof(path)) return false;
+    if (HX_EVDEV_DIR[0] == '\0' || snprintf(path, sizeof(path), "%s/%s", HX_EVDEV_DIR, name) >= (int)sizeof(path)) return false;
     if (scan) scan->seen++;
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
@@ -490,9 +365,9 @@ static bool evdev_try_add(const char *name, int *fds, dev_t *rdevs, uint32_t *de
 static size_t scan_evdev_dir(int *fds, dev_t *rdevs, uint32_t *dev_mods,
                              struct pollfd *pfds, HxEvdevScan *scan) {
     if (scan) { scan->seen = 0; scan->perm_denied = 0; }
-    DIR *d = opendir("/dev/input");
+    DIR *d = HX_EVDEV_DIR[0] != '\0' ? opendir(HX_EVDEV_DIR) : NULL;
     if (!d) {
-        if (scan && (errno == EACCES || errno == EPERM)) { scan->seen = 1; scan->perm_denied = 1; }
+        if (HX_EVDEV_DIR[0] != '\0' && scan && (errno == EACCES || errno == EPERM)) { scan->seen = 1; scan->perm_denied = 1; }
         return 0;
     }
     size_t added = 0;
@@ -609,21 +484,21 @@ static void run_evdev_loop(HexHotkey *h) {
     int fds[HK_MAX_EVDEV];
     dev_t rdevs[HK_MAX_EVDEV] = { 0 };
     for (size_t i = 0; i < HK_MAX_EVDEV; i++) fds[i] = -1;
-    int ino_fd = hx_evdev_watch_open("/dev/input");
+    int ino_fd = HX_EVDEV_DIR[0] != '\0' ? hx_evdev_watch_open(HX_EVDEV_DIR) : -1;
     HxEvdevScan scan = { 0, 0 };
     size_t n = scan_evdev_dir(fds, rdevs, NULL, NULL, &scan);
     if (n == 0) {
         if (ino_fd >= 0) close(ino_fd);
         if (hx_evdev_should_warn_perm(n, scan.seen, scan.perm_denied) &&
-            !atomic_exchange_explicit(&g_evdev_perm_warned, true, memory_order_acq_rel)) {
-            fprintf(stderr,
-                    "nyx: warning: cannot open /dev/input/event* (permission denied); "
-                    "global hotkeys are disabled on Wayland unless your user is in the 'input' group\n");
-        }
+            !atomic_exchange_explicit(&g_evdev_perm_warned, true, memory_order_acq_rel))
+            fprintf(stderr, "nyx: no access to /dev/input/event*; leaving shortcuts to the desktop\n");
         return;
     }
     run_evdev_fds(h, fds, rdevs, ino_fd);
 }
+
+static void on_shortcut(void *ud, uint64_t which, bool down) { push_event((HexHotkey *)ud, 11u, which, down ? 1u : 0u); }
+static void on_shortcuts_ready(void *ud, bool ready) { hk_signal_ready((HexHotkey *)ud, ready); }
 
 static void *hotkey_main(void *arg) {
     HexHotkey *h = (HexHotkey *)arg;
@@ -636,6 +511,8 @@ static void *hotkey_main(void *arg) {
     } else if (!(!hx_is_wayland() && run_x11_loop(h))) {
         // Prefer evdev on pure Wayland; on X11 prefer XRecord (no input-group requirement).
         run_evdev_loop(h);
+        hk_signal_ready(h, false); // the desktop may ask the user first, so don't hold up the caller
+        hx_keys_run(h->stop_pipe[0], &h->stop, on_shortcut, on_shortcuts_ready, h);
     }
     hk_signal_ready(h, false);
     return NULL;
@@ -650,7 +527,7 @@ uint64_t hex_mac_hotkey_trusted(void) {
     for (size_t i = 0; i < HK_MAX_EVDEV; i++) fds[i] = -1;
     size_t n = scan_evdev_dir(fds, rdevs, NULL, NULL, NULL);
     for (size_t i = 0; i < HK_MAX_EVDEV; i++) { if (fds[i] >= 0) close(fds[i]); }
-    return n > 0 ? 1u : 0u;
+    return n > 0 || hex_mac_linux_shortcuts_state() == HX_KEYS_BOUND ? 1u : 0u;
 }
 
 uint64_t hex_mac_hotkey_is_active(uint64_t handle) {
@@ -753,6 +630,8 @@ uint64_t hex_mac_hotkey_set_wake_filter(uint64_t handle, uint64_t wake_all, uint
     atomic_store_explicit(&h->wake_plain_keys_lo, plain_keys_lo, memory_order_release);
     atomic_store_explicit(&h->wake_plain_keys_hi, plain_keys_hi, memory_order_release);
     atomic_store_explicit(&h->wake_bare_mods, bare_mod_spec, memory_order_release);
+    // Kept while everything wakes Nyx, so the tap that ends a hands-free dictation is masked too.
+    if (wake_all == 0 || bare_mod_spec != 0) atomic_store_explicit(&h->mask_mods, bare_mod_spec, memory_order_release);
     atomic_store_explicit(&h->wake_all, wake_all != 0, memory_order_release);
     return 1u;
 }

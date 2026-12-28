@@ -238,15 +238,15 @@ test "keycap platform: Mac, Linux, and Windows labels, badges, and unchanged slu
     let lfn = hotkey_keycaps_for(HotkeyBinding.fn_hold(), .Linux)
     assert lfn.len() == 1 && lfn[0].label == "Fn" && lfn[0].symbol.is_empty()
 
-    // Permission banner copy adapts off macOS and hides the dead Open Settings button on Linux.
+    // Permission banner copy adapts off macOS.
     assert privacy_pane_title_for(.InputMonitoring, .Mac) == "Input Monitoring"
-    assert privacy_pane_title_for(.InputMonitoring, .Linux) == "Input device"
+    assert privacy_pane_title_for(.InputMonitoring, .Linux) == "Shortcut"
     assert privacy_pane_title_for(.InputMonitoring, .Windows) == "Global hotkey"
-    assert privacy_pane_reason_for(.InputMonitoring, "Nyx", .Linux).contains("input group")
-    assert privacy_pane_has_settings_button_for(.InputMonitoring, .Mac)
-    assert !privacy_pane_has_settings_button_for(.InputMonitoring, .Linux)
-    assert privacy_pane_has_settings_button_for(.InputMonitoring, .Windows)
-    assert privacy_pane_has_settings_button_for(.Microphone, .Linux)
+    let none = PermissionsSnap { ax_ok: false, input_ok: false }
+    for kp in [KeycapPlatform.Mac, .Windows] {
+        assert privacy_pane_ask(.InputMonitoring, none, "Nyx", kp).button == "Open Settings"
+    }
+    assert privacy_pane_ask(.Microphone, none, "Nyx", .Linux).button == "Open Settings"
 
     // Sidebar badge width stays 22 pt on Mac and fits Ctrl+K / Ctrl+/ without clipping elsewhere.
     assert sidebar_badge_w("⌘K", .Mac) == 22.0

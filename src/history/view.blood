@@ -473,10 +473,11 @@ priv fn history_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> History
 }
 
 /// Friendly app name from a bundle identifier or Windows `.exe`
-/// (`com.tinyspeck.slackmacgap` -> `Slack`, `Code.exe` -> `VS Code`).
+/// (`com.tinyspeck.slackmacgap` -> `Slack`, `Code.exe` -> `VS Code`). Empty when the app isn't
+/// known: GNOME, for one, doesn't tell.
 priv fn app_display_name(bundle: str) -> str {
     let trimmed = bundle.trim()
-    if trimmed.len() == 0 { return "Terminal" }
+    if trimmed.len() == 0 { return "" }
     let base_start: u64 = 0
     for i in 0..trimmed.len() {
         let b = trimmed.byte(i)
@@ -701,12 +702,14 @@ priv fn draw_history_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
                 push_text(mut fb, mut tb, title_rect, clip, meeting_truncate_w(shown, line_w, DS_FONT_BODY, 1.0), DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_primary)
             }
             push_text(mut fb, mut tb, ui.Rect.new(row.x + row.w - rail - age_w, row.y + 10.5, age_w, 16.0), clip, history_format_age(entry.created_ms, now_ms), DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_RIGHT, ink3)
+            let app = app_display_name(entry.app_bundle)
+            let from = if app.is_empty() { "Dictation" } else if split { "Dictation · ${app}" } else { app }
             let meta = if split {
-                "Dictation · ${app_display_name(entry.app_bundle)}${hist_diff_badge(st.hist_view_mode, entry)}"
+                "${from}${hist_diff_badge(st.hist_view_mode, entry)}"
             } else if entry.asr_ms > 0 {
-                "${app_display_name(entry.app_bundle)}  ·  ${plural(entry.word_count, "word", "words")}  ·  ${format_duration_s(entry.duration_ms)}  ·  ${entry.asr_ms} ms"
+                "${from}  ·  ${plural(entry.word_count, "word", "words")}  ·  ${format_duration_s(entry.duration_ms)}  ·  ${entry.asr_ms} ms"
             } else {
-                "${app_display_name(entry.app_bundle)}  ·  ${plural(entry.word_count, "word", "words")}  ·  ${format_duration_s(entry.duration_ms)}"
+                "${from}  ·  ${plural(entry.word_count, "word", "words")}  ·  ${format_duration_s(entry.duration_ms)}"
             }
             let just_copied = st.copied_id == entry.id && now_ms < st.copied_until_ms
             let show_actions = !split && (sel || hot || just_copied)

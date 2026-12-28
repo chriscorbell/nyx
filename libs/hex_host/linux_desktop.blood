@@ -1,0 +1,154 @@
+/// What a Wayland desktop does for Nyx once the user said yes: watch its shortcuts
+/// (`linux/shortcuts_linux.c`) and press the paste keys (`linux/portal_linux.c`). It only listens
+/// to an app it has a desktop entry for, so one is added when Nyx wasn't installed from a package.
+namespace hex_host
+
+/// `com.chriscorbell.nyx` is `HX_PORTAL_APP_ID` in `linux/portal_linux.h`.
+priv const LINUX_ENTRY_FILE: str = "applications/com.chriscorbell.nyx.desktop"
+/// KDE looks up a title bar's icon by the name the window goes by, which is `nyx`.
+priv const LINUX_WINDOW_ENTRY_FILE: str = "applications/nyx.desktop"
+
+priv fn linux_on_gnome() -> bool needs { std.sys.Env } {
+    linux_contains_ascii_ci(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "", "gnome")
+}
+
+priv fn linux_on_kde() -> bool needs { std.sys.Env } {
+    linux_contains_ascii_ci(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "", "kde")
+}
+
+/// `wtype` types through a protocol neither GNOME nor KDE has, even when it's installed.
+priv fn linux_wtype_works() -> bool needs { std.sys.Env, std.sys.Fs } {
+    !linux_on_gnome() && !linux_on_kde() && linux_has_cmd("wtype")
+}
+
+/// The body of Nyx's own entry, which also puts it in the app menu, or of the hidden one that only
+/// lends its icon to the window.
+priv fn linux_entry_text(exe: str, icon: str, in_menu: bool) -> str {
+    let esc = linux_escape_desktop_exec(exe)
+    let tail = if in_menu { "Categories=Utility;Accessibility;\nStartupWMClass=nyx" } else { "NoDisplay=true" }
+    "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Nyx\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nIcon=${icon}\nTerminal=false\n${tail}\nX-Hex-Managed=true\n"
+}
+
+priv fn linux_entry_in_system() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dirs = std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+    for dir in dirs.split(":") {
+        if dir.starts_with("/") && linux_stat_follow("${dir}/${LINUX_ENTRY_FILE}") is .Some { return true }
+    }
+    false
+}
+
+/// Makes sure the desktop knows this Nyx.
+priv fn linux_add_entry() -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc }
+{
+    if linux_entry_in_system() { return true }
+    let .Some(data) = linux_xdg_data_home() else { return false }
+    let .Some(exe) = linux_self_exe() else { return false }
+    if linux_has_control_byte(exe) { return false }
+    let icon = match linux_find_resources_dir() {
+        .Some(res) => "${res}/icons/ruby.png"
+        .None => "nyx"
+    }
+    let _ = linux_write_entry("${data}/${LINUX_WINDOW_ENTRY_FILE}", linux_entry_text(exe, icon, false))
+    linux_write_entry("${data}/${LINUX_ENTRY_FILE}", linux_entry_text(exe, icon, true))
+}
+
+/// True when `path` holds an entry afterwards. One that isn't Nyx's own is never touched.
+priv fn linux_write_entry(path: str, text: str) -> bool
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc }
+{
+    if (try std.sys.Fs.lstat(path)) is .Ok(_st) {
+        let (managed, _hidden) = linux_autostart_inspect(path)
+        if !managed { return true }
+    }
+    let .Some((dir, _leaf)) = linux_split_parent_leaf(path) else { return false }
+    linux_mkdir_p(dir, 0o700u32) && linux_write_file_atomic_impl(path, text, LINUX_AUTOSTART_MAX, true)
+}
+
+/// Opens the page where the user can change Nyx's keys. GNOME (up to 50 at least) has one for each
+/// app, but doesn't open it through the portal.
+priv fn linux_open_shortcut_settings() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim } {
+    if linux_on_gnome() && linux_has_cmd("gnome-control-center") {
+        let args: [str; 2] = ["applications", "com.chriscorbell.nyx"]
+        if linux_spawn_detached("gnome-control-center", args) { return true }
+    }
+    LinuxShim.shortcuts_configure() != 0
+}
+
+/// Reads one of GNOME's keyboard settings: "uint32 500" and "true" as 500 and 1.
+priv fn linux_keyboard_setting(key: str) -> u64 needs { std.sys.Process } {
+    let args: [str; 3] = ["get", "org.gnome.desktop.peripherals.keyboard", key.clone()]
+    let .Some(raw) = linux_spawn_capture("gsettings", args, 64, 500) else { return 0 }
+    let .Ok(text) = try std.text.from_utf8(raw) else { return 0 }
+    linux_setting_number(text)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn linux_setting_number(text: str) -> u64 {
+    if text.contains("true") { return 1 }
+    let from: u64 = 0
+    // The type comes first and has digits of its own.
+    for i in 0..text.len() { if text.byte(i) == ' ' { from = i + 1 } }
+    let n: u64 = 0
+    for i in from..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { break }
+        n = n * 10 + (c - '0').to_u64()
+        if n > 100_000 { return 0 }
+    }
+    n
+}
+
+/// How long until a held key repeats and how far apart repeats are, in milliseconds
+/// (`delay << 32 | gap`). GNOME's shortcuts repeat as well; 0 where they don't.
+priv fn linux_key_repeat() -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !linux_on_gnome() || !linux_has_cmd("gsettings") || linux_keyboard_setting("repeat") == 0 { return 0 }
+    (linux_keyboard_setting("delay") << 32) | linux_keyboard_setting("repeat-interval")
+}
+
+@target(os: "linux")
+@export("hex_mac_desktop_state")
+pub fn linux_desktop_state() -> u64 {
+    provide { LinuxShim } {
+        LinuxShim.shortcuts_state() | (LinuxShim.shortcuts_changes() << 16)
+    }
+}
+
+@target(os: "linux")
+@export("hex_mac_desktop_act")
+pub fn linux_desktop_act(what: u64) -> u64 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Random.Live, std.os.Libc, LinuxShim } {
+        match what {
+            DESKTOP_OFFERS => (if LinuxShim.shortcuts_offered() != 0 { DESKTOP_OFFERS_SHORTCUTS } else { 0 })
+                | (if LinuxShim.portal_paste_available() != 0 { DESKTOP_OFFERS_PASTE } else { 0 })
+                | (if linux_on_gnome() { DESKTOP_OFFERS_GNOME } else { 0 })
+            DESKTOP_ASK_PASTE => LinuxShim.portal_paste_ask()
+            DESKTOP_OPEN_SETTINGS => if linux_open_shortcut_settings() { 1 } else { 0 }
+            DESKTOP_ADD_ENTRY => if linux_add_entry() { 1 } else { 0 }
+            DESKTOP_KEY_REPEAT => linux_key_repeat()
+            DESKTOP_CHOOSE_WINDOWS => LinuxShim.choose_windows()
+            DESKTOP_PASTE_ANSWER => LinuxShim.portal_paste_state()
+            _ => 0
+        }
+    }
+}
+
+@target(os: "linux")
+@export("hex_mac_desktop_ask")
+pub fn linux_desktop_ask(dictate: [u8], paste: [u8]) -> u64 {
+    provide { LinuxShim } { LinuxShim.shortcuts_ask(dictate, paste) }
+}
+
+@target(os: "linux")
+@export("hex_mac_desktop_keys")
+pub fn linux_desktop_keys(which: u64, mut out: [u8]) -> u64 {
+    provide { LinuxShim } { LinuxShim.shortcuts_keys(which, mut out) }
+}
+
+test "keyboard settings read as numbers, whatever type comes first" {
+    assert linux_setting_number("uint32 500\n") == 500
+    assert linux_setting_number("30") == 30
+    assert linux_setting_number("true\n") == 1
+    assert linux_setting_number("false\n") == 0
+    assert linux_setting_number("uint32 99999999999") == 0
+}

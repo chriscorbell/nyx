@@ -606,6 +606,9 @@ priv fn linux_active_window_info() -> LinuxWinInfo
         if linux_kde_active_window() is .Some(info) {
             return info
         }
+        // Asking X here starts Xwayland on these desktops, which takes a second or never ends, and
+        // it only knows the old X apps.
+        if linux_on_gnome() || linux_on_kde() { return LinuxWinInfo { app: "", title: "", pid: 0, has_app: false } }
     }
     provide { std.mem.Arena } {
         let app_buf: [u8] = std.slice.new<u8>(256, 0u8)

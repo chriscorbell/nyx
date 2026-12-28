@@ -45,11 +45,16 @@ pub struct LiveHudState {
     priv pill_height_pt: f32 = 28.0
     priv live_words_max_width: u32 = LIVE_WORDS_DEFAULT_WIDTH
     priv anchor_pref: Option<HudAnchor> = Option<HudAnchor>.None
+    /// The pill can be clicked. Not on a Wayland layer, where the mouse goes right through it.
+    priv clicks: bool = true
     priv layer_shell: bool = false
     priv layer_top: bool = false
     priv layer_output: Option<u32> = Option<u32>.None
     priv layer_conn: str = ""
     priv layer_retry_after_ns: u64 = 0
+    priv layer_was_hidden: bool = false
+    priv layer_is_kde: bool = false
+    priv layer_shown: bool = false
     priv haptics_enabled: bool = true
     priv preview_until_ns: u64 = 0
     priv preview_start_ns: u64 = 0
@@ -139,6 +144,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let cli_hotkey = launch.cli_hotkey
     let cli_scope = launch.cli_scope
     let open_settings = launch.open_settings
+    let clicks = host_choose_windows()
     let ctl: u64 = match acquire_live_ctl_socket(sock_path) { .Ok(ch) => ch, .Err(code) => return code }
     defer { host_ctl_close(ctl) }
     let db = try {
@@ -153,7 +159,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
 
     let init_anchor = load_anchor_pref(mut db)
     let (init_wl_conn, init_wl_out) = if std.os.linux() { host_wayland_focused_output() } else { ("", Option<u32>.None) }
-    let (hud, init_layer_shell) = open_hud_surface(HUD_WIN_W, HUD_WIN_H, init_anchor, init_wl_out)
+    let (hud, init_layer_shell) = open_hud_surface(HUD_WIN_W, HUD_WIN_H, init_anchor, init_wl_out, clicks)
     if !hud.is_open() {
         std.sys.Stdio.eprintln("error: failed to create OverlayHud window")
         return 1u8
@@ -178,19 +184,25 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         resources,
         LiveStartupFlags { model_pinned: launch.model_pinned, no_model, shader_pending, cleanup_available: false, use_env_hex_dirs: true },
     )
+    hs.clicks = clicks
     hs.layer_shell = init_layer_shell
     hs.layer_top = hud_wayland_is_top(init_anchor)
     hs.layer_output = init_wl_out
     hs.layer_conn = move init_wl_conn
+    hs.layer_is_kde = std.os.linux() && hud_wayland_is_kde(
+        std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "",
+        std.sys.Env.var("KDE_FULL_SESSION") ?? "",
+    )
     if init_layer_shell { hs.caption_above = !hs.layer_top }
     let cleanup_loader = if no_model { CleanupLoader {} } else { cleanup_start(live_model_dirs(ls)) }
 
+    if ls.desktop.on { desktop_suggest(ls) }
     let hk = host_hotkey_start()
     if hk == 0 {
         let hk_hint = if std.os.macos() {
             " (grant Input Monitoring / Accessibility)"
         } else if std.os.linux() {
-            " (add your user to the input group on Wayland)"
+            " (Wayland needs a yes from the desktop, or your user in the input group)"
         } else {
             ""
         }
@@ -343,7 +355,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             let comp_evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(if comp_open { 32 } else { 0 }, zero_host_event())
             let preview_hud = pre_ns < app.hud.preview_until_ns && app.hud.mode is .Hidden
             let pre_eff_mode = effective_hud_mode(app.hud.mode, app.settings.hud_visible, preview_hud, app.history.appearance.state, app.settings.live_preview)
-            let reveal_now = !(pre_eff_mode is .Hidden) && !app.hud.visible
+            let reveal_now = !(pre_eff_mode is .Hidden) && !app.hud.visible && (!app.hud.layer_shell || hud_wayland_can_retry(pre_ns, app.hud.layer_retry_after_ns))
             let settings_live = app.history_open && (appearance_scope_visible(app.history, app.settings.hud_visible, app.settings.live_preview) || loop_st.anim_live || app.settings.recorder.active)
             let fast = app.hud.visible || preview_hud || settings_live || is_act || app.machine.is_showing_error() || app.pending_paste is .Some || app.paste_gate.has_pending_restore() || app.pending_cleanup is .Some || polish_is_pending(app) || app.paste_picker.gesture.held || app.paste_picker.pending_item is .Some || app.settings.matcher.chord_held
             let tight_handoff = app.machine.phase is .Finalizing || app.pending_cleanup is .Some || polish_is_pending(app)
@@ -384,6 +396,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             }
             if app.paste_picker.win is .Some(w) && !w.headless && wait_ms > 4 { wait_ms = 4 }
             wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.paste_picker.gesture.next_deadline_ns())
+            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.settings.desktop.next_deadline_ns())
             if (app.meetings.menu_state is .Recording) && wait_ms > 32 { wait_ms = 32 }
             if app.history_open && companion_needs_tab_scan(app.history) { wait_ms = 0 }
             let pause_dl = app.settings.pause.next_deadline_ns()
@@ -471,6 +484,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         if app.running { handle_hud_action(mut app, hud_action, now_ns, mut events) }
         let triggers = HotkeyTriggers {}
         if app.running {
+            if std.os.linux() { desktop_tick(mut app, now_ns, mut db) }
             let rec = drain_hotkeys(hk, mut app.settings, app.machine, now_ns, app.paste_picker.open, mut triggers, mut app.paste_picker.gesture, mut events)
             apply_recorder_result(mut app, rec, mut db)
         }

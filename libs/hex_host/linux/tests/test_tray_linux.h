@@ -1,0 +1,177 @@
+// Included exclusively by test_linux_host.c.
+// The tray icon and its menu over a caller-supplied private `dbus-daemon --session` (NYX_TEST_SNI_DBUS=1).
+#ifndef HEX_TEST_TRAY_LINUX_H
+#define HEX_TEST_TRAY_LINUX_H
+
+static bool sni_dbus_call(const char *dest, const char *method, const char *a1, const char *a2,
+                          char *out, size_t cap) {
+    char dest_arg[128];
+    snprintf(dest_arg, sizeof(dest_arg), "--dest=%s", dest);
+    char *argv[10] = {
+        "dbus-send", "--session", "--print-reply", dest_arg,
+        "/StatusNotifierItem", (char *)method, (char *)a1, (char *)a2, NULL, NULL
+    };
+    ssize_t n = hx_spawn_capture(argv, out, cap, 2000);
+    return n > 0;
+}
+
+static bool menu_dbus_call(const char *dest, const char *method, const char *a1, const char *a2, const char *a3,
+                           char *out, size_t cap) {
+    char dest_arg[128], full[96];
+    snprintf(dest_arg, sizeof(dest_arg), "--dest=%s", dest);
+    snprintf(full, sizeof(full), "com.canonical.dbusmenu.%s", method);
+    char *argv[] = { "dbus-send", "--session", "--print-reply", dest_arg, "/MenuBar", full,
+                     (char *)a1, (char *)a2, (char *)a3, NULL };
+    return hx_spawn_capture(argv, out, cap, 2000) > 0;
+}
+
+// The menu a tray draws, and what comes back when something in it is clicked.
+static void check_tray_menu(uint64_t tray, const char *dest) {
+    static const char spec[] =
+        "H\tReady\nS\nI\t1\t0\t1\t\t\tToggle Dictation\twaveform\n"
+        "B\tMicrophone\nI\t301\t1\t1\t\t\tDesk_mic\nI\t302\t0\t1\t\t\tHeadset\nE\n"
+        "I\t5\t0\t0\tv\tos\tPaste Last Dictation\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
+    char buf[16384];
+    assert(hex_mac_status_set_menu(tray, (const uint8_t *)spec, sizeof(spec) - 1) == 1u);
+    assert(menu_dbus_call(dest, "GetLayout", "int32:0", "int32:-1", "array:string:", buf, sizeof(buf)));
+    assert(strstr(buf, "\"Ready\"") && strstr(buf, "\"Toggle Dictation\"") && strstr(buf, "\"separator\""));
+    assert(strstr(buf, "\"Desk__mic\"") && strstr(buf, "\"checkmark\"") && strstr(buf, "\"submenu\""));
+    // One level down has the submenu, but not what's in it.
+    assert(menu_dbus_call(dest, "GetLayout", "int32:0", "int32:1", "array:string:", buf, sizeof(buf)));
+    assert(strstr(buf, "\"Microphone\"") && !strstr(buf, "\"Headset\""));
+    assert(menu_dbus_call(dest, "GetGroupProperties", "array:int32:302", "array:string:", NULL, buf, sizeof(buf)));
+    assert(strstr(buf, "\"Headset\"") && !strstr(buf, "\"Quit Nyx\""));
+
+    assert(hex_mac_status_poll(tray) == 0);
+    assert(menu_dbus_call(dest, "Event", "int32:302", "string:hovered", "variant:int32:0", buf, sizeof(buf)));
+    assert(menu_dbus_call(dest, "Event", "int32:5", "string:clicked", "variant:int32:0", buf, sizeof(buf)));
+    assert(hex_mac_status_poll(tray) == 0);
+    assert(menu_dbus_call(dest, "Event", "int32:302", "string:clicked", "variant:int32:0", buf, sizeof(buf)));
+    assert(hex_mac_status_poll(tray) == 302u && hex_mac_status_poll(tray) == 0);
+}
+
+static void test_sni_mode_mapping_and_dbus(void) {
+    assert(strcmp(hx_sni_mode_icon(0), "nyx-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(1), "nyx-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(2), "nyx-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(3), "dialog-error-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(4), "nyx-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(5), "call-start-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(99), "nyx-symbolic") == 0);
+
+    assert(strcmp(hx_sni_mode_title(0), "Nyx") == 0);
+    assert(strcmp(hx_sni_mode_title(1), "Nyx (Listening)") == 0);
+    assert(strcmp(hx_sni_mode_title(2), "Nyx (Processing)") == 0);
+    assert(strcmp(hx_sni_mode_title(3), "Nyx (Error)") == 0);
+    assert(strcmp(hx_sni_mode_title(4), "Nyx (Recording)") == 0);
+    assert(strcmp(hx_sni_mode_title(5), "Nyx (Call Detected)") == 0);
+    assert(strcmp(hx_sni_mode_title(99), "Nyx") == 0);
+
+    // Optional live smoke test against a caller-supplied private dbus-daemon --session.
+    const char *run_dbus = getenv("NYX_TEST_SNI_DBUS");
+    if (!run_dbus || strcmp(run_dbus, "1") != 0) return;
+    assert(getenv("DBUS_SESSION_BUS_ADDRESS") != NULL);
+
+    typedef struct { const char *name; const char *message; unsigned flags; void *pad[5]; } DbErr;
+    void *lib = dlopen("libdbus-1.so.3", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
+    assert(lib != NULL);
+    void (*err_init)(DbErr *) = dlsym(lib, "dbus_error_init");
+    uint32_t (*err_is_set)(const DbErr *) = dlsym(lib, "dbus_error_is_set");
+    void (*err_free)(DbErr *) = dlsym(lib, "dbus_error_free");
+    void *(*bus_get)(int, DbErr *) = dlsym(lib, "dbus_bus_get_private");
+    void (*set_exit)(void *, uint32_t) = dlsym(lib, "dbus_connection_set_exit_on_disconnect");
+    void (*add_match)(void *, const char *, DbErr *) = dlsym(lib, "dbus_bus_add_match");
+    void (*conn_flush)(void *) = dlsym(lib, "dbus_connection_flush");
+    uint32_t (*conn_rw)(void *, int) = dlsym(lib, "dbus_connection_read_write");
+    void *(*conn_pop)(void *) = dlsym(lib, "dbus_connection_pop_message");
+    uint32_t (*is_sig)(void *, const char *, const char *) = dlsym(lib, "dbus_message_is_signal");
+    void (*msg_unref)(void *) = dlsym(lib, "dbus_message_unref");
+    void (*conn_close)(void *) = dlsym(lib, "dbus_connection_close");
+    void (*conn_unref)(void *) = dlsym(lib, "dbus_connection_unref");
+    assert(err_init && err_is_set && err_free && bus_get && add_match && conn_flush &&
+           conn_rw && conn_pop && is_sig && msg_unref && conn_close && conn_unref);
+
+    DbErr err;
+    err_init(&err);
+    void *obs = bus_get(0, &err);
+    assert(obs != NULL && !err_is_set(&err));
+    if (set_exit) set_exit(obs, 0u);
+    add_match(obs, "type='signal',interface='org.kde.StatusNotifierItem',path='/StatusNotifierItem'", &err);
+    assert(!err_is_set(&err));
+    conn_flush(obs);
+
+    uint64_t tray = hex_mac_status_open();
+    assert(tray != 0);
+    char dest[96], buf[4096];
+    snprintf(dest, sizeof(dest), "org.kde.StatusNotifierItem-%d-1", (int)getpid());
+    bool ready = false;
+    for (int i = 0; i < 40 && !ready; i++) {
+        if (sni_dbus_call(dest, "org.freedesktop.DBus.Introspectable.Introspect", NULL, NULL, buf, sizeof(buf)) &&
+            strstr(buf, "NewIcon") && strstr(buf, "NewTitle")) {
+            ready = true;
+        } else {
+            hex_mac_sleep_ms(25);
+        }
+    }
+    assert(ready);
+    assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
+                         "string:org.kde.StatusNotifierItem", "string:IconName", buf, sizeof(buf)));
+    assert(strstr(buf, "\"nyx-symbolic\"") != NULL);
+
+    int new_icon = 0, new_title = 0;
+    // 0 -> 1 (Listening): both IconName and Title change.
+    assert(hex_mac_status_set_mode(tray, 1u) == 1u);
+    for (int i = 0; i < 40 && (new_icon < 1 || new_title < 1); i++) {
+        assert(conn_rw(obs, 50));
+        void *m;
+        while ((m = conn_pop(obs)) != NULL) {
+            if (is_sig(m, "org.kde.StatusNotifierItem", "NewIcon")) new_icon++;
+            if (is_sig(m, "org.kde.StatusNotifierItem", "NewTitle")) new_title++;
+            msg_unref(m);
+        }
+    }
+    assert(new_icon == 1 && new_title == 1);
+    assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.GetAll",
+                         "string:org.kde.StatusNotifierItem", NULL, buf, sizeof(buf)));
+    assert(strstr(buf, "nyx-active-symbolic") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
+    assert(strstr(buf, "IconThemePath") != NULL && strstr(buf, "/MenuBar") != NULL);
+    check_tray_menu(tray, dest);
+
+    // 1 -> 4 (Recording): same IconName, new Title -> only NewTitle fires.
+    assert(hex_mac_status_set_mode(tray, 4u) == 1u);
+    for (int i = 0; i < 40 && new_title < 2; i++) {
+        assert(conn_rw(obs, 50));
+        void *m;
+        while ((m = conn_pop(obs)) != NULL) {
+            if (is_sig(m, "org.kde.StatusNotifierItem", "NewIcon")) new_icon++;
+            if (is_sig(m, "org.kde.StatusNotifierItem", "NewTitle")) new_title++;
+            msg_unref(m);
+        }
+    }
+    assert(new_icon == 1 && new_title == 2);
+    assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
+                         "string:org.kde.StatusNotifierItem", "string:Title", buf, sizeof(buf)));
+    assert(strstr(buf, "Nyx (Recording)") != NULL);
+
+    // 4 -> 0 (Idle): both IconName and Title change back.
+    assert(hex_mac_status_set_mode(tray, 0u) == 1u);
+    for (int i = 0; i < 40 && (new_icon < 2 || new_title < 3); i++) {
+        assert(conn_rw(obs, 50));
+        void *m;
+        while ((m = conn_pop(obs)) != NULL) {
+            if (is_sig(m, "org.kde.StatusNotifierItem", "NewIcon")) new_icon++;
+            if (is_sig(m, "org.kde.StatusNotifierItem", "NewTitle")) new_title++;
+            msg_unref(m);
+        }
+    }
+    assert(new_icon == 2 && new_title == 3);
+
+    assert(hex_mac_status_close(tray) == 1u);
+    conn_close(obs);
+    conn_unref(obs);
+    err_free(&err);
+    dlclose(lib);
+    printf("ok: SNI live D-Bus signals verified (NewIcon=%d, NewTitle=%d)\n", new_icon, new_title);
+}
+
+#endif

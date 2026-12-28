@@ -28,7 +28,7 @@ priv fn sex_test_label(snap: SettingsSnap, slot: ShortcutSlot) -> str {
 }
 
 priv fn sex_test_row(stage: ui.Rect, snap: SettingsSnap, slot: ShortcutSlot) -> ui.Rect {
-    let sc = extra_settings_shortcuts_card(stage)
+    let sc = extra_settings_shortcuts_card(stage, 4)
     let i: u64 = if slot == ShortcutSlot.PasteLast { 0u64 } else { 1u64 }
     group_row_rect(sc, i, DS_DESC_ROW_H)
 }
@@ -149,7 +149,7 @@ test "extra settings shortcut rows record clear and reset" {
 test "extra settings shortcut card exposes caps lock and middle mouse toggles" {
     let stage = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())
-    let sc = extra_settings_shortcuts_card(stage)
+    let sc = extra_settings_shortcuts_card(stage, 4)
     assert sex_test_click_switch(stage, sc, snap, 2) == .Some(.ToggleCapsLockDictation)
     assert sex_test_click_switch(stage, sc, snap, 3) == .Some(.ToggleMiddleMouseDictation)
 }
@@ -326,7 +326,7 @@ test "Live Words falls back to waveform and reserves Appearance note when stream
 test "Setup card shows Import from Hex 3 and status note only when cached source exists" {
     let anchor = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())
-    let ibtn = extra_settings_import_button(anchor)
+    let ibtn = extra_settings_import_button(anchor, 4)
     assert extra_settings_click(anchor, snap, ibtn.x + ibtn.w * 0.5, ibtn.y + ibtn.h * 0.5) is .None
     snap.hex_import_available = true
     assert extra_settings_click(anchor, snap, ibtn.x + ibtn.w * 0.5, ibtn.y + ibtn.h * 0.5) == .Some(.ImportFromHex)
@@ -340,10 +340,10 @@ test "Setup card shows Import from Hex 3 and status note only when cached source
 test "Setup card Agent setup row hits CopyAgentPrompt and matches print_help and MCP tools" {
     let anchor = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())
-    let card = extra_settings_setup_card(anchor, false)
-    let sbtn = extra_settings_setup_button(anchor)
-    let abtn = extra_settings_agent_prompt_button(anchor)
-    let ibtn = extra_settings_import_button(anchor)
+    let card = extra_settings_setup_card(anchor, 4, false)
+    let sbtn = extra_settings_setup_button(anchor, 4)
+    let abtn = extra_settings_agent_prompt_button(anchor, 4)
+    let ibtn = extra_settings_import_button(anchor, 4)
     assert abtn.y > sbtn.y && abtn.y + abtn.h <= card.y + card.h
     assert ibtn.y > abtn.y
     assert extra_settings_click(anchor, snap, abtn.x + abtn.w * 0.5, abtn.y + abtn.h * 0.5) == .Some(.CopyAgentPrompt)
@@ -356,7 +356,7 @@ test "Setup card Agent setup row hits CopyAgentPrompt and matches print_help and
     st.page_scroll = 10_000.0
     clamp_page_scroll(mut st, snap)
     let lay = general_layout(st.width, snap, general_open_target(st))
-    let gbtn = extra_settings_agent_prompt_button(lay.prefs)
+    let gbtn = extra_settings_agent_prompt_button(lay.prefs, 4)
     let ev = ui.engine.HostEvent {
         kind: ui.engine.EV_DOWN,
         mods: 0,

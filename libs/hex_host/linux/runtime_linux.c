@@ -3,6 +3,7 @@
 // variadic libdbus-1 StatusNotifierItem tray). All POSIX/CLI/XDG/file/paste/download/UI logic
 // lives in pure Blood under libs/hex_host/linux_*.blood.
 #include "linux_util.h"
+#include "tray_linux.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
@@ -245,6 +246,8 @@ typedef struct {
     atomic_uint_fast64_t mode;
     char                 title[128];
     char                 icon[64];
+    HxMenu              *menu;     // Under `mu`.
+    uint32_t             menu_rev; // Under `mu`.
     pthread_mutex_t      mu;
     pthread_t            dbus_th;
     bool                 dbus_started;
@@ -261,43 +264,11 @@ static void status_push(HexStatus *s, uint32_t cmd) {
     }
 }
 
-typedef struct { const char *name; const char *message; unsigned flags; void *pad[5]; } HxDbusErr;
-// Oversized, pointer-aligned mirror of libdbus-1's DBusMessageIter (72 bytes on LP64).
-typedef struct { void *d1; void *d2; uint32_t d3; int d4[9]; void *pad[4]; } HxDbusIter;
-
 #define HX_DBUS_MSG_METHOD_CALL 1
 #define HX_SNI_IFACE   "org.kde.StatusNotifierItem"
 #define HX_PROPS_IFACE "org.freedesktop.DBus.Properties"
 #define HX_INTRO_IFACE "org.freedesktop.DBus.Introspectable"
 #define HX_PEER_IFACE  "org.freedesktop.DBus.Peer"
-
-typedef struct {
-    void        (*err_init)(HxDbusErr *);
-    void        (*err_free)(HxDbusErr *);
-    void       *(*bus_get)(int, HxDbusErr *);
-    int         (*req_name)(void *, const char *, unsigned, HxDbusErr *);
-    void       *(*msg_call)(const char *, const char *, const char *, const char *);
-    void       *(*msg_ret)(void *);
-    void       *(*msg_err)(void *, const char *, const char *);
-    void       *(*msg_sig)(const char *, const char *, const char *);
-    uint32_t    (*msg_append)(void *, int, ...);
-    uint32_t    (*msg_get_args)(void *, HxDbusErr *, int, ...);
-    uint32_t    (*msg_is_call)(void *, const char *, const char *);
-    int         (*msg_get_type)(void *);
-    const char *(*msg_get_path)(void *);
-    void        (*msg_unref)(void *);
-    void        (*iter_init_append)(void *, HxDbusIter *);
-    uint32_t    (*iter_append)(HxDbusIter *, int, const void *);
-    uint32_t    (*iter_open)(HxDbusIter *, int, const char *, HxDbusIter *);
-    uint32_t    (*iter_close)(HxDbusIter *, HxDbusIter *);
-    void        (*iter_abandon)(HxDbusIter *, HxDbusIter *);
-    uint32_t    (*conn_send)(void *, void *, uint32_t *);
-    void        (*conn_flush)(void *);
-    uint32_t    (*conn_rw)(void *, int);
-    void       *(*conn_pop)(void *);
-    void        (*conn_close)(void *);
-    void        (*conn_unref)(void *);
-} HxDbusApi;
 
 typedef struct { const char *name; const char *val; } HxSniStrProp;
 
@@ -358,7 +329,7 @@ static void sni_fill_str_props(uint64_t mode, HxSniStrProp out[HX_SNI_STR_PROP_C
 static const char k_sni_root_xml[] =
     "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" "
     "\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">"
-    "<node><node name=\"StatusNotifierItem\"/></node>";
+    "<node><node name=\"StatusNotifierItem\"/><node name=\"MenuBar\"/></node>";
 
 static const char k_sni_introspect_xml[] =
     "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" "
@@ -372,6 +343,7 @@ static const char k_sni_introspect_xml[] =
     "<property name=\"IconName\" type=\"s\" access=\"read\"/>"
     "<property name=\"IconThemePath\" type=\"s\" access=\"read\"/>"
     "<property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/>"
+    "<property name=\"Menu\" type=\"o\" access=\"read\"/>"
     "<method name=\"ContextMenu\"><arg name=\"x\" type=\"i\" direction=\"in\"/>"
     "<arg name=\"y\" type=\"i\" direction=\"in\"/></method>"
     "<method name=\"Activate\"><arg name=\"x\" type=\"i\" direction=\"in\"/>"
@@ -428,7 +400,7 @@ static void sni_sync_mode(const HxDbusApi *db, void *conn, const HexStatus *s, u
     if (sent && db->conn_flush) db->conn_flush(conn);
 }
 
-static bool sni_append_variant(const HxDbusApi *db, HxDbusIter *it, int type, const char *sig, const void *val) {
+bool hx_dbus_variant(const HxDbusApi *db, HxDbusIter *it, int type, const char *sig, const void *val) {
     HxDbusIter var;
     memset(&var, 0, sizeof(var));
     if (!db->iter_open(it, 'v', sig, &var)) return false;
@@ -439,12 +411,11 @@ static bool sni_append_variant(const HxDbusApi *db, HxDbusIter *it, int type, co
     return db->iter_close(it, &var) != 0;
 }
 
-static bool sni_append_dict_entry(const HxDbusApi *db, HxDbusIter *arr, const char *key,
-                                  int type, const char *sig, const void *val) {
+bool hx_dbus_entry(const HxDbusApi *db, HxDbusIter *arr, const char *key, int type, const char *sig, const void *val) {
     HxDbusIter ent;
     memset(&ent, 0, sizeof(ent));
     if (!db->iter_open(arr, 'e', NULL, &ent)) return false;
-    if (!db->iter_append(&ent, 's', &key) || !sni_append_variant(db, &ent, type, sig, val)) {
+    if (!db->iter_append(&ent, 's', &key) || !hx_dbus_variant(db, &ent, type, sig, val)) {
         if (db->iter_abandon) db->iter_abandon(arr, &ent);
         return false;
     }
@@ -471,7 +442,7 @@ static bool sni_handle_prop_get(const HxDbusApi *db, void *conn, void *m, uint64
     int type = 0;
     const char *sig = NULL;
     const char *sval = NULL;
-    uint32_t bval = 0u; // dbus_bool_t is 32-bit unsigned.
+    uint32_t bval = 1u; // dbus_bool_t is 32-bit unsigned.
     const void *val = NULL;
     HxSniStrProp props[HX_SNI_STR_PROP_COUNT];
     sni_fill_str_props(mode, props);
@@ -484,6 +455,9 @@ static bool sni_handle_prop_get(const HxDbusApi *db, void *conn, void *m, uint64
     if (!val && strcmp(prop, "ItemIsMenu") == 0) {
         type = 'b'; sig = "b"; val = &bval;
     }
+    if (!val && strcmp(prop, "Menu") == 0) {
+        type = 'o'; sig = "o"; sval = HX_MENU_PATH; val = &sval;
+    }
     if (!val) {
         return sni_send_error(db, conn, m, "org.freedesktop.DBus.Error.UnknownProperty", prop);
     }
@@ -492,7 +466,7 @@ static bool sni_handle_prop_get(const HxDbusApi *db, void *conn, void *m, uint64
     HxDbusIter it;
     memset(&it, 0, sizeof(it));
     db->iter_init_append(reply, &it);
-    if (!sni_append_variant(db, &it, type, sig, val)) {
+    if (!hx_dbus_variant(db, &it, type, sig, val)) {
         db->msg_unref(reply);
         return false;
     }
@@ -510,7 +484,8 @@ static bool sni_handle_prop_get_all(const HxDbusApi *db, void *conn, void *m, ui
     }
     bool is_sni = (iface[0] == '\0' || strcmp(iface, HX_SNI_IFACE) == 0);
     bool is_std = (strcmp(iface, HX_PROPS_IFACE) == 0 || strcmp(iface, HX_INTRO_IFACE) == 0);
-    if (!is_sni && !is_std) {
+    bool is_menu_iface = strcmp(iface, HX_MENU_IFACE) == 0;
+    if (!is_sni && !is_std && !is_menu_iface) {
         return sni_send_error(db, conn, m, "org.freedesktop.DBus.Error.UnknownInterface", iface);
     }
     void *reply = db->msg_ret(m);
@@ -521,15 +496,23 @@ static bool sni_handle_prop_get_all(const HxDbusApi *db, void *conn, void *m, ui
     db->iter_init_append(reply, &it);
     if (!db->iter_open(&it, 'a', "{sv}", &arr)) { db->msg_unref(reply); return false; }
     bool ok = true;
+    if (is_menu_iface) {
+        uint32_t version = 3;
+        const char *status = "normal";
+        ok = hx_dbus_entry(db, &arr, "Version", 'u', "u", &version) &&
+             hx_dbus_entry(db, &arr, "Status", 's', "s", &status);
+    }
     if (is_sni) {
         HxSniStrProp props[HX_SNI_STR_PROP_COUNT];
         sni_fill_str_props(mode, props);
         for (size_t i = 0; i < HX_SNI_STR_PROP_COUNT && ok; i++) {
             const char *sval = props[i].val;
-            ok = sni_append_dict_entry(db, &arr, props[i].name, 's', "s", &sval);
+            ok = hx_dbus_entry(db, &arr, props[i].name, 's', "s", &sval);
         }
-        uint32_t is_menu = 0u; // dbus_bool_t is 32-bit unsigned.
-        if (ok) ok = sni_append_dict_entry(db, &arr, "ItemIsMenu", 'b', "b", &is_menu);
+        uint32_t is_menu = 1u; // dbus_bool_t is 32-bit unsigned.
+        const char *menu = HX_MENU_PATH;
+        if (ok) ok = hx_dbus_entry(db, &arr, "ItemIsMenu", 'b', "b", &is_menu);
+        if (ok) ok = hx_dbus_entry(db, &arr, "Menu", 'o', "o", &menu);
     }
     if (!ok) {
         if (db->iter_abandon) db->iter_abandon(&it, &arr);
@@ -540,12 +523,33 @@ static bool sni_handle_prop_get_all(const HxDbusApi *db, void *conn, void *m, ui
     return sni_send_and_unref(db, conn, reply);
 }
 
+// Tells the tray its menu changed.
+static void sni_sync_menu(const HxDbusApi *db, void *conn, HexStatus *s, uint32_t *last_rev) {
+    pthread_mutex_lock(&s->mu);
+    uint32_t rev = s->menu_rev;
+    pthread_mutex_unlock(&s->mu);
+    if (rev == *last_rev || !db->msg_sig) return;
+    *last_rev = rev;
+    void *sig = db->msg_sig(HX_MENU_PATH, HX_MENU_IFACE, "LayoutUpdated");
+    int32_t parent = 0;
+    if (!sig) return;
+    if (db->msg_append(sig, 'u', &rev, 'i', &parent, 0)) (void)db->conn_send(conn, sig, NULL);
+    db->msg_unref(sig);
+    if (db->conn_flush) db->conn_flush(conn);
+}
+
 static bool sni_handle_message(const HxDbusApi *db, void *conn, HexStatus *s, void *m) {
-    if (db->msg_is_call(m, HX_SNI_IFACE, "Activate")) {
-        status_push(s, 1u);
-        return sni_send_empty(db, conn, m);
+    const char *at = db->msg_get_path ? db->msg_get_path(m) : NULL;
+    if (at && strcmp(at, HX_MENU_PATH) == 0 && sni_has_iter(db)) {
+        uint32_t clicked = 0;
+        pthread_mutex_lock(&s->mu);
+        void *reply = hx_menu_answer(db, s->menu, s->menu_rev, m, &clicked);
+        pthread_mutex_unlock(&s->mu);
+        if (clicked) status_push(s, clicked);
+        if (reply) return sni_send_and_unref(db, conn, reply);
     }
-    if (db->msg_is_call(m, HX_SNI_IFACE, "SecondaryActivate")) {
+    // Trays that draw the menu open it on any click. The others get Settings, which has the rest.
+    if (db->msg_is_call(m, HX_SNI_IFACE, "Activate") || db->msg_is_call(m, HX_SNI_IFACE, "SecondaryActivate")) {
         status_push(s, 3u);
         return sni_send_empty(db, conn, m);
     }
@@ -603,6 +607,11 @@ static void *sni_thread(void *arg) {
         .iter_open        = dlsym(lib, "dbus_message_iter_open_container"),
         .iter_close       = dlsym(lib, "dbus_message_iter_close_container"),
         .iter_abandon     = dlsym(lib, "dbus_message_iter_abandon_container"),
+        .iter_init        = dlsym(lib, "dbus_message_iter_init"),
+        .iter_next        = dlsym(lib, "dbus_message_iter_next"),
+        .iter_type        = dlsym(lib, "dbus_message_iter_get_arg_type"),
+        .iter_get         = dlsym(lib, "dbus_message_iter_get_basic"),
+        .iter_recurse     = dlsym(lib, "dbus_message_iter_recurse"),
         .conn_send        = dlsym(lib, "dbus_connection_send"),
         .conn_flush       = dlsym(lib, "dbus_connection_flush"),
         .conn_rw          = dlsym(lib, "dbus_connection_read_write"),
@@ -629,6 +638,7 @@ static void *sni_thread(void *arg) {
 
     sni_find_icon_dir();
     uint64_t last_mode = atomic_load_explicit(&s->mode, memory_order_acquire);
+    uint32_t last_rev = 0;
     void *reg = db.msg_call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
                             "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem");
     if (reg) {
@@ -640,6 +650,7 @@ static void *sni_thread(void *arg) {
     }
     while (!atomic_load_explicit(&s->stop, memory_order_acquire)) {
         sni_sync_mode(&db, conn, s, &last_mode);
+        sni_sync_menu(&db, conn, s, &last_rev);
         if (!db.conn_rw(conn, 100)) break;
         bool sent = false;
         void *m;
@@ -701,9 +712,16 @@ uint64_t hex_mac_status_set_title(uint64_t h, const uint8_t *title, uint64_t len
 }
 
 uint64_t hex_mac_status_set_menu(uint64_t h, const uint8_t *spec, uint64_t len) {
-    // Return 1 so src/live/status.blood caches last_spec instead of resending every tick.
-    (void)spec; (void)len;
-    return h ? 1u : 0u;
+    HexStatus *s = (HexStatus *)(uintptr_t)h;
+    HxMenu *menu = s ? hx_menu_parse(spec, len) : NULL;
+    if (!menu) return 0;
+    pthread_mutex_lock(&s->mu);
+    HxMenu *old = s->menu;
+    s->menu = menu;
+    s->menu_rev++;
+    pthread_mutex_unlock(&s->mu);
+    hx_menu_free(old);
+    return 1u;
 }
 
 uint64_t hex_mac_status_poll(uint64_t h) {
@@ -723,6 +741,7 @@ uint64_t hex_mac_status_close(uint64_t h) {
     atomic_store_explicit(&s->stop, true, memory_order_release);
     if (s->dbus_started) pthread_join(s->dbus_th, NULL);
     pthread_mutex_destroy(&s->mu);
+    hx_menu_free(s->menu);
     free(s);
     return 1u;
 }
