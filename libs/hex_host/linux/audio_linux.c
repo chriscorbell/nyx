@@ -380,6 +380,10 @@ uint64_t hex_mac_audio_close(uint64_t handle) {
     return 1u;
 }
 
+uint64_t hex_mac_audio_prepare(const uint8_t *uid, uint64_t uid_len) { (void)uid; (void)uid_len; return 0; }
+uint64_t hex_mac_audio_listen(uint64_t handle) { (void)handle; return 0; }
+uint64_t hex_mac_audio_rest(uint64_t handle) { (void)handle; return 0; }
+
 uint64_t hex_mac_audio_sample_rate(uint64_t handle) {
     HexLinuxAudio *a = (HexLinuxAudio *)(uintptr_t)handle;
     return a ? a->sample_rate : 0;

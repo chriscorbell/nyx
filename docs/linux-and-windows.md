@@ -51,6 +51,14 @@ The answer is kept in `speed.json` next to the models, until the engine or the c
 The `start` folder there holds what the engine made of Nyx's own instructions, so it doesn't read them again at every
 start. Nothing that was dictated is in it.
 
+## Microphone on Windows
+
+Windows can take a second to set up a laptop's own microphone, and the first words would be lost. So Nyx sets the microphone
+up while nothing is being recorded, without listening (`src/audio_ready.blood`). Pressing the key then only has to start it, which
+took 8 to 17 ms on a laptop that needed 550 to 1,800 ms before. Windows shows its microphone icon only while Nyx listens,
+and a microphone that is just set up uses no processor time. Bluetooth headsets are left alone, because setting up their
+microphone can switch the headphones to call quality.
+
 ## Building `transcribe.cpp` static libs
 
 Static archives are never committed (`.build/` and `libs/hex_host/vendor/` are gitignored).

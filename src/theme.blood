@@ -442,7 +442,6 @@ priv fn companion_palette(st: HistoryUiState) -> Palette {
     pal
 }
 
-
 @budget(max_heap_allocs: 0)
 priv fn color_lerp(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
     let k = hex_dsp.f32_clamp(t, 0.0, 1.0)
@@ -587,9 +586,7 @@ priv fn push_symbol(
     weight: u8,
     col: ui.Color,
 ) {
-    // Interim Windows workaround: pinned pkg/ui maps slider.horizontal.3 to Segoe Fluent Filter (U+E71C).
-    let native_icons = has_native_symbols() && !(std.os.windows() && name == "slider.horizontal.3")
-    push_symbol_for(mut fb, mut tb, rect, clip, name, size_pt, weight, col, native_icons)
+    push_symbol_for(mut fb, mut tb, rect, clip, name, size_pt, weight, col, has_native_symbol(name))
 }
 
 /// The first-run guide keeps the theme Hex introduced it with, token for token, so it reads the

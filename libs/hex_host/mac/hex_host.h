@@ -69,6 +69,11 @@ uint64_t hex_mac_audio_open(void);
 uint64_t hex_mac_audio_open_device(const uint8_t *uid, uint64_t uid_len);
 uint64_t hex_mac_audio_list_inputs(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_audio_close(uint64_t handle);
+// Sets a microphone up without listening, starts it, and stops it again without closing it.
+// Only Windows needs this. Everywhere else they return 0, and the caller opens and closes instead.
+uint64_t hex_mac_audio_prepare(const uint8_t *uid, uint64_t uid_len);
+uint64_t hex_mac_audio_listen(uint64_t handle);
+uint64_t hex_mac_audio_rest(uint64_t handle);
 uint64_t hex_mac_audio_sample_rate(uint64_t handle);
 uint64_t hex_mac_audio_channels(uint64_t handle);
 uint64_t hex_mac_audio_drain(uint64_t handle, float *out, uint64_t out_cap);

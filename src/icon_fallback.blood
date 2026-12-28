@@ -23,6 +23,12 @@ priv fn has_native_symbols() -> bool {
     !std.os.linux()
 }
 
+/// Whether the system draws this icon itself. Windows' icon font has nothing close for some of them.
+@budget(max_heap_allocs: 0)
+priv fn has_native_symbol(name: str) -> bool {
+    has_native_symbols() && !(std.os.windows() && (name == "slider.horizontal.3" || name == "text.append" || name == "arrow.left.and.right"))
+}
+
 @derive(Copy)
 priv struct IconPen {
     ox: f32

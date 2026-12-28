@@ -289,7 +289,10 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         host_paste_drop(app.pending_snap)
         host_paste_drop(app.hud.pre_snap)
     }
-    defer { host_audio_close(app.audio.handle) }
+    defer {
+        host_audio_close(app.audio.ready.handle)
+        host_audio_close(app.audio.handle)
+    }
 
     // Queue the draft load alongside the final model, before the first hotkey.
     if asr != 0 && app.settings.live_preview && app.settings.hud_visible {
@@ -442,6 +445,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             audio_ensure_open_at(mut app.audio, rec_mic_guard, now_ns)
         } else {
             if app.audio.handle != 0 { audio_close_idle(mut app.audio) }
+            if std.os.windows() { audio_get_ready(mut app.audio, now_ns) }
             // audio_start_error re-queries mic auth on demand when !keep_mic_open.
             MicAuth.NotDetermined
         }

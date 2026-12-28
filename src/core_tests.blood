@@ -666,6 +666,10 @@ priv struct FakeBtAudioState {
     next_handle: u64 = 1
     opened: Vec<str> = []
     closed: Vec<u64> = []
+    route_gen: u64 = 7
+    /// What happened to the microphone that is kept ready, in order.
+    ready_log: Vec<str> = []
+    ready_works: bool = true
 }
 
 priv fn release_fake_bt_audio(move st: std.sync.Shared<std.sync.Mutex<FakeBtAudioState>>) {
@@ -676,7 +680,7 @@ priv layer FakeBtAudioIo(move st: std.sync.Shared<std.sync.Mutex<FakeBtAudioStat
     defer release_fake_bt_audio(move st)
     fn mic_auth() -> MicAuth { .Authorized }
     fn mic_request_auth() {}
-    fn route_gen() -> u64 { 7 }
+    fn route_gen() -> u64 { std.sync.Shared.with_mutex(st) { mut s => s.route_gen } }
     fn route_dirty(_handle: u64) -> bool { false }
     fn list_inputs() -> Vec<AudioDevice> {
         parse_audio_devices("bt\tHeadset\t1\t1\t0\nusb\tUSB Mic\t0\t0\t0\n")
@@ -693,6 +697,27 @@ priv layer FakeBtAudioIo(move st: std.sync.Shared<std.sync.Mutex<FakeBtAudioStat
     }
     fn close(handle: u64) {
         std.sync.Shared.with_mutex(st) { mut s => s.closed.push(handle) }
+    }
+    fn prepare(uid: str) -> u64 {
+        let line = "prepare ${uid}"
+        std.sync.Shared.with_mutex(st) { mut s =>
+            let id = s.next_handle
+            s.next_handle += 1
+            s.ready_log.push(move line)
+            id
+        }
+    }
+    fn listen(handle: u64) -> u32 {
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.ready_log.push("listen ${handle}")
+            if s.ready_works { 48_000u32 } else { 0u32 }
+        }
+    }
+    fn rest(handle: u64) -> bool {
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.ready_log.push("rest ${handle}")
+            s.ready_works
+        }
     }
 }
 

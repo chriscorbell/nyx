@@ -1,0 +1,89 @@
+/// The microphone, set up ahead of time but not listening, so recording starts with the key press.
+/// Setting up a laptop's own microphone takes Windows up to a second, and the first words would be lost.
+/// Starting one that is ready takes a few milliseconds. Windows shows its microphone icon only while
+/// one is listening.
+namespace hex
+
+/// Devices come and go in bursts, so wait for a quiet moment.
+priv const AUDIO_READY_SETTLE_NS: u64 = 500_000_000
+priv const AUDIO_READY_RETRY_NS: u64 = 30_000_000_000
+
+priv struct ReadyMic {
+    handle: u64 = 0
+    uid: str = ""
+    route_gen: u64 = 0
+    /// Don't set one up before this.
+    after_ns: u64 = 0
+    /// The open microphone came from here, so it can go back to resting.
+    in_use: bool = false
+}
+
+/// The microphone a recording would use now. Empty means the system's default.
+priv fn audio_target_uid(ap: AudioPipeline, devices: [AudioDevice]) -> str {
+    for d in devices {
+        if ap.device_uid.len() > 0 && d.uid == ap.device_uid { return d.uid.clone() }
+    }
+    if ap.device_uid.len() == 0 && !ap.avoid_bt_hfp { return "" }
+    audio_fallback_uid(devices, ap.device_uid, ap.avoid_bt_hfp)
+}
+
+/// Keeps a microphone ready while nothing records. Cheap enough for every turn of the idle loop.
+priv fn audio_get_ready_io(mut ap: AudioPipeline, now_ns: u64) needs { AudioDevIo } {
+    let route_gen = AudioDevIo.route_gen()
+    let stale = ap.ready.handle != 0 && AudioDevIo.route_dirty(ap.ready.handle)
+    if stale || route_gen != ap.ready.route_gen {
+        audio_drop_ready_io(mut ap)
+        ap.ready.route_gen = route_gen
+        ap.ready.after_ns = now_ns + AUDIO_READY_SETTLE_NS
+        return
+    }
+    if ap.ready.handle != 0 || now_ns < ap.ready.after_ns { return }
+    ap.ready.after_ns = now_ns + AUDIO_READY_RETRY_NS
+    if !(AudioDevIo.mic_auth() is .Authorized) { return }
+    let devices = AudioDevIo.list_inputs()
+    let uid = audio_target_uid(ap, devices.view_of())
+    if devices.len() == 0 || (uid.len() == 0 && ap.device_uid.len() > 0) { return }
+    for d in devices {
+        // Setting up a Bluetooth headset's microphone can switch its headphones to call quality.
+        if d.is_bluetooth && (d.uid == uid || (uid.len() == 0 && d.is_default)) { return }
+    }
+    ap.ready.handle = AudioDevIo.prepare(uid)
+    ap.ready.uid = move uid
+}
+
+priv fn audio_get_ready(mut ap: AudioPipeline, now_ns: u64) needs { hex_host.AudioHost } {
+    provide { LiveAudioDevIo } { audio_get_ready_io(mut ap, now_ns) }
+}
+
+/// Starts the microphone that is ready. None when there isn't one, or it no longer works.
+priv fn audio_use_ready_io(mut ap: AudioPipeline) -> Option<(u64, u32)> needs { AudioDevIo } {
+    ap.ready.in_use = false
+    let handle = ap.ready.handle
+    if handle == 0 { return .None }
+    ap.ready.handle = 0
+    let rate = if AudioDevIo.route_gen() == ap.ready.route_gen { AudioDevIo.listen(handle) } else { 0u32 }
+    if rate == 0 {
+        AudioDevIo.close(handle)
+        return .None
+    }
+    ap.ready.in_use = true
+    ap.opened_uid = ap.ready.uid.clone()
+    .Some((handle, rate))
+}
+
+/// Stops listening. A microphone that was set up ahead stays ready for the next recording.
+priv fn audio_rest_or_close_io(mut ap: AudioPipeline) needs { AudioDevIo } {
+    if ap.ready.in_use && AudioDevIo.rest(ap.handle) {
+        ap.ready.handle = ap.handle
+    } else {
+        AudioDevIo.close(ap.handle)
+    }
+    ap.ready.in_use = false
+    ap.handle = 0
+}
+
+/// Lets go of the microphone that is ready, for example when another one is picked.
+priv fn audio_drop_ready_io(mut ap: AudioPipeline) needs { AudioDevIo } {
+    if ap.ready.handle != 0 { AudioDevIo.close(ap.ready.handle) }
+    ap.ready = ReadyMic {}
+}

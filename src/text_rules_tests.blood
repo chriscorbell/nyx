@@ -31,6 +31,9 @@ test "AX caret continuation: mid-sentence lowercase, acronyms/I preserved, space
     // After newline -> keeps capitalization, no leading space
     assert caret_continuation_join("Line one\n", "Line two.") == "Line two."
     // Inside open bracket or smart quote -> attaches directly with no space
+    // A command line's prompt or a bullet starts a new sentence.
+    for lead in ["PS C:\\work> ", "~ $ ", "me ~ % ", "❯ ", "> ", "* ", "• "] { assert caret_continuation_join(lead, "Next step.") == "Next step." }
+    assert caret_continuation_join("About 20% ", "Of them.") == "of them."
     assert caret_continuation_join("See (", "details)") == "details)"
     assert caret_continuation_join("He said “", "Hello”") == "Hello”"
     // CJK-to-CJK omits ASCII space
