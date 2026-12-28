@@ -69,6 +69,12 @@ priv fn label_starts_with_name(label: str, name: str) -> bool {
     name.len() > 0 && label.starts_with(name) && (label.len() == name.len() || label.byte(name.len()) == ',')
 }
 
+/// Whether a label is about the name written on its own tile. The page for guests puts what it knows
+/// about the person right behind the name, as in "Ava Reyes Unverified".
+priv fn label_has_written_name(label: str, name: str) -> bool {
+    label_starts_with_name(label, name) || (name.len() > 0 && label.starts_with("${name} "))
+}
+
 /// Whose tile this is, and whether it's the user's own.
 priv fn TeamsSpeakers.person(mut t: TeamsSpeakers, tile: SlackTileRecord) -> Option<(str, bool)> {
     let label = if tile.title.len() > 0 { tile.title.trim() } else { tile.desc.trim() }
@@ -76,7 +82,7 @@ priv fn TeamsSpeakers.person(mut t: TeamsSpeakers, tile: SlackTileRecord) -> Opt
     for written in split_byte(tile.overlay_names, 0x1fu8) {
         let name = written.trim()
         if name.len() == 0 { continue }
-        if label_starts_with_name(label, name) {
+        if label_has_written_name(label, name) {
             if !t.names.contains(name) { t.names.push(name.clone()) }
             return .Some((name.clone(), own))
         }

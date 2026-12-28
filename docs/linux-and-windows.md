@@ -104,7 +104,9 @@ times a second, on a thread of its own.
   name of the call. It drops everything after the path, which can hold a meeting's password.
 - **A call out of sight:** a page that isn't shown stops, and its outline stays on whoever spoke last. Windows says when a window
   is minimized or on another desktop. Covered windows and Linux don't tell, so names only count while the clock in the Teams
-  window runs (`src/meeting/teams_speakers.blood`).
+  window runs (`src/meeting/teams_speakers.blood`). The clock is the first length of time in a toolbar.
+- **Two Teams pages:** guests who join in a browser get a different page from the one in the Teams app. It has none of the
+  marks the app puts on the name and on your own tile, so the reader goes by the picture or video in the tile there.
 
 ## Building `transcribe.cpp` static libs
 

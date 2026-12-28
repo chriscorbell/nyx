@@ -13,13 +13,49 @@ E\t0\t1\tt\t\t\tHand raised
 E\t0\t1\tg\tfui-Flex vdi-frame-occlusion f1euv43f\t\t
 E\t0\t0\tm\tfui-MenuItem\t\tMute participant
 E\t0\t1\tt\t\t\tMute participant
-E\t0\t0\tk\tfui-Primitive\tcall-duration-custom\tElapsed time 10:49
-E\t0\t1\tg\t\t\t
+E\t0\t0\tk\tfui-Toolbar\tindicators\tCalling indicators
+E\t0\t1\tg\tfui-Primitive\tcall-duration-custom\tElapsed time 10:49
 E\t0\t2\tt\t\t\t10:55
+"
+
+/// The page for guests, as Teams made it on 28 December 2026.
+priv const TEAMS_GUEST_LIST: str = "W\t1\t0\t0
+E\t1\t0\tk\tEdgeToolbarView\tview_1000\tApp bar
+E\t1\t1\tt\t\t\tteams.live.com
+E\t1\t0\tk\tfui-Toolbar\t\t
+E\t1\t1\tg\tfui-Button\t\tEncryption status
+E\t1\t1\tt\t\t\t01:52
+E\t1\t0\tm\t___33svdl0 f1euv43f\t\tRobin Vale
+E\t1\t1\tg\tfui-Primitive bkg_RobinVale f1euv43f\t\t
+E\t1\t2\tt\t\t\tRobin Vale
+E\t1\t0\tm\t___1504rl1 f1euv43f\t\tAda Moss Unverified
+E\t1\t1\tg\t___100chc6\tvideo-stream-renderer-wrapper\t
+E\t1\t1\tg\tfui-Flex vdi-frame-occlusion f1euv43f\t\t
+E\t1\t1\tg\tfui-Flex ___1ikhnuj f1euv43f\t\t
+E\t1\t1\tg\t___yzkp4d0\t\t
+E\t1\t2\tt\t\t\tAda Moss
+E\t1\t2\tg\tfui-Flex ___uyz8px0\t\tUnverified
+E\t1\t0\tm\t___1504rl1 f1euv43f\t\tSam Okoro
+E\t1\t1\tg\tfui-Primitive bkg_SamOkoro f1euv43f\t\t
+E\t1\t2\tt\t\t\tSam Okoro
+E\t1\t2\tg\tfui-Flex ___1ikhnuj f1euv43f\t\t
+E\t1\t0\tm\tfui-MenuItem fui-Flex\t\tDevice settings
+E\t1\t1\tt\t\t\tDevice settings
 "
 
 test "call: a Teams window becomes a line per person, and the clock" {
     assert call_snapshot(TEAMS_LIST, true, 5, 21) == "S\t5\t21\tok\nT\t0\t0\town\tRobin Vale\tMyself video, Robin Vale, Muted\t\nT\t0\t1\t\tAda Moss (Guest)\tAda Moss (Guest), video is on\t\nW\t0\t0\tmain\t10:55\n"
+}
+
+test "call: the Teams page for guests becomes the same lines" {
+    let ada = "T\t1\t1\t\tAda Moss\tAda Moss Unverified\t\n"
+    let sam = "T\t1\t0\t\tSam Okoro\tSam Okoro\t\n"
+    assert call_snapshot(TEAMS_GUEST_LIST, true, 5, 21) == "S\t5\t21\tok\nT\t1\t0\town\tRobin Vale\tRobin Vale\t\n${ada}${sam}W\t1\t0\tmain\t01:52\n"
+}
+
+test "call: only a length of time is the clock" {
+    for yes in ["0:07", "10:55", "1:02:03"] { assert is_call_time(yes) }
+    for no in ["", "7", "10:5", "10:55 AM", "a:10", "100:00", "1:2:03", "1:02:03:04", ":10"] { assert !is_call_time(no) }
 }
 
 test "call: a Slack huddle becomes a line per person" {

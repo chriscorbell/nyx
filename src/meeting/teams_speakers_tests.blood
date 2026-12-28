@@ -43,6 +43,10 @@ test "speakers: Teams tiles give each person's name and who is lit" {
     let sam = teams_tile(0, false, false, "Okoro, Sam", "Okoro, Sam, Context menu is available")
     assert look_text(teams_look(mut t, 1_000, "ok", "${me}${ada}${sam}").view_of()) == "(Robin Vale) Ada Moss Okoro, Sam -> Ada Moss (Guest)"
 
+    // The page for guests writes what it knows about someone right behind the name.
+    let guest = teams_tile(0, true, false, "Ada Moss", "Ada Moss Unverified")
+    assert look_text(teams_look(mut t, 1_500, "ok", guest).view_of()) == "Ada Moss -> Ada Moss"
+
     // The small call window has the labels but no written names. It counts while the main window is minimized.
     let small_ada = teams_tile(1, false, false, "", "Ada Moss (Guest), Context menu is available")
     let small_sam = teams_tile(1, true, false, "", "Okoro, Sam, video is on, Context menu is available")
@@ -63,6 +67,16 @@ test "speakers: Teams tiles give each person's name and who is lit" {
     assert look_text(teams_look(mut t, 7_000, "ok", "${ada}${stranger}").view_of()) == "Ada Moss -> nobody"
     let me_lit = teams_tile(0, true, true, "Robin Vale", "Myself video, Robin Vale, Has context menu")
     assert look_text(teams_look(mut t, 8_000, "ok", "${me_lit}${sam}").view_of()) == "(Robin Vale) Okoro, Sam -> nobody"
+}
+
+test "speakers: a recording started by hand reads names from its call, also in a browser" {
+    let chrome = parse_active_mic_apps_tsv("8\tchrome\tGoogle Chrome\n")
+    let slack = parse_active_mic_apps_tsv("9\tcom.tinyspeck.slackmacgap\tSlack\n")
+    assert call_with_names("", chrome.view_of()) is .None
+    assert call_with_names("com.microsoft.teams2", chrome.view_of()) == .Some(true)
+    assert call_with_names("com.tinyspeck.slackmacgap", []) == .Some(false)
+    assert call_with_names("", slack.view_of()) == .Some(false)
+    assert call_with_names("us.zoom.xos", slack.view_of()) == .Some(false)
 }
 
 /// Who was speaking in each look at a call whose clock runs until `stops_ms`. The window goes out of sight

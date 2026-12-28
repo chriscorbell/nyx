@@ -13,6 +13,12 @@ priv const SLACK_SPEAKING_CLASS: str = "p-huddle_peer_tile__overlay--active_spea
 priv const TEAMS_NAME_CLASS: str = "vdi-occlusion"
 priv const TEAMS_SPEAKING_CLASS: str = "vdi-frame-occlusion"
 priv const TEAMS_OWN_CLASS: str = "vdi-dynamic-occlusion"
+/// The page for guests who join in a browser is built differently. It doesn't mark the bar with the name
+/// or the user's own tile. A tile there has this id around its video, or this class behind its picture.
+priv const TEAMS_GUEST_VIDEO_ID: str = "video-stream-renderer-wrapper"
+priv const TEAMS_GUEST_PICTURE_CLASS: str = "bkg_"
+/// The empty boxes that become the outline, which the user's own tile doesn't have there.
+priv const TEAMS_GUEST_BOX_CLASS: str = "fui-Flex"
 
 priv const CALL_LIST_MAX: u64 = 262_144
 priv const CALL_MAX_NAMES: u64 = 4
@@ -31,6 +37,26 @@ priv fn has_class(classes: str, want: str) -> bool {
         if c == want { return true }
     }
     false
+}
+
+priv fn has_class_starting(classes: str, start: str) -> bool {
+    for c in classes.split(" ") {
+        if c.starts_with(start) { return true }
+    }
+    false
+}
+
+/// Whether a text is how long a call has lasted, such as "9:05" or "1:02:03".
+priv fn is_call_time(text: str) -> bool {
+    let parts: u64 = 0
+    for part in text.trim().split(":") {
+        parts += 1
+        if part.len() == 0 || part.len() > 2 || (parts > 1 && part.len() != 2) { return false }
+        for i in 0..part.len() {
+            if part.byte(i) < '0' || part.byte(i) > '9' { return false }
+        }
+    }
+    parts == 2 || parts == 3
 }
 
 /// What the system listed about one element, still in its line.
@@ -68,6 +94,9 @@ priv struct CallTile {
     /// How deep the bar with the name on it is.
     bar: Option<u64>
     has_bar: bool
+    /// The tile is on the page for guests, and whether it can get an outline there.
+    guest: bool
+    guest_box: bool
     /// What the bar says, with 0x1f between texts.
     names: str
     name_count: u64
@@ -83,6 +112,8 @@ priv fn CallTile.start(e: CallElement, teams: bool) -> Option<CallTile> {
         speaking: false,
         bar: .None,
         has_bar: false,
+        guest: false,
+        guest_box: false,
         names: "",
         name_count: 0,
     }
@@ -97,7 +128,11 @@ priv fn CallTile.add(mut t: CallTile, e: CallElement, teams: bool) {
         t.bar = .Some(e.depth)
         t.has_bar = true
     }
-    if t.bar is .Some && e.kind == "t" && e.name.len() > 0 && t.name_count < CALL_MAX_NAMES {
+    if teams {
+        if e.id == TEAMS_GUEST_VIDEO_ID || has_class_starting(e.classes, TEAMS_GUEST_PICTURE_CLASS) { t.guest = true }
+        if has_class(e.classes, TEAMS_GUEST_BOX_CLASS) { t.guest_box = true }
+    }
+    if (t.bar is .Some || t.guest) && e.kind == "t" && e.name.len() > 0 && t.name_count < CALL_MAX_NAMES {
         if t.name_count > 0 { t.names.push("\u{1f}") }
         t.names.push(e.name)
         t.name_count += 1
@@ -106,8 +141,9 @@ priv fn CallTile.add(mut t: CallTile, e: CallElement, teams: bool) {
 
 /// Any item in a Teams menu looks like a tile, except for the bar with the name on it.
 priv fn CallTile.line(t: CallTile, teams: bool) -> str {
-    if teams && !t.has_bar { return "" }
-    "T\t${t.win}\t${if t.speaking { "1" } else { "0" }}\t${t.id}\t${t.names}\t${t.label}\t\n"
+    if teams && !t.has_bar && !t.guest { return "" }
+    let id = if t.guest && !t.has_bar && !t.guest_box { "own" } else { t.id.clone() }
+    "T\t${t.win}\t${if t.speaking { "1" } else { "0" }}\t${id}\t${t.names}\t${t.label}\t\n"
 }
 
 /// Turns what the system listed into a snapshot.
@@ -120,7 +156,7 @@ priv fn call_snapshot(list: str, teams: bool, at_ns: u64, took_ms: u64) -> str {
     let clocks: Vec<(str, str)> = []
     let tiles: Vec<CallTile> = []
     let in_tile = false
-    let in_clock = false
+    let in_bar = false
     for line in list.lines() {
         if line.starts_with("W\t") {
             windows.push(line.clone())
@@ -131,14 +167,11 @@ priv fn call_snapshot(list: str, teams: bool, at_ns: u64, took_ms: u64) -> str {
             let tile = CallTile.start(e, teams)
             in_tile = tile is .Some
             if tile is .Some(t) { tiles.push(t) }
-            in_clock = e.kind == "k"
+            in_bar = e.kind == "k"
             continue
         }
         if in_tile { tiles[tiles.len() - 1].add(e, teams) }
-        if in_clock && e.kind == "t" && e.name.len() > 0 {
-            clocks.push((e.win.clone(), e.name.clone()))
-            in_clock = false
-        }
+        if in_bar && e.kind == "t" && is_call_time(e.name) { clocks.push((e.win.clone(), e.name.trim().clone())) }
     }
     for t in tiles { out.push(t.line(teams)) }
     for w in windows { out.push(call_window_line(w, clocks.view_of())) }
