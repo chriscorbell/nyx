@@ -1,4 +1,4 @@
-/// Pure-Blood unit tests for Wave 3: live AX caret continuation, voice commands & user snippets,
+/// Pure-Blood unit tests for Wave 3: live AX caret continuation, spoken line breaks,
 /// and strictly read-only real-Hex settings.json parser.
 namespace hex
 
@@ -37,34 +37,13 @@ test "AX caret continuation: mid-sentence lowercase, acronyms/I preserved, space
     assert caret_continuation_join("今天天气", "很好") == "很好"
 }
 
-test "voice commands & snippets expand formatting directives, custom triggers & scratch-that" {
-    let snips = parse_snippets_setting("my email=>kit@example.com; shrug=>¯\\_(ツ)_/¯")
-    assert snips.len() == 2
-    assert serialize_snippets_setting(snips.view_of()) == "my email=>kit@example.com\nshrug=>¯\\_(ツ)_/¯"
-
-    // Exact whole-utterance snippet trigger
-    assert apply_voice_commands_and_snippets("My email.", snips.view_of(), true) == .Dictate { text: "kit@example.com" }
-    // Inline formatting commands
-    assert apply_voice_commands_and_snippets("First line new line second line", snips.view_of(), true) == .Dictate { text: "First line\nsecond line" }
-    assert apply_voice_commands_and_snippets("Para one new paragraph Para two", snips.view_of(), true) == .Dictate { text: "Para one\n\nPara two" }
-    // Commands disabled leaves "new line" literal
-    assert apply_voice_commands_and_snippets("Say new line please", snips.view_of(), false) == .Dictate { text: "Say new line please" }
-    // Standalone scratch-that
-    assert apply_voice_commands_and_snippets("Scratch that.", snips.view_of(), true) == .ScratchLast
-    assert apply_voice_commands_and_snippets("Scratch that.", snips.view_of(), false) == .Dictate { text: "Scratch that." }
-    // Must preserve leading continuation space across back-to-back dictations!
-    assert apply_voice_commands_and_snippets(" And you can share it.", snips.view_of(), true) == .Dictate { text: " And you can share it." }
-    assert apply_voice_commands_and_snippets(" My email.", snips.view_of(), true) == .Dictate { text: " kit@example.com" }
-}
-
 test "read-only Hex settings.json parser extracts replacements, media guard, SFX, cleanup & retention" {
-    let sample = "{ \"clean_up_what_i_say\": true, \"commands_enabled\": false, \"recording_audio_behavior\": \"duck\", \"sound_effects\": true, \"sound_theme\": \"thock\", \"history_retention\": \"30_days\", \"transcription_device\": \"metal\", \"typing_wpm\": 72, \"dictation_processing\": { \"default_mode\": { \"replacements\": [ { \"matched_phrase\": \"blood hacks\", \"output\": \"Nyx\" }, { \"matched_phrase\": \"open code\", \"output\": \"OpenCode\" } ] } } }"
+    let sample = "{ \"clean_up_what_i_say\": true, \"recording_audio_behavior\": \"duck\", \"sound_effects\": true, \"sound_theme\": \"thock\", \"history_retention\": \"30_days\", \"transcription_device\": \"metal\", \"typing_wpm\": 72, \"dictation_processing\": { \"default_mode\": { \"replacements\": [ { \"matched_phrase\": \"blood hacks\", \"output\": \"Nyx\" }, { \"matched_phrase\": \"open code\", \"output\": \"OpenCode\" } ] } } }"
     let p = parse_hex_settings_json(sample)
     assert p.replacements.len() == 2
     assert p.replacements[0].find == "blood hacks" && p.replacements[0].replace == "Nyx"
     assert p.replacements[1].find == "open code" && p.replacements[1].replace == "OpenCode"
     assert p.cleanup_enabled == .Some(true)
-    assert p.commands_enabled == .Some(false)
     assert p.media_policy == .Some(.DuckOutput)
     assert p.sfx_preset == .Some(.Thock)
     assert p.retention == .Some(.Days30)
@@ -76,12 +55,11 @@ test "Hex import scans past multibyte settings, malformed booleans and clipped o
     let sample = "{\"device\":\"Kit’s AirPods Pro 中文\",\"sound_effects\":\"🚀\",\"matched_phrase\":\"coffee\",\"output\":\"Café\",\"pad\":\""
     // The legacy 400-byte window ends three bytes into a four-byte scalar.
     for _ in 0..100 { sample.push("🚀") }
-    sample.push("\",\"commands_enabled\":false,\"clean_up_what_i_say\":true,\"typing_wpm\":72}")
+    sample.push("\",\"clean_up_what_i_say\":true,\"typing_wpm\":72}")
     let p = parse_hex_settings_json(sample)
     assert p.replacements.len() == 1
     assert p.replacements[0].find == "coffee" && p.replacements[0].replace == "Café"
     assert p.sfx_preset is .None
-    assert p.commands_enabled == .Some(false)
     assert p.cleanup_enabled == .Some(true)
     assert p.typing_wpm == .Some(72u32)
 }
@@ -94,7 +72,7 @@ test "replacements choose leftmost longest original match, first tie, no recursi
     assert process_transcript("a b ab abc 中文🚀", chain.view_of(), st, 0, "") == "b c long 漢字🚀"
 }
 
-test "replacement and snippet settings round-trip semicolons, newlines and literal escapes" {
+test "replacement settings round-trip semicolons, newlines and literal escapes" {
     let rules: Vec<Replacement> = [
         Replacement { find: "x;y", replace: "café;\n下一行\\n", whole_word: false },
         Replacement { find: "remove", replace: "" },
@@ -105,16 +83,6 @@ test "replacement and snippet settings round-trip semicolons, newlines and liter
     assert parsed.len() == 2
     assert parsed[0].find == "x;y" && !parsed[0].whole_word
     assert parsed[0].replace == rules[0].replace && parsed[1].replace == ""
-    let snippets: Vec<VoiceSnippet> = [
-        VoiceSnippet { trigger: "~sign; off", expansion: "\n你好;\n🚀\\;end\\\n" },
-        VoiceSnippet { trigger: "slash", expansion: "path\\" },
-    ]
-    let saved = serialize_snippets_setting(snippets.view_of())
-    let restored = parse_snippets_setting(saved)
-    assert restored.len() == 2
-    assert restored[0].trigger == snippets[0].trigger && restored[0].expansion == snippets[0].expansion
-    assert restored[1].expansion == "path\\"
-    assert serialize_snippets_setting(restored.view_of()) == saved
 }
 
 test "kana and full-width punctuation attach in both caret and recorded continuation" {
@@ -128,8 +96,13 @@ test "kana and full-width punctuation attach in both caret and recorded continua
     assert process_transcript("はい", [], st, 3, "editor") == "はい"
 }
 
-test "standalone newline formats but prose about a newline stays literal" {
-    assert apply_voice_commands_and_snippets("Newline.", [], true) == .Dictate { text: "\n" }
-    assert apply_voice_commands_and_snippets("Use a newline here.", [], true) == .Dictate { text: "Use a newline here." }
-    assert apply_voice_commands_and_snippets("newline", [], false) == .Dictate { text: "newline" }
+test "spoken line breaks format, keep the continuation space, and leave prose about a newline alone" {
+    assert format_spoken_text("First line new line second line") == "First line\nsecond line"
+    assert format_spoken_text("Para one new paragraph Para two") == "Para one\n\nPara two"
+    assert format_spoken_text(" And you can share it.") == " And you can share it."
+    assert format_spoken_text(" new line Next") == "\nNext"
+    assert format_spoken_text("Newline.") == "\n"
+    assert format_spoken_text("Use a newline here.") == "Use a newline here."
+    assert format_spoken_text("Scratch that.") == "Scratch that."
+    assert (LabsSettings {}).spoken_formatting_enabled
 }

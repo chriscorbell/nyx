@@ -55,8 +55,6 @@ priv struct LiveSettings {
     mic_level: f32 = 0.0
     mic_bars_drawn: u64 = 0
     last_model_state: AsrReadyState = AsrReadyState.Loading
-    auto_submit_mask: u32 = AUTO_SUBMIT_DEFAULT_MASK
-    auto_submit_extra: Vec<str> = []
     paste_last_binding: Option<HotkeyBinding> = .Some(HotkeyBinding.paste_last_default())
     cancel_binding: Option<HotkeyBinding> = .None
     cancel_uses_escape: bool = true
@@ -69,7 +67,6 @@ priv struct LiveSettings {
     model_lang: str = "auto"
     compute_device: ComputeDevice = ComputeDevice.Auto
     asr_max_audio_ms: u64 = 0
-    commands_enabled: bool = true
     spoken_symbols_enabled: bool = false
     stop_phrase_enabled: bool = false
     stop_phrase_text: str = DEFAULT_STOP_PHRASE
@@ -85,7 +82,6 @@ priv struct LiveSettings {
     hk_wake: HotkeyWakeFilter = HotkeyWakeFilter {}
     hk_swallow: HotkeySwallowChords = HotkeySwallowChords {}
     ax_continuation_enabled: bool = true
-    snippets: Vec<VoiceSnippet> = []
     recordings_dir: str = ""
     save_audio_enabled: bool = false
     avoid_bt_hfp: bool = true
@@ -154,7 +150,6 @@ priv fn load_text_setting(mut db: bsqlite.Database, key: str) -> Option<str> nee
     (try history_get_setting(mut db, key)).ok() ?? .None
 }
 
-/// Loads persisted auto-submit apps (none when unset).
 priv fn load_hud_motion(mut db: bsqlite.Database) -> HudMotionPreset needs { std.sys.Fs } {
     match load_text_setting(mut db, "hud_motion") {
         .Some(s) => HudMotionPreset.from_slug(s) ?? HudMotionPreset.GlassSonar
@@ -189,13 +184,6 @@ priv fn load_typing_wpm(mut db: bsqlite.Database) -> u32 needs { std.sys.Fs } {
     match parse_u64_opt(raw.trim()) {
         .Some(v) if v <= MAX_TYPING_WPM => v.to_u32()
         _ => DEFAULT_TYPING_WPM
-    }
-}
-
-priv fn load_auto_submit_apps(mut db: bsqlite.Database) -> (u32, Vec<str>) needs { std.sys.Fs } {
-    match load_text_setting(mut db, "auto_submit_apps") {
-        .Some(raw) => auto_submit_decode(raw)
-        .None => (AUTO_SUBMIT_DEFAULT_MASK, [])
     }
 }
 
@@ -285,7 +273,6 @@ priv fn load_live_startup_settings(
     }
     let binding = load_hotkey_binding(mut db, cli_hotkey)
     let recordings_dir = recordings_dir_for_db(db_path)
-    let (as_mask, as_extra) = load_auto_submit_apps(mut db)
     let (cancel_binding, cancel_uses_escape) = parse_cancel_hotkey_setting(load_text_setting(mut db, "cancel_hotkey"))
     let ls = LiveSettings {
         binding,
@@ -310,8 +297,6 @@ priv fn load_live_startup_settings(
             chosen: polish_slot_from_id(load_text_setting(mut db, "polish_model") ?? "")
             wanted: polish_slot_from_id(load_text_setting(mut db, "polish_wanted") ?? "")
         },
-        auto_submit_mask: as_mask,
-        auto_submit_extra: as_extra,
         paste_last_binding: match load_text_setting(mut db, "paste_last_hotkey") { .Some(v) => parse_paste_last_setting(v), .None => .Some(HotkeyBinding.paste_last_default()) },
         cancel_binding,
         cancel_uses_escape,
@@ -327,7 +312,6 @@ priv fn load_live_startup_settings(
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto
             .None => ComputeDevice.Auto
         },
-        commands_enabled: load_bool_setting(mut db, "commands_enabled", true),
         spoken_symbols_enabled: load_bool_setting(mut db, "spoken_symbols_enabled", false),
         stop_phrase_enabled: load_bool_setting(mut db, "stop_phrase_enabled", false),
         caps_lock_dictation: load_bool_setting(mut db, "caps_lock_dictation", false),
@@ -335,10 +319,6 @@ priv fn load_live_startup_settings(
         stop_phrase_text: match load_text_setting(mut db, "stop_phrase_text") { .Some(v) => stop_phrase_accepted(v), .None => DEFAULT_STOP_PHRASE.clone() },
         dictation_transform: load_text_setting(mut db, "dictation_transform") ?? "",
         ax_continuation_enabled: load_bool_setting(mut db, "ax_continuation_enabled", true),
-        snippets: match load_text_setting(mut db, "snippets") {
-            .Some(raw) => parse_snippets_setting(raw)
-            .None => []
-        },
         recordings_dir: recordings_dir.clone(),
         save_audio_enabled: load_bool_setting(mut db, "save_audio", false),
         avoid_bt_hfp: load_bool_setting(mut db, "avoid_bt_hfp", true),
@@ -404,7 +384,6 @@ priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
     if key == "live_preview" { .Some(ls.live_preview) }
     else if key == "hud_visible" { .Some(ls.hud_visible) }
     else if key == "cleanup_enabled" { .Some(ls.cleanup_enabled) }
-    else if key == "commands_enabled" { .Some(ls.commands_enabled) }
     else if key == "spoken_symbols_enabled" { .Some(ls.spoken_symbols_enabled) }
     else if key == "stop_phrase_enabled" { .Some(ls.stop_phrase_enabled) }
     else if key == "caps_lock_dictation" { .Some(ls.caps_lock_dictation) }
@@ -424,7 +403,6 @@ priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
 /// Returns `true` when `key` matched a pure flag; `live_preview` and `avoid_bt_hfp` have host effects.
 priv fn apply_live_bool_setting(mut ls: LiveSettings, key: str, enabled: bool) -> bool {
     if key == "cleanup_enabled" { ls.cleanup_enabled = enabled }
-    else if key == "commands_enabled" { ls.commands_enabled = enabled }
     else if key == "spoken_symbols_enabled" { ls.spoken_symbols_enabled = enabled }
     else if key == "stop_phrase_enabled" {
         ls.stop_phrase_enabled = enabled

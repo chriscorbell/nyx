@@ -1,5 +1,5 @@
 /// Pure-Blood unit tests for Paste Last gesture/picker rows, Vocabulary v2,
-/// personal text commands, dictation styles, and per-app/site dictation modes.
+/// dictation styles, and per-app/site dictation modes.
 namespace hex
 
 test "Paste Last gesture distinguishes tap from hold, fires picker once, and resets on cancel" {
@@ -119,20 +119,6 @@ test "vocabulary normalization, replacements, CSV and .hexwords roundtrip" {
     assert hexwords_v1_parse("not json") is .Err
 }
 
-test "personal commands apply trimmed case-insensitive exact match, skip disabled, and never evaluate code" {
-    let cmds: Vec<PersonalTextCommand> = []
-    cmds.push(PersonalTextCommand { id: "sig", trigger: "  Sign Off  ", replacement: "Best,\nMe" })
-    cmds.push(PersonalTextCommand { id: "dup", trigger: "sign off", replacement: "Second" })
-    cmds.push(PersonalTextCommand { id: "off", trigger: "date", replacement: "$(date)", enabled: false })
-    cmds.push(PersonalTextCommand { id: "off-run", trigger: "run", replacement: "WRONG", enabled: false })
-    cmds.push(PersonalTextCommand { id: "code", trigger: "run", replacement: "$(whoami) `id` ~HOME; rm -rf /" })
-    assert personal_commands_apply("  sign off\n", cmds.view_of()) == "Best,\nMe"
-    assert personal_commands_apply("SIGN OFF", cmds.view_of()) == "Best,\nMe"
-    assert personal_commands_apply("sign off please", cmds.view_of()) == "sign off please"
-    assert personal_commands_apply("  DATE ", cmds.view_of()) == "  DATE "
-    assert personal_commands_apply("run", cmds.view_of()) == "$(whoami) `id` ~HOME; rm -rf /"
-}
-
 test "dictation styles roundtrip slugs and labels and apply each style" {
     let styles = [DictationStyle.Verbatim, DictationStyle.Polished, DictationStyle.Casual, DictationStyle.Notes]
     let slugs = ["verbatim", "polished", "casual", "notes"]
@@ -184,13 +170,13 @@ test "dictation modes canonicalize URLs, match host/app/global precedence, and r
     let rich_reps: Vec<Replacement> = []
     rich_reps.push(Replacement { find: "open code", replace: "OpenCode", whole_word: true })
     rich_reps.push(Replacement { find: "hex", replace: "Hex", whole_word: false })
-    rich.push(DictationMode { id: "m\t1", name: "Line\nName | pipe", is_global: true, apps: ["Slack\tApp", "ExampleApp|Dev"], hosts: ["docs.example.com", ".example.org"], style: DictationStyle.Casual, cjk_spacing: false, cleanup_enabled: false, auto_submit: true, model_override: "parakeet\t0.6B", lang_override: "en-US", replacements: rich_reps })
+    rich.push(DictationMode { id: "m\t1", name: "Line\nName | pipe", is_global: true, apps: ["Slack\tApp", "ExampleApp|Dev"], hosts: ["docs.example.com", ".example.org"], style: DictationStyle.Casual, cjk_spacing: false, cleanup_enabled: false, model_override: "parakeet\t0.6B", lang_override: "en-US", replacements: rich_reps })
     rich.push(DictationMode { id: "notes", name: "Notes", hosts: [".example.org"], style: DictationStyle.Notes, lang_override: "ja-JP" })
     let serialized = serialize_dictation_modes(rich.view_of())
     let parsed = parse_dictation_modes(serialized)
     assert parsed.len() == 2
     assert parsed[0].id == "m\t1" && parsed[0].name == "Line\nName | pipe"
-    assert parsed[0].is_global && !parsed[0].cjk_spacing && !parsed[0].cleanup_enabled && parsed[0].auto_submit
+    assert parsed[0].is_global && !parsed[0].cjk_spacing && !parsed[0].cleanup_enabled
     assert parsed[0].apps.len() == 2 && parsed[0].apps[0] == "Slack\tApp" && parsed[0].apps[1] == "ExampleApp|Dev"
     assert parsed[0].hosts.len() == 2 && parsed[0].hosts[0] == "docs.example.com" && parsed[0].hosts[1] == ".example.org"
     assert parsed[0].style == DictationStyle.Casual
@@ -200,14 +186,14 @@ test "dictation modes canonicalize URLs, match host/app/global precedence, and r
     assert parsed[0].replacements[1].find == "hex" && parsed[0].replacements[1].replace == "Hex" && !parsed[0].replacements[1].whole_word
     assert parsed[1].id == "notes" && parsed[1].name == "Notes" && !parsed[1].is_global
     assert parsed[1].hosts.len() == 1 && parsed[1].hosts[0] == ".example.org"
-    assert parsed[1].style == DictationStyle.Notes && parsed[1].cjk_spacing && parsed[1].cleanup_enabled && !parsed[1].auto_submit
+    assert parsed[1].style == DictationStyle.Notes && parsed[1].cjk_spacing && parsed[1].cleanup_enabled
     assert parsed[1].lang_override == "ja-JP" && parsed[1].replacements.len() == 0
     assert parse_dictation_modes("malformed\n").len() == 0
 
     let defaults = default_dictation_modes()
     assert defaults.len() == 1
     assert defaults[0].id == "global" && defaults[0].name == "Global" && defaults[0].is_global
-    assert defaults[0].style == DictationStyle.Polished && defaults[0].cjk_spacing && defaults[0].cleanup_enabled && !defaults[0].auto_submit
+    assert defaults[0].style == DictationStyle.Polished && defaults[0].cjk_spacing && defaults[0].cleanup_enabled
     assert defaults[0].apps.len() == 0 && defaults[0].hosts.len() == 0 && defaults[0].replacements.len() == 0
     assert defaults[0].model_override == "" && defaults[0].lang_override == ""
 }
@@ -232,21 +218,20 @@ test "pr08 hardening: IPv6 hosts, canonical precedence, headerless CSV term, ide
     assert g.press_ns == 100
 }
 
-test "apply_live_dictation_mode_gated applies per-mode replacements and respects gates and flags" {
+test "apply_live_dictation_mode applies per-mode replacements when app modes are on" {
     let rt = LivePastePickerRuntime {}
     rt.custom_modes = true
-    let m = DictationMode { id: "s", name: "Slack", is_global: false, style: DictationStyle.Casual, cleanup_enabled: false, auto_submit: true }
+    let m = DictationMode { id: "s", name: "Slack", is_global: false, style: DictationStyle.Casual, cleanup_enabled: false }
     m.apps.push("com.example.chat")
     m.replacements.push(Replacement { find: "foo", replace: "bar", whole_word: true })
     rt.modes.push(m)
-    rt.commands.push(PersonalTextCommand { id: "c", trigger: "yo", replacement: "hello there", enabled: true })
-    assert live_dictation_mode_flags(rt, "com.example.chat", "", "", true) == (true, false, true)
-    assert live_dictation_mode_flags(rt, "com.example.chat", "", "", false) == (false, true, false)
     let chat_tgt = DictationModeTarget { bundle: "com.example.chat" }
-    assert apply_live_dictation_mode_gated(rt, "Foo.", chat_tgt, DictationModeGate { modes: true, commands: true }) == "bar"
-    assert apply_live_dictation_mode_gated(rt, "Foo.", chat_tgt, DictationModeGate { modes: false, commands: true }) == "Foo."
-    assert apply_live_dictation_mode_gated(rt, "yo", chat_tgt, DictationModeGate { modes: false, commands: true }) == "hello there"
-    assert apply_live_dictation_mode_gated(rt, "yo", chat_tgt, DictationModeGate { modes: false, commands: false }) == "yo"
+    let mi = live_dictation_mode_info(rt, "com.example.chat", "", "", true)
+    assert mi.matched && !mi.cleanup_enabled && mi.style is .Casual
+    assert !live_dictation_mode_info(rt, "com.example.chat", "", "", false).matched
+    assert apply_live_dictation_mode(rt, "Foo.", chat_tgt, true) == "bar"
+    assert apply_live_dictation_mode(rt, " Foo.", chat_tgt, true) == " bar"
+    assert apply_live_dictation_mode(rt, "Foo.", chat_tgt, false) == "Foo."
 }
 
 test "match_dictation_mode picks longest parent-domain suffix" {
@@ -256,31 +241,4 @@ test "match_dictation_mode picks longest parent-domain suffix" {
     m_long.hosts.push(".example.com")
     let modes: Vec<DictationMode> = [m_short, m_long]
     assert match_dictation_mode(modes.view_of(), "", "https://docs.example.com/a") == .Some(1u64)
-}
-
-test "ppa_serialize_commands and ppa_parse_commands round-trip multibyte UTF-8 and empty strings" {
-    let empty: Vec<PersonalTextCommand> = []
-    assert ppa_serialize_commands(empty.view_of()) == ""
-    assert ppa_parse_commands("").len() == 0
-
-    let cmds: Vec<PersonalTextCommand> = [
-        PersonalTextCommand { id: "c1", trigger: "café ☕", replacement: "日本語\ttab\nline\\slash\rcr", enabled: true },
-        PersonalTextCommand { id: "", trigger: "", replacement: "", enabled: false },
-        PersonalTextCommand { id: "c2", trigger: "é\\x", replacement: "end\\", enabled: true },
-    ]
-    let encoded = ppa_serialize_commands(cmds.view_of())
-    let decoded = ppa_parse_commands(encoded)
-    assert decoded.len() == 3
-    assert decoded[0].id == "c1"
-    assert decoded[0].trigger == "café ☕"
-    assert decoded[0].replacement == "日本語\ttab\nline\\slash\rcr"
-    assert decoded[0].enabled
-    assert decoded[1].id == ""
-    assert decoded[1].trigger == ""
-    assert decoded[1].replacement == ""
-    assert !decoded[1].enabled
-    assert decoded[2].id == "c2"
-    assert decoded[2].trigger == "é\\x"
-    assert decoded[2].replacement == "end\\"
-    assert decoded[2].enabled
 }

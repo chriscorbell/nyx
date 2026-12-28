@@ -439,16 +439,15 @@ test "apply_hex_import_preview persists every parsed HexImportPreview field and 
             Replacement { find: "open code", replace: "ExistingOC", whole_word: true },
         ]))?
         history_set_setting(mut db, "history_retention", "7d")?
-        let sample = r#"{"clean_up_what_i_say":false,"commands_enabled":false,"recording_audio_behavior":"duck","sound_effects":true,"sound_theme":"thock","history_retention":"30_days","transcription_device":"cpu","typing_wpm":88,"avoid_bluetooth_microphone":false,"keep_recordings":true,"screen_vocabulary":false,"replacements":[{"matched_phrase":"OPEN CODE","output":"OpenCode"},{"matched_phrase":"blood hacks","output":"Nyx"}]}"#
+        let sample = r#"{"clean_up_what_i_say":false,"recording_audio_behavior":"duck","sound_effects":true,"sound_theme":"thock","history_retention":"30_days","transcription_device":"cpu","typing_wpm":88,"avoid_bluetooth_microphone":false,"keep_recordings":true,"screen_vocabulary":false,"replacements":[{"matched_phrase":"OPEN CODE","output":"OpenCode"},{"matched_phrase":"blood hacks","output":"Nyx"}]}"#
         let prev = parse_hex_settings_json(sample)
         let applied = apply_hex_import_preview(prev, mut db)?
         assert applied.replacements_added == 1
-        assert applied.settings_applied == 10
+        assert applied.settings_applied == 9
 
         assert history_get_setting(mut db, "while_dictating_media")? == .Some("duck")
         assert history_get_setting(mut db, "sfx_preset")? == .Some("thock")
         assert history_get_setting(mut db, "cleanup_enabled")? == .Some("0")
-        assert history_get_setting(mut db, "commands_enabled")? == .Some("0")
         assert history_get_setting(mut db, "history_retention")? == .Some("30d")
         assert history_get_setting(mut db, "compute_device")? == .Some("cpu")
         assert history_get_setting(mut db, "typing_wpm")? == .Some("88")
@@ -548,7 +547,6 @@ test "ImportFromHex surfaces compute_device swap warning when staging fails" {
             pauses: LivePauseCapture.new(),
             media: MediaGuard.new(),
             paste_gate: PasteGate.new(),
-            auto_submit: AutoSubmitGate.new(),
             panel: ui.Window.headless(.Dark),
             hud: move hs,
             companion: ui.Window.headless(.Dark),

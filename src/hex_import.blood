@@ -7,7 +7,6 @@ priv struct HexImportPreview {
     media_policy: Option<MediaPolicy> = Option<MediaPolicy>.None
     sfx_preset: Option<SfxPreset> = Option<SfxPreset>.None
     cleanup_enabled: Option<bool> = Option<bool>.None
-    commands_enabled: Option<bool> = Option<bool>.None
     retention: Option<HistoryRetention> = Option<HistoryRetention>.None
     compute_device: Option<ComputeDevice> = Option<ComputeDevice>.None
     typing_wpm: Option<u32> = Option<u32>.None
@@ -124,8 +123,6 @@ priv fn himp_walk_object(val: std.json.Cursor, mut p: HexImportPreview, mut st: 
                 }
                 if f.key_eq("clean_up_what_i_say") {
                     if himp_take_bit(mut st, 1u32) { p.cleanup_enabled = himp_as_bool(f.value) }
-                } else if f.key_eq("commands_enabled") {
-                    if himp_take_bit(mut st, 2u32) { p.commands_enabled = himp_as_bool(f.value) }
                 } else if f.key_eq("typing_wpm") {
                     if himp_take_bit(mut st, 4u32) { p.typing_wpm = himp_as_u32(f.value) }
                 } else if f.key_eq("avoid_bluetooth_microphone") {
@@ -423,10 +420,6 @@ priv fn himp_apply_tx(preview: HexImportPreview, mut db: bsqlite.Database) -> He
         history_set_setting(mut db, "cleanup_enabled", bool_setting_val(v))?
         res.settings_applied += 1
     }
-    if preview.commands_enabled is .Some(v) {
-        history_set_setting(mut db, "commands_enabled", bool_setting_val(v))?
-        res.settings_applied += 1
-    }
     if preview.retention is .Some(r) {
         // Never tighten retention on import: Hex 3 defaults to 7d and next startup's
         // load_retention would prune older (including just-imported) transcripts and WAVs.
@@ -519,9 +512,6 @@ priv fn sync_live_hex_import_preview(
     if preview.cleanup_enabled is .Some(v) {
         let _ = apply_live_bool_setting(mut app.settings, "cleanup_enabled", v)
         app.menu.last_refresh_ns = 0
-    }
-    if preview.commands_enabled is .Some(v) {
-        let _ = apply_live_bool_setting(mut app.settings, "commands_enabled", v)
     }
     if preview.save_audio is .Some(v) {
         let _ = apply_live_bool_setting(mut app.settings, "save_audio", v)

@@ -148,8 +148,6 @@ uint64_t hex_mac_pb_drop(uint64_t snap_handle);
 uint64_t hex_mac_pb_write_text(const uint8_t *utf8, uint64_t len);
 uint64_t hex_mac_pb_write_user_text(const uint8_t *utf8, uint64_t len);
 uint64_t hex_mac_send_cmd_v(void);
-uint64_t hex_mac_send_undo(void);
-uint64_t hex_mac_send_return(void);
 uint64_t hex_mac_frontmost_app(uint8_t *bundle_out, uint64_t bundle_cap, int64_t *pid_out, uint64_t pid_cap);
 uint64_t hex_mac_frontmost_app_name(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_activate_bundle(const uint8_t *bundle, uint64_t bundle_len);
@@ -260,19 +258,12 @@ uint64_t hex_mac_paste_picker_close(void);
 uint64_t hex_mac_paste_picker_is_open(void);
 uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap);
 
-// ---- System appearance, file pickers, file drop & audio decode ----
+// ---- System appearance, file pickers ----
 uint64_t hex_mac_system_is_dark(void);
 uint64_t hex_mac_system_has_backdrop(void);
 uint64_t hex_mac_wayland_focused_output(uint8_t *out_name, uint64_t name_cap, uint64_t *out_idx, uint64_t idx_cap);
 uint64_t hex_mac_pick_open_file(const uint8_t *title, uint64_t title_len, const uint8_t *exts_csv, uint64_t exts_len, uint8_t *out, uint64_t cap);
 uint64_t hex_mac_pick_save_file(const uint8_t *title, uint64_t title_len, const uint8_t *default_name, uint64_t name_len, const uint8_t *exts_csv, uint64_t exts_len, uint8_t *out, uint64_t cap);
-uint64_t hex_mac_file_drop_attach(const uint8_t *title, uint64_t title_len);
-void     hex_mac_file_drop_detach(void);
-uint64_t hex_mac_file_drop_is_hovering(void);
-uint64_t hex_mac_file_drop_poll(uint8_t *out, uint64_t cap);
-uint64_t hex_mac_audio_decode_start(uint64_t job_id, const uint8_t *in_path, uint64_t in_len, const uint8_t *out_path, uint64_t out_len);
-void     hex_mac_audio_decode_cancel(void);
-uint64_t hex_mac_audio_decode_poll(uint64_t *out_job_id, uint64_t cap);
 uint64_t hex_mac_write_file_excl(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len, uint64_t max_bytes);
 // ---- Verified HTTPS model downloader (flock-coordinated with regular Hex's models folder) ----
 uint64_t hex_mac_download_start(uint64_t job_id, uint64_t slot, uint64_t kind,

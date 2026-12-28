@@ -11,7 +11,6 @@ priv enum GeneralPicker {
     Model
     Polish
     Mic
-    AutoSubmit
     Sfx
 }
 
@@ -47,11 +46,10 @@ pub fn HistoryViewMode.next(m: HistoryViewMode) -> HistoryViewMode {
     }
 }
 
-/// Vocabulary pane mode (Word Replacements vs Spoken Snippets).
+/// Vocabulary pane mode.
 @derive(Copy, Eq, Show)
 priv enum VocabMode {
     Replacements
-    Snippets
     Terms
 }
 
@@ -112,10 +110,9 @@ pub struct HistoryUiState {
     priv models: Vec<InstalledModel> = []
     priv mics: Vec<AudioDevice> = []
     priv mic_uid: str = ""
-    /// Vocabulary: active rules, snippets, mode, and add bar.
+    /// Vocabulary: active rules, mode, and add bar.
     priv vocab_mode: VocabMode = VocabMode.Replacements
     priv rules: Vec<Replacement> = []
-    priv snippets: Vec<VoiceSnippet> = []
     priv vocab_terms: Vec<VocabTerm> = []
     priv vocab_spoken: ui.TextField = ui.TextField {}
     priv vocab_replace: ui.TextField = ui.TextField {}
@@ -144,8 +141,6 @@ pub struct HistoryUiState {
     priv stop_phrase_text: str = DEFAULT_STOP_PHRASE
     priv app_name: str = "Nyx"
     priv app_version: str = HEX_VERSION
-    priv drop_hovering: bool = false
-    priv drop_status: str = ""
     priv dirty: bool = true
 }
 
@@ -191,17 +186,12 @@ priv enum HistoryUiAction {
     Polish { act: PolishAct }
     UpdaterAction
     SelectMic { uid: str }
-    ToggleAutoSubmitApp { bit: u32 }
     CycleHistoryViewMode
-    TranscribeAudioFile
-    CancelDropTranscribe
     PlayAudioRow { index: u64 }
     RetranscribeOrUndoRow { index: u64 }
     SetVocabMode { mode: VocabMode }
     AddReplacement
     DeleteReplacement { index: u64 }
-    AddSnippet
-    DeleteSnippet { index: u64 }
     ImportFromHex
     SetRetention { retention: HistoryRetention }
     ClearHistory

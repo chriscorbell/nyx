@@ -1,6 +1,6 @@
 /// Shared Escape-ownership guard for the global hotkey event tap and matcher.
 /// Keeps quick shortcut chords (e.g. Opt+Esc) and modified/repeated Escape safe while
-/// allowing Escape to cancel mature holds, locked/toggle takes, or pending auto-submit.
+/// allowing Escape to cancel mature holds, and locked/toggle takes.
 /// Zero hex_host imports.
 namespace hex
 
@@ -12,7 +12,6 @@ priv struct EscapeEnv {
     phase: DictationPhase = DictationPhase.Idle
     paused: bool = false
     recording_hotkey: bool = false
-    auto_submit_pending: bool = false
     now_ns: u64 = 0
     cancel_any_mode: bool = false
     escape_cancels: bool = true
@@ -39,7 +38,6 @@ priv fn escape_hold_mature(hm: HotkeyMatcher, now_ns: u64) -> bool {
 @budget(max_heap_allocs: 0)
 priv fn escape_should_swallow(hm: HotkeyMatcher, env: EscapeEnv) -> bool {
     if env.paused || env.recording_hotkey { return false }
-    if env.auto_submit_pending { return true }
     if !env.escape_cancels { return false }
     if env.cancel_any_mode { return !(env.phase is .Idle) }
     if !(env.phase is .Recording) { return false }

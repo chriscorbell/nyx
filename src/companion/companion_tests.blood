@@ -379,14 +379,14 @@ test "one field owns the composition and the other keeps its own undo stack" {
         let st = HistoryUiState.new()
         let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
         st.tab = .Vocabulary
-        st.vocab_mode = .Snippets
+        st.vocab_mode = .Replacements
         st.vocab_spoken.set("greeting")
         st.vocab_spoken.select_all()
         st.vocab_spoken.preedit("こん", 6, 6)
         assert companion_handle_event(mut st, snap, ckey(9)) == .None
         assert st.vocab_spoken.marked_line.len() == 0 && st.vocab_spoken.value == "greeting"
         assert companion_handle_event(mut st, snap, ctxt(0xe9)) == .None
-        assert companion_handle_event(mut st, snap, ckey(13)) == .AddSnippet
+        assert companion_handle_event(mut st, snap, ckey(13)) == .AddReplacement
         let z = ckey('z')
         z.mods = 1
         assert companion_handle_event(mut st, snap, z) == .None && st.vocab_replace.value.len() == 0
@@ -441,14 +441,14 @@ test "duplicate and stale renames never replace a different rule and Escape rest
     st.edit_vocab_row(1, .Spoken)
     st.vocab_spoken.set("OPEN CODE")
     assert !st.validate_vocab() && st.status_note.len() > 0
-    st.switch_vocab(.Snippets)
+    st.switch_vocab(.Terms)
     assert st.vocab_mode is .Replacements
     st.vocab_spoken.set("other")
     st.rules = parse_replacements_setting("open code=>OpenCode\nremote=>Remote")
     assert !st.validate_vocab()
     assert vocab_key(mut st, 27) == .None
     assert st.vocab_edit is .None && st.vocab_spoken.value == "draft" && st.rules[1].find == "remote"
-    st.switch_vocab(.Snippets)
+    st.switch_vocab(.Terms)
     assert st.vocab_spoken.value == ""
     st.vocab_spoken.set("my email")
     st.switch_vocab(.Replacements)
@@ -473,32 +473,6 @@ test "a scrolled inline edit keeps focus on the row and a failed write leaves it
             commit_replacement(mut st, mut machine, mut db)
             assert st.vocab_edit is .Some && st.vocab_replace.value == "new" && st.status_note.len() > 0
             assert machine.replacements.len() == 0 && st.rules[48].replace == "old"
-            true
-        }).ok() ?? false
-    }
-    assert ok
-}
-
-test "editing a snippet updates the active expansion and preserves escaped delimiters" {
-    let ok = provide { std.sys.Host } {
-        (try {
-            let db = history_open_memory()?
-            defer { bsqlite.Database.close(move db) }
-            let st = HistoryUiState.new()
-            st.tab = .Vocabulary
-            st.vocab_mode = .Snippets
-            st.snippets = parse_snippets_setting("greet=>Hello\nbye=>Goodbye")
-            let active: Vec<VoiceSnippet> = []
-            st.edit_vocab_row(0, .Replace)
-            st.vocab_replace.set("")
-            commit_snippets(mut st, mut active, mut db, .None)
-            assert st.vocab_edit is .Some && active.len() == 0
-            st.vocab_replace.set("Hello; welcome")
-            commit_snippets(mut st, mut active, mut db, .None)
-            assert active.len() == 2 && active[0].expansion == "Hello; welcome"
-            let stored = history_get_setting(mut db, "snippets")? ?? ""
-            assert parse_snippets_setting(stored)[0].expansion == "Hello; welcome"
-            assert st.snippets[1].trigger == "bye" && st.vocab_edit is .None
             true
         }).ok() ?? false
     }

@@ -359,56 +359,41 @@ pub fn linux_pb_read_text(mut out: [u8]) -> u64 {
 
 // ---- Key injection (wtype / ydotool / XTest / xdotool) ----
 
-priv fn linux_send_chord(
-    ctrl: bool,
-    shift: bool,
-    xkeysym: u64,
-    wtype_key: str,
-    xdotool_spec: str,
-    ydotool_code: str,
-) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim } {
+/// Presses Ctrl+V, or Ctrl+Shift+V for terminals.
+priv fn linux_send_paste(shift: bool) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim } {
     if linux_is_wayland() {
         if linux_has_cmd("wtype") {
-            let args: Vec<str> = []
-            if ctrl {
-                args.push("-M")
-                args.push("ctrl")
-            }
+            let args: Vec<str> = ["-M", "ctrl"]
             if shift {
                 args.push("-M")
                 args.push("shift")
             }
             args.push("-k")
-            args.push(wtype_key.clone())
+            args.push("v")
             if shift {
                 args.push("-m")
                 args.push("shift")
             }
-            if ctrl {
-                args.push("-m")
-                args.push("ctrl")
-            }
+            args.push("-m")
+            args.push("ctrl")
             if linux_spawn_wait("wtype", args.view_of(), 2000) { return 1 }
         }
         if linux_has_cmd("ydotool") {
-            let args: Vec<str> = ["key"]
-            if ctrl { args.push("29:1") }
+            let args: Vec<str> = ["key", "29:1"]
             if shift { args.push("42:1") }
-            args.push("${ydotool_code}:1")
-            args.push("${ydotool_code}:0")
+            args.push("47:1")
+            args.push("47:0")
             if shift { args.push("42:0") }
-            if ctrl { args.push("29:0") }
+            args.push("29:0")
             if linux_spawn_wait("ydotool", args.view_of(), 2000) { return 1 }
         }
         // Do not fall through to XTest/xdotool on Wayland: matches linux_ax_trusted() and avoids
-        // injecting a paste/undo chord into a stale XWayland window instead of the focused app.
+        // pasting into a stale XWayland window instead of the focused app.
         return 0
     }
-    let c_flag: u64 = if ctrl { 1 } else { 0 }
-    let s_flag: u64 = if shift { 1 } else { 0 }
-    if LinuxShim.xtest_chord(c_flag, s_flag, xkeysym) != 0 { return 1 }
+    if LinuxShim.xtest_chord(1, if shift { 1 } else { 0 }, 0x0076) != 0 { return 1 }
     if linux_is_x11() && linux_has_cmd("xdotool") {
-        let args: [str; 3] = ["key", "--clearmodifiers", xdotool_spec.clone()]
+        let args: [str; 3] = ["key", "--clearmodifiers", if shift { "ctrl+shift+v" } else { "ctrl+v" }]
         if linux_spawn_wait("xdotool", args, 2000) { return 1 }
     }
     0
@@ -418,27 +403,7 @@ priv fn linux_send_chord(
 @export("hex_mac_send_cmd_v")
 pub fn linux_send_cmd_v() -> u64 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        if linux_should_paste_with_shift() {
-            linux_send_chord(true, true, 0x0076, "v", "ctrl+shift+v", "47")
-        } else {
-            linux_send_chord(true, false, 0x0076, "v", "ctrl+v", "47")
-        }
-    }
-}
-
-@target(os: "linux")
-@export("hex_mac_send_undo")
-pub fn linux_send_undo() -> u64 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        linux_send_chord(true, false, 0x007a, "z", "ctrl+z", "44")
-    }
-}
-
-@target(os: "linux")
-@export("hex_mac_send_return")
-pub fn linux_send_return() -> u64 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        linux_send_chord(false, false, 0xff0d, "Return", "Return", "28")
+        linux_send_paste(linux_should_paste_with_shift())
     }
 }
 

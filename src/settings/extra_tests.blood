@@ -68,17 +68,16 @@ test "extra settings output clicks and labels follow host_ax_context_supported" 
     let has_ax = host_ax_context_supported()
     assert has_ax == !std.os.linux()
     assert host_overlays_supported() == !std.os.linux()
-    assert sex_test_click_switch(anchor, out, snap, 0) == .Some(.ToggleCommands)
     if has_ax {
-        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleContinuation)
-        assert sex_test_click_switch(anchor, out, snap, 2) == .Some(.ToggleScreenVocab)
-        assert sex_test_click_switch(anchor, out, snap, 3) == .Some(.ToggleAskWords)
-        assert sex_test_click_switch(anchor, out, snap, 4) == .Some(.ToggleAppModes)
-        assert sex_test_click_switch(anchor, out, snap, 5) == .Some(.ToggleShortcutsPaused)
+        assert sex_test_click_switch(anchor, out, snap, 0) == .Some(.ToggleContinuation)
+        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleScreenVocab)
+        assert sex_test_click_switch(anchor, out, snap, 2) == .Some(.ToggleAskWords)
+        assert sex_test_click_switch(anchor, out, snap, 3) == .Some(.ToggleAppModes)
+        assert sex_test_click_switch(anchor, out, snap, 4) == .Some(.ToggleShortcutsPaused)
     } else {
-        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleAppModes)
-        assert sex_test_click_switch(anchor, out, snap, 2) == .Some(.ToggleShortcutsPaused)
-        assert extra_settings_output_row_action(3) is .None
+        assert sex_test_click_switch(anchor, out, snap, 0) == .Some(.ToggleAppModes)
+        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleShortcutsPaused)
+        assert extra_settings_output_row_action(2) is .None
     }
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
@@ -87,7 +86,7 @@ test "extra settings output clicks and labels follow host_ax_context_supported" 
     let drawn = std.text.from_utf8(tb) ?? ""
     assert drawn.contains("Smart continuation") == has_ax
     assert drawn.contains("Names on screen") == has_ax && drawn.contains("Learn from fixes") == has_ax
-    assert drawn.contains("Spoken commands") && drawn.contains("App-specific modes") && drawn.contains("Pause shortcuts")
+    assert drawn.contains("App-specific modes") && drawn.contains("Pause shortcuts")
 }
 
 test "extra settings shortcut rows record clear and reset" {
@@ -597,17 +596,16 @@ test "cancel_hotkey 3-state parse, format, shortcuts sheet, DB round-trip, and l
 
         let rec_m = DictationMachine.new(DictationConfig.default())
         let _ = rec_m.step(Event.StartRequested { is_tap_mode: true, app_bundle: "com.example.app", t_ns: 10 * NS_PER_MS })
-        let auto_sub = AutoSubmitGate.new()
         let pg = PasteLastGesture {}
         let tr = HotkeyTriggers {}
         let hk_evs: Vec<Event> = []
         let esc_ev = PolledHotkeyEvent.Key { ev: RawKeyEvent.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns: 600 * NS_PER_MS } }
-        let _ = drain_hotkeys_with(0, [esc_ev], mut app.settings, rec_m, 600 * NS_PER_MS, mut auto_sub, false, mut tr, mut pg, mut hk_evs)
+        let _ = drain_hotkeys_with(0, [esc_ev], mut app.settings, rec_m, 600 * NS_PER_MS, false, mut tr, mut pg, mut hk_evs)
         assert hk_evs.len() == 1 && (hk_evs[0] is Event.UserInputActivity)
 
         let hk_evs2: Vec<Event> = []
         let cus_ev = PolledHotkeyEvent.Key { ev: RawKeyEvent.KeyDown { code: 34u16, mask: MOD_L_CMD | MOD_L_SHIFT, is_repeat: false, t_ns: 700 * NS_PER_MS } }
-        let _ = drain_hotkeys_with(0, [cus_ev], mut app.settings, rec_m, 700 * NS_PER_MS, mut auto_sub, false, mut tr, mut pg, mut hk_evs2)
+        let _ = drain_hotkeys_with(0, [cus_ev], mut app.settings, rec_m, 700 * NS_PER_MS, false, mut tr, mut pg, mut hk_evs2)
         assert hk_evs2.len() == 1 && (hk_evs2[0] is Event.CancelRequested)
 
         // Cancelling recorder preserves the custom binding; ResetDefault and ResetCancel restore Esc.

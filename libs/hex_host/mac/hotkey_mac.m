@@ -723,36 +723,26 @@ uint64_t hex_mac_hotkey_reset_caps_lock(uint64_t handle) {
     return 1;
 }
 
-static uint64_t post_tagged_key(CGKeyCode key, CGEventFlags flags, CGEventTapLocation location) {
+uint64_t hex_mac_hotkey_post_chord_breaker(uint64_t mod_bits) {
     if (!AXIsProcessTrusted()) return 0;
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStatePrivate);
     if (!src) return 0;
-    CGEventRef down = CGEventCreateKeyboardEvent(src, key, true);
-    CGEventRef up   = CGEventCreateKeyboardEvent(src, key, false);
+    CGEventFlags flags = unpack_cg_mods(mod_bits);
+    CGEventRef down = CGEventCreateKeyboardEvent(src, HK_KEY_CHORD_BREAKER, true);
+    CGEventRef up   = CGEventCreateKeyboardEvent(src, HK_KEY_CHORD_BREAKER, false);
     bool ok = (down && up);
     if (ok) {
         CGEventSetFlags(down, flags);
         CGEventSetFlags(up, flags);
         CGEventSetIntegerValueField(down, kCGEventSourceUserData, HEX_SYNTHETIC_EVENT_TAG);
         CGEventSetIntegerValueField(up,   kCGEventSourceUserData, HEX_SYNTHETIC_EVENT_TAG);
-        CGEventPost(location, down);
-        CGEventPost(location, up);
+        CGEventPost(kCGHIDEventTap, down);
+        CGEventPost(kCGHIDEventTap, up);
     }
     if (down) CFRelease(down);
     if (up) CFRelease(up);
     CFRelease(src);
     return ok ? 1u : 0u;
-}
-
-uint64_t hex_mac_hotkey_post_chord_breaker(uint64_t mod_bits) {
-    return post_tagged_key(HK_KEY_CHORD_BREAKER, unpack_cg_mods(mod_bits), kCGHIDEventTap);
-}
-
-// paste_mac.m: the key that types 'z' under Command on the current layout.
-extern CGKeyCode hex_mac_undo_keycode(void);
-
-uint64_t hex_mac_send_undo(void) {
-    return post_tagged_key(hex_mac_undo_keycode(), kCGEventFlagMaskCommand, kCGAnnotatedSessionEventTap);
 }
 
 uint64_t hex_mac_hotkey_poll(uint64_t handle, uint64_t *out_words, uint64_t word_cap) {

@@ -179,22 +179,20 @@ test "offline watchdog counts from the latest window and still cancels a stalled
     assert timeout.len() > 0 && timeout[0] is Command.CancelAsr && m.phase is .Idle
 }
 
-test "a spoken snippet commits its expansion once; scratch leaves paste-last and continuation intact" {
+test "a finished transcript is pasted and saved once, and an empty one changes nothing" {
     let m = DictationMachine.new(DictationConfig { streaming_enabled: false, release_tail_ms: 0 })
-    let snippets: Vec<VoiceSnippet> = [VoiceSnippet { trigger: "signature", expansion: "Best regards" }]
-    for phrase in ["Signature.", "Scratch that."] {
+    for phrase in ["Best regards", ""] {
         let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "editor", t_ns: NS_PER_MS })
         m.heard_signal = true
         let _ = m.step(.StopRequested { t_ns: 300 * NS_PER_MS })
         let pending: Option<PendingTranscript> = .None
         let gen = m.gen
-        let cmds = m.step_until_transcript(.OfflineFinished { gen, text: phrase.clone(), ok: true, t_ns: 310 * NS_PER_MS }, mut pending)
+        let cmds = m.step_until_transcript(.OfflineFinished { gen, text: "Best regards", ok: true, t_ns: 310 * NS_PER_MS }, mut pending)
         let .Some(p) = pending else {
             assert false
             return
         }
-        let action = apply_voice_commands_and_snippets(p.text, snippets.view_of(), true)
-        m.commit_transcript(p, action, mut cmds)
+        m.commit_transcript(p, phrase, mut cmds)
         assert m.phase is .Idle && m.last_pasted == "Best regards"
         assert m.continuation.last_text == "Best regards"
         let pasted = false
@@ -209,7 +207,7 @@ test "a spoken snippet commits its expansion once; scratch leaves paste-last and
                 assert final_text == "Best regards"
             }
         }
-        assert pasted == (phrase == "Signature.") && saved == pasted
+        assert pasted == (phrase.len() > 0) && saved == pasted
     }
 }
 

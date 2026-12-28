@@ -168,7 +168,7 @@ test "windows host: URL validation, settings pane URIs, and autostart helpers" {
     assert win_format_run_command("") is .None
 }
 
-test "windows host: paste chord selection and send_return gating" {
+test "windows host: paste chord selection" {
     let none: Option<str> = .None
     assert win_paste_uses_shift("mintty.exe", none)
     assert win_paste_uses_shift("Alacritty.EXE", none)
@@ -187,16 +187,6 @@ test "windows host: paste chord selection and send_return gating" {
     assert win_paste_uses_shift("Code.exe", .Some("1"))
     assert !win_paste_uses_shift("alacritty.exe", .Some("0"))
     assert win_paste_uses_shift("alacritty.exe", .Some("auto"))
-
-
-    assert win_next_paste_seq(42, 42) == 42
-    assert win_next_paste_seq(42, 43) == 0
-    assert win_next_paste_seq(0, 42) == 0
-
-    assert win_send_return_allowed(false, 42, 42)
-    assert !win_send_return_allowed(true, 42, 42)
-    assert !win_send_return_allowed(false, 0, 0)
-    assert !win_send_return_allowed(false, 42, 43)
 }
 
 test "windows host: JSC status JSON, dual out_len sizing, and bounded dir fingerprint" {

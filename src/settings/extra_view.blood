@@ -19,7 +19,6 @@ pub fn ShortcutSlot.label(s: ShortcutSlot) -> str {
 
 @derive(Copy, Eq, Show)
 priv enum ExtraSettingsAction {
-    ToggleCommands
     ToggleContinuation
     ToggleScreenVocab
     ToggleAskWords
@@ -56,26 +55,24 @@ priv fn extra_settings_next_stop_phrase(current: str) -> str {
 
 @budget(max_heap_allocs: 0)
 priv fn extra_settings_output_row_count() -> u64 {
-    if host_ax_context_supported() { 6 } else { 3 }
+    if host_ax_context_supported() { 5 } else { 2 }
 }
 
 @budget(max_heap_allocs: 0)
 priv fn extra_settings_output_row_action(i: u64) -> Option<ExtraSettingsAction> {
     if host_ax_context_supported() {
         return match i {
-            0 => .Some(.ToggleCommands)
-            1 => .Some(.ToggleContinuation)
-            2 => .Some(.ToggleScreenVocab)
-            3 => .Some(.ToggleAskWords)
-            4 => .Some(.ToggleAppModes)
-            5 => .Some(.ToggleShortcutsPaused)
+            0 => .Some(.ToggleContinuation)
+            1 => .Some(.ToggleScreenVocab)
+            2 => .Some(.ToggleAskWords)
+            3 => .Some(.ToggleAppModes)
+            4 => .Some(.ToggleShortcutsPaused)
             _ => .None
         }
     }
     match i {
-        0 => .Some(.ToggleCommands)
-        1 => .Some(.ToggleAppModes)
-        2 => .Some(.ToggleShortcutsPaused)
+        0 => .Some(.ToggleAppModes)
+        1 => .Some(.ToggleShortcutsPaused)
         _ => .None
     }
 }
@@ -312,7 +309,6 @@ priv fn draw_extra_settings(
     for i in 0..out_n {
         let row = group_row_rect(out, i, DS_DESC_ROW_H)
         match extra_settings_output_row_action(i) {
-            .Some(.ToggleCommands) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "command", "Spoken commands", "Say \"new line\", \"scratch that\", or \"send\"", anim.commands, ptr, pal)
             .Some(.ToggleContinuation) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "text.append", "Smart continuation", "Match spacing and capitalization at the cursor", anim.continuation, ptr, pal)
             .Some(.ToggleScreenVocab) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "eye", "Names on screen", "Read the window you're typing in to spell its names right", anim.screen_vocab, ptr, pal)
             .Some(.ToggleAskWords) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "pencil", "Learn from fixes", "When you correct a word, ask whether to remember it", anim.ask_words, ptr, pal)

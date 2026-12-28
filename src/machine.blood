@@ -324,14 +324,8 @@ priv fn prepare_transcript(m: DictationMachine, raw: str, now_ns: u64, emit_stop
 }
 
 /// History, paste-last and continuation all consume the same fully formatted text.
-pub fn DictationMachine.commit_transcript(mut m: DictationMachine, pending: PendingTranscript, action: VoiceAction, mut cmds: Vec<Command>) {
+pub fn DictationMachine.commit_transcript(mut m: DictationMachine, pending: PendingTranscript, text: str, mut cmds: Vec<Command>) {
     let gen = m.gen
-    let VoiceAction.Dictate { text } = action else {
-        // Discard captured audio and shadow mics without saving an undo command as speech.
-        cmds.push(.CancelAsr { gen })
-        reset_to_idle(mut m, mut cmds, .Some(.Done))
-        return
-    }
     if text.len() == 0 {
         reset_to_idle(mut m, mut cmds, .Some(.Cancel))
         return

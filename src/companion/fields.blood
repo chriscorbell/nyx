@@ -311,10 +311,9 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
         if spoken { ime = st.vocab_spoken.ime_cursor(vocab_viewport(lay.spoken)) }
         if replace { ime = st.vocab_replace.ime_cursor(vocab_viewport(lay.replace)) }
         if ax {
-            let snip = st.vocab_mode is .Snippets
             let is_terms = st.vocab_mode is .Terms
-            st.vocab_spoken.describe(mut sh, AX_SPOKEN, if is_terms { "Term" } else if snip { "Say this" } else { "What you say" }, lay.spoken, spoken)
-            st.vocab_replace.describe(mut sh, AX_REPLACE, if is_terms { "Sounds like (comma-separated)" } else if snip { "Insert this" } else { "What to type" }, lay.replace, replace)
+            st.vocab_spoken.describe(mut sh, AX_SPOKEN, if is_terms { "Term" } else { "What you say" }, lay.spoken, spoken)
+            st.vocab_replace.describe(mut sh, AX_REPLACE, if is_terms { "Sounds like (comma-separated)" } else { "What to type" }, lay.replace, replace)
         }
     } else if st.tab is .Modes {
         let lay = modes_add_layout(st.width)
@@ -323,9 +322,8 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
         if fl { ime = st.modes.left.ime_cursor(vocab_viewport(lay.left)) }
         if fr { ime = st.modes.right.ime_cursor(vocab_viewport(lay.right)) }
         if ax {
-            let is_c = st.modes.subtab is .Commands
-            st.modes.left.describe(mut sh, AX_MODE_LEFT, if is_c { "Say trigger" } else { "Mode name" }, lay.left, fl)
-            st.modes.right.describe(mut sh, AX_MODE_RIGHT, if is_c { "Insert text" } else { "Apps or hosts" }, lay.right, fr)
+            st.modes.left.describe(mut sh, AX_MODE_LEFT, "Mode name", lay.left, fl)
+            st.modes.right.describe(mut sh, AX_MODE_RIGHT, "Apps or hosts", lay.right, fr)
         }
     } else if st.tab is .History {
         if st.editing() { ime = st.query.ime_cursor(search_viewport(st.width)) }

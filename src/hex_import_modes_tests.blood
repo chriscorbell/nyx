@@ -284,9 +284,8 @@ test "hex import persists and applies modes and hotkeys live, idempotently, and 
         assert live_dictation_mode_transform(app.paste_picker, "com.apple.TextEdit", "TextEdit", "", true) == ""
 
         // Mode-scoped replacement applies in Slack, not in TextEdit or global rules.
-        let gate = DictationModeGate { modes: true, commands: false }
-        assert apply_live_dictation_mode_gated(app.paste_picker, "okay sure", DictationModeTarget { bundle: "com.tinyspeck.slackmacgap", name: "Slack" }, gate) == "ok sure"
-        assert apply_live_dictation_mode_gated(app.paste_picker, "okay sure", DictationModeTarget { bundle: "com.apple.TextEdit", name: "TextEdit" }, gate) == "okay sure"
+        assert apply_live_dictation_mode(app.paste_picker, "okay sure", DictationModeTarget { bundle: "com.tinyspeck.slackmacgap", name: "Slack" }, true) == "ok sure"
+        assert apply_live_dictation_mode(app.paste_picker, "okay sure", DictationModeTarget { bundle: "com.apple.TextEdit", name: "TextEdit" }, true) == "okay sure"
         for r in app.history.rules { assert r.find != "okay" }
 
         // Left Control hotkey and disabled paste_last_hotkey applied live + persisted.
@@ -430,9 +429,8 @@ test "hex import empty or skipped-only mode transformations do not inherit globa
         let rt_reps = parse_replacements_setting(history_get_setting(mut db, "replacements")? ?? "")
         assert rt_reps.len() == 1 && rt_reps[0].find == "um" && rt_reps[0].replace == ""
         assert normalize_whitespace(apply_replacements("hello um world", rt_reps.view_of())) == "hello world"
-        let gate = DictationModeGate { modes: true, commands: false }
         let mail_tgt = DictationModeTarget { bundle: "com.apple.mail", name: "Mail" }
-        assert apply_live_dictation_mode_gated(app.paste_picker, "hello uh world", mail_tgt, gate) == "hello world"
+        assert apply_live_dictation_mode(app.paste_picker, "hello uh world", mail_tgt, true) == "hello world"
 
         // Mail and Notes leave "Hello World." untouched; unmatched apps (including Proton Mail) lowercase it.
         assert apply_live_script_transform(app, "Hello World.", mail_tgt) == "Hello World."

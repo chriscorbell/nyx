@@ -72,7 +72,6 @@ pub struct ShutdownGates {
     priv pending_cleanup: bool = false
     priv pending_paste: bool = false
     priv retranscribe: bool = false
-    priv auto_submit: bool = false
     priv paste_restore: bool = false
 }
 
@@ -82,7 +81,6 @@ pub fn ShutdownGates.is_blocked(g: ShutdownGates) -> bool {
         || g.pending_cleanup
         || g.pending_paste
         || g.retranscribe
-        || g.auto_submit
         || g.paste_restore
 }
 
@@ -93,7 +91,6 @@ priv fn live_shutdown_gates(app: LiveRuntime, events: [Event]) -> ShutdownGates 
         pending_cleanup: app.pending_cleanup is .Some || polish_is_pending(app),
         pending_paste: app.pending_paste is .Some || app.pending_paste_queue.len() > 0,
         retranscribe: app.retranscribe is .Some,
-        auto_submit: app.auto_submit.is_pending(),
         paste_restore: app.paste_gate.has_pending_restore(),
     }
 }
@@ -314,7 +311,6 @@ priv fn eval_live_ctl_outcome(
         CtlCommand.SelectModel { query } => ctl_select_model(mut app, query)
         CtlCommand.Update { act } => ctl_update(mut app, act)
         CtlCommand.ImportHex { dry_run } => ctl_import_hex(mut app, dry_run, mut db, mut reload_rules)
-        CtlCommand.SetSnippets { raw } => ctl_set_snippets(mut app, raw, mut db)
         CtlCommand.Stats => {
             try {
                 let a = history_analytics(mut db, app.settings.typing_wpm)?

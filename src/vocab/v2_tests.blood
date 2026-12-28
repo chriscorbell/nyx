@@ -29,15 +29,13 @@ test "vocab v2 sounds-like join uses comma-space separators" {
     assert vocab_join_sounds_like(none.view_of()) == ""
 }
 
-test "vocab v2 modes segmented control unifies Terms, Replacements, and Snippets" {
+test "vocab v2 modes segmented control switches Terms and Replacements" {
     let labels = vocab_mode_labels()
-    assert labels.len() == 3 && labels[0] == "Terms" && labels[1] == "Replacements" && labels[2] == "Snippets"
+    assert labels.len() == 2 && labels[0] == "Terms" && labels[1] == "Replacements"
     let st = HistoryUiState.new()
     let mode = vocab_mode_rect(st.width)
-    st.vocab_mode = .Snippets
     assert vocab_click(mut st, mode.x + 12.0, mode.y + mode.h * 0.5) == .SetVocabMode { mode: .Terms }
-    assert vocab_click(mut st, mode.x + mode.w * 0.5, mode.y + mode.h * 0.5) == .SetVocabMode { mode: .Replacements }
-    assert vocab_click(mut st, mode.x + mode.w - 12.0, mode.y + mode.h * 0.5) == .SetVocabMode { mode: .Snippets }
+    assert vocab_click(mut st, mode.x + mode.w - 12.0, mode.y + mode.h * 0.5) == .SetVocabMode { mode: .Replacements }
 }
 
 test "vocab v2 toolbar click maps Import, CSV and .hexwords exactly" {

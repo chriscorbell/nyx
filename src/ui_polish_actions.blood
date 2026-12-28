@@ -75,7 +75,6 @@ priv fn toggle_live_shortcuts_pause(mut app: LiveRuntime, now_ns: u64, mut event
         }
         app.settings.matcher.clear_lock()
         app.settings.matcher.chord_held = false
-        app.auto_submit.cancel()
         app.settings.pending_click = .None
         app.paste_picker.gesture.cancel()
     }
@@ -193,10 +192,6 @@ priv fn apply_extra_settings_action(mut app: LiveRuntime, act: ExtraSettingsActi
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
     match act {
-        ExtraSettingsAction.ToggleCommands => {
-            app.settings.commands_enabled = !app.settings.commands_enabled
-            save_setting_quiet(mut db, "commands_enabled", if app.settings.commands_enabled { "1" } else { "0" })
-        }
         ExtraSettingsAction.ToggleContinuation => {
             app.settings.ax_continuation_enabled = !app.settings.ax_continuation_enabled
             save_setting_quiet(mut db, "ax_continuation_enabled", if app.settings.ax_continuation_enabled { "1" } else { "0" })

@@ -1,4 +1,4 @@
-/// Unit tests for Modes & Commands pane parsing, summaries, layout, geometry, and click hits.
+/// Unit tests for Modes pane parsing, summaries, layout, geometry, and click hits.
 namespace hex
 
 priv fn mdv_test_center(r: ui.Rect) -> (f32, f32) {
@@ -38,20 +38,13 @@ priv fn mdv_test_toggle_click(card: ui.Rect, which: u64) -> (f32, f32) {
     let y = card.y + DS_ROW_H
     let right = card.x + card.w - DS_ROW_PX
     let w_cjk = push_button_w("", "CJK")
-    let w_send = push_button_w("", "Send")
     let w_clean = push_button_w("", "Clean")
     let has_clean = cleanup_model_download_supported()
     let clean = ui.Rect.new(right - w_clean, y, w_clean, DS_BUTTON_H)
-    let send_right = if has_clean { clean.x - DS_SPACE_1 } else { right }
-    let send = ui.Rect.new(send_right - w_send, y, w_send, DS_BUTTON_H)
-    let cjk = ui.Rect.new(send.x - DS_SPACE_1 - w_cjk, y, w_cjk, DS_BUTTON_H)
-    let picked = if which == 0u64 { cjk } else if which == 1u64 { send } else { clean }
+    let cjk_right = if has_clean { clean.x - DS_SPACE_1 } else { right }
+    let cjk = ui.Rect.new(cjk_right - w_cjk, y, w_cjk, DS_BUTTON_H)
+    let picked = if which == 0u64 { cjk } else { clean }
     mdv_test_center(picked)
-}
-
-priv fn mdv_test_cmd_trash(row: ui.Rect) -> ui.Rect {
-    let sw = row_switch_rect(row)
-    ui.Rect.new(sw.x - DS_SPACE_2 - DS_ICON_HIT, row.y + (row.h - DS_ICON_HIT) * 0.5, DS_ICON_HIT, DS_ICON_HIT)
 }
 
 test "modes parse scopes splits apps and hosts, canonicalizes hosts, dedupes case-insensitively" {
@@ -86,25 +79,15 @@ test "modes scope summary reports global, unscoped, apps and hosts, language and
     assert modes_scope_summary(DictationMode { id: "m", name: "M", replacements: one_rep }) == "Unscoped · 1 rules"
 }
 
-test "modes pane clicks switch subtabs, add entries, and clip list clicks to the page" {
+test "modes pane clicks add entries and clip list clicks to the page" {
     let w = DS_WINDOW_W
     let h = DS_WINDOW_H
     let ms = ModesUiState {}
-    let hdr = mdv_header_seg_rect(w)
-    let hy = hdr.y + DS_SEG_H * 0.5
-    let x_cmd = hdr.x + DS_SEG_INSET + segment_w("Modes") + segment_w("Commands") * 0.5
-    let x_modes = hdr.x + DS_SEG_INSET + segment_w("Modes") * 0.5
-    assert modes_pane_click(w, h, 0.0, ms, x_cmd, hy) == .Some(ModesUiAction.SetSubTab { sub: ModesSubTab.Commands })
-    assert modes_pane_click(w, h, 0.0, ms, x_modes, hy) == .Some(ModesUiAction.SetSubTab { sub: ModesSubTab.Modes })
-    ms.subtab = ModesSubTab.Commands
-    assert modes_pane_click(w, h, 0.0, ms, x_modes, hy) == .Some(ModesUiAction.SetSubTab { sub: ModesSubTab.Modes })
     let lay = modes_add_layout(w)
     let (ax, ay) = mdv_test_center(lay.add_btn)
     assert modes_pane_click(w, h, 0.0, ms, ax, ay) == .Some(ModesUiAction.AddEntry)
     let (fx, fy) = mdv_test_center(lay.left)
     assert modes_pane_click(w, h, 0.0, ms, fx, fy) == .None
-    ms.subtab = ModesSubTab.Modes
-    assert modes_pane_click(w, h, 0.0, ms, ax, ay) == .Some(ModesUiAction.AddEntry)
     ms.modes.push(DictationMode { id: "global", name: "Global", is_global: true })
     // Scrolled until the first card's controls are behind the add bar.
     let scroll = mdv_card_h
@@ -120,7 +103,7 @@ test "modes card clicks set style, toggle options, delete custom modes, and guar
     let h = DS_WINDOW_H
     let ms = ModesUiState {}
     ms.modes.push(DictationMode { id: "global", name: "Global", is_global: true })
-    ms.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"], style: DictationStyle.Casual, cjk_spacing: true, cleanup_enabled: false, auto_submit: false })
+    ms.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"], style: DictationStyle.Casual, cjk_spacing: true, cleanup_enabled: false })
     let card0 = mdv_test_mode_card(w, 0.0, 0)
     let card1 = mdv_test_mode_card(w, 0.0, 1)
     let (gtx, gty) = mdv_test_center(mdv_test_mode_trash(card0))
@@ -137,17 +120,15 @@ test "modes card clicks set style, toggle options, delete custom modes, and guar
     assert modes_pane_click(w, h, 0.0, ms, s3x, s3y) == .Some(ModesUiAction.SetModeStyle { index: 1, style: DictationStyle.Notes })
     let (cjk_x, cjk_y) = mdv_test_toggle_click(card1, 0)
     assert modes_pane_click(w, h, 0.0, ms, cjk_x, cjk_y) == .Some(ModesUiAction.ToggleModeCjk { index: 1 })
-    let (send_x, send_y) = mdv_test_toggle_click(card1, 1)
-    assert modes_pane_click(w, h, 0.0, ms, send_x, send_y) == .Some(ModesUiAction.ToggleModeAutoSubmit { index: 1 })
     let (g_sx, g_sy) = mdv_test_style_click(card0, 1)
     assert modes_pane_click(w, h, 0.0, ms, g_sx, g_sy) == .Some(ModesUiAction.SetModeStyle { index: 0, style: DictationStyle.Polished })
     if cleanup_model_download_supported() {
-        let (clean_x, clean_y) = mdv_test_toggle_click(card1, 2)
+        let (clean_x, clean_y) = mdv_test_toggle_click(card1, 1)
         assert modes_pane_click(w, h, 0.0, ms, clean_x, clean_y) == .Some(ModesUiAction.ToggleModeCleanup { index: 1 })
-        let (g_cx, g_cy) = mdv_test_toggle_click(card0, 2)
+        let (g_cx, g_cy) = mdv_test_toggle_click(card0, 1)
         assert modes_pane_click(w, h, 0.0, ms, g_cx, g_cy) == .Some(ModesUiAction.ToggleModeCleanup { index: 0 })
     } else {
-        let (cjk_r, _, clean_r) = mdv_toggle_rects(card1)
+        let (cjk_r, clean_r) = mdv_toggle_rects(card1)
         assert clean_r.w == 0.0
         assert modes_pane_click(w, h, 0.0, ms, cjk_r.x - 10.0, cjk_y) is .None
     }
@@ -156,33 +137,6 @@ test "modes card clicks set style, toggle options, delete custom modes, and guar
     draw_modes_pane(mut fb, mut tb, w, h, 0.0, true, ui.FieldBlink {}, Pointer {}, "", ms, ui.Rect.new(0.0, 0.0, w, h), Palette.dark())
     let drawn = std.text.from_utf8(tb) ?? ""
     assert drawn.contains("Clean") == cleanup_model_download_supported()
-}
-
-test "command clicks toggle enabled, delete rows, and ignore empty rows" {
-    let w = DS_WINDOW_W
-    let h = DS_WINDOW_H
-    let ms = ModesUiState {}
-    ms.subtab = ModesSubTab.Commands
-    let lay = modes_add_layout(w)
-    let (ax, ay) = mdv_test_center(lay.add_btn)
-    assert modes_pane_click(w, h, 0.0, ms, ax, ay) == .Some(ModesUiAction.AddEntry)
-    let empty_card = ui.Rect.new(pane_content_x(w), lay.list_top, pane_content_w(w), 84.0)
-    let (ecx, ecy) = mdv_test_center(empty_card)
-    assert modes_pane_click(w, h, 0.0, ms, ecx, ecy) == .None
-    ms.commands.push(PersonalTextCommand { id: "sig", trigger: "Sign off", replacement: "Best,\nMe", enabled: true })
-    ms.commands.push(PersonalTextCommand { id: "date", trigger: "Date", replacement: "Today", enabled: false })
-    let card = ui.Rect.new(pane_content_x(w), lay.list_top, pane_content_w(w), 2.0 * DS_ROW_H)
-    let row0 = group_row_rect(card, 0, DS_ROW_H)
-    let row1 = group_row_rect(card, 1, DS_ROW_H)
-    let (sw0x, sw0y) = mdv_test_center(row_switch_rect(row0))
-    assert modes_pane_click(w, h, 0.0, ms, sw0x, sw0y) == .Some(ModesUiAction.ToggleCommand { index: 0 })
-    let (sw1x, sw1y) = mdv_test_center(row_switch_rect(row1))
-    assert modes_pane_click(w, h, 0.0, ms, sw1x, sw1y) == .Some(ModesUiAction.ToggleCommand { index: 1 })
-    let (tr0x, tr0y) = mdv_test_center(mdv_test_cmd_trash(row0))
-    assert modes_pane_click(w, h, 0.0, ms, tr0x, tr0y) == .Some(ModesUiAction.DeleteCommand { index: 0 })
-    let (tr1x, tr1y) = mdv_test_center(mdv_test_cmd_trash(row1))
-    assert modes_pane_click(w, h, 0.0, ms, tr1x, tr1y) == .Some(ModesUiAction.DeleteCommand { index: 1 })
-    assert modes_pane_click(w, h, 0.0, ms, row0.x + DS_ROW_PX + 10.0, row0.y + row0.h * 0.5) == .None
 }
 
 test "modes scopes distinguish web subdomains from bundle IDs and support explicit prefixes" {

@@ -225,25 +225,20 @@ test "labs_sanitize_single_line strips control chars and truncates on UTF-8 boun
     assert labs_sanitize_single_line("   \r\n\t  ", 16) == ""
 }
 
-test "labs_apply_text_pipeline runs enabled passes in order and gates spoken formatting" {
+test "labs_apply_text_pipeline runs enabled passes in order" {
     let texts = LabsTexts { signature_text: "Best", clipboard_phrase_text: "paste clipboard" }
-    assert labs_apply_text_pipeline("", LabsSettings { filler_words_enabled: true }, texts, "now", false) == ""
-    assert labs_apply_text_pipeline("Um, push typescript.", LabsSettings {}, texts, "now", false) == "Um, push typescript."
+    assert labs_apply_text_pipeline("", LabsSettings { filler_words_enabled: true }, texts, "now") == ""
+    assert labs_apply_text_pipeline("Um, push typescript.", LabsSettings {}, texts, "now") == "Um, push typescript."
 
     let all_on = LabsSettings {
-        spoken_formatting_enabled: true,
         filler_words_enabled: true,
         tech_words_enabled: true,
         clipboard_phrase_enabled: true,
         strip_trailing_period: true,
         signature_enabled: true,
     }
-    assert labs_apply_text_pipeline("Um, push typescript paste clipboard.", all_on, texts, "now", false) == "Push TypeScript \"now\"\nBest"
-    assert labs_apply_text_pipeline("Um, push typescript paste clipboard.", all_on, texts, "", false) == "Push TypeScript paste clipboard\nBest"
-
-    let spf_only = LabsSettings { spoken_formatting_enabled: true }
-    assert labs_apply_text_pipeline("Hello. New line. Next", spf_only, texts, "", false) == "Hello.\nNext"
-    assert labs_apply_text_pipeline("Hello. New line. Next", spf_only, texts, "", true) == "Hello. New line. Next"
+    assert labs_apply_text_pipeline("Um, push typescript paste clipboard.", all_on, texts, "now") == "Push TypeScript \"now\"\nBest"
+    assert labs_apply_text_pipeline("Um, push typescript paste clipboard.", all_on, texts, "") == "Push TypeScript paste clipboard\nBest"
 }
 
 test "hide_menu_bar_icon defaults false, validates, gates to macOS, wires ctl, and imports from Hex 3" {

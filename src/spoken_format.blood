@@ -33,6 +33,23 @@ priv fn apply_spoken_formatting(transcript: str) -> str {
     spf_apply_commands(transcript, true)
 }
 
+/// Lowercase text without the punctuation speech models put after a lone phrase.
+priv fn spf_bare_phrase(s: str) -> str {
+    let n = s.len()
+    while n > 0 && (s.byte(n - 1) == '.' || s.byte(n - 1) == '!' || s.byte(n - 1) == '?' || s.byte(n - 1) == ',') { n -= 1 }
+    std.text.lower(s[0..n].trim())
+}
+
+/// Line breaks and quotes said out loud, keeping the space that continues a sentence.
+priv fn format_spoken_text(input: str) -> str {
+    let core = input.trim()
+    // "newline" is also an ordinary noun in prose, so it only counts when it's all that was said.
+    if spf_bare_phrase(core) == "newline" { return "\n" }
+    let cur = apply_spoken_formatting(core)
+    let starts_line = cur.len() == 0 || cur.byte(0) == '\n' || cur.byte(0) == ' '
+    if input.starts_with(" ") && !starts_line { " ${cur}" } else { cur }
+}
+
 /// Only an explicit, nonempty quote/end-quote pair; other commands stay literal.
 priv fn apply_spoken_paired_quotes(transcript: str) -> str {
     spf_apply_commands(transcript, false)

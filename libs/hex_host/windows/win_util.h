@@ -166,7 +166,7 @@ uint64_t hex_mac_win_pb_snap_drop(uint64_t handle);
 // via MapVirtualKeyExW on foreground HKL).
 // kind: 0 = paste (Ctrl+V, or Ctrl+Shift+V when shift != 0), 1 = undo (Ctrl+Z), 2 = Return (VK_RETURN).
 // Returns 1 on success, 0 on failure (including UIPI-elevated foreground or shell desktop target).
-uint64_t hex_mac_win_send_chord(uint64_t kind, uint64_t shift);
+uint64_t hex_mac_win_send_paste(uint64_t shift);
 
 // ---- Pure hotkey helpers exposed for unit tests (hotkey_win.c) ----
 #define HX_MIDDLE_DRAG_DIST_SQ 16

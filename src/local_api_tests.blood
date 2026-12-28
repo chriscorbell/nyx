@@ -346,7 +346,6 @@ test "ShutdownGates and delayed OfflineFinished plus PasteGate defer quit until 
     assert ShutdownGates.is_blocked(ShutdownGates { pending_cleanup: true })
     assert ShutdownGates.is_blocked(ShutdownGates { pending_paste: true })
     assert ShutdownGates.is_blocked(ShutdownGates { retranscribe: true })
-    assert ShutdownGates.is_blocked(ShutdownGates { auto_submit: true })
     assert ShutdownGates.is_blocked(ShutdownGates { paste_restore: true })
     assert ctl_quit_reply(true) == "ok quitting-after-idle\n"
     assert ctl_quit_reply(false) == "ok quit\n"
@@ -468,7 +467,7 @@ priv fn lapi_new_live_app(mut db: bsqlite.Database, home: str) -> LiveRuntime
     let app = LiveRuntime {
         machine: lapi_new_active_machine(), settings: move ls, models: WarmModelPool.new(0, "", .Auto, "auto"),
         cleanup: .None, audio: AudioPipeline.new(), chunks: ChunkDecodeQueue.new(), pauses: LivePauseCapture.new(),
-        media: MediaGuard.new(), paste_gate: PasteGate.new(), auto_submit: AutoSubmitGate.new(),
+        media: MediaGuard.new(), paste_gate: PasteGate.new(),
         panel: ui.Window.headless(.Dark), hud: move hs, companion: ui.Window.headless(.Dark),
         history: HistoryUiState.new(), history_open: false, status: 0, menu: LiveStatusState.new(),
     }

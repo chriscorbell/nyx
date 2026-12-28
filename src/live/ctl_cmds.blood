@@ -36,7 +36,6 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
         model_lang: app.settings.model_lang.clone(),
         cleanup_ready: app.cleanup is .Some,
         cleanup_enabled: app.settings.cleanup_enabled,
-        commands_enabled: app.settings.commands_enabled,
         spoken_symbols_enabled: app.settings.spoken_symbols_enabled,
         stop_phrase_enabled: app.settings.stop_phrase_enabled,
         stop_phrase_text: app.settings.stop_phrase_text.clone(),
@@ -168,9 +167,6 @@ priv fn ctl_set_setting(
         if parse_i64_checked(canon) is .Some(h) { app.hud.pill_height_pt = clamp_pill_height(h.to_f32()) }
     } else if key == "live_words_max_width" {
         if parse_live_words_width(canon) is .Some(w) { app.hud.live_words_max_width = w }
-    } else if key == "snippets" {
-        app.settings.snippets = parse_snippets_setting(canon)
-        app.history.snippets = parse_snippets_setting(canon)
     } else if key == "replacements" {
         app.history.rules = parse_replacements_setting(canon)
         reload_rules = true
@@ -334,25 +330,6 @@ priv fn ctl_import_hex(
             let mnote = if res.modes_added > 0 { " modes=${res.modes_added}" } else { "" }
             let warn = if res.swap_warn { " warning=compute_device_swap_failed" } else if res.history_err.len() > 0 { " warning=history_import_failed" } else { "" }
             "ok imported replacements=${res.replacements_seen} transcripts=${res.history.imported} skipped=${skipped}${mnote}${warn}\n"
-        }
-    }
-}
-
-priv fn ctl_set_snippets(mut app: LiveRuntime, raw: str, mut db: bsqlite.Database) -> str needs { std.sys.Fs } {
-    let parsed = parse_snippets_setting(raw)
-    let enc = serialize_snippets_setting(parsed.view_of())
-    let saved: Result<(), str> = try {
-        history_set_setting(mut db, "snippets", enc)?
-        .Ok(())
-    } catch { err => .Err(bsqlite.error_text(err)) }
-    match saved {
-        .Err(msg) => "err sqlite: ${msg}\n"
-        .Ok(()) => {
-            let count = parsed.len()
-            app.history.snippets = parse_snippets_setting(enc)
-            app.history.dirty = true
-            app.settings.snippets = move parsed
-            "ok snippets=${count}\n"
         }
     }
 }

@@ -49,7 +49,6 @@ priv fn live_step_events_with(mut app: LiveRuntime, move events: Vec<Event>, mic
 {
     let followups: Vec<Event> = []
     for ev in events {
-        if ev is Event.StartRequested || ev is Event.CancelRequested { app.auto_submit.cancel() }
         if ev is Event.CancelRequested {
             app.pending_paste = .None
             app.pending_paste_queue.clear()
@@ -63,7 +62,6 @@ priv fn live_step_events_with(mut app: LiveRuntime, move events: Vec<Event>, mic
         }
         if ev is Event.StopRequested && app.machine.phase is .Recording {
             app.hud.release_ns = now_ns
-            app.hud.submit_escape_seq = app.auto_submit.escape_count
             let silent_before_ms = app.machine.quiet_samples / 16
             let room_x1000 = (app.audio.voice.room_rms * 1000.0f32).to_u64()
             let speech_x1000 = (app.audio.voice.speech_rms * 1000.0f32).to_u64()
@@ -223,7 +221,7 @@ priv fn pb_copy_user(mut pb: PasteBoard, text: str) -> bool needs { hex_host.Pas
     true
 }
 
-/// Dispatches deferred paste, auto-submit return, clipboard restore, and off-thread correction polling.
+/// Dispatches deferred paste, clipboard restore, and off-thread correction polling.
 priv fn live_step_post_paste(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64, mut db: bsqlite.Database)
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
 {
@@ -237,15 +235,12 @@ priv fn live_step_post_paste_with(mut app: LiveRuntime, mut fixes: FixWatch, now
     // Dispatch deferred paste after settle window without blocking the UI thread.
     if app.pending_paste is .Some(pp) && now_ns >= pp.due_ns && app.paste_gate.wait_ns(now_ns) == 0 {
         let txt = pp.text.clone()
-        let sub_k = pp.submit_kind
         let tgt_b = pp.target_bundle.clone()
         let tgt_u = pp.target_url.clone()
-        let sub_ns = pp.submitted_ns
         let rel_ns = pp.release_ns
-        let esc_seq = pp.escape_seq
         app.pending_paste = .None
         let err_evs: Vec<Event> = []
-        execute_paste_now(mut app, txt, now_ns, rel_ns, sub_k, tgt_b, tgt_u, sub_ns, esc_seq, mut err_evs, mut pb)
+        execute_paste_now(mut app, txt, now_ns, rel_ns, tgt_b, tgt_u, mut err_evs, mut pb)
         for eev in err_evs {
             let sink: Vec<Event> = []
             step_live_commands(mut app, eev, now_ns, mut db, mut sink, mut pb)
@@ -257,38 +252,6 @@ priv fn live_step_post_paste_with(mut app: LiveRuntime, mut fixes: FixWatch, now
     if !app.machine.is_active() && app.pending_paste is .None && app.hud.pre_snap != 0 {
         pb_drop_snap(mut pb, app.hud.pre_snap)
         app.hud.pre_snap = 0
-    }
-
-    if app.auto_submit.is_pending() {
-        let cur_bundle = host_frontmost_bundle()
-        match app.auto_submit.poll(now_ns, cur_bundle) {
-            ReturnPoll.Send => {
-                let req_u = app.hud.auto_submit_url.clone()
-                let tok = app.hud.auto_submit_url_tok
-                app.hud.auto_submit_url = ""
-                app.hud.auto_submit_url_tok = 0u64
-                let url_ok = if req_u.len() == 0 {
-                    true
-                } else if host_ax_url_poll(tok) is .Some(cur_u) {
-                    cur_u == req_u
-                } else {
-                    false
-                }
-                if !url_ok {
-                    std.sys.Stdio.eprintln("[nyx] auto_submit cancelled (url changed or pending) app=${cur_bundle}")
-                } else {
-                    let ok = host_paste_send_return()
-                    if ok { app.machine.activity_rev += 1 }
-                    std.sys.Stdio.eprintln("[nyx] auto_submit sent=${ok} app=${cur_bundle}")
-                }
-            }
-            ReturnPoll.Cancelled => {
-                app.hud.auto_submit_url = ""
-                app.hud.auto_submit_url_tok = 0u64
-                std.sys.Stdio.eprintln("[nyx] auto_submit cancelled")
-            }
-            ReturnPoll.Wait => ()
-        }
     }
 
     if app.paste_gate.has_pending_restore() {

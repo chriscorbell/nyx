@@ -14,13 +14,11 @@ priv struct DictationMode {
     style: DictationStyle = DictationStyle.Polished,
     cjk_spacing: bool = true,
     cleanup_enabled: bool = true,
-    auto_submit: bool = false,
     model_override: str = "",
     lang_override: str = "",
     replacements: Vec<Replacement> = [],
     transform: str = "",
 }
-
 
 priv fn dmd_has_scheme_marker(s: str) -> bool {
     let i: u64 = 0
@@ -269,7 +267,7 @@ priv fn dmd_parse_bool(raw: str) -> Option<bool> {
 
 /// Serializes modes as compact escaped TSV lines:
 /// id, name, is_global, apps, hosts, style, cjk_spacing, cleanup_enabled,
-/// auto_submit, model_override, lang_override, replacements.
+/// (unused, always 0), model_override, lang_override, replacements.
 priv fn serialize_dictation_modes(modes: [DictationMode]) -> str {
     let out = ""
     for mi in 0..modes.len() {
@@ -293,7 +291,7 @@ priv fn serialize_dictation_modes(modes: [DictationMode]) -> str {
         out.push("\t")
         out.push(if modes[mi].cleanup_enabled { "1" } else { "0" })
         out.push("\t")
-        out.push(if modes[mi].auto_submit { "1" } else { "0" })
+        out.push("0")
         out.push("\t")
         out.push(dmd_escape_field(modes[mi].model_override))
         out.push("\t")
@@ -340,11 +338,9 @@ priv fn parse_dictation_modes(raw: str) -> Vec<DictationMode> {
         let global_opt: Option<bool> = dmd_parse_bool(fields[2])
         let cjk_opt: Option<bool> = dmd_parse_bool(fields[6])
         let cleanup_opt: Option<bool> = dmd_parse_bool(fields[7])
-        let auto_opt: Option<bool> = dmd_parse_bool(fields[8])
         if global_opt is .Some(is_global) &&
            cjk_opt is .Some(cjk_spacing) &&
            cleanup_opt is .Some(cleanup_enabled) &&
-           auto_opt is .Some(auto_submit) &&
            style_opt is .Some(style) {
             let apps = dmd_split_list(fields[3])
             let hosts = dmd_split_list(fields[4])
@@ -359,7 +355,6 @@ priv fn parse_dictation_modes(raw: str) -> Vec<DictationMode> {
                 style,
                 cjk_spacing,
                 cleanup_enabled,
-                auto_submit,
                 model_override: dmd_unescape_field(fields[9]),
                 lang_override: dmd_unescape_field(fields[10]),
                 replacements,
