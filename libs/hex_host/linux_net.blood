@@ -6,6 +6,8 @@
 namespace hex_host
 
 priv const LINUX_SHA_CHUNK: u64 = 65_536
+priv const LINUX_DL_KIND_GGUF: u64 = 0
+priv const LINUX_DL_KIND_CLEANUP: u64 = 1
 
 priv struct LinuxDlJob {
     kind: u64
@@ -110,7 +112,7 @@ priv fn linux_dl_run(j: LinuxDlJob) needs { std.sys.Fs, std.sys.Process, std.sys
         linux_dl_set(LINUX_DL_FAILED, 0, "cannot create models directory")
         return
     }
-    let lname = if j.kind == 1 { ".cleanup-v3.install.lock" } else { ".download.lock" }
+    let lname = if j.kind == LINUX_DL_KIND_CLEANUP { ".cleanup-v3.install.lock" } else { ".download.lock" }
     let lock_p = "${j.dir}/${lname}"
     let part_p = "${j.dir}/.${j.name}.part"
     let dest_p = "${j.dir}/${j.name}"
@@ -139,6 +141,11 @@ priv fn linux_dl_run(j: LinuxDlJob) needs { std.sys.Fs, std.sys.Process, std.sys
             return
         }
         std.sys.Clock.sleep(std.time.millis(100))
+    }
+
+    if j.kind == LINUX_DL_KIND_CLEANUP && cleanup_installed(j.dir, j.sha) {
+        linux_dl_set(LINUX_DL_DONE, j.expected, "")
+        return
     }
 
     // Drop a stale/oversized partial file so `curl -C -` cannot fail permanently on HTTP 416.
@@ -243,7 +250,7 @@ priv fn linux_dl_run(j: LinuxDlJob) needs { std.sys.Fs, std.sys.Process, std.sys
         linux_dl_set(LINUX_DL_FAILED, actual, "SHA-256 verification failed")
         return
     }
-    if j.kind == 0 {
+    if j.kind == LINUX_DL_KIND_GGUF {
         if !linux_has_gguf_magic(part_p) {
             linux_remove_quiet(part_p)
             linux_dl_set(LINUX_DL_FAILED, actual, "invalid GGUF header")
@@ -260,9 +267,13 @@ priv fn linux_dl_run(j: LinuxDlJob) needs { std.sys.Fs, std.sys.Process, std.sys
             return
         }
     } else {
+        linux_dl_set(LINUX_DL_INSTALLING, actual, "")
+        let unpacked = install_cleanup_zip(part_p, j.dir, j.sha)
         linux_remove_quiet(part_p)
-        linux_dl_set(LINUX_DL_FAILED, 0, "CoreML cleanup bundle is macOS-only")
-        return
+        if unpacked is .Err(why) {
+            linux_dl_set(LINUX_DL_FAILED, actual, why)
+            return
+        }
     }
     linux_dl_set(LINUX_DL_DONE, actual, "")
 }
@@ -320,8 +331,7 @@ pub fn linux_download_start(
     sha256_hex: [u8],
     user_agent: [u8],
 ) -> u64 {
-    // Reject kind != 0 (CoreML cleanup bundle is macOS-only) before spawning a download.
-    if job_id == 0 || expected_bytes == 0 || kind != 0 || sha256_hex.len() != 64 { return 0 }
+    if job_id == 0 || expected_bytes == 0 || kind > LINUX_DL_KIND_CLEANUP || sha256_hex.len() != 64 { return 0 }
     let .Some(url_s) = linux_decode_cstr(url, 4096) else { return 0 }
     let .Some(dir_s) = linux_decode_cstr(models_dir, LINUX_PATH_MAX - 1) else { return 0 }
     let .Some(name_s) = linux_decode_cstr(filename, 255) else { return 0 }

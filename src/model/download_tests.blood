@@ -326,15 +326,13 @@ test "shared_hex_data_dir_for resolves macOS, Linux XDG, and Windows paths" {
     }
 }
 
-test "CoreML cleanup-v3 download is gated to macOS while keeping Clean up speech toggle" {
-    assert cleanup_model_download_supported() == std.os.macos()
+test "the cleanup row offers the cleanup model's download until it is there" {
     let rt = ModelDownloadRuntime {}
-    assert dl_action_allowed(rt, .Start { slot: MODEL_SLOT_CLEANUP }) == std.os.macos()
+    assert dl_action_allowed(rt, .Start { slot: MODEL_SLOT_CLEANUP })
 
     let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.default())
     snap.cleanup_available = false
     let row = ui.Rect.new(0.0, 0.0, 520.0, DS_ROW_H)
-    let sw = row_switch_rect(row)
     let btn = cleanup_button_rect(row, snap)
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
@@ -342,12 +340,6 @@ test "CoreML cleanup-v3 download is gated to macOS while keeping Clean up speech
     draw_cleanup_pref_row(mut fb, mut tb, row, snap, Spring { x: 1.0, v: 0.0 }, Pointer {}, row, pal)
     let drawn = std.text.from_utf8(tb) ?? ""
     assert drawn.contains("Clean up speech")
-    if std.os.macos() {
-        assert drawn.contains("Download") && drawn.contains("29 MB")
-        assert cleanup_pref_click(row, snap, btn.x + 6.0, btn.y + 6.0) == .ModelDownload { act: .Start { slot: MODEL_SLOT_CLEANUP } }
-    } else {
-        assert !drawn.contains("Download") && !drawn.contains("29 MB")
-        assert cleanup_pref_click(row, snap, sw.x + 6.0, sw.y + 6.0) == .ToggleCleanup
-        assert !(cleanup_pref_click(row, snap, btn.x + 2.0, btn.y + 6.0) is .ModelDownload)
-    }
+    assert drawn.contains("Download") && drawn.contains("29 MB")
+    assert cleanup_pref_click(row, snap, btn.x + 6.0, btn.y + 6.0) == .ModelDownload { act: .Start { slot: MODEL_SLOT_CLEANUP } }
 }

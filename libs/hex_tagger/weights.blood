@@ -1,0 +1,227 @@
+/// Reads `weight.bin` from the Cleanup v3 model's CoreML package. Most weights are
+/// stored as whole numbers from -127 to 127 with one scale per output row.
+namespace hex_tagger
+
+pub const VOCAB: u64 = 50373
+pub const DIM: u64 = 384
+pub const HEADS: u64 = 6
+pub const HEAD_DIM: u64 = 64
+pub const MLP: u64 = 576
+pub const LAYERS: u64 = 10
+/// The longest text the model takes, in tokens.
+pub const MAX_TOKENS: u64 = 512
+/// The same in whole groups of rows, which is what the kernels take.
+priv const MAX_ROWS: u64 = 516
+
+pub const ACTIONS: u64 = 15
+pub const PUNCT: u64 = 64
+pub const CASINGS: u64 = 4
+pub const SPANS: u64 = 11
+
+/// Size of the one weight file this reader knows. Another size is another model.
+pub const WEIGHT_FILE_BYTES: u64 = 32_366_848
+
+// Where each table starts. Layers 1 to 9 are laid out alike, `LAYER_STEP` bytes apart; layer 0
+// is not, because the zero points shared by all layers sit inside it.
+priv const AT_EMBED: u64 = 64
+priv const AT_EMBED_SCALE: u64 = 19_393_856
+priv const AT_EMBED_NORM: u64 = 19_595_456
+priv const AT_LAYER_1: u64 = 20_866_496
+priv const LAYER_STEP: u64 = 1_269_376
+priv const AT_FINAL_NORM: u64 = 32_290_880
+priv const AT_FREQS: u64 = 32_360_384
+/// The casing head's bias is written in the model's graph instead of its weight file.
+priv const CASING_BIAS: [f32; 4] = [0.048083916, -0.051521085, -0.0062299166, -0.0071142577]
+
+/// Offsets of one layer's tables: the numbers, then their scales.
+priv struct LayerAt {
+    attn_norm: u64
+    qkv: u64
+    qkv_scale: u64
+    attn_out: u64
+    attn_out_scale: u64
+    mlp_norm: u64
+    mlp_in: u64
+    mlp_in_scale: u64
+    mlp_out: u64
+    mlp_out_scale: u64
+}
+
+priv fn layer_at(l: u64) -> LayerAt {
+    if l == 0 {
+        // The first layer reads the embeddings after their own norm, so it has none.
+        return LayerAt {
+            attn_norm: 0,
+            qkv: 19_597_056, qkv_scale: 20_040_704,
+            attn_out: 20_045_376, attn_out_scale: 20_193_344,
+            mlp_norm: 20_194_944,
+            mlp_in: 20_196_544, mlp_in_scale: 20_638_976,
+            mlp_out: 20_643_648, mlp_out_scale: 20_864_896,
+        }
+    }
+    let at = AT_LAYER_1 + (l - 1) * LAYER_STEP
+    LayerAt {
+        attn_norm: at,
+        qkv: at + 1_600, qkv_scale: at + 444_032,
+        attn_out: at + 448_704, attn_out_scale: at + 596_224,
+        mlp_norm: at + 597_824,
+        mlp_in: at + 599_424, mlp_in_scale: at + 1_041_856,
+        mlp_out: at + 1_046_528, mlp_out_scale: at + 1_267_776,
+    }
+}
+
+pub struct Layer {
+    /// Empty in the first layer.
+    pub attn_norm: Vec<f32>
+    pub qkv: Packed
+    pub attn_out: Packed
+    pub mlp_norm: Vec<f32>
+    pub mlp_in: Packed
+    pub mlp_out: Packed
+}
+
+/// One of the five answers per token.
+pub struct Head {
+    pub weights: Packed
+    pub bias: Vec<f32>
+}
+
+pub struct Tagger {
+    pub embed: Vec<u8>
+    pub embed_scale: Vec<f32>
+    pub embed_norm: Vec<f32>
+    pub layers: Vec<Layer>
+    pub final_norm: Vec<f32>
+    pub action: Head
+    pub left: Head
+    pub right: Head
+    pub casing: Head
+    pub span: Head
+    /// Cosine and sine of every position's turn, `HEAD_DIM / 2` numbers per position.
+    pub turn_cos: Vec<f32>
+    pub turn_sin: Vec<f32>
+}
+
+/// A table isn't where it should be, or isn't as long as it should be.
+@derive(Copy)
+priv enum LoadError {
+    Malformed { at: u64 }
+}
+
+priv fn u32_at(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+/// The bytes of the table whose 64-byte header is at `at`. The header holds a marker, the kind
+/// of number, how many bytes there are, and where they start.
+priv fn table(file: [u8], at: u64, want: u64) -> [u8] fails { LoadError } {
+    if at + 24 > file.len() || u32_at(file, at) != 0xdead_beef { fail LoadError.Malformed { at } }
+    let bytes = u32_at(file, at + 8).to_u64()
+    let start = u32_at(file, at + 16).to_u64()
+    if bytes != want || u32_at(file, at + 12) != 0 || u32_at(file, at + 20) != 0 { fail LoadError.Malformed { at } }
+    if start > file.len() || file.len() - start < want { fail LoadError.Malformed { at } }
+    file[start..start + want]
+}
+
+priv fn floats(file: [u8], at: u64, n: u64) -> Vec<f32> fails { LoadError } {
+    let b = table(file, at, n * 4)?
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { out.push(std.f32.from_bits(u32_at(b, i * 4))) }
+    out
+}
+
+/// The signed number stored in a byte.
+@inline(always)
+priv fn signed(b: u8) -> f32 {
+    let v = b.to_i32()
+    (if v > 127 { v - 256 } else { v }).to_f32()
+}
+
+/// Lays `rows` outputs of `cols` inputs out in panels, filling the last panel with zeros.
+priv fn packed_empty(rows: u64, cols: u64) -> Packed {
+    let panels = round_up(rows, PANEL) / PANEL
+    Packed { cols, panels, data: Vec.filled(panels * cols * PANEL, 0.0f32) }
+}
+
+priv fn packed(file: [u8], at: u64, scale_at: u64, rows: u64, cols: u64) -> Packed fails { LoadError } {
+    let q = table(file, at, rows * cols)?
+    let scale = floats(file, scale_at, rows)?
+    let m = packed_empty(rows, cols)
+    for r in 0..rows {
+        let row = q[r * cols..(r + 1) * cols]
+        let s = scale[r]
+        let to = (r / PANEL) * cols * PANEL + r % PANEL
+        for c in 0..cols {
+            m.data[to] = signed(row[c]) * s
+            to += PANEL
+        }
+    }
+    m
+}
+
+priv fn packed_f32(file: [u8], at: u64, rows: u64, cols: u64) -> Packed fails { LoadError } {
+    let v = floats(file, at, rows * cols)?
+    let m = packed_empty(rows, cols)
+    for r in 0..rows {
+        for c in 0..cols {
+            m.data[((r / PANEL) * cols + c) * PANEL + r % PANEL] = v[r * cols + c]
+        }
+    }
+    m
+}
+
+priv fn load_layer(file: [u8], l: u64) -> Layer fails { LoadError } {
+    let a = layer_at(l)
+    Layer {
+        attn_norm: if l == 0 { Vec.new() } else { floats(file, a.attn_norm, DIM)? },
+        qkv: packed(file, a.qkv, a.qkv_scale, DIM * 3, DIM)?,
+        attn_out: packed(file, a.attn_out, a.attn_out_scale, DIM, DIM)?,
+        mlp_norm: floats(file, a.mlp_norm, DIM)?,
+        mlp_in: packed(file, a.mlp_in, a.mlp_in_scale, MLP * 2, DIM)?,
+        mlp_out: packed(file, a.mlp_out, a.mlp_out_scale, DIM, MLP)?,
+    }
+}
+
+/// Reads the whole model out of the bytes of `weight.bin`, or says what's wrong with them.
+pub fn Tagger.load(file: [u8]) -> Result<Tagger, str> {
+    if file.len() != WEIGHT_FILE_BYTES {
+        return .Err("cleanup weights are ${file.len()} bytes, not ${WEIGHT_FILE_BYTES}")
+    }
+    try { .Ok(load_tables(file)?) } catch {
+        LoadError.Malformed { at } => .Err("cleanup weights are damaged at byte ${at}")
+    }
+}
+
+priv fn load_tables(file: [u8]) -> Tagger fails { LoadError } {
+    let layers: Vec<Layer> = Vec.with_capacity(LAYERS)
+    for l in 0..LAYERS { layers.push(load_layer(file, l)?) }
+
+    let half = HEAD_DIM / 2
+    let freqs = floats(file, AT_FREQS, half)?
+    let turn_cos: Vec<f32> = Vec.with_capacity(MAX_ROWS * half)
+    let turn_sin: Vec<f32> = Vec.with_capacity(MAX_ROWS * half)
+    for t in 0..MAX_ROWS {
+        for j in 0..half {
+            let turn = (t.to_f32() * freqs[j]).to_f64()
+            turn_cos.push(std.f64.cos(turn).to_f32())
+            turn_sin.push(std.f64.sin(turn).to_f32())
+        }
+    }
+
+    let casing_bias: Vec<f32> = Vec.with_capacity(CASINGS)
+    for b in CASING_BIAS { casing_bias.push(b) }
+    Tagger {
+        embed: table(file, AT_EMBED, VOCAB * DIM)?.to_vec(),
+        embed_scale: floats(file, AT_EMBED_SCALE, VOCAB)?,
+        embed_norm: floats(file, AT_EMBED_NORM, DIM)?,
+        layers,
+        final_norm: floats(file, AT_FINAL_NORM, DIM)?,
+        action: Head { weights: packed(file, 32_292_608, 32_298_560, ACTIONS, DIM)?, bias: floats(file, 32_292_480, ACTIONS)? },
+        left: Head { weights: packed(file, 32_299_008, 32_323_776, PUNCT, DIM)?, bias: floats(file, 32_298_688, PUNCT)? },
+        right: Head { weights: packed(file, 32_324_416, 32_349_184, PUNCT, DIM)?, bias: floats(file, 32_324_096, PUNCT)? },
+        casing: Head { weights: packed_f32(file, 32_349_504, CASINGS, DIM)?, bias: casing_bias },
+        span: Head { weights: packed(file, 32_355_840, 32_360_256, SPANS, DIM)?, bias: floats(file, 32_355_712, SPANS)? },
+        turn_cos,
+        turn_sin,
+    }
+}

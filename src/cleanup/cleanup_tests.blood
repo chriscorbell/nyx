@@ -1,5 +1,5 @@
 /// Tests for pure-Blood Cleanup v3 (atoms lossless roundtrip, CRF Viterbi & posterior span
-/// gating, permanent safety vetoes, flat BPE + `.btok` cache parity, and live CoreML parity).
+/// gating, permanent safety vetoes, flat BPE + `.btok` cache parity, and live model parity).
 namespace hex
 
 test "cleanup atoms lossless roundtrip across CJK, dashes, flags, and URLs" {
@@ -140,9 +140,8 @@ test "cleanup post scans skip UTF-8 inside at/dot probes and still normalize ASC
     assert cleanup_post_finish("Elena Morales 🚀 café elena.morals@example.com") == "Elena Morales 🚀 café elena.morales@example.com"
 }
 
-test "cleanup v3 real CoreML bundle end-to-end parity (when installed)" {
-    if !std.os.macos() { return }
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, hex_host.CleanupHost, hex_host.AsrHost } {
+test "the real cleanup model cleans whole sentences (when installed)" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.Threads.Live, std.tasks.Tasks = std.tasks.PoolTasks, hex_host.WakeHost, hex_host.CleanupLive, hex_host.AsrHost } {
         let loader = cleanup_start([installed_models_dir_env(), shared_models_dir_env()])
         if loader.folder.len() == 0 { return }
         assert loader.handle != 0
@@ -164,15 +163,26 @@ test "cleanup v3 real CoreML bundle end-to-end parity (when installed)" {
         defer { rt.close() }
 
         // An expired absolute deadline must reject this window, leaving the runtime usable.
-        provide { Arena } {
-            let a: [f32] = std.slice.new<f32>(15, 0.0f32)
-            let l: [f32] = std.slice.new<f32>(64, 0.0f32)
-            let r: [f32] = std.slice.new<f32>(64, 0.0f32)
-            let c: [f32] = std.slice.new<f32>(4, 0.0f32)
-            let s: [f32] = std.slice.new<f32>(11, 0.0f32)
-            let ok = host_cleanup_run_v3(rt.handle, 1, [1i32], mut a, mut l, mut r, mut c, mut s)
-            assert !ok && host_cleanup_last_error().contains("deadline")
+        assert host_cleanup_run(rt.handle, 1, [1i32]) is .Err(why) && why.contains("deadline")
+        assert host_cleanup_run(rt.handle, 0, []) is .Err
+
+        // A run on its own thread gives the same scores, and a canceled one gives none.
+        let ids = [50281i32, 2, 3, 4, 50282]
+        let job = host_cleanup_submit(rt.handle, 0, ids)
+        let far = host_now_ns() + 10_000_000_000
+        let got: Option<hex_tagger.Scores> = .None
+        while got is .None && host_now_ns() < far {
+            match host_cleanup_take(job) {
+                .None => host_sleep_ms(1)
+                .Some(.Ok(scores)) => { got = .Some(scores) }
+                .Some(.Err(_)) => break
+            }
         }
+        assert got is .Some(g) && host_cleanup_run(rt.handle, 0, ids) is .Ok(same) && g.action.view_of() == same.action.view_of()
+        assert host_cleanup_take(job) is .Some(.Err)
+        let dropped = host_cleanup_submit(rt.handle, 0, ids)
+        host_cleanup_cancel(dropped)
+        assert host_cleanup_take(dropped) is .Some(.Err)
 
         let r1 = match rt.clean("We can, uh, ship today.", CleanupAsr.Parakeet, false) {
             .Ok(s) => s
@@ -554,6 +564,16 @@ test "cleanup_prepare handles empty input, missing prefix tokens, and valid wind
     }
 }
 
+priv fn test_scores(tokens: u64, all: f32) -> hex_tagger.Scores {
+    hex_tagger.Scores {
+        action: Vec.filled(tokens * 15, all),
+        left: Vec.filled(tokens * 64, all),
+        right: Vec.filled(tokens * 64, all),
+        casing: Vec.filled(tokens * 4, all),
+        span: Vec.filled(tokens * 11, all),
+    }
+}
+
 test "cleanup_merge_window keeps strictly larger center margins across all heads" {
     let margins: Vec<u64> = Vec.filled(3, 0)
     let act_all: Vec<f32> = Vec.filled(3 * 15, 0.0f32)
@@ -563,35 +583,20 @@ test "cleanup_merge_window keeps strictly larger center margins across all heads
     let span_all: Vec<f32> = Vec.filled(3 * 11, 0.0f32)
 
     let w1 = BpeWindow { word_start: 0, word_end: 2, input_ids: [10i32, 11i32], first: [0, 1] }
-    let a1: Vec<f32> = Vec.filled(2 * 15, 1.0f32)
-    let l1: Vec<f32> = Vec.filled(2 * 64, 1.0f32)
-    let r1: Vec<f32> = Vec.filled(2 * 64, 1.0f32)
-    let c1: Vec<f32> = Vec.filled(2 * 4, 1.0f32)
-    let s1: Vec<f32> = Vec.filled(2 * 11, 1.0f32)
     cleanup_merge_window(
-        w1, a1.view_of(), l1.view_of(), r1.view_of(), c1.view_of(), s1.view_of(),
+        w1, test_scores(2, 1.0f32),
         mut margins, mut act_all, mut left_all, mut right_all, mut case_all, mut span_all,
     )
 
     let w2 = BpeWindow { word_start: 0, word_end: 3, input_ids: [10i32, 11i32, 12i32], first: [0, 1, 2] }
-    let a2: Vec<f32> = Vec.filled(3 * 15, 2.0f32)
-    let l2: Vec<f32> = Vec.filled(3 * 64, 2.0f32)
-    let r2: Vec<f32> = Vec.filled(3 * 64, 2.0f32)
-    let c2: Vec<f32> = Vec.filled(3 * 4, 2.0f32)
-    let s2: Vec<f32> = Vec.filled(3 * 11, 2.0f32)
     cleanup_merge_window(
-        w2, a2.view_of(), l2.view_of(), r2.view_of(), c2.view_of(), s2.view_of(),
+        w2, test_scores(3, 2.0f32),
         mut margins, mut act_all, mut left_all, mut right_all, mut case_all, mut span_all,
     )
 
     let w3 = BpeWindow { word_start: 1, word_end: 3, input_ids: [10i32, 11i32, 12i32], first: [1, 2] }
-    let a3: Vec<f32> = Vec.filled(3 * 15, 9.0f32)
-    let l3: Vec<f32> = Vec.filled(3 * 64, 9.0f32)
-    let r3: Vec<f32> = Vec.filled(3 * 64, 9.0f32)
-    let c3: Vec<f32> = Vec.filled(3 * 4, 9.0f32)
-    let s3: Vec<f32> = Vec.filled(3 * 11, 9.0f32)
     cleanup_merge_window(
-        w3, a3.view_of(), l3.view_of(), r3.view_of(), c3.view_of(), s3.view_of(),
+        w3, test_scores(3, 9.0f32),
         mut margins, mut act_all, mut left_all, mut right_all, mut case_all, mut span_all,
     )
 
@@ -602,7 +607,7 @@ test "cleanup_merge_window keeps strictly larger center margins across all heads
 }
 
 test "pending_cleanup_decode moves logits and PendingCleanup.poll handles job == 0 and clean paths" {
-    provide { std.sys.Stdio.Null, hex_host.AsrHost, hex_host.CleanupHost } {
+    provide { std.sys.Stdio.Null, hex_host.AsrHost, hex_host.CleanupNone } {
         let bpe = match CleanupBpe.from_json(build_synthetic_bpe_json()) {
             .Ok(v) => v
             .Err(e) => {

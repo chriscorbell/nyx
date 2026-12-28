@@ -612,56 +612,33 @@ priv fn host_ctl_close(h: u64) needs { hex_net.Ctl } {
     if h != 0 { let _ = hex_net.Ctl.close(h) }
 }
 
-priv fn host_cleanup_open_async(folder: str) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.cleanup_open_async(folder)
+/// Starts loading the small cleanup model. Returns its handle, or 0.
+priv fn host_cleanup_open(folder: str) -> u64 needs { hex_host.CleanupHost } {
+    hex_host.CleanupHost.open(folder)
 }
 
-priv fn host_cleanup_poll(loader: u64) -> (u64, u64) needs { hex_host.CleanupHost } {
-    hex_host.cleanup_poll(loader)
-}
-
-priv fn host_cleanup_loader_close(loader: u64) needs { hex_host.CleanupHost } {
-    hex_host.cleanup_loader_close(loader)
-}
-
-/// Runs one `[CLS]..[SEP]` window through `CleanupTaggerV3`, filling the 5 head logit slices.
-priv fn host_cleanup_run_v3(
-    handle: u64,
-    deadline_ns: u64,
-    ids: [i32],
-    mut action: [f32],
-    mut left: [f32],
-    mut right: [f32],
-    mut casing: [f32],
-    mut span: [f32],
-) -> bool needs { hex_host.CleanupHost } {
-    hex_host.cleanup_run_v3(handle, deadline_ns, ids, mut action, mut left, mut right, mut casing, mut span)
-}
-
-priv fn host_cleanup_submit_v3(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.cleanup_submit_v3(handle, deadline_ns, ids)
-}
-
-priv fn host_cleanup_job_state_v3(job_handle: u64) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.cleanup_job_state_v3(job_handle)
-}
-
-priv fn host_cleanup_poll_v3(job_handle: u64, mut action: [f32], mut left: [f32], mut right: [f32], mut casing: [f32], mut span: [f32]) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.cleanup_poll_v3(job_handle, mut action, mut left, mut right, mut casing, mut span)
-}
-
-priv fn host_cleanup_cancel_v3(job_handle: u64) needs { hex_host.CleanupHost } {
-    hex_host.cleanup_cancel_v3(job_handle)
-}
-
-priv fn host_cleanup_warm_v3() -> u64 needs { hex_host.CleanupHost } {
-    hex_host.cleanup_warm_v3()
+priv fn host_cleanup_state(handle: u64) -> Result<bool, str> needs { hex_host.CleanupHost } {
+    hex_host.CleanupHost.state(handle)
 }
 
 priv fn host_cleanup_close(handle: u64) needs { hex_host.CleanupHost } {
-    hex_host.cleanup_close(handle)
+    if handle != 0 { hex_host.CleanupHost.close(handle) }
 }
 
-priv fn host_cleanup_last_error() -> str needs { hex_host.CleanupHost } {
-    hex_host.cleanup_last_error()
+/// Scores one window of tokens on this thread.
+priv fn host_cleanup_run(handle: u64, deadline_ns: u64, ids: [i32]) -> Result<hex_tagger.Scores, str> needs { hex_host.CleanupHost } {
+    hex_host.CleanupHost.run(handle, deadline_ns, ids)
+}
+
+/// Scores one window of tokens in the background. Returns the run's number, or 0.
+priv fn host_cleanup_submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { hex_host.CleanupHost } {
+    hex_host.CleanupHost.submit(handle, deadline_ns, ids)
+}
+
+priv fn host_cleanup_take(job: u64) -> Option<Result<hex_tagger.Scores, str>> needs { hex_host.CleanupHost } {
+    hex_host.CleanupHost.take(job)
+}
+
+priv fn host_cleanup_cancel(job: u64) needs { hex_host.CleanupHost } {
+    if job != 0 { hex_host.CleanupHost.cancel(job) }
 }

@@ -1,8 +1,8 @@
-/// Honest capability-gated Linux stubs for macOS-only AppKit, CoreML cleanup v3, EventKit, and
+/// Honest capability-gated Linux stubs for macOS-only AppKit, EventKit, and
 /// floating-overlay surfaces (ported from `libs/hex_host/linux/ui_linux.c`).
 ///
-/// Every entry matches `libs/hex_host/host.blood` (plus the `hex_host.h`-only symbol
-/// `hex_mac_cleanup_run_v3`) and is `@target(os: "linux")`, except the meeting capsule, which Windows leaves to Blood as well.
+/// Every entry matches `libs/hex_host/host.blood` and is `@target(os: "linux")`, except the meeting
+/// capsule, which Windows leaves to Blood as well.
 namespace hex_host
 
 // ---- Liquid Glass HUD ----
@@ -37,74 +37,6 @@ pub fn linux_hud_set_glass_slot(
     _style_val: u64, _tint_alpha: f32, _border_w: f32, _border_a: f32,
     _inset_pt: f32, _inset_a: f32, _border_rgb: u64,
 ) -> u64 { 0 }
-
-// ---- CoreML cleanup v3 ----
-
-@target(os: "linux")
-@export("hex_mac_cleanup_open")
-pub fn linux_cleanup_open(_folder: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_open_async")
-pub fn linux_cleanup_open_async(_folder: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_poll")
-pub fn linux_cleanup_poll(_loader: u64, mut out_handle: [u64]) -> u64 {
-    if !out_handle.is_empty() { out_handle[0] = 0 }
-    2
-}
-
-@target(os: "linux")
-@export("hex_mac_cleanup_loader_close")
-pub fn linux_cleanup_loader_close(_loader: u64) -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_run_v3")
-pub fn linux_cleanup_run_v3(
-    _handle: u64, _ids: [i32],
-    mut _action: [f32], mut _left: [f32], mut _right: [f32], mut _casing: [f32], mut _span: [f32],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_run_v3_until")
-pub fn linux_cleanup_run_v3_until(
-    _handle: u64, _deadline_ns: u64, _ids: [i32],
-    mut _action: [f32], mut _left: [f32], mut _right: [f32], mut _casing: [f32], mut _span: [f32],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_submit_v3")
-pub fn linux_cleanup_submit_v3(_handle: u64, _deadline_ns: u64, _ids: [i32]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_job_state_v3")
-pub fn linux_cleanup_job_state_v3(_job_handle: u64) -> u64 { 2 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_poll_v3")
-pub fn linux_cleanup_poll_v3(
-    _job_handle: u64,
-    mut _action: [f32], mut _left: [f32], mut _right: [f32], mut _casing: [f32], mut _span: [f32],
-) -> u64 { 2 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_cancel_v3")
-pub fn linux_cleanup_cancel_v3(_job_handle: u64) -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_warm_v3")
-pub fn linux_cleanup_warm_v3() -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_close")
-pub fn linux_cleanup_close(_handle: u64) -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_cleanup_last_error")
-pub fn linux_cleanup_last_error(mut out: [u8]) -> u64 {
-    linux_write_utf8("CoreML cleanup v3 is macOS-only (not yet supported on Linux)", mut out)
-}
 
 // ---- Browser calls, Slack speakers & EventKit calendar ----
 

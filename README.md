@@ -17,8 +17,8 @@ downloaded until you click Update. A build you make yourself never checks.
 ## What it does today
 
 - **Dictate anywhere.** Hold a shortcut, or double-tap for hands-free. The words appear as you speak.
-- **Clean up speech.** Fixes capitals and spacing, and takes out "um" and "uh". On macOS it can also remove
-  false starts and spoken corrections, and format numbers.
+- **Clean up speech.** Fixes capitals and spacing, and takes out "um" and "uh". A small model, a 29 MB
+  download, also removes false starts and spoken corrections, and formats numbers.
 - **Say the signs.** "Slash compact" becomes `/compact`, "main dot py" becomes `main.py`, "dana at example dot
   com" becomes an address, and "new line" starts one. "Slash the budget" stays as it is. English only.
 - **Say it better.** An optional language model on your computer turns the way you talk into clear writing:

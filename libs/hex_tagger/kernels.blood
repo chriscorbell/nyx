@@ -1,0 +1,259 @@
+/// The math the cleanup model spends its time in: a matrix product, softmax, GELU, and layer
+/// norm, eight numbers at a time.
+namespace hex_tagger
+
+/// Outputs computed together. A row of 16 fills two 8-wide registers.
+pub const PANEL: u64 = 16
+/// Tokens computed together: six rows of two registers leave room for the inputs in AVX2's 16.
+pub const GROUP: u64 = 6
+
+/// A matrix product's fixed side, stored so that 16 outputs are read in one straight run:
+/// `data[panel * cols * 16 + col * 16 + lane]` is the weight from `col` to `panel * 16 + lane`.
+pub struct Packed {
+    pub cols: u64
+    pub panels: u64
+    pub data: Vec<f32>
+}
+
+/// Where a kernel finds its weights: 16 numbers at `at + i * stride` for input `i`.
+@derive(Copy)
+priv struct Lanes {
+    at: u64
+    stride: u64
+}
+
+/// Rows of numbers `stride` apart, starting at `at`.
+@derive(Copy)
+pub struct Rows {
+    pub at: u64
+    pub stride: u64
+}
+
+pub fn round_up(n: u64, to: u64) -> u64 requires to > 0 {
+    (n + to - 1) / to * to
+}
+
+/// Writes `out[r][0..16] = sum over i of x[r][i] * w[i][0..16]` for six rows.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn kernel_6(w: [f32], lanes: Lanes, cols: u64, x: [f32], xr: Rows, mut out: [f32], or: Rows) {
+    let x0 = x[xr.at..xr.at + cols]
+    let x1 = x[xr.at + xr.stride..xr.at + xr.stride + cols]
+    let x2 = x[xr.at + xr.stride * 2..xr.at + xr.stride * 2 + cols]
+    let x3 = x[xr.at + xr.stride * 3..xr.at + xr.stride * 3 + cols]
+    let x4 = x[xr.at + xr.stride * 4..xr.at + xr.stride * 4 + cols]
+    let x5 = x[xr.at + xr.stride * 5..xr.at + xr.stride * 5 + cols]
+    let zero = std.simd.f32x8.splat(0.0f32)
+    let a0 = zero
+    let b0 = zero
+    let a1 = zero
+    let b1 = zero
+    let a2 = zero
+    let b2 = zero
+    let a3 = zero
+    let b3 = zero
+    let a4 = zero
+    let b4 = zero
+    let a5 = zero
+    let b5 = zero
+    let at = lanes.at
+    for i in 0..cols {
+        let wa = std.simd.f32x8.load_slice(w, at)
+        let wb = std.simd.f32x8.load_slice(w, at + 8)
+        at += lanes.stride
+        let v0 = std.simd.f32x8.splat(x0[i])
+        a0 = std.simd.f32x8.fma(v0, wa, a0)
+        b0 = std.simd.f32x8.fma(v0, wb, b0)
+        let v1 = std.simd.f32x8.splat(x1[i])
+        a1 = std.simd.f32x8.fma(v1, wa, a1)
+        b1 = std.simd.f32x8.fma(v1, wb, b1)
+        let v2 = std.simd.f32x8.splat(x2[i])
+        a2 = std.simd.f32x8.fma(v2, wa, a2)
+        b2 = std.simd.f32x8.fma(v2, wb, b2)
+        let v3 = std.simd.f32x8.splat(x3[i])
+        a3 = std.simd.f32x8.fma(v3, wa, a3)
+        b3 = std.simd.f32x8.fma(v3, wb, b3)
+        let v4 = std.simd.f32x8.splat(x4[i])
+        a4 = std.simd.f32x8.fma(v4, wa, a4)
+        b4 = std.simd.f32x8.fma(v4, wb, b4)
+        let v5 = std.simd.f32x8.splat(x5[i])
+        a5 = std.simd.f32x8.fma(v5, wa, a5)
+        b5 = std.simd.f32x8.fma(v5, wb, b5)
+    }
+    std.simd.f32x8.store_slice(a0, mut out, or.at)
+    std.simd.f32x8.store_slice(b0, mut out, or.at + 8)
+    std.simd.f32x8.store_slice(a1, mut out, or.at + or.stride)
+    std.simd.f32x8.store_slice(b1, mut out, or.at + or.stride + 8)
+    std.simd.f32x8.store_slice(a2, mut out, or.at + or.stride * 2)
+    std.simd.f32x8.store_slice(b2, mut out, or.at + or.stride * 2 + 8)
+    std.simd.f32x8.store_slice(a3, mut out, or.at + or.stride * 3)
+    std.simd.f32x8.store_slice(b3, mut out, or.at + or.stride * 3 + 8)
+    std.simd.f32x8.store_slice(a4, mut out, or.at + or.stride * 4)
+    std.simd.f32x8.store_slice(b4, mut out, or.at + or.stride * 4 + 8)
+    std.simd.f32x8.store_slice(a5, mut out, or.at + or.stride * 5)
+    std.simd.f32x8.store_slice(b5, mut out, or.at + or.stride * 5 + 8)
+}
+
+/// One panel for `rows` rows of `x`, a multiple of `GROUP`.
+@budget(max_heap_allocs: 0)
+priv fn panel_rows(w: [f32], lanes: Lanes, cols: u64, x: [f32], xr: Rows, rows: u64, mut out: [f32], or: Rows) requires rows % GROUP == 0 {
+    let r: u64 = 0
+    while r < rows {
+        kernel_6(
+            w, lanes, cols,
+            x, Rows { at: xr.at + r * xr.stride, stride: xr.stride },
+            mut out, Rows { at: or.at + r * or.stride, stride: or.stride },
+        )
+        r += GROUP
+    }
+}
+
+/// `out = x * m` for `rows` rows, a multiple of `GROUP`. Each output row gets `m.panels * 16` numbers.
+@budget(max_heap_allocs: 0)
+pub fn Packed.apply(m: Packed, x: [f32], xr: Rows, rows: u64, mut out: [f32], or: Rows) requires rows % GROUP == 0 {
+    let w = m.data.view_of()
+    for p in 0..m.panels {
+        let lanes = Lanes { at: p * m.cols * PANEL, stride: PANEL }
+        panel_rows(w, lanes, m.cols, x, xr, rows, mut out, Rows { at: or.at + p * PANEL, stride: or.stride })
+    }
+}
+
+/// `e^x` for eight numbers that are zero or less, as softmax needs. Right to about six digits;
+/// anything below -87 counts as -87, which is zero next to the largest score.
+@inline(always)
+@budget(max_heap_allocs: 0)
+priv fn exp_neg(x: simd<f32, 8>) -> simd<f32, 8> {
+    let y = std.simd.f32x8.max(x, std.simd.f32x8.splat(-87.0f32)) * std.simd.f32x8.splat(0.0078125f32)
+    let p = std.simd.f32x8.splat(0.0013888889f32)
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(0.008333333f32))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(0.041666667f32))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(0.16666667f32))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(0.5f32))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(1.0f32))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(1.0f32))
+    // y was x / 128, so square seven times.
+    p = p * p
+    p = p * p
+    p = p * p
+    p = p * p
+    p = p * p
+    p = p * p
+    p * p
+}
+
+/// Turns scores into shares of one: `s[i] = e^(s[i] * scale) / sum`.
+@budget(max_heap_allocs: 0)
+pub fn softmax(mut s: [f32], scale: f32) {
+    let n = s.len()
+    if n == 0 { return }
+    let top = s[0]
+    for i in 1..n {
+        if s[i] > top { top = s[i] }
+    }
+    let vt = std.simd.f32x8.splat(top)
+    let vs = std.simd.f32x8.splat(scale)
+    let sum = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0
+    while i + 8 <= n {
+        let e = exp_neg((std.simd.f32x8.load_slice(s, i) - vt) * vs)
+        sum = sum + e
+        std.simd.f32x8.store_slice(e, mut s, i)
+        i += 8
+    }
+    let total = std.simd.f32x8.reduce_add(sum)
+    while i < n {
+        let e = std.simd.f32x8.lane(exp_neg(std.simd.f32x8.splat((s[i] - top) * scale)), 0)
+        total += e
+        s[i] = e
+        i += 1
+    }
+    let inv = 1.0f32 / total
+    let vi = std.simd.f32x8.splat(inv)
+    i = 0
+    while i + 8 <= n {
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(s, i) * vi, mut s, i)
+        i += 8
+    }
+    while i < n {
+        s[i] = s[i] * inv
+        i += 1
+    }
+}
+
+/// Exact GELU, `x / 2 * (1 + erf(x / sqrt 2))`, with erf from Abramowitz and Stegun 7.1.28
+/// (off by at most 3e-7).
+@inline(always)
+@budget(max_heap_allocs: 0)
+priv fn gelu(x: simd<f32, 8>) -> simd<f32, 8> {
+    let zero = std.simd.f32x8.splat(0.0f32)
+    let one = std.simd.f32x8.splat(1.0f32)
+    let z = x * std.simd.f32x8.splat(0.70710678f32)
+    let neg = z < zero
+    let a = std.simd.f32x8.min(std.simd.f32x8.select(neg, zero - z, z), std.simd.f32x8.splat(6.0f32))
+    let p = std.simd.f32x8.splat(0.0000430638f32)
+    p = std.simd.f32x8.fma(p, a, std.simd.f32x8.splat(0.0002765672f32))
+    p = std.simd.f32x8.fma(p, a, std.simd.f32x8.splat(0.0001520143f32))
+    p = std.simd.f32x8.fma(p, a, std.simd.f32x8.splat(0.0092705272f32))
+    p = std.simd.f32x8.fma(p, a, std.simd.f32x8.splat(0.0422820123f32))
+    p = std.simd.f32x8.fma(p, a, std.simd.f32x8.splat(0.0705230784f32))
+    p = std.simd.f32x8.fma(p, a, one)
+    let p2 = p * p
+    let p4 = p2 * p2
+    let p8 = p4 * p4
+    // `tail` is 1 - erf(|z|): the share GELU removes on one side and keeps on the other.
+    let tail = one / (p8 * p8) * std.simd.f32x8.splat(0.5f32)
+    x * std.simd.f32x8.select(neg, tail, one - tail)
+}
+
+/// `h[0..n] = gelu(h[0..n]) * h[n..2n]`, where `n` is a multiple of eight.
+@budget(max_heap_allocs: 0)
+pub fn gated_gelu(mut h: [f32], at: u64, n: u64) {
+    let i: u64 = 0
+    while i + 8 <= n {
+        let a = std.simd.f32x8.load_slice(h, at + i)
+        let b = std.simd.f32x8.load_slice(h, at + n + i)
+        std.simd.f32x8.store_slice(gelu(a) * b, mut h, at + i)
+        i += 8
+    }
+}
+
+/// `out = (x - mean) / sqrt(variance + 1e-5) * gamma`, over one row whose length is a multiple
+/// of eight.
+@budget(max_heap_allocs: 0)
+pub fn layer_norm(x: [f32], gamma: [f32], mut out: [f32]) requires x.len() == gamma.len() && x.len() == out.len() {
+    let n = x.len()
+    let sum = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0
+    while i + 8 <= n {
+        sum = sum + std.simd.f32x8.load_slice(x, i)
+        i += 8
+    }
+    let mean = std.simd.f32x8.splat(std.simd.f32x8.reduce_add(sum) / n.to_f32())
+    let sq = std.simd.f32x8.splat(0.0f32)
+    i = 0
+    while i + 8 <= n {
+        let d = std.simd.f32x8.load_slice(x, i) - mean
+        sq = std.simd.f32x8.fma(d, d, sq)
+        i += 8
+    }
+    let inv = std.simd.f32x8.splat(1.0f32 / std.f32.sqrt(std.simd.f32x8.reduce_add(sq) / n.to_f32() + 0.00001f32))
+    i = 0
+    while i + 8 <= n {
+        let d = (std.simd.f32x8.load_slice(x, i) - mean) * inv
+        std.simd.f32x8.store_slice(d * std.simd.f32x8.load_slice(gamma, i), mut out, i)
+        i += 8
+    }
+}
+
+/// `out += x` over `n` numbers, a multiple of eight.
+@budget(max_heap_allocs: 0)
+priv fn add_row(x: [f32], x_at: u64, mut out: [f32], out_at: u64, n: u64) {
+    let i: u64 = 0
+    while i + 8 <= n {
+        std.simd.f32x8.store_slice(
+            std.simd.f32x8.load_slice(out, out_at + i) + std.simd.f32x8.load_slice(x, x_at + i),
+            mut out, out_at + i,
+        )
+        i += 8
+    }
+}

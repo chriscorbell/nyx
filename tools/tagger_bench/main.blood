@@ -1,0 +1,109 @@
+/// `tagger_bench WEIGHTS CASES [FOLDER]`: runs the small cleanup model on each line of CASES
+/// (`name id id id ...`) and prints how long it took. With FOLDER, compares the scores with
+/// `FOLDER/name.f32`: action, left, right, casing and span as raw 32-bit floats, saved from the
+/// same model running somewhere else.
+namespace tagger_bench
+
+priv const RUNS: u64 = 15
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let _ = try {
+        std.sys.Stdio.write_out("${line}\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn ms(ns: u64) -> f64 { ns.to_f64() / 1_000_000.0 }
+
+priv fn f32_at(b: [u8], i: u64) -> f32 {
+    let at = i * 4
+    std.f32.from_bits(b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24))
+}
+
+/// Largest difference between `got` and the saved scores starting at number `at`, and how many
+/// tokens would get another answer.
+priv fn compare(got: [f32], want: [u8], at: u64, width: u64) -> (f64, u64) {
+    let worst = 0.0f64
+    let flips: u64 = 0
+    for t in 0..got.len() / width {
+        let a: u64 = 0
+        let b: u64 = 0
+        for i in 0..width {
+            let k = t * width + i
+            let d = (got[k] - f32_at(want, at + k)).to_f64()
+            let ad = if d < 0.0 { -d } else { d }
+            if ad > worst { worst = ad }
+            if got[k] > got[t * width + a] { a = i }
+            if f32_at(want, at + k) > f32_at(want, at + t * width + b) { b = i }
+        }
+        if a != b { flips += 1 }
+    }
+    (worst, flips)
+}
+
+priv fn check(name: str, s: hex_tagger.Scores, want: [u8], n: u64) needs { std.sys.Stdio } {
+    let widths = [hex_tagger.ACTIONS, hex_tagger.PUNCT, hex_tagger.PUNCT, hex_tagger.CASINGS, hex_tagger.SPANS]
+    let total: u64 = 0
+    for w in widths { total += w * n }
+    if want.len() != total * 4 {
+        say("  ${name}: saved scores have the wrong size")
+        return
+    }
+    let names = ["action", "left", "right", "casing", "span"]
+    let views = [s.action.view_of(), s.left.view_of(), s.right.view_of(), s.casing.view_of(), s.span.view_of()]
+    let at: u64 = 0
+    for i in 0..5 {
+        let (worst, flips) = compare(views[i], want, at, widths[i])
+        say("  ${names[i]}: off by at most ${worst}, ${flips} of ${n} answers differ")
+        at += widths[i] * n
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Argv, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            say("tagger_bench WEIGHTS CASES [FOLDER]")
+            return 2
+        }
+        try {
+            let t0 = std.sys.Clock.now()
+            let file = std.sys.Fs.read(args[0])?
+            let t1 = std.sys.Clock.now()
+            let m = match hex_tagger.Tagger.load(file.view_of()) {
+                .Ok(m) => m
+                .Err(why) => {
+                    say("tagger_bench: ${why}")
+                    return 1
+                }
+            }
+            say("read ${ms(t1 - t0)} ms, unpacked ${ms(std.sys.Clock.now() - t1)} ms, ${std.tasks.Tasks.width()} threads")
+            let cases = std.sys.Fs.read_text(args[1])?
+            for line in cases.lines() {
+                let ids: Vec<i32> = Vec.new()
+                let name = ""
+                for w in line.split(" ") {
+                    if name.is_empty() { name = w.clone() } else if !w.is_empty() { ids.push(std.num.parse_i64(w)?.to_i32()) }
+                }
+                if ids.is_empty() { continue }
+                let best: u64 = 0
+                for r in 0..RUNS {
+                    let a = std.sys.Clock.now()
+                    let got = m.run(ids.view_of())
+                    let took = std.sys.Clock.now() - a
+                    if best == 0 || took < best { best = took }
+                    if r + 1 == RUNS && got is .Some(s) {
+                        say("${name}: ${ids.len()} tokens, best ${ms(best)} ms, last ${ms(took)} ms")
+                        if args.len() > 2 { check(name, s, std.sys.Fs.read("${args[2]}/${name}.f32")?.view_of(), ids.len()) }
+                    }
+                }
+            }
+            0
+        } catch {
+            std.sys.IoError { .. } | std.Malformed | std.Overflow => {
+                say("tagger_bench: can't read a file")
+                1
+            }
+        }
+    }
+}

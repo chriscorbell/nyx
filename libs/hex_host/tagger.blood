@@ -1,0 +1,239 @@
+/// Keeps the small cleanup model (`hex_tagger`) loaded and runs it away from the main thread, the
+/// same way on every system. The app holds plain numbers: one for the loaded model, one per run.
+namespace hex_host
+
+/// Where the weights are inside the model's folder. The download is a CoreML package, so they
+/// keep CoreML's layout everywhere.
+pub const TAGGER_WEIGHTS: str = "CleanupTaggerV3.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
+
+/// The small cleanup model, as the app sees it. Any thread may use it.
+pub shareable service CleanupHost {
+    /// Starts loading the model in `folder`. Returns its handle, or 0 when no thread could start.
+    fn open(folder: str) -> u64
+    /// `.Ok(true)` once the model is loaded, `.Ok(false)` until then, or why it can't be.
+    fn state(handle: u64) -> Result<bool, str>
+    fn close(handle: u64)
+    /// Runs the model on this thread and waits for the answer.
+    fn run(handle: u64, deadline_ns: u64, ids: [i32]) -> Result<hex_tagger.Scores, str>
+    /// Starts a run on another thread, which wakes the app when it's done. Returns its number, or 0.
+    fn submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64
+    /// The answer of a run, or `.None` while it goes on. Once answered, the number is spent.
+    fn take(job: u64) -> Option<Result<hex_tagger.Scores, str>>
+    /// Stops a run at its next layer and forgets it.
+    fn cancel(job: u64)
+}
+
+pub layer CleanupLive: CleanupHost needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, WakeHost } {
+    fn open(folder: str) -> u64 { tagger_open(folder) }
+    fn state(handle: u64) -> Result<bool, str> { tagger_state(handle) }
+    fn close(handle: u64) { tagger_close(handle) }
+    fn run(handle: u64, deadline_ns: u64, ids: [i32]) -> Result<hex_tagger.Scores, str> { tagger_run_now(handle, deadline_ns, ids) }
+    fn submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 { tagger_submit(handle, deadline_ns, ids) }
+    fn take(job: u64) -> Option<Result<hex_tagger.Scores, str>> { tagger_take(job) }
+    fn cancel(job: u64) { tagger_cancel(job) }
+}
+
+/// A computer without the model, for tests that don't need it.
+pub layer CleanupNone: CleanupHost {
+    fn open(_folder: str) -> u64 { 0 }
+    fn state(_handle: u64) -> Result<bool, str> { .Err("no cleanup model") }
+    fn close(_handle: u64) {}
+    fn run(_handle: u64, _deadline_ns: u64, _ids: [i32]) -> Result<hex_tagger.Scores, str> { .Err("no cleanup model") }
+    fn submit(_handle: u64, _deadline_ns: u64, _ids: [i32]) -> u64 { 0 }
+    fn take(_job: u64) -> Option<Result<hex_tagger.Scores, str>> { .Some(.Err("no cleanup model")) }
+    fn cancel(_job: u64) {}
+}
+
+/// What a background thread leaves for the main one.
+priv struct TaggerMail<T> {
+    stop: bool
+    answer: Option<Result<T, str>>
+}
+
+priv linear struct TaggerLoad {
+    folder: str
+    mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Tagger>>>
+}
+
+/// A loaded or loading model.
+priv linear struct TaggerSlot {
+    model: Option<std.sync.Shared<hex_tagger.Tagger>>
+    mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Tagger>>>
+    thread: Option<std.sys.Thread<()>>
+    failed: str
+}
+
+priv linear struct TaggerWork {
+    model: std.sync.Shared<hex_tagger.Tagger>
+    ids: Vec<i32>
+    deadline_ns: u64
+    mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Scores>>>
+}
+
+/// One run over one piece of text.
+priv linear struct TaggerJob {
+    mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Scores>>>
+    thread: std.sys.Thread<()>
+}
+
+priv fn tagger_read(folder: str) -> Result<hex_tagger.Tagger, str> needs { std.sys.Fs } {
+    let file = try { std.sys.Fs.read("${folder}/${TAGGER_WEIGHTS}")? } catch {
+        std.sys.IoError { .. } => return .Err("cannot read the cleanup model")
+    }
+    hex_tagger.Tagger.load(file.view_of())
+}
+
+priv fn tagger_load_thread(move l: TaggerLoad) needs { std.sys.Fs, WakeHost } {
+    let TaggerLoad { folder, mail } = move l
+    let got = tagger_read(folder)
+    std.sync.Shared.with_mutex(mail) { mut m => m.answer = .Some(move got) }
+    WakeHost.wake_ui()
+    std.sync.Shared.release_mutex(move mail)
+}
+
+/// Runs the model, giving up between layers when nobody wants the answer anymore. `stopped` says
+/// whether that's so.
+priv fn tagger_run(m: hex_tagger.Tagger, ids: [i32], stopped: || -> Option<str>) -> Result<hex_tagger.Scores, str> needs { std.tasks.Tasks } {
+    let .Some(run) = m.start(ids) else { return .Err("cleanup text has no tokens, or too many") }
+    for l in 0..hex_tagger.LAYERS {
+        if stopped() is .Some(why) { return .Err(why) }
+        run.layer(m, l)
+    }
+    .Ok(run.scores(m))
+}
+
+priv fn tagger_late(deadline_ns: u64) -> Option<str> needs { std.sys.Clock } {
+    if deadline_ns != 0 && std.sys.Clock.now() >= deadline_ns { .Some("cleanup v3 deadline exceeded") } else { .None }
+}
+
+priv fn tagger_work_thread(move w: TaggerWork) needs { std.sys.Clock, std.tasks.Tasks, WakeHost } {
+    let TaggerWork { model, ids, deadline_ns, mail } = move w
+    let got = std.sync.Shared.with(model) { m =>
+        tagger_run(m, ids.view_of()) { =>
+            let stop = std.sync.Shared.with_mutex(mail) { mut q => q.stop }
+            if stop { .Some("cleanup v3 canceled") } else { tagger_late(deadline_ns) }
+        }
+    }
+    std.sync.Shared.with_mutex(mail) { mut q => q.answer = .Some(move got) }
+    WakeHost.wake_ui()
+    std.sync.Shared.release_mutex(move mail)
+    std.sync.Shared.release(move model)
+}
+
+priv fn tagger_open(folder: str) -> u64 needs { std.sys.Threads, std.sys.Fs, WakeHost } {
+    let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Tagger> { stop: false, answer: .None })
+    let load = TaggerLoad { folder: folder.clone(), mail: mail.share() }
+    let opts = std.sys.Thread.Options { name: .Some("nyx-cleanup-load") }
+    match std.sys.Thread.spawn(move load, opts, { move l => tagger_load_thread(move l) }) {
+        .Ok(th) => tagger_box(TaggerSlot { model: .None, mail: move mail, thread: .Some(move th), failed: "" })
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg: lost, .. } = move e
+            let TaggerLoad { mail: also, .. } = move lost
+            std.sync.Shared.release_mutex(move also)
+            std.sync.Shared.release_mutex(move mail)
+            0
+        }
+    }
+}
+
+priv fn tagger_box(move s: TaggerSlot) -> u64 {
+    match std.hot.try_box_new_shared<TaggerSlot>(move s) {
+        .Ok(id) => id
+        .Err(lost) => {
+            tagger_slot_drop(move lost)
+            0
+        }
+    }
+}
+
+priv fn tagger_slot_drop(move s: TaggerSlot) {
+    let TaggerSlot { model, mail, thread, .. } = move s
+    if move thread is .Some(th) { std.sys.Thread.join(move th) }
+    if move model is .Some(m) { std.sync.Shared.release(move m) }
+    std.sync.Shared.release_mutex(move mail)
+}
+
+/// How loading is going. The first call after it ends takes the model over from the thread.
+priv fn tagger_state(handle: u64) -> Result<bool, str> {
+    std.hot.try_with_box_mut<TaggerSlot, Result<bool, str>>(handle) { mut s =>
+        if s.model is .Some { return .Ok(true) }
+        if !s.failed.is_empty() { return .Err(s.failed.clone()) }
+        let got = std.sync.Shared.with_mutex(s.mail) { mut m => Option.take(mut m.answer) }
+        match move got {
+            .None => .Ok(false)
+            .Some(.Ok(m)) => {
+                let before = std.mem.replace(mut s.model, .Some(std.sync.Shared.new(move m)))
+                if move before is .Some(old) { std.sync.Shared.release(move old) }
+                .Ok(true)
+            }
+            .Some(.Err(why)) => {
+                s.failed = why.clone()
+                .Err(why)
+            }
+        }
+    } ?? .Err("cleanup model is closed")
+}
+
+priv fn tagger_close(handle: u64) {
+    if std.hot.try_box_into_inner<TaggerSlot>(handle) is .Some(s) { tagger_slot_drop(move s) }
+}
+
+/// The loaded model, shared so that closing the handle doesn't pull it from under a run.
+priv fn tagger_model(handle: u64) -> Option<std.sync.Shared<hex_tagger.Tagger>> {
+    std.hot.try_with_box<TaggerSlot, Option<std.sync.Shared<hex_tagger.Tagger>>>(handle) { s =>
+        match s.model {
+            .Some(m) => .Some(m.share())
+            .None => .None
+        }
+    } ?? .None
+}
+
+priv fn tagger_run_now(handle: u64, deadline_ns: u64, ids: [i32]) -> Result<hex_tagger.Scores, str> needs { std.sys.Clock, std.tasks.Tasks } {
+    let .Some(model) = tagger_model(handle) else { return .Err("cleanup model isn't loaded") }
+    let got = std.sync.Shared.with(model) { m => tagger_run(m, ids) { => tagger_late(deadline_ns) } }
+    std.sync.Shared.release(move model)
+    got
+}
+
+priv fn tagger_submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { std.sys.Threads, std.sys.Clock, std.tasks.Tasks, WakeHost } {
+    let .Some(model) = tagger_model(handle) else { return 0 }
+    let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Scores> { stop: false, answer: .None })
+    let work = TaggerWork { model: move model, ids: ids.to_vec(), deadline_ns, mail: mail.share() }
+    let opts = std.sys.Thread.Options { name: .Some("nyx-cleanup") }
+    match std.sys.Thread.spawn(move work, opts, { move w => tagger_work_thread(move w) }) {
+        .Ok(th) => match std.hot.try_box_new_shared<TaggerJob>(TaggerJob { mail: move mail, thread: move th }) {
+            .Ok(id) => id
+            .Err(lost) => {
+                tagger_job_drop(move lost)
+                0
+            }
+        }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg: lost, .. } = move e
+            let TaggerWork { model: unused, mail: also, .. } = move lost
+            std.sync.Shared.release(move unused)
+            std.sync.Shared.release_mutex(move also)
+            std.sync.Shared.release_mutex(move mail)
+            0
+        }
+    }
+}
+
+priv fn tagger_job_drop(move j: TaggerJob) {
+    let TaggerJob { mail, thread } = move j
+    std.sync.Shared.with_mutex(mail) { mut m => m.stop = true }
+    std.sys.Thread.join(move thread)
+    std.sync.Shared.release_mutex(move mail)
+}
+
+priv fn tagger_take(job: u64) -> Option<Result<hex_tagger.Scores, str>> {
+    let got = std.hot.try_with_box<TaggerJob, Option<Result<hex_tagger.Scores, str>>>(job) { j =>
+        std.sync.Shared.with_mutex(j.mail) { mut m => Option.take(mut m.answer) }
+    } ?? .Some(.Err("cleanup run is over"))
+    if got is .Some { tagger_cancel(job) }
+    got
+}
+
+priv fn tagger_cancel(job: u64) {
+    if std.hot.try_box_into_inner<TaggerJob>(job) is .Some(j) { tagger_job_drop(move j) }
+}
