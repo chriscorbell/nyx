@@ -69,6 +69,36 @@ test "speakers: Teams tiles give each person's name and who is lit" {
     assert look_text(teams_look(mut t, 8_000, "ok", "${me_lit}${sam}").view_of()) == "(Robin Vale) Okoro, Sam -> nobody"
 }
 
+/// Who has the floor in each look while Ben talks for five seconds and Ada's tile is lit from 2 s until
+/// `ada_until`. Ben is dark for `ben_gap` milliseconds of that, and Mia starts at `mia_from`.
+priv fn floors_with_noise(ada_until: u64, ben_gap: u64, mia_from: u64) -> str {
+    let t = TeamsSpeakers {}
+    let out = ""
+    let at: u64 = 0
+    while at <= 9_000 {
+        let ben = at < 5_000 && !(at >= 2_000 && at < 2_000 + ben_gap)
+        let body = teams_tile(0, ben, false, "Ben", "Ben, Context menu is available")
+        body.push(teams_tile(0, at >= 2_000 && at < ada_until, false, "Ada", "Ada, Context menu is available"))
+        body.push(teams_tile(0, at >= mia_from, false, "Mia", "Mia, Context menu is available"))
+        let raw = "S\t0\t21\tok\n${body}"
+        if parse_slack_snapshot(raw) is .Some(snap) { t.push(at, snap, raw) }
+        for l in t.settled(at == 9_000) {
+            if l.seen is .Active { floor, .. } && l.at_ms >= 1_700 && l.at_ms < 3_200 { out.push(if floor is .Some(f) { f[0..1] } else { "-" }) }
+        }
+        at += 250
+    }
+    out
+}
+
+test "speakers: a noise on someone's microphone doesn't make them the speaker" {
+    // Nobody is named while it lasts, also when it hides the outline of the one who's talking.
+    assert floors_with_noise(2_750, 0, 9_500) == "---BBB"
+    assert floors_with_noise(2_750, 750, 9_500) == "---BBB"
+    // One word lights the outline for longer, or until the next person starts.
+    assert floors_with_noise(4_000, 3_000, 9_500) == "AAAAAA"
+    assert floors_with_noise(2_750, 3_000, 2_750) == "AAAMMM"
+}
+
 test "speakers: a recording started by hand reads names from its call, also in a browser" {
     let chrome = parse_active_mic_apps_tsv("8\tchrome\tGoogle Chrome\n")
     let slack = parse_active_mic_apps_tsv("9\tcom.tinyspeck.slackmacgap\tSlack\n")

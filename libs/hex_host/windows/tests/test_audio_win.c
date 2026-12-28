@@ -748,6 +748,20 @@ static void test_whitebox_internals(void) {
     assert(lw_attribute_proc(tree, tn, 95, false)->pid == 95); // Stops before PID 4.
     assert(lw_attribute_proc(tree, tn, 97, false)->pid == 97); // Stops before System.
 
+    // The output to record: a call app with a microphone wins, and equal ones keep the current output.
+    LwOutputs apps = { .procs = tree, .proc_count = tn, .mic_pids = { 20, 60, 99 }, .mic_count = 3 };
+    LwProcEntry other = { 99, 0, L"recorder.exe" };
+    assert(lw_app_use(&apps, lw_attribute_proc(tree, tn, 40, false)) == LW_USE_CALL_APP);
+    assert(lw_app_use(&apps, &other) == LW_USE_HAS_MIC && lw_app_use(&apps, &tree[4]) == LW_USE_PLAYS);
+    assert(lw_app_use(&apps, NULL) == LW_USE_PLAYS);
+    LwOutput outs[] = { { L"speakers", LW_USE_PLAYS }, { L"headset", LW_USE_CALL_APP }, { L"screen", LW_USE_CALL_APP } };
+    assert(wcscmp(lw_pick_output(outs, 3, L"", L"speakers"), L"headset") == 0);
+    assert(wcscmp(lw_pick_output(outs, 3, L"screen", L"speakers"), L"screen") == 0);
+    assert(wcscmp(lw_pick_output(outs, 3, L"speakers", L"screen"), L"screen") == 0);
+    assert(wcscmp(lw_pick_output(outs, 1, L"gone", L"screen"), L"speakers") == 0);
+    assert(wcscmp(lw_pick_output(outs, 0, L"speakers", L"screen"), L"speakers") == 0);
+    assert(wcscmp(lw_pick_output(outs, 0, L"", L"screen"), L"screen") == 0);
+
     // Whole-line truncation on cached active mic apps.
     const char *seed = "100\tus.zoom.xos\tZoom\n200\tcom.hnc.Discord\tDiscord\n";
     AcquireSRWLockExclusive(&g_lw_apps_mu);
