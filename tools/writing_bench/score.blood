@@ -1,0 +1,210 @@
+/// Whether a pasted text says what the speaker meant, and says it clearly.
+namespace writing_bench
+
+/// One dictation. In `keep`, `gone`, `wrong` and `exact` a `|` separates spellings that count as the same.
+@derive(std.Json)
+pub struct Case {
+    /// Numbers from 51 on are fresh: nothing may be tuned on them.
+    pub id: str
+    pub say: str
+    /// Texts the speaker would be happy with.
+    pub want: Vec<str> = []
+    /// Facts that have to survive.
+    pub keep: Vec<str> = []
+    /// Fillers, and words the speaker took back.
+    pub gone: Vec<str> = []
+    /// Things the speaker didn't mean.
+    pub wrong: Vec<str> = []
+    /// Good finishing, capitals included, such as "3 PM".
+    pub exact: Vec<str> = []
+    /// "list:3" or "paras:2" for at least that many, "flat" for no list.
+    pub shape: str = ""
+    /// The most words a clear version needs. 0 when it doesn't matter.
+    pub most: u64 = 0
+}
+
+pub fn Case.fresh(c: Case) -> bool {
+    let parts = c.id.split("-")
+    ((try std.num.parse_u64(parts[parts.len() - 1])).ok() ?? 0) >= 51
+}
+
+/// A long, winding dictation, scored on being clear as well as right.
+pub fn Case.rambles(c: Case) -> bool { c.id.starts_with("ramble") }
+
+pub struct Grade {
+    /// What is wrong with the meaning.
+    pub meaning: Vec<str> = []
+    /// What is wrong with the writing.
+    pub writing: Vec<str> = []
+}
+
+pub fn Grade.right(g: Grade) -> bool { g.meaning.len() == 0 && g.writing.len() == 0 }
+
+priv const NUMBERS: str = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+priv const ORDINALS: str = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth"
+
+/// Words that join others and say nothing new on their own.
+priv const LITTLE: str = "a an the and or but so if as to of in on at by for from with it its is are was be do does not no that this them they he she we you i which who when then also"
+
+priv fn word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 0x80u8 }
+
+priv fn straight(text: str) -> str {
+    text.replace("\u{2019}", "'").replace("\u{2018}", "'").replace("\u{201c}", "\"").replace("\u{201d}", "\"").trim().clone()
+}
+
+/// Whether `text` has one of the spellings in `any`, from the start of a word. `whole` wants the end of one too.
+priv fn has(text: str, any: str, exact: bool, whole: bool) -> bool {
+    let t = if exact { straight(text) } else { std.text.lower(straight(text)) }
+    for spelling in any.split("|") {
+        let s = if exact { spelling.clone() } else { std.text.lower(spelling) }
+        if s.len() == 0 || s.len() > t.len() { continue }
+        for i in 0..(t.len() - s.len() + 1) {
+            if !std.text.is_char_boundary(t, i) || !std.text.is_char_boundary(t, i + s.len()) || t[i..(i + s.len())] != s { continue }
+            let inside = i > 0 && word_byte(t.byte(i - 1)) && word_byte(s.byte(0))
+            let goes_on = whole && i + s.len() < t.len() && word_byte(t.byte(i + s.len()))
+            if !inside && !goes_on { return true }
+        }
+    }
+    false
+}
+
+/// Bytes of a list marker at the start of a line, or 0.
+priv fn marker(line: str) -> u64 {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == ' ' { i += 1 }
+    let from = i
+    while i < line.len() && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+    if i > from {
+        if i >= line.len() || (line.byte(i) != '.' && line.byte(i) != ')') { return 0 }
+    } else if i >= line.len() || (line.byte(i) != '-' && line.byte(i) != '*') {
+        return 0
+    }
+    if i + 2 < line.len() && line.byte(i + 1) == ' ' { i + 2 } else { 0 }
+}
+
+/// The text without list markers.
+priv fn unlisted(text: str) -> str {
+    let out = ""
+    for line in text.lines() { out.push("${line[marker(line)..line.len()]}\n") }
+    out
+}
+
+priv fn digit_at(t: str, i: u64) -> bool { i < t.len() && t.byte(i) >= '0' && t.byte(i) <= '9' }
+
+/// Lowercase words and numbers, apostrophes and thousands commas left out.
+priv fn words(text: str) -> Vec<str> {
+    let raw = std.text.lower(straight(text)).replace("'", "")
+    let t = ""
+    let from: u64 = 0
+    for i in 1..raw.len() {
+        if raw.byte(i) == ',' && digit_at(raw, i - 1) && digit_at(raw, i + 1) {
+            t.push(raw[from..i])
+            from = i + 1
+        }
+    }
+    t.push(raw[from..raw.len()])
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < t.len() {
+        let j = i
+        while j < t.len() && word_byte(t.byte(j)) { j += 1 }
+        if j > i { out.push(t[i..j].clone()) }
+        i = j + 1
+    }
+    out
+}
+
+priv fn index_of(list: str, w: str) -> Option<u64> {
+    let i: u64 = 0
+    for x in list.split(" ") {
+        if x == w { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Every number in the text, spelled out or not, as digits. The ":00" of a full hour doesn't count.
+priv fn numbers(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words(unlisted(text).replace(":00", "")) {
+        let n: u64 = 0
+        while n < w.len() && w.byte(n) >= '0' && w.byte(n) <= '9' { n += 1 }
+        if n > 0 {
+            out.push(w[0..n].clone())
+        } else if index_of(NUMBERS, w) is .Some(v) {
+            out.push("${v}")
+        } else if index_of(ORDINALS, w) is .Some(v) {
+            out.push("${v}")
+        }
+    }
+    out
+}
+
+priv fn holds(list: [str], w: str) -> bool {
+    for x in list { if x == w { return true } }
+    false
+}
+
+priv fn shape_right(shape: str, text: str) -> bool {
+    let items: u64 = 0
+    let paras: u64 = 0
+    let blank = true
+    for line in text.lines() {
+        if marker(line) > 0 { items += 1 }
+        let empty = line.trim().len() == 0
+        if blank && !empty { paras += 1 }
+        blank = empty
+    }
+    if shape == "flat" { return items == 0 }
+    let parts = shape.split(":")
+    if parts.len() != 2 { return true }
+    let least = (try std.num.parse_u64(parts[1])).ok() ?? 0
+    if parts[0] == "list" { items >= least } else { paras >= least }
+}
+
+pub fn grade(c: Case, heard: str, got: str) -> Grade {
+    let g = Grade {}
+    // A word the speech model never heard can't be kept.
+    for k in c.keep { if has(heard, k, false, false) && !has(got, k, false, false) { g.meaning.push("lost \"${k}\"") } }
+    for w in c.wrong { if has(got, w, false, false) { g.meaning.push("says \"${w}\"") } }
+    let known = "${c.say}\n${heard}"
+    for w in c.want { known.push("\n${w}") }
+    let known_numbers = numbers(known)
+    for n in numbers(got) { if !holds(known_numbers.view_of(), n) { g.meaning.push("new number ${n}") } }
+    let known_words = words(known)
+    let added: Vec<str> = []
+    for w in words(got) {
+        let known_word = holds(known_words.view_of(), w) || holds(added.view_of(), w) || index_of(LITTLE, w) is .Some
+        if !known_word && !(w.byte(0) >= '0' && w.byte(0) <= '9') { added.push(w.clone()) }
+    }
+    // A synonym or two is a matter of taste. More is an answer.
+    if added.len() >= 3 { g.meaning.push("added ${joined(added)}") }
+
+    for w in c.gone { if has(got, w, false, true) { g.writing.push("still has \"${w}\"") } }
+    for e in c.exact { if !has(got, e, true, false) { g.writing.push("not written \"${e}\"") } }
+    if !shape_right(c.shape, got) { g.writing.push("not the shape ${c.shape}") }
+    let n = std.text.split_whitespace(unlisted(got)).len()
+    if c.most > 0 && n > c.most { g.writing.push("${n} words, ${c.most} are enough") }
+    g
+}
+
+pub fn joined(items: Vec<str>) -> str {
+    let out = ""
+    for x in items { out.push("${if out.len() > 0 { ", " } else { "" }}${x}") }
+    out
+}
+
+@derive(Copy)
+pub struct Score {
+    pub all: u64 = 0
+    pub right: u64 = 0
+    pub meant: u64 = 0
+}
+
+pub fn Score.add(mut s: Score, g: Grade) {
+    s.all += 1
+    if g.right() { s.right += 1 }
+    if g.meaning.len() == 0 { s.meant += 1 }
+}
+
+pub fn Score.line(s: Score) -> str { "${s.right} of ${s.all} right, meaning kept in ${s.meant}" }

@@ -1,6 +1,6 @@
 /// `--clean-text FILE`: runs dictation text cleanup over a file, one utterance per line, and prints one
 /// JSON record per utterance. It takes the same steps as a live dictation (Cleanup v3, then the text
-/// rules), so the polish benchmark in `evals/polish` measures what the app would really paste.
+/// rules), so the benchmark in `evals/writing` measures what the app would really paste.
 namespace hex
 
 @derive(std.Json)
@@ -76,7 +76,8 @@ priv fn cmd_clean_text(path: str) -> u8
 priv struct PolishCheckInput {
     before: str
     after: str
-    raw: str = ""
+    /// Whether `after` is the model's second try.
+    again: bool = false
 }
 
 @derive(std.Json)
@@ -84,8 +85,8 @@ priv struct PolishCheckRecord {
     why: Vec<str>
 }
 
-/// `--polish-check FILE`: runs the meaning check over {"before","after","raw"} JSON lines, so
-/// `evals/polish/parity.py` can hold it to the prototype it was written from.
+/// `--polish-check FILE`: runs the meaning check over {"before","after"} JSON lines. `tools/writing_bench` uses it
+/// to count the good rewrites it stops and the damaged ones it lets through.
 priv fn cmd_polish_check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let input = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => {
@@ -103,7 +104,9 @@ priv fn cmd_polish_check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             eprintln("error: not a JSON record: ${line}")
             return 1u8
         }
-        println(std.json.encode(PolishCheckRecord { why: polish_check(c.before, c.after, c.raw) }))
+        let why: Vec<str> = []
+        for s in polish_check(c.before, c.after, c.again) { why.push("${polish_slip_name(s.kind)}${if s.words.len() > 0 { " ${polish_quoted(s.words.view_of())}" } else { "" }}") }
+        println(std.json.encode(PolishCheckRecord { why }))
     }
     0u8
 }

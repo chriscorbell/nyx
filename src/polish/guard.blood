@@ -1,7 +1,78 @@
-/// The Polish meaning check. A small language model sometimes answers the dictation, drops a "not" or
-/// changes a number, so nothing it writes is pasted until this passes. When it doesn't, the simpler
-/// text is pasted instead. Compares words only and needs no model.
+/// The Polish meaning check. A small language model sometimes answers the dictation, drops a "not" or leaves
+/// a detail out, so nothing it writes is pasted until this passes. It compares words only and needs no model.
+///
+/// A rewrite that says things once and clearly has to leave words out. So the check asks what each missing
+/// word was for: "really" may go, "maybe" may not, and a stretch of speech none of whose words are left was
+/// dropped whole. What it finds also tells the model what to put right on its second try (`again.blood`).
 namespace hex
+
+/// Say little on their own, so a clearer sentence may do without them.
+priv const POLISH_LIGHT: str = " really just thing things stuff kind sort bit lot get got gotten go going goes gonna want wanted wanna gotta need say says saying said tell telling mean look looking looks see think thought guess know way much pretty totally basically actually honestly literally anyway anyways also then part point whole something anything everything one ones day time times okay alright fine sure put take make making made doing do done did use used using come came keep kept back even still ever right good great please like well clear idea main able around again sort already now there quite super let lets that's what's it's who's here's there's where's big little long new every some any all both many more most lots other another same own talk talking find happen happens happened happening start started starting work working works give giving feel feels seems seem turn turns end ends ended call called sounds sound side far else too though yet away while real especially exactly completely absolutely definitely obviously seriously couple few enough next last first second third finally anybody everybody somebody anyone everyone someone everywhere anywhere somewhere hey hi hello thanks thank "
+/// The same for a sentence or two, where every other word was said for a reason.
+priv const POLISH_TINY: str = " really just thing things kind sort bit like well basically actually honestly literally anyway anyways also then okay alright yeah oh hey pretty totally quite super gonna wanna gotta gotten that's it's there's here's one ones now right please get got go going want so "
+/// May come in to join what was said.
+priv const POLISH_LINKS: str = " also since because so then finally instead while as however both each either whether which that when where who if and but or once only first last next too still already including include includes included everyone everybody someone somebody anyone anybody else other another it's they're here's there's that's need needs will can want please make sure get getting got going go goes one ones way using use anything something nothing ready done followed called working about around second third there's let let's now currently whole entire rest same beforehand having being doing does lot "
+/// A stretch of speech with only these in it says nothing.
+priv const POLISH_EMPTY: str = " say saying said mean guess know see think thought told tell let's lets part point stuff way kind sort all whole main basically anymore again sure good fine great nice same true time day lot bit much yes no thanks thank hello hi hey suggest put "
+priv const POLISH_NOTS: str = " not no never none nobody nothing nowhere neither nor cannot hardly barely "
+/// Any of these still says the speaker wasn't sure.
+priv const POLISH_UNSURE: str = " think guess maybe perhaps might may probably possibly could should believe seem seems about around roughly almost nearly wonder "
+
+@derive(Copy, Eq, Show)
+pub enum PolishSlipKind {
+    Empty
+    MuchShorter
+    NewNumber
+    LostNumber
+    NewNot
+    LostNot
+    /// A "not" is gone, but the same thing was also said without one, so it may be right.
+    MaybeNot
+    LostName
+    /// "Maybe", "probably" and the like.
+    LostHedge
+    /// "If", "until", "only" and other small words a sentence turns on.
+    LostWord
+    /// Kept both halves of a correction: "blue, no, green" became "blue or green".
+    Joined
+    Added
+    Dropped
+    /// Nothing is left of a whole stretch of speech.
+    LostPart
+    LostQuestion
+    KeptCorrection
+    KeptFiller
+}
+
+/// One thing that looks wrong with a rewrite, and the words it is about.
+@derive(Eq, Show)
+pub struct PolishSlip {
+    pub kind: PolishSlipKind
+    pub words: Vec<str> = []
+}
+
+/// "lost number": what goes into the log.
+priv fn polish_slip_name(kind: PolishSlipKind) -> str {
+    match kind {
+        .Empty => "empty"
+        .MuchShorter => "much shorter"
+        .NewNumber => "new number"
+        .LostNumber => "lost number"
+        .NewNot => "new not"
+        .LostNot => "lost not"
+        .MaybeNot => "maybe lost not"
+        .LostName => "lost name"
+        .LostHedge => "lost maybe"
+        .LostWord => "lost small word"
+        .Joined => "joined a correction"
+        .Added => "added words"
+        .Dropped => "dropped words"
+        .LostPart => "lost a part"
+        .LostQuestion => "lost the question"
+        .KeptCorrection => "kept a correction"
+        .KeptFiller => "kept a filler"
+    }
+}
 
 priv fn polish_stems(toks: [str]) -> Vec<str> {
     let out: Vec<str> = Vec.with_capacity(toks.len())
@@ -15,92 +86,380 @@ priv fn polish_glue(toks: [str]) -> str {
     out
 }
 
-priv fn polish_list_of(items: Vec<str>) -> str {
-    let out = ""
-    for x in items {
-        if out.len() > 0 { out.push(", ") }
-        out.push(x)
+/// Words that carry the meaning of a sentence, and what may stand in for each.
+priv fn polish_hedges() -> Vec<(str, str)> {
+    [
+        ("maybe", " perhaps might may possibly probably about around roughly could "),
+        ("perhaps", " maybe might may possibly "),
+        ("might", " may maybe could possibly perhaps "),
+        ("possibly", " maybe might may perhaps "),
+        ("probably", " likely "),
+        ("roughly", " about around approximately "),
+        ("almost", " nearly "),
+        ("nearly", " almost "),
+    ]
+}
+
+priv fn polish_hinges() -> Vec<(str, str)> {
+    [
+        ("why", " because reason "),
+        ("if", " whether unless when "),
+        ("unless", " if until "),
+        ("until", " till before "),
+        ("till", " until before "),
+        ("except", " but not "),
+        ("before", " until beforehand first yet "),
+        ("after", " followed then once when afterwards following "),
+        ("without", " no not don't "),
+        ("might", " may maybe could "),
+        ("must", " have has need "),
+        ("always", " every "),
+        ("instead", " not rather "),
+        ("only", " just "),
+        ("try", " trying "),
+    ]
+}
+
+priv fn polish_known_key(pairs: Vec<(str, str)>, w: str) -> bool {
+    for (key, _) in pairs { if key == w { return true } }
+    false
+}
+
+/// Whether any of `toks` is in the space-separated `list`.
+priv fn polish_any_in(list: str, toks: [str]) -> bool {
+    for t in toks { if polish_in(list, t) { return true } }
+    false
+}
+
+priv fn polish_is_not(t: str) -> bool { polish_in(POLISH_NOTS, t) || t.ends_with("n't") }
+
+/// Words a "not" or a stretch of speech can be about.
+priv fn polish_about(clause: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in clause {
+        let told = t == "like" || t == "right" || t == "know" || t == "mean"
+        if (told || !(polish_in(POLISH_FUNCTION_WORDS, t) || polish_in(POLISH_FILLERS, t))) && !polish_is_not(t) { out.push(t.clone()) }
     }
     out
 }
 
-/// Compares `after`, a rewrite, with `before`, the text it was made from. `raw` is what the speech model
-/// heard: an earlier cleanup may have removed the "I mean" that explains why some words are gone.
-/// Returns why the rewrite looks unsafe. Empty means it can be pasted.
-priv fn polish_check(before_text: str, after: str, raw: str) -> Vec<str> {
-    let why: Vec<str> = []
-    let listed = polish_has_list(after)
-    let before = if listed { polish_drop_inline_markers(before_text) } else { before_text.clone() }
-    let a = polish_tokens(before)
-    let b = polish_tokens(after)
-    if b.len() == 0 {
-        why.push("empty")
-        return why
-    }
-    if a == b { return why }
-    let corrected = polish_has_cue(before) || polish_has_cue(raw)
-    let a_glue = polish_glue(a.view_of())
-    let b_glue = polish_glue(b.view_of())
-    let a_stems = polish_stems(a.view_of())
-    let b_stems = polish_stems(b.view_of())
-
-    let a_nums = polish_numbers(a.view_of())
-    let b_nums = polish_numbers(b.view_of())
-    let new_nums: Vec<str> = []
-    for x in b_nums { if !polish_has(a_nums.view_of(), x) { new_nums.push(x.clone()) } }
-    if new_nums.len() > 0 { why.push("new number ${polish_list_of(new_nums)}") }
-    let markers = listed
-    for t in a { if polish_in(POLISH_FORMAT_WORDS, t) { markers = true } }
-    let lost_nums: Vec<str> = []
-    for x in a_nums {
-        // Spoken "one, ... two, ..." turns into list markers.
-        let marker = markers && (x == "10" || (x.len() == 1 && x != "0"))
-        if !marker && !polish_has(b_nums.view_of(), x) { lost_nums.push(x.clone()) }
-    }
-    if lost_nums.len() > 0 && !corrected { why.push("lost number ${polish_list_of(lost_nums)}") }
-
-    let was = polish_negations(before)
-    let now = polish_negations(after)
-    if now > was || (now < was && (!corrected || now == 0)) { why.push("negations ${was} to ${now}") }
-
-    if !corrected {
-        let lost_names: Vec<str> = []
-        for name in polish_names(before) {
-            if !polish_has(b_stems.view_of(), polish_stem(name)) && !b_glue.contains(name) { lost_names.push(name.clone()) }
-        }
-        if lost_names.len() > 0 { why.push("lost name ${polish_list_of(lost_names)}") }
-        for t in a {
-            if polish_in(POLISH_HEDGES, t) && !polish_has(b.view_of(), t) {
-                why.push("lost ${t}")
-                break
+/// For each "not", stems of the first few words it is about. "Don't want no help" counts once, and the "no" in
+/// "no, eight" not at all.
+priv fn polish_nots(clauses: [Vec<str>]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for i in 0..clauses.len() {
+        let c = clauses[i]
+        let last: Option<u64> = .None
+        for k in 0..c.len() {
+            let ends = k + 1 == c.len()
+            if !polish_is_not(c[k]) || (c[k] == "no" && ends) { continue }
+            let close = last is .Some(p) && k - p <= 2
+            last = .Some(k)
+            if close { continue }
+            let words = polish_about(c[(k + 1)..c.len()])
+            // "But don't, please don't change anything": what follows a stutter says what it is about.
+            let n = i + 1
+            while ends && words.len() == 0 && n < clauses.len() && n < i + 3 {
+                words = polish_about(clauses[n].view_of())
+                n += 1
             }
+            let few: Vec<str> = []
+            for w in words { if few.len() < 4 { few.push(polish_stem(w)) } }
+            out.push(few)
         }
+    }
+    out
+}
+
+/// A small spelling fix of one of `words`, not another word.
+priv fn polish_near(w: str, words: [str]) -> bool {
+    if w.len() < 5 { return false }
+    let limit: u64 = if w.len() >= 6 { 2 } else { 1 }
+    for o in words {
+        if o.len() > 0 && o.byte(0) == w.byte(0) && bounded_edit_dist(w, o, limit) <= limit { return true }
+    }
+    false
+}
+
+/// What one side of the comparison says.
+priv struct PolishSide {
+    text: str
+    toks: Vec<str>
+    /// The words only this side has. One of these can be another spelling of a word on the other side.
+    alone: Vec<str> = []
+    stems: Vec<str>
+    glue: str
+    nums: Vec<str>
+    clauses: Vec<Vec<str>>
+    nots: Vec<Vec<str>>
+}
+
+priv fn PolishSide.read(text: str) -> PolishSide {
+    let toks = polish_tokens(text)
+    let clauses = polish_clauses(polish_without_cues(text))
+    PolishSide {
+        text: text.clone(),
+        stems: polish_stems(toks.view_of()),
+        glue: polish_glue(toks.view_of()),
+        nums: polish_numbers(toks.view_of()),
+        nots: polish_nots(clauses.view_of()),
+        toks,
+        clauses,
+    }
+}
+
+/// Whether `w` is said here in some form, or written as a sign or a digit.
+priv fn PolishSide.says(s: PolishSide, w: str) -> bool {
+    polish_has(s.stems.view_of(), polish_stem(w)) || s.glue.contains(w) || polish_sign_for(w, s.text)
+        || polish_near(w, s.alone.view_of()) || (polish_ordinal(w) is .Some(n) && polish_has(s.nums.view_of(), n))
+}
+
+/// "Third" as "3".
+priv fn polish_ordinal(w: str) -> Option<str> {
+    if polish_index_in(" zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth ", w) is .Some(n) {
+        .Some("${n}")
+    } else if w == "thirtieth" {
+        .Some("30")
     } else {
-        for t in b {
-            if polish_in(POLISH_JOINS, t) && !polish_has(a.view_of(), t) {
-                why.push("joined a correction with ${t}")
+        .None
+    }
+}
+
+/// The dates that were spoken: "twenty first" is 21.
+priv fn polish_ordinals(toks: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..toks.len() {
+        let n = polish_ordinal(toks[i]) ?? continue
+        out.push(n.clone())
+        if i > 0 && n.len() == 1 && polish_index_in(POLISH_TENS, toks[i - 1]) is .Some(tens) { out.push("${tens + 2}${n}") }
+    }
+    out
+}
+
+/// The hours that were spoken as "half past eleven" and written as 11:30.
+priv fn polish_half_past(toks: [str], written: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i + 2 < toks.len() {
+        if toks[i] == "half" && toks[i + 1] == "past" {
+            for n in polish_numbers(toks[(i + 2)..(i + 3)]) { if polish_has(written, "${n}.30") { out.push(n.clone()) } }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Everything that looks lost, added or changed in `after`, a rewrite of `before`.
+priv fn polish_slips(before: str, after: str) -> Vec<PolishSlip> {
+    let out: Vec<PolishSlip> = []
+    let listed = polish_has_list(after)
+    let a = PolishSide.read(if listed { polish_drop_inline_markers(before) } else { before.clone() })
+    let b = PolishSide.read(after)
+    if b.toks.len() == 0 { return [PolishSlip { kind: .Empty }] }
+    let low_a = polish_lower(before)
+    let low_b = polish_lower(after)
+    for cue in ["scratch that", "no wait", "no, wait"] {
+        if low_a.contains(cue) && low_b.contains(cue) { out.push(PolishSlip { kind: .KeptCorrection }) }
+    }
+    if a.toks == b.toks { return out }
+    for t in a.toks { if !polish_has(b.toks.view_of(), t) { a.alone.push(t.clone()) } }
+    for t in b.toks { if !polish_has(a.toks.view_of(), t) { b.alone.push(t.clone()) } }
+    let back = polish_taken_back(before)
+    polish_number_slips(a, b, back.view_of(), listed, mut out)
+    polish_not_slips(a, b, polish_stems(back.view_of()).view_of(), mut out)
+    polish_word_slips(a, b, back.view_of(), mut out)
+    polish_part_slips(a, b, back.view_of(), mut out)
+    if polish_asks(before) && !after.contains("?") { out.push(PolishSlip { kind: .LostQuestion }) }
+    if polish_any_in(" um umm uh uhh erm ", b.toks.view_of()) { out.push(PolishSlip { kind: .KeptFiller }) }
+    let floor: u64 = if back.len() > 0 { 20 } else { 30 }
+    if a.toks.len() > 6 && b.toks.len() * 100 < a.toks.len() * floor { out.push(PolishSlip { kind: .MuchShorter }) }
+    out
+}
+
+priv fn polish_number_slips(a: PolishSide, b: PolishSide, back: [str], listed: bool, mut out: Vec<PolishSlip>) {
+    let dates = polish_ordinals(a.toks.view_of())
+    let half = polish_half_past(a.toks.view_of(), b.nums.view_of())
+    let fresh: Vec<str> = []
+    for n in b.nums {
+        let hour = n.ends_with(".30") && polish_has(half.view_of(), n[0..(n.len() - 3)])
+        if !hour && !polish_has(a.nums.view_of(), n) && !polish_has(dates.view_of(), n) { fresh.push(n.clone()) }
+    }
+    if fresh.len() > 0 { out.push(PolishSlip { kind: .NewNumber, words: fresh }) }
+    let markers = listed || polish_any_in(POLISH_FORMAT_WORDS, a.toks.view_of())
+    let gone: Vec<str> = []
+    for n in a.nums {
+        // Spoken "one, ... two, ..." turns into list markers.
+        let marker = markers && (n == "10" || (n.len() == 1 && n != "0"))
+        let fine = marker || polish_has(b.nums.view_of(), n) || polish_has(half.view_of(), n) || polish_has(polish_numbers(back).view_of(), n)
+        if !fine { gone.push(n.clone()) }
+    }
+    if gone.len() > 0 { out.push(PolishSlip { kind: .LostNumber, words: gone }) }
+}
+
+priv fn polish_not_slips(a: PolishSide, b: PolishSide, back: [str], mut out: Vec<PolishSlip>) {
+    let said: Vec<str> = []
+    for w in a.nots { for x in w { said.push(x.clone()) } }
+    let kept: Vec<str> = []
+    for w in b.nots { for x in w { kept.push(x.clone()) } }
+    // Words that were also said without a "not".
+    let plain: Vec<str> = []
+    for c in a.clauses {
+        let negated = false
+        for t in c { if polish_is_not(t) { negated = true } }
+        if !negated { for t in c { plain.push(polish_stem(t)) } }
+    }
+    let fresh: Vec<str> = []
+    for w in b.nots { if w.len() > 0 && !polish_has(said.view_of(), w[0]) && !polish_near(w[0], said.view_of()) { fresh.push(w[0].clone()) } }
+    let found = fresh.len() > 0 || b.nots.len() > a.nots.len()
+    if found { out.push(PolishSlip { kind: .NewNot, words: fresh }) }
+    for w in a.nots {
+        if w.len() == 0 { continue }
+        let fine = polish_has(kept.view_of(), w[0]) || (w.len() > 1 && polish_has(kept.view_of(), w[1]))
+        for x in w { if polish_has(back, x) { fine = true } }
+        if fine { continue }
+        let head = polish_has(b.stems.view_of(), w[0])
+        let left = head && !polish_has(plain.view_of(), w[0])
+        for x in w { if polish_has(b.stems.view_of(), x) && !polish_has(plain.view_of(), x) && !polish_light(x) { left = true } }
+        let sure = w[0] == "sur" || w[0] == "certain"
+        if left {
+            out.push(PolishSlip { kind: .LostNot, words: [w[0].clone()] })
+        } else if head {
+            out.push(PolishSlip { kind: .MaybeNot, words: [w[0].clone()] })
+        } else if sure && !polish_any_in(POLISH_UNSURE, b.toks.view_of()) {
+            out.push(PolishSlip { kind: .LostHedge, words: ["sure"] })
+        }
+        if left || head { found = true }
+    }
+    if a.nots.len() > 0 && b.nots.len() == 0 && back.len() == 0 && !found { out.push(PolishSlip { kind: .MaybeNot }) }
+}
+
+/// Whether a stem belongs to one of the words that say little.
+priv fn polish_light(stem: str) -> bool {
+    for w in std.text.split_whitespace(POLISH_LIGHT) { if polish_stem(w) == stem { return true } }
+    false
+}
+
+priv fn polish_word_slips(a: PolishSide, b: PolishSide, back: [str], mut out: Vec<PolishSlip>) {
+    let gone_back = polish_stems(back)
+    let names: Vec<str> = []
+    // Not even a small spelling fix: Kristen isn't Kirsten.
+    for name in polish_names(a.text) {
+        let kept = polish_has(b.stems.view_of(), polish_stem(name)) || b.glue.contains(name)
+        if !kept && !polish_has(gone_back.view_of(), polish_stem(name)) && !polish_has(names.view_of(), name) { names.push(name.clone()) }
+    }
+    if names.len() > 0 { out.push(PolishSlip { kind: .LostName, words: names }) }
+
+    let fresh: Vec<str> = []
+    for t in b.toks { if !polish_has(a.toks.view_of(), t) { fresh.push(t.clone()) } }
+    let hedges: Vec<str> = []
+    for (w, others) in polish_hedges() {
+        let gone = polish_has(a.toks.view_of(), w) && !polish_has(b.toks.view_of(), w) && !polish_has(gone_back.view_of(), polish_stem(w))
+        if gone && !polish_any_in(others, fresh.view_of()) { hedges.push(w.clone()) }
+    }
+    if hedges.len() > 0 { out.push(PolishSlip { kind: .LostHedge, words: hedges }) }
+    let hinges: Vec<str> = []
+    for (w, others) in polish_hinges() {
+        let gone = polish_has(a.toks.view_of(), w) && !polish_has(b.toks.view_of(), w) && !polish_has(gone_back.view_of(), polish_stem(w))
+        if gone && !polish_any_in(others, b.toks.view_of()) { hinges.push(w.clone()) }
+    }
+    if hinges.len() > 0 { out.push(PolishSlip { kind: .LostWord, words: hinges }) }
+    if back.len() > 0 || polish_lower(a.text).contains(" i mean ") {
+        for t in b.toks {
+            if polish_in(POLISH_JOINS, t) && !polish_has(a.toks.view_of(), t) {
+                out.push(PolishSlip { kind: .Joined, words: [t.clone()] })
                 break
             }
         }
     }
 
     let added: Vec<str> = []
-    for t in polish_content(b.view_of()) {
-        if !polish_has(a_stems.view_of(), polish_stem(t)) && !a_glue.contains(t) { added.push(t.clone()) }
+    for t in polish_content(b.toks.view_of()) {
+        let asked = (t == "cost" && polish_any_in(" much price pay costs ", a.toks.view_of())) || (t == "write" && polish_any_in(" want need like ", a.toks.view_of()))
+        let known = polish_has(a.stems.view_of(), polish_stem(t)) || a.glue.contains(t) || polish_in(POLISH_LINKS, t) || polish_near(t, a.alone.view_of())
+        if !asked && !known && !polish_has(added.view_of(), t) { added.push(t.clone()) }
     }
-    if added.len() > 0 { why.push("added ${polish_list_of(added)}") }
+    if added.len() > 0 { out.push(PolishSlip { kind: .Added, words: added }) }
 
-    let words = polish_content(a.view_of())
+    let half = polish_half_past(a.toks.view_of(), b.nums.view_of()).len() > 0
+    let long = a.toks.len() >= 20
     let dropped: Vec<str> = []
-    for t in words {
-        let optional = polish_in(POLISH_FILLERS, t) || polish_in(POLISH_FORMAT_WORDS, t) || polish_in(POLISH_HEDGES, t) || polish_sign_for(t, after)
-        if !optional && !polish_has(b_stems.view_of(), polish_stem(t)) && !b_glue.contains(t) { dropped.push(t.clone()) }
+    let seen: Vec<str> = []
+    for t in polish_content(a.toks.view_of()) {
+        let s = polish_stem(t)
+        if polish_has(seen.view_of(), s) { continue }
+        seen.push(s.clone())
+        let little = if long { polish_light(s) || polish_in(POLISH_LIGHT, t) } else { polish_in(POLISH_TINY, t) }
+        let elsewhere = polish_in(POLISH_FILLERS, t) || polish_in(POLISH_FORMAT_WORDS, t) || polish_known_key(polish_hedges(), t) || polish_known_key(polish_hinges(), t)
+        let clock = half && (t == "half" || t == "past")
+        if !little && !elsewhere && !clock && !polish_has(gone_back.view_of(), s) && !b.says(t) { dropped.push(t.clone()) }
     }
-    let total = if words.len() == 0 { 1 } else { words.len() }
-    // Taking something back removes words, but not most of what was said.
-    if dropped.len() > 0 && (!corrected || dropped.len() * 2 > total) { why.push("dropped ${polish_list_of(dropped)}") }
+    if dropped.len() > 0 { out.push(PolishSlip { kind: .Dropped, words: dropped }) }
+}
 
-    let floor = if corrected { 25 } else { 40 }
-    if a.len() > 6 && b.len() * 100 < a.len() * floor { why.push("much shorter") }
-    why
+/// Finds stretches of speech that are gone altogether, and a doubled "so, so" in a short message.
+priv fn polish_part_slips(a: PolishSide, b: PolishSide, back: [str], mut out: Vec<PolishSlip>) {
+    let gone_back = polish_stems(back)
+    for c in polish_clauses(a.text) {
+        let words: Vec<str> = []
+        let kept = false
+        for t in polish_about(c.view_of()) {
+            if polish_digit(t.byte(0)) || polish_in(POLISH_TINY, t) || polish_in(POLISH_EMPTY, t) || polish_in(POLISH_FORMAT_WORDS, t) { continue }
+            words.push(t.clone())
+            let number = polish_numbers([t.clone()])
+            if polish_has(gone_back.view_of(), polish_stem(t)) || b.says(t) || (number.len() > 0 && polish_has(b.nums.view_of(), number[0])) { kept = true }
+        }
+        if words.len() > 0 && !kept {
+            let few: Vec<str> = []
+            for w in words { if few.len() < 3 { few.push(w.clone()) } }
+            out.push(PolishSlip { kind: .LostPart, words: few })
+        }
+    }
+    if a.toks.len() >= 20 { return }
+    for i in 1..a.toks.len() {
+        let t = a.toks[i]
+        if t == a.toks[i - 1] && polish_in(" so very really much way ", t) && !polish_twice(b.toks.view_of(), t) { out.push(PolishSlip { kind: .LostPart, words: [t.clone()] }) }
+    }
+}
+
+priv fn polish_twice(toks: [str], w: str) -> bool {
+    for i in 1..toks.len() { if toks[i] == w && toks[i - 1] == w { return true } }
+    false
+}
+
+/// Whether something longer than "okay?" is asked.
+priv fn polish_asks(text: str) -> bool {
+    let part = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '?' && polish_word_count(part) > 2 { return true }
+        if b == '.' || b == ',' || b == '?' || b == '!' || b == ';' {
+            part = ""
+        } else {
+            part.push(if b <= ' ' { " " } else { "x" })
+        }
+    }
+    false
+}
+
+/// The slips that are too much to paste. A long dictation may lose a word or two when nothing took their
+/// place. On its second try the model has seen what to look at, so what it left as it was is trusted.
+priv fn polish_unsafe(slips: [PolishSlip], words: u64, again: bool) -> Vec<PolishSlip> {
+    let added = false
+    for s in slips { if s.kind is .Added { added = true } }
+    let spare: u64 = if words < 20 { 0 } else if words < 45 { 1 } else { 2 }
+    let out: Vec<PolishSlip> = []
+    for s in slips {
+        let fine = match s.kind {
+            .Dropped => !added && s.words.len() <= spare
+            .MaybeNot | .KeptCorrection | .KeptFiller => again
+            _ => false
+        }
+        if !fine { out.push(s.clone()) }
+    }
+    out
+}
+
+/// Why `after` can't be pasted for `before`. Empty means it can. `again` is for the model's second try.
+priv fn polish_check(before: str, after: str, again: bool) -> Vec<PolishSlip> {
+    polish_unsafe(polish_slips(before, after).view_of(), polish_word_count(before), again)
 }

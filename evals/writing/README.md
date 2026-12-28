@@ -1,0 +1,101 @@
+# Say it better
+
+Scores whether Nyx turns a dictation into the text the speaker would have typed: clear, without the rambling, and
+still saying what they meant. Every dictation is invented, and nothing leaves the computer.
+
+## How it works
+
+1. macOS `say` speaks each dictation in `cases.jsonl` into a file, without playing it, and Nyx transcribes it. The
+   transcripts are saved in `heard.jsonl`, real recognition mistakes included.
+2. Nyx takes the transcript through the same steps as a live dictation (`nyx --hear`), with the same time limit. That
+   includes the meaning check, the second try, and the simpler text when neither try passes.
+3. [`tools/writing_bench`](../../tools/writing_bench/main.blood) checks the result:
+
+| Field | What it asks |
+|---|---|
+| `keep` | Every name, number and point that was heard is still there |
+| `wrong` | Nothing says what the speaker didn't mean |
+| `want` | At most two words that neither the speaker nor the wanted texts use, and no new number |
+| `gone` | Fillers, repeats and taken-back words are gone |
+| `most` | A rambling dictation got short enough |
+| `exact`, `shape` | `3 PM`, `$45,000`, lists, paragraphs and email layout, where they belong and nowhere else |
+
+There are 149 short dictations and 42 rambling ones. Rules and prompts may be tuned on the 140 numbered up to 50. The
+other 51 are fresh: nothing should be tuned on them. Once someone has, renumber those and write new ones.
+
+## Run it
+
+You need a build that includes the writing engine and a model file, which Nyx downloads in General.
+
+```sh
+ROOT="$PWD"; source scripts/lib.sh
+"$BLOOD" --db .blood/store build writing_bench.main -o .build/writing-bench
+.build/writing-bench --nyx .build/nyx --model "$MODEL"                   # from heard.jsonl
+.build/writing-bench --nyx .build/nyx --model "$MODEL" --fresh           # the fresh ones
+.build/writing-bench --nyx .build/nyx --model "$MODEL" --show ramble-03  # one result, right or wrong
+.build/writing-bench --nyx .build/nyx                                    # basic cleanup, without a model
+.build/writing-bench --nyx .build/nyx --check                            # the meaning check on its own
+```
+
+Add `--speech "$ASR"` on a Mac to speak and listen again. Run models one at a time, or they slow each other down.
+Read what it prints, not only the totals: a list of words can't notice every change of meaning. After changing
+`src/polish/`, run the [names benchmark](../words/README.md) too.
+
+## Results, December 27, 2026
+
+M5 Pro MacBook Pro, 48 GB. "Before" is Nyx 0.1.12, which only fixed grammar, punctuation and layout.
+
+| | Short | Rambling | Fresh short | Fresh rambling | All | Median |
+|---|---:|---:|---:|---:|---:|---:|
+| **Qwen3.5 4B** | 111 of 112 | 24 of 28 | 37 of 37 | 14 of 14 | 97% | 223 ms |
+| Qwen3.5 2B | 104 | 21 | 32 | 13 | 89% | 148 ms |
+| Before, Qwen3.5 4B | 109 | 16 | 36 | 10 | 90% | 217 ms |
+| Basic cleanup, no model | 89 | 16 | 24 | 12 | 74% | |
+
+"All" is what the app shows. It lives in `src/polish/catalog.blood`; change it only from a new run. With the 4B, 95% of
+the rewrites were done within 1.4 seconds. About one dictation in six got a second try, and one in 32 ended up as the
+simpler text.
+
+### The meaning check
+
+`--check` gives the check the wanted texts, and the same texts damaged on purpose. On the tuning dictations it stops 13
+of 140 good texts, which costs a second try, and lets this much through:
+
+| Damage | Let through |
+|---|---:|
+| A changed number, name or other word | 0 of 277 |
+| An added sentence | 0 of 140 |
+| A dropped "maybe" | 0 of 12 |
+| An added "not" | 1 of 81 |
+| A dropped sentence | 6 of 147 |
+| A dropped "not" | 5 of 59 |
+| A dropped "only", "if" or "before" | 8 of 36 |
+
+So it catches most changes of meaning, not all.
+
+### Other models
+
+Everything up to about 6 GB that looked promising, with the same prompt, check and second try. This was a trial outside
+the app with slightly stricter scoring, so compare the rows only with each other.
+
+| Model | Download | Short | Fresh short | Rambling | Median |
+|---|---:|---:|---:|---:|---:|
+| **Qwen3.5 4B** | 2.8 GB | 110 of 112 | 37 of 37 | 23 of 28 | 215 ms |
+| Qwen3.5 9B | 5.9 GB | 110 | 37 | 22 | 333 ms |
+| Granite 4.2 8B | 5.3 GB | 105 | 33 | 23 | 409 ms |
+| Gemma 4 E4B | 4.3 GB | 108 | 35 | 22 | 265 ms |
+| **Qwen3.5 2B** | 1.3 GB | 103 | 32 | 21 | 123 ms |
+| Ministral 3 8B | 5.2 GB | 105 | 30 | 20 | 434 ms |
+| K2 Horizon 7B | 5.6 GB | 105 | 34 | 19 | 430 ms |
+| K2 Horizon 3.7B | 3.2 GB | 95 | 30 | 19 | 254 ms |
+| Apple's built-in model, macOS 27.2 | none | 104 | 30 | 15 | 784 ms |
+
+- **Larger isn't better here.** None of the bigger models beats Qwen3.5 4B, so Nyx doesn't offer one.
+- **Apple's model needs no download, but it is weaker and slower.** It only got one try in this trial. Nyx doesn't use it.
+- **Every model obeys a dictated request now and then**, and writes the poem instead of typing "write me a poem". The
+  check caught those, so no model's text may be pasted without it.
+
+What still goes wrong with the 4B: a very tangled dictation can end up as the simpler text, and "I'm not totally sure"
+sometimes goes missing next to an "I think".
+
+Limits: the speech is synthetic and cleaner than a person talking, it's all English, and it was timed on one fast Mac.

@@ -19,6 +19,8 @@ priv struct PolishAsk {
     limit_ms: u64 = 0
     /// Words to settle first.
     doubts: Vec<WordDoubt> = []
+    /// Known words in the text, which keep their spelling.
+    used: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -30,6 +32,8 @@ pub struct PolishSaid {
     priv error: str = ""
     /// Which doubts were names. Empty when there were none, or no clear answer.
     priv chosen: Vec<bool> = []
+    /// 2 when the first try didn't pass the meaning check and this is another one.
+    priv tries: u64 = 1
 }
 
 priv fn polish_say(said: PolishSaid) -> bool needs { std.sys.Stdio } {
@@ -57,7 +61,16 @@ priv fn polish_ask_server(port: u64, auth: str, body: str, limit_ms: u64) -> Res
     }
 }
 
-/// Settles the doubts, then rewrites.
+/// The known words in a text once its doubts are settled.
+priv fn polish_used(known: [str], doubts: [WordDoubt], chosen: [bool]) -> Vec<str> {
+    let used: Vec<str> = []
+    for w in known { used.push(w.clone()) }
+    for i in 0..chosen.len() { if chosen[i] { known_note(mut used, known_without_s(doubts[i].term)) } }
+    used
+}
+
+/// Settles the doubts, then rewrites. A rewrite that doesn't pass the meaning check gets one more try, told what
+/// was wrong, when there is time for it. The app checks whatever comes back once more before pasting it.
 priv fn polish_rewrite(port: u64, auth: str, ask: PolishAsk) -> PolishSaid needs { hex_net.LoopbackHttp, hex_host.AsrHost } {
     let start = host_now_ns()
     let chosen: Vec<bool> = []
@@ -65,12 +78,21 @@ priv fn polish_rewrite(port: u64, auth: str, ask: PolishAsk) -> PolishSaid needs
         chosen = choose_read(reply, ask.doubts.len())
     }
     let text = choose_apply(ask.text, ask.doubts.view_of(), chosen.view_of())
-    let spent = polish_since_ms(start)
-    let left = if spent < ask.limit_ms { ask.limit_ms - spent } else { 1 }
-    match polish_ask_server(port, auth, polish_request_body(text), left) {
-        .Ok(out) => PolishSaid { id: ask.id, text: out, ms: polish_since_ms(start), chosen }
-        .Err(why) => PolishSaid { id: ask.id, ms: polish_since_ms(start), error: why, chosen }
+    let used = polish_used(ask.used.view_of(), ask.doubts.view_of(), chosen.view_of())
+    let asked = polish_since_ms(start)
+    let first = match polish_ask_server(port, auth, polish_request_body(text), if asked < ask.limit_ms { ask.limit_ms - asked } else { 1 }) {
+        .Ok(out) => polish_fit(text, used.view_of(), out)
+        .Err(why) => return PolishSaid { id: ask.id, ms: polish_since_ms(start), error: why, chosen }
     }
+    let slips = polish_check(text, first, false)
+    let spent = polish_since_ms(start)
+    // Another try takes about as long as the first.
+    if slips.len() > 0 && spent + (spent - asked) < ask.limit_ms {
+        if polish_ask_server(port, auth, polish_again_body(text, first, slips.view_of()), ask.limit_ms - spent) is .Ok(out) {
+            return PolishSaid { id: ask.id, text: polish_fit(text, used.view_of(), out), ms: polish_since_ms(start), chosen, tries: 2 }
+        }
+    }
+    PolishSaid { id: ask.id, text: first, ms: polish_since_ms(start), chosen }
 }
 
 /// A first request of each kind, so the instructions are already read when a dictation comes.

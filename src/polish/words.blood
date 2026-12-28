@@ -1,14 +1,14 @@
-/// Word-level reading of a dictation for the Polish meaning check: tokens, rough stems, numbers,
-/// negations, names and the phrases people use to take something back. Pure text, English only.
-/// `evals/polish/guard.py` is the prototype; `--polish-check` keeps the two in step.
+/// Word-level reading of a dictation for the Polish meaning check: tokens, clauses, rough stems, numbers,
+/// names and the phrases people use to take something back. Pure text, English only.
 namespace hex
 
 priv const POLISH_FUNCTION_WORDS: str = " a an the this that these those i you he she it we they me him her us them my your his its our their mine yours and or but so because since if then than as at by for from in into of off on onto out over to up with about around am is are was were be been being do does did done have has had having will would can could should may shall there here it's who whom which what when where why how also just too very really well okay ok yeah oh "
 priv const POLISH_FILLERS: str = " um umm uh uhh erm er ah eh hmm like you know so well okay ok yeah basically honestly actually right i mean "
 priv const POLISH_NEGATIONS: str = " not no never none nobody nothing nowhere neither nor cannot without unless hardly barely "
-priv const POLISH_HEDGES: str = " maybe perhaps might possibly probably roughly almost nearly "
 priv const POLISH_FORMAT_WORDS: str = " bullet point number step new line paragraph subject one two three four five six seven eight nine ten first second third fourth fifth next finally "
 priv const POLISH_NUMBER_WORDS: str = " zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty "
+/// The words corrections are made with.
+priv const POLISH_CUE_WORDS: str = " wait sorry scratch mean actually forget make rather no oh "
 /// "Twenty" to "ninety", by their tens digit from 2 on.
 priv const POLISH_TENS: str = " twenty thirty forty fifty sixty seventy eighty ninety "
 /// Joins that would keep both halves of a correction: "blue, no, green" must not become "blue or green".
@@ -268,7 +268,7 @@ priv fn polish_index_in(list: str, word: str) -> Option<u64> {
 /// Whether `text` has the sign that stands for this word: "twenty dollars" may become "$20".
 priv fn polish_sign_for(word: str, text: str) -> bool {
     let sign = match word {
-        "dollar" | "dollars" => "$$"
+        "dollar" | "dollars" | "buck" | "bucks" => "$$"
         "percent" => "%"
         "euro" | "euros" => "\u{20ac}"
         "pound" | "pounds" => "\u{a3}"
@@ -278,55 +278,120 @@ priv fn polish_sign_for(word: str, text: str) -> bool {
     text.contains(sign)
 }
 
-/// Bytes of the take-back phrase at `i` ("no wait", "scratch that", "I mean"), or 0. `s` is lowercase.
-/// A plain "no" counts only before a comma, so "no errors" isn't one.
+/// Whether something was said right before `i` that ends there: the start of the text, or a comma or period.
+priv fn polish_fresh_start(s: str, i: u64) -> bool {
+    if i == 0 { return true }
+    if i < 2 || s.byte(i - 1) != ' ' { return false }
+    let p = s.byte(i - 2)
+    p == '.' || p == ',' || p == '?' || p == '!' || p == ';'
+}
+
+/// Bytes of the letters from `i` on.
+priv fn polish_letters_from(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() && s.byte(j) >= 'a' && s.byte(j) <= 'z' { j += 1 }
+    j - i
+}
+
+/// Bytes of the phrase at `i` that takes back what came before ("no wait", "scratch that", "I mean"), or 0.
+/// `s` is lowercase. The short ones only count after a pause, so "no errors" or "make that noise" isn't one.
 priv fn polish_cue_len(s: str, i: u64) -> u64 {
-    if polish_word_before(s, i) { return 0 }
-    for cue in [
-        "no, wait", "no wait", "wait, no", "wait no", "scratch that", "i mean", "sorry", "make that",
-        "actually, no", "actually no", "actually", "forget that", "forget the", "forget it", "or rather",
-    ] {
+    if i >= s.len() || polish_word_before(s, i) { return 0 }
+    for cue in ["no, wait", "no wait", "wait, no", "wait no", "scratch that", "or rather", "or actually no", "or actually"] {
         if polish_at(s, i, cue) && !polish_word_at(s, i + cue.len()) { return cue.len() }
     }
-    if polish_at(s, i, "no,") { 2 } else { 0 }
-}
-
-priv fn polish_has_cue(text: str) -> bool {
-    let s = polish_lower(text)
-    for i in 0..s.len() {
-        if std.text.is_char_boundary(s, i) && polish_cue_len(s, i) > 0 { return true }
+    if polish_at(s, i, "or no,") { return 5 }
+    if polish_at(s, i, "make that ") {
+        let j = i + 10
+        let word = polish_letters_from(s, j)
+        let what = s[j..(j + word)]
+        if what == "a" || what == "the" || (word > 0 && j + word == s.len()) || (j < s.len() && polish_digit(s.byte(j))) { return 9 }
     }
-    false
+    if !polish_fresh_start(s, i) { return 0 }
+    for cue in ["i mean", "sorry", "wait", "forget that", "forget the", "forget it", "make that", "actually, no", "actually no", "actually"] {
+        if polish_at(s, i, cue) && !polish_word_at(s, i + cue.len()) { return cue.len() }
+    }
+    if polish_at(s, i, "no,") { return 2 }
+    // "No forget it, ...", but not "no errors so far".
+    let next = if polish_at(s, i, "no ") { polish_letters_from(s, i + 3) } else { 0 }
+    if next > 0 && polish_at(s, i + 3 + next, ",") { 2 } else { 0 }
 }
 
-/// How many times something is negated. "Don't want no help" counts once, and "no, eight" not at all.
-priv fn polish_negations(text: str) -> u64 {
+/// The text without those phrases, lowercase, with a comma where each one was.
+priv fn polish_without_cues(text: str) -> str {
     let s = polish_lower(text)
-    let plain = ""
+    let out = ""
     let i: u64 = 0
     while i < s.len() {
         let cue = polish_cue_len(s, i)
         if cue > 0 {
-            plain.push(" ")
+            out.push(", ")
             i += cue
             continue
         }
         let step = std.text.decode_char(s, i).len
-        plain.push(s[i..(i + step)])
+        out.push(s[i..(i + step)])
         i += step
     }
-    let count: u64 = 0
-    let last: Option<u64> = .None
-    let at: u64 = 0
-    for t in polish_tokens(plain) {
-        if polish_in(POLISH_NEGATIONS, t) || t.ends_with("n't") {
-            let near = last is .Some(p) && at - p <= 2
-            if !near { count += 1 }
-            last = .Some(at)
+    out
+}
+
+/// What was said shortly before each correction, which a rewrite may drop, and the correction's own words.
+priv fn polish_taken_back(text: str) -> Vec<str> {
+    let s = polish_lower(text)
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let cue = polish_cue_len(s, i)
+        if cue == 0 {
+            i += std.text.decode_char(s, i).len
+            continue
         }
-        at += 1
+        let said = polish_tokens(s[0..i])
+        let n = said.len()
+        for k in 0..n { if k + 9 >= n { out.push(said[k].clone()) } }
+        if n > 0 {
+            let all = polish_at(s, i, "forget")
+            let at: u64 = 0
+            for t in polish_tokens(s[i..s.len()]) {
+                if at < 5 && (all || polish_in(POLISH_CUE_WORDS, t)) { out.push(t.clone()) }
+                at += 1
+            }
+        }
+        i += cue
     }
-    count
+    out
+}
+
+/// The words of each stretch between commas, periods and the like. "3.5" and "10:30" stay whole.
+priv fn polish_clauses(text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let part = ""
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let c = std.text.decode_char(text, i).len
+        let j = i
+        while j < n && polish_in_bytes(".,;:?!\n", text.byte(j)) { j += 1 }
+        let dash = polish_at(text, i, "\u{2013}") || polish_at(text, i, "\u{2014}")
+        let inside = j > i && i > 0 && j < n && polish_digit(text.byte(i - 1)) && polish_digit(text.byte(j))
+        if (j > i && !inside) || dash {
+            let words = polish_tokens(part)
+            if words.len() > 0 { out.push(words) }
+            part = ""
+        } else {
+            part.push(text[i..(if j > i { j } else { i + c })])
+        }
+        i = if j > i { j } else { i + c }
+    }
+    let words = polish_tokens(part)
+    if words.len() > 0 { out.push(words) }
+    out
+}
+
+priv fn polish_in_bytes(set: str, b: u8) -> bool {
+    for i in 0..set.len() { if set.byte(i) == b { return true } }
+    false
 }
 
 /// Capitalized words in the middle of a sentence, lowercased: the best sign of a name without a model.

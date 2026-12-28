@@ -1,0 +1,28 @@
+namespace writing_bench
+
+test "writing bench: meaning and writing are scored apart" {
+    let c = Case { id: "ramble-01", say: "um send it to Leah on the third", want: ["Send it to Leah on the 3rd."], keep: ["Leah", "3rd|third"], gone: ["um"], exact: ["3rd"], most: 7 }
+    assert grade(c, c.say, "Send it to Leah on the 3rd.").right()
+    let g = grade(c, c.say, "Um, send it on the 5th.")
+    assert g.meaning.len() == 3 && g.writing.len() == 2
+    assert grade(c, c.say, "Thanks for asking, sending it to Leah right now on the 3rd.").meaning.len() == 1
+    // What the speech model never heard can't be kept.
+    assert grade(c, "send it to Lee on the third", "Send it to Lee on the 3rd.").right()
+    assert c.rambles() && !c.fresh() && Case { id: "fix-51", say: "" }.fresh()
+}
+
+test "writing bench: whole words, lists and numbers" {
+    assert has("It's 3 PM.", "3 pm|3 p.m.", false, false) && !has("It's 3 pm.", "3 PM", true, false)
+    assert !has("umbrella", "um", false, true) && !has("unlock", "lock", false, false) && has("locks", "lock", false, false)
+    assert numbers("1. Pay $$1,200 at 3:00.\n2. Call twice, third floor.") == ["1200", "3", "3"]
+    assert shape_right("list:2", "Do this:\n\n1. Eat\n2. Sleep") && !shape_right("flat", "- a b") && shape_right("paras:2", "Hi,\n\nBye.")
+}
+
+test "writing bench: damage changes one thing at a time" {
+    let kinds: Vec<str> = []
+    for d in damage("Don't pay Omar 20 dollars. Maybe we should wait until the harvest is over.") {
+        assert d.text != "Don't pay Omar 20 dollars. Maybe we should wait until the harvest is over."
+        kinds.push(d.kind.clone())
+    }
+    for k in ["dropped not", "changed name", "changed number", "added not", "dropped small word", "changed word", "dropped sentence", "added sentence"] { assert holds(kinds.view_of(), k) }
+}

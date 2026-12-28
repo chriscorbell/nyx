@@ -11,9 +11,12 @@ test "meaning check: passes the rewrites people want" {
         ("it costs twenty five dollars", "It costs $$25."),
         ("twenty percent of thirty is six", "20% of 30 is 6."),
         ("I can not come", "I can't come."),
+        ("we start at half past eleven", "We start at 11:30."),
+        ("don't forget the milk", "Don't forget the milk."),
+        ("so basically what I'm saying is, the thing is, the login page is slow, it's just really slow, and I think we should fix that first", "The login page is really slow, and I think we should fix that first."),
     ]
     for (raw, after) in good {
-        let why = polish_check(raw, after, raw)
+        let why = polish_check(raw, after, false)
         assert why.len() == 0
     }
 }
@@ -32,16 +35,22 @@ test "meaning check: rejects changed facts, answers and additions" {
         ("ask Teresa I mean ask Leon", "Ask Teresa to ask Leon."),
         ("we shipped the build and told the whole team about it on monday morning", "We shipped."),
         ("hello there friend", ""),
+        ("the build works, but only when it runs on battery", "The build works."),
+        ("can you check the second build?", "Check the second build."),
+        ("I might not make it on friday", "I might make it on Friday."),
+        // Names that only look alike.
+        ("invite Maria and Marie to dinner", "Invite Maria to dinner."),
+        ("send it to Kristen today", "Send it to Kirsten today."),
     ]
     for (raw, after) in bad {
-        let why = polish_check(raw, after, raw)
+        let why = polish_check(raw, after, false)
         assert why.len() > 0
     }
 }
 
 test "polish: the log names the kind of problem, never the words" {
     let raw = "send it to Teresa today"
-    let kinds = polish_kinds(polish_check(raw, "Send it to Martha today.", raw).view_of())
+    let kinds = polish_kinds(polish_check(raw, "Send it to Martha today.", false).view_of())
     assert kinds.len() > 0
     assert !kinds.contains("eresa") && !kinds.contains("artha")
 }
@@ -52,7 +61,7 @@ test "polish: request and reply" {
     assert back.messages.len() == 2 + 2 * polish_examples().len()
     assert back.messages[0].role == "system" && back.messages[0].content == POLISH_PROMPT
     let last = back.messages.len() - 1
-    assert back.messages[last].role == "user" && back.messages[last].content == "say \"hi\"\nthen leave"
+    assert back.messages[last].role == "user" && back.messages[last].content == "<dictation>\nsay \"hi\"\nthen leave\n</dictation>"
     assert back.max_tokens == 96 && back.temperature == 0 && !back.chat_template_kwargs.enable_thinking
 
     assert polish_reply_text(r#"{"id":"x","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":" Hi.\n"}}],"usage":{"total_tokens":3}}"#) == .Some("Hi.")
@@ -173,6 +182,25 @@ test "polish live: pastes a good rewrite with its line breaks, and the simpler t
             assert polish_is_pending(app) && app.machine.finalize_deadline_ns > 1_200 * NS_PER_MS
             polish_answer(mut app, PolishSaid { id: 1, text: answer.clone(), ms: 200 }, 3_000, mut events)
             assert !polish_is_pending(app) && events.len() == 1
+            assert pasted_text(mut app, events) == want
+        }
+    }
+}
+
+test "polish live: a second answer is checked as well" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost } {
+        let simpler = "We should meet on Friday I think, but only if Teresa can come."
+        let answers: Vec<(str, str)> = [
+            ("I think we should meet on Friday, but only if Teresa can come.", "I think we should meet on Friday, but only if Teresa can come."),
+            ("We should meet on Friday.", simpler.clone()),
+        ]
+        for (answer, want) in answers {
+            let db = history_open_memory()?
+            defer { bsqlite.Database.close(move db) }
+            let app = polish_app(mut db)
+            let events: Vec<Event> = []
+            live_finish_text(mut app, "um we should meet on friday I think, but only if teresa can come", simpler, 5, false, 1_000, mut events)
+            polish_answer(mut app, PolishSaid { id: 1, text: answer.clone(), ms: 400, tries: 2 }, 3_000, mut events)
             assert pasted_text(mut app, events) == want
         }
     }

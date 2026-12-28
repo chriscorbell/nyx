@@ -19,10 +19,11 @@ downloaded until you click Update. A build you make yourself never checks.
 - **Dictate anywhere.** Hold a shortcut, or double-tap for hands-free. The words appear as you speak.
 - **Clean up speech.** Fixes capitals and spacing. On macOS it can also remove filler words, false
   starts and spoken corrections, and format numbers and emails.
-- **Fix the writing.** An optional language model on your computer corrects grammar and punctuation,
-  drops what you took back, and lays out lists. Setup suggests one that suits your hardware. Every
-  rewrite is checked against what you said, and when the check finds a changed number, name or meaning,
-  Nyx pastes the plain cleanup instead. It catches most changes, not all, so reread what matters.
+- **Say it better.** An optional language model on your computer turns the way you talk into clear writing:
+  no rambling, no repeats, nothing you took back, and lists where you listed things. Setup suggests a model
+  that suits your hardware. Every rewrite is checked against what you said. When a number, name or meaning
+  seems to have changed, the model tries once more, and if that fails too, Nyx pastes your own words with
+  basic cleanup. The check catches most changes, not all, so reread what matters.
   English only for now, on Apple silicon and Linux.
 - **Names and tech words.** Spells them the way your vocabulary does. On macOS it also reads the names in
   the window you're typing in, and when you correct a word after a paste, it asks whether to remember it.

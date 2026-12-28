@@ -28,6 +28,8 @@ pub struct HeardRecord {
     pub pasted: str = ""
     pub hear_ms: u64 = 0
     pub rewrite_ms: u64 = 0
+    /// 2 when the first rewrite didn't pass the meaning check.
+    pub tries: u64 = 0
 }
 
 /// What the steps run on.
@@ -61,11 +63,12 @@ priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
     let simple = known_words(clean_text_record(t.cleanup, r.heard).cleaned, rules, terms.view_of()).text
     if t.port > 0 && polish_wants(r.heard) {
         let known = known_words(r.heard, rules, terms.view_of())
-        let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: 10_000, doubts: known.doubts.clone() }
+        let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: polish_budget_ms(polish_word_count(known.text), known.doubts.len()), doubts: known.doubts.clone(), used: known.used.clone() }
         let sent = PolishJob { id: 1, gen: 0, is_stream: false, heard: known, simpler: simple.clone(), asked_ns: 0, deadline_ns: 0 }
         let said = polish_rewrite(t.port, t.auth, ask)
         r.rewrite = said.text.clone()
         r.rewrite_ms = said.ms
+        r.tries = said.tries
         for i in 0..sent.heard.doubts.len() {
             let d = sent.heard.doubts[i]
             r.asked.push("${d.said} or ${d.term}: ${if i < said.chosen.len() && said.chosen[i] { d.term } else { d.said }}")

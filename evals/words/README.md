@@ -29,8 +29,8 @@ ROOT="$PWD"; source scripts/lib.sh
 .build/word-bench --nyx .build/nyx --model "$MODEL" --show fresh         # every result, not only the wrong ones
 ```
 
-Run it after changing `src/words/`, and compare the totals. Then run the [polish benchmark](../polish/README.md)
-too: ordinary dictations shouldn't change.
+Run it after changing `src/words/`, and compare the totals. Then run the [writing
+benchmark](../writing/README.md) too: ordinary dictations shouldn't change.
 
 ## Results, December 27, 2026
 

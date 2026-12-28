@@ -43,11 +43,13 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 - **`libs/hex_asr/` (pure Blood, `caps: []`):** ASR worker, job queue, cancellation, coalescing, and vocabulary; callers supply `AsrEngine`. `libs/hex_host/asr_bridge.blood` adapts it to `transcribe.cpp`.
 - **`libs/hex_net/` (pure Blood, `caps: []`):** loopback-only control socket, local API, and HTTP client/server services. Only `cmd/hex` provides `hex_net.Live`.
 - **`libs/hex_host/` (thin OS shims):** per-OS host bridges (`mac/` via `pkg/objc` + ObjC, `linux/`, `windows/`) compiled with `-Wall -Wextra -Werror`. Zero business logic.
-- **`src/polish/` (writing model):** the tested models (`catalog.blood`), prompt, meaning check
-  (`guard.blood`, `words.blood`, mirrored by `evals/polish/guard.py`; `parity.py` keeps them equal), and the live
-  wiring. The model runs in `nyx --internal-polish-engine`, which owns a bundled `llama-server` on loopback with a
-  random port and key. Never link llama.cpp into the app: its `ggml` clashes with `transcribe.cpp`'s.
-  `scripts/fetch-polish-engine.sh` pins the engine. Never paste model output that skipped `polish_check`.
+- **`src/polish/` (writing model):** rewrites a dictation so it reads as if it had been typed with care. Holds the
+  tested models (`catalog.blood`), prompt, meaning check (`guard.blood`, `words.blood`), the second try when that check
+  finds something (`again.blood`), and the live wiring. Measure changes to any of them with `tools/writing_bench` on
+  `evals/writing`, and never tune on its fresh dictations. The model runs in `nyx --internal-polish-engine`, which owns
+  a bundled `llama-server` on loopback with a random port and key. Never link llama.cpp into the app: its `ggml`
+  clashes with `transcribe.cpp`'s. `scripts/fetch-polish-engine.sh` pins the engine. Never paste model output that
+  skipped `polish_check`.
 - **`src/words/` (names and tech words):** finds what the speech model misspelled, from the user's vocabulary, the screen
   and `tech.blood`. A spelling that means nothing in English is fixed outright; ordinary words that only sound like a
   known one go to the writing model as a choice between two versions (`choose.blood`), before the rewrite. Measure

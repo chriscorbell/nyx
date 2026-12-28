@@ -85,7 +85,7 @@ pub fn PolishRuntime.ask(mut p: PolishRuntime, gen: u64, is_stream: bool, move h
     let limit_ms = polish_budget_ms(polish_word_count(heard.text), heard.doubts.len())
     let id = p.next_id
     p.next_id += 1
-    p.outbox.push("${std.json.encode(PolishAsk { id, text: heard.text.clone(), limit_ms, doubts: heard.doubts.clone() })}\n")
+    p.outbox.push("${std.json.encode(PolishAsk { id, text: heard.text.clone(), limit_ms, doubts: heard.doubts.clone(), used: heard.used.clone() })}\n")
     p.last_used_ns = now_ns
     p.job = .Some(PolishJob { id, gen, is_stream, heard, simpler: simpler.clone(), asked_ns: now_ns, deadline_ns: now_ns + limit_ms * NS_PER_MS })
 }
@@ -124,23 +124,17 @@ priv fn polish_settle(job: PolishJob, said: PolishSaid) -> PolishOutcome {
     let simpler = choose_apply(job.simpler, job.heard.doubts.view_of(), said.chosen.view_of())
     if said.error.len() > 0 { return .Simpler { text: simpler, why: said.error.clone() } }
     let before = choose_apply(job.heard.text, job.heard.doubts.view_of(), said.chosen.view_of())
-    let used = job.heard.used.clone()
-    for i in 0..said.chosen.len() { if said.chosen[i] { known_note(mut used, known_without_s(job.heard.doubts[i].term)) } }
-    let after = known_respell(said.text, used.view_of())
-    let why = polish_check(before, after, before)
-    if why.len() > 0 { return .Simpler { text: simpler, why: "meaning check: ${polish_kinds(why)}" } }
+    let used = polish_used(job.heard.used.view_of(), job.heard.doubts.view_of(), said.chosen.view_of())
+    let after = polish_fit(before, used.view_of(), said.text)
+    let why = polish_check(before, after, said.tries > 1)
+    if why.len() > 0 { return .Simpler { text: simpler, why: "meaning check, try ${said.tries}: ${polish_kinds(why.view_of())}" } }
     .Pasted { text: after, ms: said.ms, declined: choose_declined(job.heard.doubts.view_of(), said.chosen.view_of()) }
 }
 
-/// The reasons without the words they quote, which are the user's and don't belong in a log.
-priv fn polish_kinds(why: [str]) -> str {
+/// The kinds of slips, without the words, which are the user's and don't belong in a log.
+priv fn polish_kinds(slips: [PolishSlip]) -> str {
     let out = ""
-    for w in why {
-        if out.len() > 0 { out.push(", ") }
-        let words = w.split(" ")
-        out.push(words[0])
-        if words.len() > 1 && (words[1] == "number" || words[1] == "name" || words[1] == "shorter") { out.push(" ${words[1]}") }
-    }
+    for s in slips { out.push("${if out.len() > 0 { ", " } else { "" }}${polish_slip_name(s.kind)}") }
     out
 }
 

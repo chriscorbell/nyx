@@ -1,0 +1,77 @@
+/// Breaks good texts on purpose, to see what the meaning check lets through.
+namespace writing_bench
+
+pub struct Damaged {
+    pub kind: str
+    pub text: str
+}
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '\'' }
+
+priv fn put(text: str, from: u64, to: u64, new: str) -> str { "${text[0..from]}${new}${text[to..text.len()]}" }
+
+/// The word without its "not": "don't" is "do".
+priv fn unnegated(w: str) -> str {
+    if w == "can't" { return "can" }
+    if w == "won't" { return "will" }
+    if w.ends_with("n't") { w[0..(w.len() - 3)].clone() } else { "" }
+}
+
+/// The spans of the sentences in `text`.
+priv fn sentences(text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let ends = i + 1 == text.len() || ((b == '.' || b == '?' || b == '!') && text.byte(i + 1) <= ' ')
+        if ends {
+            out.push((from, i + 1))
+            from = i + 1
+        }
+    }
+    out
+}
+
+pub fn damage(text: str) -> Vec<Damaged> {
+    let out: Vec<Damaged> = []
+    let long_words: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let j = i
+        while j < text.len() && text.byte(j) >= '0' && text.byte(j) <= '9' { j += 1 }
+        if j > i {
+            let n = (try std.num.parse_u64(text[i..j])).ok() ?? 0
+            let starts_line = i == 0 || text.byte(i - 1) == '\n'
+            if !starts_line { out.push(Damaged { kind: "changed number", text: put(text, i, j, "${n + 1}") }) }
+            i = j
+            continue
+        }
+        while j < text.len() && letter(text.byte(j)) { j += 1 }
+        if j == i {
+            i += std.text.decode_char(text, i).len
+            continue
+        }
+        let w = text[i..j].clone()
+        let after = if j < text.len() && text.byte(j) == ' ' { j + 1 } else { j }
+        if unnegated(w).len() > 0 { out.push(Damaged { kind: "dropped not", text: put(text, i, j, unnegated(w)) }) }
+        if w == "not" || w == "never" { out.push(Damaged { kind: "dropped not", text: put(text, i, after, "") }) }
+        if holds("is are was will can should do".split(" ").view_of(), w) && after > j { out.push(Damaged { kind: "added not", text: put(text, after, after, "not ") }) }
+        if holds("maybe probably might perhaps almost".split(" ").view_of(), w) { out.push(Damaged { kind: "dropped maybe", text: put(text, i, after, "") }) }
+        if holds("only if unless until before after without".split(" ").view_of(), w) { out.push(Damaged { kind: "dropped small word", text: put(text, i, after, "") }) }
+        let name = w.byte(0) >= 'A' && w.byte(0) <= 'Z' && w.len() > 1 && i > 1 && text.byte(i - 1) == ' ' && (text.byte(i - 2) == ',' || (text.byte(i - 2) >= 'a' && text.byte(i - 2) <= 'z'))
+        if name && !w.contains("'") { out.push(Damaged { kind: "changed name", text: put(text, i, j, "Gordon") }) }
+        if w.len() >= 6 && w.byte(0) >= 'a' && !w.contains("'") {
+            if long_words % 4 == 0 { out.push(Damaged { kind: "changed word", text: put(text, i, j, "harbor") }) }
+            long_words += 1
+        }
+        i = j
+    }
+    let parts = sentences(text)
+    for (from, to) in parts {
+        if parts.len() > 1 && std.text.split_whitespace(text[from..to]).len() >= 5 {
+            out.push(Damaged { kind: "dropped sentence", text: put(text, from, to, "").trim().clone() })
+        }
+    }
+    out.push(Damaged { kind: "added sentence", text: "${text} Thanks for your patience." })
+    out
+}

@@ -321,6 +321,28 @@ priv fn cleanup_emphatic_restart(words: [str], actions: Vec<CleanupAction>, star
     true
 }
 
+/// "Wait 30 seconds" as an instruction, which the tagger can take for "no, wait": it opens a sentence and
+/// runs straight on.
+priv fn cleanup_is_told_to_wait(words: [str], i: u64) -> bool {
+    if cleanup_norm_word(words[i]) != "wait" || i + 1 >= words.len() || (i > 0 && !core_ends_terminal(words[i - 1])) { return false }
+    let ends = words[i].byte(words[i].len() - 1)
+    let next = cleanup_norm_word(words[i + 1])
+    bpe_is_letter(ends.to_u32()) && next != "no" && next != "actually" && next != "sorry" && next != "i"
+}
+
+/// One word said twice because it is meant twice: "so, so sorry", or "this year, last year they failed".
+priv fn cleanup_is_said_twice(words: [str], i: u64) -> bool {
+    if i == 0 || i + 2 >= words.len() || !cleanup_ends_with_ascii(words[i], ",") { return false }
+    let word = cleanup_norm_word(words[i])
+    let next = cleanup_norm_word(words[i + 1])
+    if word == next {
+        let before = cleanup_norm_word(words[i - 1])
+        let is_so = polish_in(" am is are was were be been feel feels felt i'm it's that's he's she's we're they're you're ", before)
+        return word == "very" || word == "really" || (word == "so" && is_so && !core_ends_terminal(words[i - 1]))
+    }
+    polish_in(" last next this every ", next) && cleanup_norm_word(words[i + 2]) == word && polish_in(" year month week weekend day morning night summer winter time ", word)
+}
+
 /// Permanent safety vetoes (`safety.rs:enforce`): reverts any proposed deletion gap that would
 /// drop a protected word, negation, code token, quotative `"like"`, or the entire utterance.
 priv fn cleanup_safety_enforce(
@@ -387,7 +409,12 @@ priv fn cleanup_safety_enforce(
         }
 
         let veto = cleanup_emphatic_restart(words, actions, start, end, repeat_end == end)
+        if span_len == 1 && cleanup_is_said_twice(words, start) { veto = true }
         for i in start..end {
+            if cleanup_is_told_to_wait(words, i) {
+                veto = true
+                break
+            }
             if cleanup_is_quotative(words, i) && (actions[i] is CleanupAction.DeleteFiller) {
                 veto = true
                 break
