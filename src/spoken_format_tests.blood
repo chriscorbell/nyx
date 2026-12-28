@@ -1,4 +1,4 @@
-/// Pure-Blood unit tests for spoken formatting and spoken symbols.
+/// Line breaks and quotation marks that were said out loud.
 namespace hex
 
 test "spoken formatting breaks replace phrases and surrounding punctuation" {
@@ -23,23 +23,8 @@ test "spoken formatting quote unquote pairs and leaves others literal" {
     }
 }
 
-test "spoken formatting Spanish phrases work with or without accents and any case" {
-    assert apply_spoken_formatting("Hola. Nuevo párrafo. Adiós.") == "Hola.\n\nAdiós."
-    assert apply_spoken_formatting("Hola. nuevo parrafo. Adiós.") == "Hola.\n\nAdiós."
-    assert apply_spoken_formatting("uno, nueva línea, dos") == "uno\ndos"
-    assert apply_spoken_formatting("uno NUEVA LINEA dos") == "uno\ndos"
-    assert apply_spoken_formatting("uno salto de línea dos") == "uno\ndos"
-    assert apply_spoken_formatting("dijo abre comillas hola cierra comillas") == "dijo \"hola\""
-    assert apply_spoken_formatting("Dijo Abrir Comillas sí Cerrar Comillas y se fue") == "Dijo \"sí\" y se fue"
-    assert apply_spoken_formatting("Hola. New paragraph. Adiós.") == "Hola.\n\nAdiós."
-}
-
 test "spoken formatting leaves other words alone" {
     for text in [
-        "comillas",
-        "una línea lineal",
-        "dos parrafos nuevos",
-        "nuevo parrafos",
         "The newline character",
         "a new liner",
         "renew line items",
@@ -49,7 +34,10 @@ test "spoken formatting leaves other words alone" {
         "Add the new line item to the invoice.",
         "Send them new line items.",
         "Use a line break there.",
+        "You can say new line whenever you want.",
         "open quotes",
+        "Should there be an open quote here?",
+        "The close quote is missing.",
         "Plain text, nothing to do.",
         ""
     ] {
@@ -58,16 +46,17 @@ test "spoken formatting leaves other words alone" {
 }
 
 test "spoken paired quotes are bounded and leave other commands literal" {
-    assert apply_spoken_paired_quotes("quote weekly sync unquote") == "\"weekly sync\""
-    assert apply_spoken_paired_quotes("They said quote, check the parser. Unquote.") == "They said \"check the parser.\""
-    assert apply_spoken_paired_quotes("quote: Parser ready end quote.") == "\"Parser ready\"."
-    assert apply_spoken_paired_quotes("quote, Parser ready, unquote,") == "\"Parser ready\","
-    assert apply_spoken_paired_quotes("quote Parser ready. end quote.") == "\"Parser ready.\""
-    assert apply_spoken_paired_quotes("quote are you ready? End quote.") == "\"are you ready?\""
-    assert apply_spoken_paired_quotes("quote stop! Unquote.") == "\"stop!\""
-    assert apply_spoken_paired_quotes("Quote weekly sync end quote.") == "\"weekly sync\"."
-    assert apply_spoken_paired_quotes("quote new line period unquote") == "\"new line period\""
-    assert apply_spoken_paired_quotes("new line quote hello unquote period") == "new line \"hello\" period"
+    assert apply_spoken_quotes("quote weekly sync unquote") == "\"weekly sync\""
+    assert apply_spoken_quotes("They said quote, check the parser. Unquote.") == "They said \"check the parser.\""
+    assert apply_spoken_quotes("quote: Parser ready end quote.") == "\"Parser ready\"."
+    assert apply_spoken_quotes("quote, Parser ready, unquote,") == "\"Parser ready\","
+    assert apply_spoken_quotes("quote Parser ready. end quote.") == "\"Parser ready.\""
+    assert apply_spoken_quotes("quote are you ready? End quote.") == "\"are you ready?\""
+    assert apply_spoken_quotes("quote stop! Unquote.") == "\"stop!\""
+    assert apply_spoken_quotes("Quote weekly sync end quote.") == "\"weekly sync\"."
+    assert apply_spoken_quotes("quote new line period unquote") == "\"new line period\""
+    assert apply_spoken_quotes("new line quote hello unquote period") == "new line \"hello\" period"
+    assert apply_spoken_quotes("He said, open quote, hello, close quote, new line and left.") == "He said, \"hello\", new line and left."
     for raw in [
         "Give me a quote before the end quote please",
         "self-quote hello unquote",
@@ -84,58 +73,13 @@ test "spoken paired quotes are bounded and leave other commands literal" {
         "new line period",
         "quote one two three four five six seven eight nine ten eleven twelve thirteen unquote"
     ] {
-        assert apply_spoken_paired_quotes(raw) == raw
+        assert apply_spoken_quotes(raw) == raw
     }
-    assert apply_spoken_paired_quotes("quote one two three four five six seven eight nine ten eleven twelve unquote") == "\"one two three four five six seven eight nine ten eleven twelve\""
+    assert apply_spoken_quotes("quote one two three four five six seven eight nine ten eleven twelve unquote") == "\"one two three four five six seven eight nine ten eleven twelve\""
 }
 
-test "spoken symbols join their neighbours" {
-    assert apply_spoken_symbols("hashtag release") == "#release"
-    assert apply_spoken_symbols("my underscore variable") == "my_variable"
-    assert apply_spoken_symbols("done comma thanks") == "done, thanks"
-    assert apply_spoken_symbols("tag it hash sign release") == "tag it #release"
-    assert apply_spoken_symbols("mail me at sign home") == "mail me @home"
-    assert apply_spoken_symbols("well hyphen known") == "well-known"
-    assert apply_spoken_symbols("and slash or") == "and/or"
-    assert apply_spoken_symbols("one semicolon two") == "one; two"
-    assert apply_spoken_symbols("the list colon apples") == "the list: apples"
-    assert apply_spoken_symbols("Done, Comma, thanks.") == "Done, thanks."
-    assert apply_spoken_symbols("the list COLON.") == "the list:"
-    assert apply_spoken_symbols("a comma comma b") == "a,, b"
-}
-
-test "spoken symbols Spanish words work with or without accents" {
-    assert apply_spoken_symbols("escríbeme a arroba casa") == "escríbeme a @casa"
-    assert apply_spoken_symbols("mi guion bajo variable") == "mi_variable"
-    assert apply_spoken_symbols("mi Guión Bajo variable") == "mi_variable"
-    assert apply_spoken_symbols("bien guión conocido") == "bien-conocido"
-    assert apply_spoken_symbols("uno punto y coma dos") == "uno; dos"
-    assert apply_spoken_symbols("hola coma gracias") == "hola, gracias"
-    assert apply_spoken_symbols("la lista dos puntos manzanas") == "la lista: manzanas"
-    assert apply_spoken_symbols("hola comma gracias") == "hola, gracias"
-}
-
-test "spoken symbols leaves other words alone" {
-    for text in [
-        "comas",
-        "guiones largos",
-        "un punto y aparte",
-        "commas",
-        "slashed prices",
-        "hashtags everywhere",
-        "a hash browns sign",
-        "the colonel",
-        "Plain text, nothing to do.",
-        ""
-    ] {
-        assert apply_spoken_symbols(text) == text
-    }
-}
-
-test "spoken formatting respects hyphen/apostrophe end bounds, line breaks, and emoji" {
+test "spoken formatting respects hyphen/apostrophe end bounds" {
     assert apply_spoken_formatting("the new line-up") == "the new line-up"
     assert apply_spoken_formatting("the new paragraph's title") == "the new paragraph's title"
-    assert apply_spoken_paired_quotes("quote hello unquote-able") == "quote hello unquote-able"
-    assert apply_spoken_symbols("hash\nsign example") == "hash\nsign example"
-    assert apply_spoken_symbols("😀comma next") == "😀, next"
+    assert apply_spoken_quotes("quote hello unquote-able") == "quote hello unquote-able"
 }

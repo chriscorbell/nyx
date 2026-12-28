@@ -621,11 +621,8 @@ priv fn draw_history_bar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
         let saved = if st.time_saved_sec >= 60 { "  ·  ${st.time_saved_sec / 60} min saved" } else { "" }
         "${count}  ·  ${words}${pace}${saved}"
     }
-    let is_idle_stats = note.trim().len() == 0 && st.query.value.trim().len() == 0
-    if !is_idle_stats || snap.labs.history_stats_strip {
-        let stats_rect = text_line(x0, cy - DS_SPACE_6 - DS_SPACE_1, hist_pane_w(st.width), DS_FONT_MICRO)
-        push_text(mut fb, mut tb, stats_rect, full, stats, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_LEFT, pal.label_secondary)
-    }
+    let stats_rect = text_line(x0, cy - DS_SPACE_6 - DS_SPACE_1, hist_pane_w(st.width), DS_FONT_MICRO)
+    push_text(mut fb, mut tb, stats_rect, full, stats, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_LEFT, pal.label_secondary)
 }
 
 priv fn draw_history_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, snap: SettingsSnap, now_ms: i64, full: ui.Rect, pal: Palette) {
@@ -704,9 +701,7 @@ priv fn draw_history_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
                 push_text(mut fb, mut tb, title_rect, clip, meeting_truncate_w(shown, line_w, DS_FONT_BODY, 1.0), DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_primary)
             }
             push_text(mut fb, mut tb, ui.Rect.new(row.x + row.w - rail - age_w, row.y + 10.5, age_w, 16.0), clip, history_format_age(entry.created_ms, now_ms), DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_RIGHT, ink3)
-            let meta = if entry.final_text.trim().len() == 0 && entry.raw_text.trim().len() > 0 {
-                if split { "Dictation · Canceled" } else { "${app_display_name(entry.app_bundle)}  ·  Canceled" }
-            } else if split {
+            let meta = if split {
                 "Dictation · ${app_display_name(entry.app_bundle)}${hist_diff_badge(st.hist_view_mode, entry)}"
             } else if entry.asr_ms > 0 {
                 "${app_display_name(entry.app_bundle)}  ·  ${plural(entry.word_count, "word", "words")}  ·  ${format_duration_s(entry.duration_ms)}  ·  ${entry.asr_ms} ms"

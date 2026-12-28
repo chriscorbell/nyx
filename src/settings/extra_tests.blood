@@ -68,16 +68,19 @@ test "extra settings output clicks and labels follow host_ax_context_supported" 
     let has_ax = host_ax_context_supported()
     assert has_ax == !std.os.linux()
     assert host_overlays_supported() == !std.os.linux()
+    // The first row has three choices instead of a switch.
+    let choices = row_segmented_rect(extra_settings_paste_row(out), paste_mode_labels())
+    assert extra_settings_click(anchor, snap, choices.x + choices.w - 6.0, choices.y + choices.h * 0.5) == .Some(.SetPasteMode { mode: PasteMode.CopyOnly })
     if has_ax {
-        assert sex_test_click_switch(anchor, out, snap, 0) == .Some(.ToggleContinuation)
-        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleScreenVocab)
-        assert sex_test_click_switch(anchor, out, snap, 2) == .Some(.ToggleAskWords)
-        assert sex_test_click_switch(anchor, out, snap, 3) == .Some(.ToggleAppModes)
-        assert sex_test_click_switch(anchor, out, snap, 4) == .Some(.ToggleShortcutsPaused)
+        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleContinuation)
+        assert sex_test_click_switch(anchor, out, snap, 2) == .Some(.ToggleScreenVocab)
+        assert sex_test_click_switch(anchor, out, snap, 3) == .Some(.ToggleAskWords)
+        assert sex_test_click_switch(anchor, out, snap, 4) == .Some(.ToggleAppModes)
+        assert sex_test_click_switch(anchor, out, snap, 5) == .Some(.ToggleShortcutsPaused)
     } else {
-        assert sex_test_click_switch(anchor, out, snap, 0) == .Some(.ToggleAppModes)
-        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleShortcutsPaused)
-        assert extra_settings_output_row_action(2) is .None
+        assert sex_test_click_switch(anchor, out, snap, 1) == .Some(.ToggleAppModes)
+        assert sex_test_click_switch(anchor, out, snap, 2) == .Some(.ToggleShortcutsPaused)
+        assert extra_settings_output_switch_action(2) is .None
     }
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
@@ -86,6 +89,7 @@ test "extra settings output clicks and labels follow host_ax_context_supported" 
     let drawn = std.text.from_utf8(tb) ?? ""
     assert drawn.contains("Smart continuation") == has_ax
     assert drawn.contains("Names on screen") == has_ax && drawn.contains("Learn from fixes") == has_ax
+    assert drawn.contains("When you're done") && drawn.contains(paste_mode_detail(PasteMode.Paste))
     assert drawn.contains("App-specific modes") && drawn.contains("Pause shortcuts")
 }
 
@@ -150,7 +154,7 @@ test "extra settings shortcut card exposes caps lock and middle mouse toggles" {
     assert sex_test_click_switch(stage, sc, snap, 3) == .Some(.ToggleMiddleMouseDictation)
 }
 
-test "general cleanup subtitle and labs section 3 gate unsupported platform controls" {
+test "the cleanup row says what is left without the cleanup model" {
     let st = HistoryUiState.new()
     st.width = DS_WINDOW_W
     st.height = 1800.0
@@ -165,28 +169,11 @@ test "general cleanup subtitle and labs section 3 gate unsupported platform cont
     let pref_txt = std.text.from_utf8(tb) ?? ""
     assert pref_txt.contains("Clean up speech")
     assert pref_txt.contains("Paired spoken quotes only") == !cleanup_model_download_supported()
-
-    let overlays = host_overlays_supported()
-    let llay = lv_layout(st.width, 0.0, snap)
-    assert lv_c3_row_count() == (if overlays { 3 } else { 2 })
-    assert llay.c3.h == lv_c3_row_count().to_f32() * lv_row_h
-    let r0 = group_row_rect(llay.c3, 0, lv_row_h)
-    let r1 = group_row_rect(llay.c3, 1, lv_row_h)
-    let r2 = group_row_rect(llay.c3, 2, lv_row_h)
-    assert labs_pane_click(mut st, snap, r0.x + 40.0, r0.y + 20.0) == .Some(.ToggleHistoryStatsStrip)
-    assert labs_pane_click(mut st, snap, r1.x + 40.0, r1.y + 20.0) == .Some(.ToggleMeetingExcludeDictation)
-    assert labs_pane_click(mut st, snap, r2.x + 40.0, r2.y + 20.0) == (if overlays { .Some(.ToggleHideMeetingMenuBarTimer) } else { .None })
-
-    let lfb = ui.engine.FrameBuffers.new()
-    let ltb: Vec<u8> = []
-    draw_labs_pane(mut lfb, mut ltb, st, snap, full, Palette.dark())
-    let labs_txt = std.text.from_utf8(ltb) ?? ""
-    assert labs_txt.contains("Suppress the red recording icon") == overlays
 }
 
-test "keep_mic_open defaults true, round-trips, gates idle close, and opens on StartRequested" {
-    assert (SettingsSnap {}).keep_mic_open
-    assert AudioPipeline.new().keep_mic_open
+test "keep_mic_open defaults false, round-trips, gates idle close, and opens on StartRequested" {
+    assert !(SettingsSnap {}).keep_mic_open
+    assert !AudioPipeline.new().keep_mic_open
     assert validate_setting_kv("keep_mic_open", "false") == .Ok("0")
     assert validate_setting_kv("keep_mic_open", "on") == .Ok("1")
     assert validate_setting_kv("keep_mic_open", "maybe") is .Err
@@ -240,8 +227,10 @@ test "keep_mic_open defaults true, round-trips, gates idle close, and opens on S
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let app = new_test_app(mut db, tmp.path())
-        assert app.settings.keep_mic_open && ctl_get_setting(app, "keep_mic_open", mut db) == "1\n"
+        assert !app.settings.keep_mic_open && ctl_get_setting(app, "keep_mic_open", mut db) == "0\n"
         let reload = false
+        assert ctl_set_setting(mut app, "keep_mic_open", "on", false, 0, mut db, mut reload) == "ok keep_mic_open=1\n"
+        assert app.settings.keep_mic_open && app.audio.keep_mic_open
         assert ctl_set_setting(mut app, "keep_mic_open", "off", false, 0, mut db, mut reload) == "ok keep_mic_open=0\n"
         assert !app.settings.keep_mic_open && !app.audio.keep_mic_open
         let flags = LiveStartupFlags { model_pinned: false, no_model: true, shader_pending: false, cleanup_available: false }

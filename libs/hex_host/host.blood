@@ -142,7 +142,6 @@ pub extern service PasteHost {
     fn send_cmd_v() -> u64 = "hex_mac_send_cmd_v"
     fn frontmost_app(mut bundle_out: [u8], mut pid_out: [i64]) -> u64 = "hex_mac_frontmost_app"
     fn frontmost_app_name(mut out: [u8]) -> u64 = "hex_mac_frontmost_app_name"
-    fn activate_bundle(bundle: [u8]) -> u64 = "hex_mac_activate_bundle"
     fn pb_read_text(mut out: [u8]) -> u64 = "hex_mac_pb_read_text"
     fn open_settings_pane(kind: u64) -> u64 = "hex_mac_open_settings_pane"
     fn login_item_status() -> u64 = "hex_mac_login_item_status"
@@ -335,11 +334,6 @@ pub fn paste_write_text(text: str) -> bool needs { hex_host.PasteHost } {
 /// Writes explicit user-copied text (no transient marker, visible to clipboard history).
 pub fn paste_write_user_text(text: str) -> bool needs { hex_host.PasteHost } {
     hex_host.PasteHost.write_user_text(text) == 1
-}
-
-pub fn activate_app_bundle(bundle: str) -> bool needs { hex_host.PasteHost } {
-    if bundle.len() == 0 { return false }
-    hex_host.PasteHost.activate_bundle(bundle) == 1
 }
 
 pub fn paste_read_text(max_bytes: u64) -> str needs { hex_host.PasteHost } {

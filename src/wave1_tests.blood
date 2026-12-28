@@ -1,5 +1,5 @@
-/// Unit tests for Monday Wave 1: Escape hold guard, Cleanup v3 stage gates & numbers-only,
-/// companion keyboard navigation & Cmd+W/Cmd+1..8/Cmd+F, exact FTS search count,
+/// Unit tests for Monday Wave 1: who gets the Escape key, Cleanup v3 stage gates & numbers-only,
+/// companion keyboard navigation & Cmd+W/Cmd+1..6/Cmd+F, exact FTS search count,
 /// unified Vocabulary segmented control, and ascending Keep retention order.
 namespace hex
 
@@ -7,55 +7,43 @@ priv fn w1k(code: i32, mods: u32) -> ui.engine.HostEvent {
     ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: code, b: 0i32, t_ns: 0u64 }
 }
 
-test "escape guard ignores immature holds, repeats, and modified keys; cancels once mature" {
-    let b = HotkeyBinding.cmd_shift()
-    let hm = HotkeyMatcher.new(b)
+test "Escape cancels a dictation from its first moment until its text is pasted" {
+    for phase in [DictationPhase.Recording, DictationPhase.ReleaseTail, DictationPhase.Finalizing] {
+        assert escape_should_swallow(EscapeEnv { phase })
+        assert !escape_should_swallow(EscapeEnv { phase, paused: true })
+        assert !escape_should_swallow(EscapeEnv { phase, recording_hotkey: true })
+    }
+    assert !escape_should_swallow(EscapeEnv {})
+
+    // Repeats and other shortcuts pass. With the held keys it cancels and still reaches the app in front.
     let mods = MOD_L_CMD | MOD_L_SHIFT
+    let hm = HotkeyMatcher.new(HotkeyBinding.cmd_shift())
     assert hm.step(.ModifiersChanged { mask: mods, t_ns: 1_000_000_000 }, false) is HotkeyAction.Start
+    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: true, t_ns: 1_020_000_000 }, true) == .None
+    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: MOD_L_OPT, is_repeat: false, t_ns: 1_030_000_000 }, true) == .None
+    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: mods, is_repeat: false, t_ns: 1_040_000_000 }, true) is HotkeyAction.Cancel { swallow: false }
 
-    // 100 ms in (< 300 ms): neither swallow nor cancel (and never fall through to bare-mod cancel).
-    assert !escape_should_swallow(hm, EscapeEnv { phase: .Recording, now_ns: 1_100_000_000 })
-    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: mods, is_repeat: false, t_ns: 1_100_000_000 }, true) == .None
-    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns: 1_100_000_000 }, true) == .None
-
-    // 350 ms in (>= 300 ms): swallow unmodified Escape; repeat/unrelated modifier ignored;
-    // holding only trigger modifier cancels without swallowing.
-    assert escape_should_swallow(hm, EscapeEnv { phase: .Recording, now_ns: 1_350_000_000 })
-    assert !escape_should_swallow(hm, EscapeEnv { phase: .Finalizing, now_ns: 1_350_000_000 })
-    assert !escape_should_swallow(hm, EscapeEnv { phase: .ReleaseTail, now_ns: 1_350_000_000 })
-    assert !escape_should_swallow(hm, EscapeEnv { phase: .Recording, paused: true, now_ns: 1_350_000_000 })
-    assert !escape_should_swallow(hm, EscapeEnv { phase: .Recording, recording_hotkey: true, now_ns: 1_350_000_000 })
-    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: true, t_ns: 1_350_000_000 }, true) == .None
-    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: MOD_L_OPT, is_repeat: false, t_ns: 1_350_000_000 }, true) == .None
-    assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: mods, is_repeat: false, t_ns: 1_350_000_000 }, true) is HotkeyAction.Cancel { swallow: false }
-
-    // Locked hands-free (Tap/DoubleTap) cancels and swallows unmodified Escape immediately.
     let locked = HotkeyMatcher.synced(HotkeyBinding { opt: .Right, mode: .DoubleTap }, true)
-    assert escape_should_swallow(locked, EscapeEnv { phase: .Recording, now_ns: 50_000_000 })
     assert locked.step(.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns: 50_000_000 }, true) is HotkeyAction.Cancel { swallow: true }
 }
 
 test "escape guard and matcher pass Escape through when escape_cancels is false" {
-    // Toggle (Tap) and hands-free (DoubleTap) stay active and never swallow Esc, even with cancel_any_mode.
+    // Toggle (Tap) and hands-free (DoubleTap) stay active and never swallow Esc.
     for mode in [HotkeyMode.Tap, HotkeyMode.DoubleTap] {
         let hm = HotkeyMatcher.synced(HotkeyBinding { opt: .Right, mode }, true)
         hm.escape_cancels = false
-        hm.cancel_any_mode = true
         for phase in [DictationPhase.Recording, DictationPhase.ReleaseTail, DictationPhase.Finalizing] {
-            assert !escape_should_swallow(hm, EscapeEnv { phase, now_ns: 500_000_000, escape_cancels: false })
-            assert !escape_should_swallow(hm, EscapeEnv { phase, now_ns: 500_000_000, cancel_any_mode: true, escape_cancels: false })
+            assert !escape_should_swallow(EscapeEnv { phase, escape_cancels: false })
         }
         assert hm.step(.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns: 500_000_000 }, true) == .None
         if mode is .Tap { assert hm.toggled_on } else { assert hm.locked_hands_free }
     }
 
-    // Mature hold recording + Esc (bare or with trigger mods) neither cancels nor swallows nor dirties the hold.
+    // Hold recording + Esc (bare or with trigger mods) neither cancels nor swallows nor dirties the hold.
     let hold = HotkeyMatcher.new(HotkeyBinding.cmd_shift())
     hold.escape_cancels = false
     let mods = MOD_L_CMD | MOD_L_SHIFT
     assert hold.step(.ModifiersChanged { mask: mods, t_ns: 1_000_000_000 }, false) is HotkeyAction.Start
-    assert !escape_should_swallow(hold, EscapeEnv { phase: .Recording, now_ns: 1_500_000_000, escape_cancels: false })
-    assert !escape_should_swallow(hold, EscapeEnv { phase: .Recording, now_ns: 1_500_000_000, cancel_any_mode: true, escape_cancels: false })
     assert hold.step(.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns: 1_500_000_000 }, true) == .None
     assert hold.step(.KeyDown { code: KEY_ESCAPE, mask: mods, is_repeat: false, t_ns: 1_600_000_000 }, true) == .None
     assert !hold.dirtied_by_other_key
@@ -133,12 +121,12 @@ test "cleanup policy matches Hex numbers_only, English-only auto models, and sta
     assert !events_has_cancel(ok_evs.view_of())
 }
 
-test "companion Cmd+W, Cmd+1..8 order, Cmd+F, and Up/Down/Page/Home/End navigation" {
+test "companion Cmd+W, Cmd+1..6 order, Cmd+F, and Up/Down/Page/Home/End navigation" {
     let st = HistoryUiState.new()
     let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
     provide { ui.WindowHost } {
-        // Cmd+1..8 matches window_tab_at exactly (5=Meetings, 6=Captures, 7=Appearance, 8=Modes).
-        for i in 0..8i32 {
+        // Cmd+1..6 matches window_tab_at exactly (5=Meetings, 6=Modes).
+        for i in 0..6i32 {
             assert companion_dispatch(mut st, 0, snap, w1k(49i32 + i, 1u32)) == .None
             assert st.tab == window_tab_at(i.to_u64())
         }
@@ -194,10 +182,9 @@ test "companion Cmd+W, Cmd+1..8 order, Cmd+F, and Up/Down/Page/Home/End navigati
     assert fp[4].title == "Meetings" && fp[4].subtitle.contains("⌘5")
     assert fp[1].title == "Appearance" && fp[1].subtitle.contains("⌘2")
     assert fp[5].title == "Modes" && fp[5].subtitle.contains("⌘6")
-    assert fp[6].title == "Labs" && fp[6].subtitle.contains("⌘7")
     assert !fp[4].subtitle.contains("Cmd+")
     let fl = find_build_entries_for(st, .Linux)
-    assert fl[4].subtitle.contains("Ctrl+5") && fl[6].subtitle.contains("Ctrl+7")
+    assert fl[4].subtitle.contains("Ctrl+5") && fl[5].subtitle.contains("Ctrl+6")
 }
 
 test "history_search_count returns exact FTS total beyond page limit" {

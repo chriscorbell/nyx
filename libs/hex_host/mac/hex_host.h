@@ -150,7 +150,6 @@ uint64_t hex_mac_pb_write_user_text(const uint8_t *utf8, uint64_t len);
 uint64_t hex_mac_send_cmd_v(void);
 uint64_t hex_mac_frontmost_app(uint8_t *bundle_out, uint64_t bundle_cap, int64_t *pid_out, uint64_t pid_cap);
 uint64_t hex_mac_frontmost_app_name(uint8_t *out, uint64_t out_cap);
-uint64_t hex_mac_activate_bundle(const uint8_t *bundle, uint64_t bundle_len);
 uint64_t hex_mac_pb_read_text(uint8_t *out, uint64_t out_cap);
 // System Settings privacy pane deep-links (0=Mic, 1=Accessibility, 2=InputMonitoring, 3=site, 4=ScreenCapture, 5=Calendars).
 uint64_t hex_mac_open_settings_pane(uint64_t kind);

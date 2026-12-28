@@ -162,16 +162,9 @@ priv fn hist_wrap_lines(text: str, max_w: f32, font_pt: f32) -> Vec<str> {
     out
 }
 
-priv fn hist_is_cancelled(entry: TranscriptEntry) -> bool {
-    entry.final_text.trim().len() == 0 && entry.raw_text.trim().len() > 0
-}
-
-priv fn hd_is_cancelled(entry: TranscriptEntry) -> bool { hist_is_cancelled(entry) }
-
 /// List row title: Diff mode keeps the clean final text (the inspector shows the styled diff and
 /// the row meta gains a quiet `Edited` badge) instead of noisy `[-um] [+We]` brackets.
 priv fn hist_row_source_text(mode: HistoryViewMode, entry: TranscriptEntry) -> str {
-    if hist_is_cancelled(entry) { return entry.raw_text.clone() }
     if !entry.detail_loaded { return entry.final_text.clone() }
     match mode {
         HistoryViewMode.Raw => if entry.raw_text.len() > 0 { entry.raw_text.clone() } else { entry.final_text.clone() }
@@ -194,7 +187,7 @@ priv fn hd_format_diff(raw: str, final_text: str) -> str {
 }
 
 priv fn hist_copy_text(mode: HistoryViewMode, entry: TranscriptEntry) -> str {
-    if (mode is .Raw) || hist_is_cancelled(entry) {
+    if mode is .Raw {
         if entry.raw_text.len() > 0 { entry.raw_text.clone() } else { entry.final_text.clone() }
     } else {
         entry.final_text.clone()
@@ -227,7 +220,6 @@ priv fn hist_cycle_view_mode(mut st: HistoryUiState) {
 }
 
 priv fn hd_primary_text(st: HistoryUiState, entry: TranscriptEntry) -> str {
-    if hd_is_cancelled(entry) { return entry.raw_text.clone() }
     if !entry.detail_loaded { return entry.final_text.clone() }
     match st.hist_view_mode {
         HistoryViewMode.Final => entry.final_text.clone()
@@ -254,9 +246,9 @@ priv struct HdDiffTok {
 /// Horizontal inset of a changed word inside its tinted pill.
 priv const HD_DIFF_PAD: f32 = 3.0
 
-/// Whether the inspector draws the styled inline diff (Diff mode on a loaded, uncancelled entry).
+/// Whether the inspector draws the styled inline diff (Diff mode on a loaded entry).
 priv fn hd_diff_active(st: HistoryUiState, entry: TranscriptEntry) -> bool {
-    (st.hist_view_mode is .Diff) && entry.detail_loaded && !hd_is_cancelled(entry)
+    (st.hist_view_mode is .Diff) && entry.detail_loaded
 }
 
 priv fn hd_diff_spans(st: HistoryUiState, entry: TranscriptEntry) -> Vec<DiffSpan> {
@@ -316,7 +308,7 @@ priv fn draw_hd_diff(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, toks: Vec<
 }
 
 priv fn hd_has_raw_diff(entry: TranscriptEntry) -> bool {
-    entry.detail_loaded && !hd_is_cancelled(entry) && entry.raw_text.trim().len() > 0 && entry.raw_text.trim() != entry.final_text.trim()
+    entry.detail_loaded && entry.raw_text.trim().len() > 0 && entry.raw_text.trim() != entry.final_text.trim()
 }
 
 priv fn hd_format_bytes(bytes: i64) -> str {
@@ -460,10 +452,7 @@ priv fn draw_history_detail_pane(
         return
     }
     let entry = st.entries[st.selected_idx]
-    let cancelled = hd_is_cancelled(entry)
-    let heading = if cancelled { "Canceled" } else { "Dictation" }
-    let head_col = if cancelled { pal.warning } else { pal.label_primary }
-    push_text(mut fb, mut tb, ui.Rect.new(dr.x, dr.y, dr.w - 116.0, 23.0), full, heading, DS_FONT_EMPTY, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, head_col)
+    push_text(mut fb, mut tb, ui.Rect.new(dr.x, dr.y, dr.w - 116.0, 23.0), full, "Dictation", DS_FONT_EMPTY, ui.FACE_SEMIBOLD, TEXT_ALIGN_LEFT, pal.label_primary)
     let age = history_format_age(entry.created_ms, now_ms)
     let sub = if age.len() > 0 { age } else { app_display_name(entry.app_bundle) }
     push_text(mut fb, mut tb, ui.Rect.new(dr.x, dr.y + 24.0, dr.w - 116.0, 16.0), full, sub, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)

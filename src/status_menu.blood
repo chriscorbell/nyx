@@ -2,12 +2,17 @@
 /// Zero AppKit calls here; `status_mac.m` is a stateless renderer of the serialized menu spec.
 namespace hex
 
-/// Whether the macOS menu bar icon should be shown: always, unless `Labs › Hide menu bar icon`
-/// is enabled and no meeting is active (starting, recording or transcribing), so a recording can
-/// always be seen and stopped.
+/// True when the host can hide the menu bar icon while keeping it installed (macOS).
 @budget(max_heap_allocs: 0)
-priv fn status_icon_shown(hide: bool, meeting_active: bool) -> bool {
-    !hide || meeting_active
+priv fn hide_menu_bar_icon_supported() -> bool {
+    std.os.macos()
+}
+
+/// Whether the macOS menu bar icon should be shown: as the setting says, and always while a
+/// meeting is active (starting, recording or transcribing), so a recording can be seen and stopped.
+@budget(max_heap_allocs: 0)
+priv fn status_icon_shown(show: bool, meeting_active: bool) -> bool {
+    show || meeting_active
 }
 
 priv const MENU_TAG_TOGGLE_DICTATE: u64 = 1

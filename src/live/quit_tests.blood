@@ -429,10 +429,10 @@ test "eval_live_ctl_raw frames free-form get, diff, and shader-status separately
         let app = new_test_app(mut db, tmp.path())
         let events: Vec<Event> = []
 
-        app.settings.stop_phrase_text = "err on the side of caution"
-        assert eval_live_ctl_raw(mut app, "framed get stop_phrase_text\n", 0, 1, mut db, mut events) == .Some("ok\nerr on the side of caution\n")
-        app.settings.stop_phrase_text = "err"
-        assert eval_live_ctl_raw(mut app, "framed get stop_phrase_text\n", 0, 2, mut db, mut events) == .Some("ok\nerr\n")
+        history_set_setting(mut db, "meetings_output_folder", "err on the side of caution")?
+        assert eval_live_ctl_raw(mut app, "framed get meetings_output_folder\n", 0, 1, mut db, mut events) == .Some("ok\nerr on the side of caution\n")
+        history_set_setting(mut db, "meetings_output_folder", "err")?
+        assert eval_live_ctl_raw(mut app, "framed get meetings_output_folder\n", 0, 2, mut db, mut events) == .Some("ok\nerr\n")
         let miss_get = eval_live_ctl_raw(mut app, "framed get\n", 0, 3, mut db, mut events) ?? ""
         assert miss_get.starts_with("err\n")
 

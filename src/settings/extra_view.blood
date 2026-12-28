@@ -1,4 +1,4 @@
-/// Extra General-pane settings (output switches, hands-free phrase, and more shortcuts).
+/// Extra General-pane settings (what happens to the text, more shortcuts, and setup).
 /// Pure cross-platform view + hit-testing; zero hex_host imports.
 namespace hex
 
@@ -19,6 +19,7 @@ pub fn ShortcutSlot.label(s: ShortcutSlot) -> str {
 
 @derive(Copy, Eq, Show)
 priv enum ExtraSettingsAction {
+    SetPasteMode { mode: PasteMode }
     ToggleContinuation
     ToggleScreenVocab
     ToggleAskWords
@@ -35,31 +36,20 @@ priv enum ExtraSettingsAction {
     ImportFromHex
 }
 
-priv const sex_stop_phrases: [str; 4] = [
-    DEFAULT_STOP_PHRASE,
-    "end dictation",
-    "over and out",
-    "done dictating",
-]
-
-priv fn extra_settings_next_stop_phrase(current: str) -> str {
-    let norm = std.text.lower(current.trim())
-    for i in 0..4u64 {
-        if norm == sex_stop_phrases[i] {
-            let next = if i == 3u64 { 0u64 } else { i + 1u64 }
-            return sex_stop_phrases[next]
-        }
-    }
-    DEFAULT_STOP_PHRASE
-}
-
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_output_row_count() -> u64 {
+priv fn extra_settings_output_switch_count() -> u64 {
     if host_ax_context_supported() { 5 } else { 2 }
 }
 
+/// Switch `i` of the Output card, below its first row (what happens to finished text).
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_output_row_action(i: u64) -> Option<ExtraSettingsAction> {
+priv fn extra_settings_output_switch_row(card: ui.Rect, i: u64) -> ui.Rect { group_row_rect(card, i + 1, DS_DESC_ROW_H) }
+
+@budget(max_heap_allocs: 0)
+priv fn extra_settings_paste_row(card: ui.Rect) -> ui.Rect { group_row_rect(card, 0, DS_DESC_ROW_H) }
+
+@budget(max_heap_allocs: 0)
+priv fn extra_settings_output_switch_action(i: u64) -> Option<ExtraSettingsAction> {
     if host_ax_context_supported() {
         return match i {
             0 => .Some(.ToggleContinuation)
@@ -79,7 +69,7 @@ priv fn extra_settings_output_row_action(i: u64) -> Option<ExtraSettingsAction> 
 
 @budget(max_heap_allocs: 0)
 priv fn extra_settings_output_card(anchor: ui.Rect) -> ui.Rect {
-    ui.Rect.new(anchor.x, anchor.y + anchor.h + DS_SECTION_GAP, anchor.w, extra_settings_output_row_count().to_f32() * DS_DESC_ROW_H)
+    ui.Rect.new(anchor.x, anchor.y + anchor.h + DS_SECTION_GAP, anchor.w, (extra_settings_output_switch_count() + 1).to_f32() * DS_DESC_ROW_H)
 }
 
 @budget(max_heap_allocs: 0)
@@ -120,7 +110,7 @@ priv fn extra_settings_import_button(anchor: ui.Rect) -> ui.Rect {
     ui.Rect.new(row.x + row.w - DS_ROW_PX - bw, row.y + (row.h - DS_SEG_H) * 0.5, bw, DS_SEG_H)
 }
 
-/// Self-contained plain-text prompt explaining local Hex CLI and MCP access for coding agents.
+/// Self-contained plain-text prompt explaining the local Nyx CLI and MCP access for coding agents.
 priv fn agent_setup_prompt() -> str {
     let bin_hint = if std.os.macos() {
         "Use `/Applications/Nyx.app/Contents/MacOS/nyx` (or `nyx` if on PATH)."
@@ -206,9 +196,12 @@ priv fn extra_settings_click(
     y: f32,
 ) -> Option<ExtraSettingsAction> {
     let out = extra_settings_output_card(anchor)
-    for i in 0..extra_settings_output_row_count() {
-        if sex_switch_hit(group_row_rect(out, i, DS_DESC_ROW_H), x, y) {
-            return extra_settings_output_row_action(i)
+    if segment_at(slop(row_segmented_rect(extra_settings_paste_row(out), paste_mode_labels()), 3.0), paste_mode_labels(), x, y) is .Some(p) {
+        return .Some(.SetPasteMode { mode: paste_mode_at(p) })
+    }
+    for i in 0..extra_settings_output_switch_count() {
+        if sex_switch_hit(extra_settings_output_switch_row(out, i), x, y) {
+            return extra_settings_output_switch_action(i)
         }
     }
 
@@ -303,12 +296,19 @@ priv fn draw_extra_settings(
 
     draw_section_label(mut fb, mut tb, out, clip, "Output", pal)
     draw_group(mut fb, out, clip, pal)
-    let out_n = extra_settings_output_row_count()
-    draw_group_separators(mut fb, out, out_n, DS_DESC_ROW_H, clip, pal)
+    let out_n = extra_settings_output_switch_count()
+    draw_group_separators(mut fb, out, out_n + 1, DS_DESC_ROW_H, clip, pal)
+
+    let prow = extra_settings_paste_row(out)
+    let labels = paste_mode_labels()
+    let seg = row_segmented_rect(prow, labels)
+    draw_row_icon_text(mut fb, mut tb, prow, prow.w - DS_ROW_PX * 3.0 - seg.w, clip, "doc.on.clipboard", "When you're done", paste_mode_detail(snap.paste_mode), pal)
+    let hov: Option<u64> = if ptr.on(seg) is .Idle { .None } else { segment_at(seg, labels, ptr.hover_x, ptr.hover_y) }
+    draw_segmented(mut fb, mut tb, seg, clip, labels, anim.paste_mode.x, Option<u64>.None, hov, pal.control_well, pal)
 
     for i in 0..out_n {
-        let row = group_row_rect(out, i, DS_DESC_ROW_H)
-        match extra_settings_output_row_action(i) {
+        let row = extra_settings_output_switch_row(out, i)
+        match extra_settings_output_switch_action(i) {
             .Some(.ToggleContinuation) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "text.append", "Smart continuation", "Match spacing and capitalization at the cursor", anim.continuation, ptr, pal)
             .Some(.ToggleScreenVocab) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "eye", "Names on screen", "Read the window you're typing in to spell its names right", anim.screen_vocab, ptr, pal)
             .Some(.ToggleAskWords) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "pencil", "Learn from fixes", "When you correct a word, ask whether to remember it", anim.ask_words, ptr, pal)

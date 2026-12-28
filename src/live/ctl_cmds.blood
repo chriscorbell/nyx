@@ -36,9 +36,6 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
         model_lang: app.settings.model_lang.clone(),
         cleanup_ready: app.cleanup is .Some,
         cleanup_enabled: app.settings.cleanup_enabled,
-        spoken_symbols_enabled: app.settings.spoken_symbols_enabled,
-        stop_phrase_enabled: app.settings.stop_phrase_enabled,
-        stop_phrase_text: app.settings.stop_phrase_text.clone(),
         pause_state: app.settings.pause.state.slug(),
         ax_continuation_enabled: app.settings.ax_continuation_enabled,
         retention: app.settings.retention.slug(),
@@ -46,13 +43,12 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
         avoid_bt_hfp: app.settings.avoid_bt_hfp,
         keep_mic_open: app.settings.keep_mic_open,
         show_dock_icon: app.settings.show_dock_icon,
+        show_menu_bar_icon: app.settings.show_menu_bar_icon,
         hud_visible: app.settings.hud_visible,
         screen_vocab_enabled: app.settings.screen_vocab_enabled,
         ask_words_enabled: app.settings.ask_words_enabled,
         app_modes_enabled: app.settings.app_modes_enabled,
-        labs: app.settings.labs,
-        signature_text: app.settings.labs_texts.signature_text.clone(),
-        clipboard_phrase_text: app.settings.labs_texts.clipboard_phrase_text.clone(),
+        paste_mode: app.settings.paste_mode.slug(),
     }
     if is_state { format_state_json(ji) } else { format_settings_json(ji) }
 }
@@ -66,13 +62,13 @@ priv fn ctl_get_setting(app: LiveRuntime, key: str, mut db: bsqlite.Database) ->
         else if key == "compute_device" { app.settings.compute_device.slug() }
         else if key == "model_lang" { app.settings.model_lang.clone() }
         else if get_live_bool_setting(app.settings, key) is .Some(b) { bool_setting_val(b) }
-        else if key == "stop_phrase_text" { app.settings.stop_phrase_text.clone() }
+        else if key == PASTE_MODE_KEY { app.settings.paste_mode.slug() }
         else if key == "history_retention" { app.settings.retention.slug() }
         else if key == "scope_style" { app.hud.scope_style.slug() }
         else if key == "hud_motion" { app.hud.motion_preset.slug() }
         else if key == "hud_height" { "${app.hud.pill_height_pt.to_i64()}" }
         else if key == "live_words_max_width" { "${app.hud.live_words_max_width}" }
-        else { labs_get_setting(app.settings.labs, app.settings.labs_texts, key) ?? (load_text_setting(mut db, key) ?? "") }
+        else { load_text_setting(mut db, key) ?? "" }
     "${v}\n"
 }
 
@@ -146,12 +142,10 @@ priv fn ctl_set_setting(
         apply_live_keep_mic_open(mut app, canon == "1")
     } else if key == "show_dock_icon" {
         apply_live_show_dock_icon(mut app, canon == "1")
-    } else if key == "stop_phrase_text" {
-        app.settings.stop_phrase_text = canon.clone()
-        app.history.stop_phrase_text = canon.clone()
-        app.settings.stop_detector.reset()
-    } else if labs_set_setting_runtime(mut app, key, canon) {
-        ()
+    } else if key == "show_menu_bar_icon" {
+        apply_live_show_menu_bar_icon(mut app, canon == "1")
+    } else if key == PASTE_MODE_KEY {
+        app.settings.paste_mode = PasteMode.from_slug(canon) ?? PasteMode.Paste
     } else if key == "history_retention" {
         app.settings.retention = HistoryRetention.from_slug(canon)
         prune_history(mut db, app.settings.retention, app.settings.recordings_dir)

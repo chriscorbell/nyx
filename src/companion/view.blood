@@ -10,12 +10,11 @@ pub enum WindowTab {
     History
     Meetings
     Modes
-    Labs
 }
 
-priv const WINDOW_TAB_COUNT: u64 = 7
+priv const WINDOW_TAB_COUNT: u64 = 6
 
-/// Sidebar order (General, Appearance, Vocabulary, History, Meetings, Modes, Labs).
+/// Sidebar order (General, Appearance, Vocabulary, History, Meetings, Modes).
 @budget(max_heap_allocs: 0)
 priv fn window_tab_at(i: u64) -> WindowTab {
     match i {
@@ -24,8 +23,7 @@ priv fn window_tab_at(i: u64) -> WindowTab {
         2 => WindowTab.Vocabulary
         3 => WindowTab.History
         4 => WindowTab.Meetings
-        5 => WindowTab.Modes
-        _ => WindowTab.Labs
+        _ => WindowTab.Modes
     }
 }
 
@@ -37,7 +35,6 @@ pub fn WindowTab.title(t: WindowTab) -> str {
         WindowTab.History => "History"
         WindowTab.Meetings => "Meetings"
         WindowTab.Modes => "Modes"
-        WindowTab.Labs => "Labs"
     }
 }
 
@@ -49,7 +46,6 @@ pub fn WindowTab.symbol(t: WindowTab) -> str {
         WindowTab.History => "clock.arrow.circlepath"
         WindowTab.Meetings => "person.2.wave.2"
         WindowTab.Modes => "slider.horizontal.3"
-        WindowTab.Labs => "flask"
     }
 }
 
@@ -338,7 +334,6 @@ priv fn build_companion_frame(
         WindowTab.History => draw_history_pane(mut fb, mut tb, st, snap, now_ms, full, pal)
         WindowTab.Meetings => draw_meetings_pane(mut fb, mut tb, st, snap, now_ms, full, pal)
         WindowTab.Modes => draw_modes_pane(mut fb, mut tb, st.width, st.height, st.page_scroll, st.window_active, st.blink, st.pointer, st.status_note, st.modes, full, pal)
-        WindowTab.Labs => draw_labs_pane(mut fb, mut tb, st, snap, full, pal)
     }
     // One border between the sidebar and the page (and under the Windows titlebar).
     fill_rect(mut fb, ui.Rect.new(page.x, page.y, 1.0, page.h), full, 0.0, pal.split_divider)

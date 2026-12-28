@@ -52,17 +52,7 @@ priv fn onb_settings_name() -> str {
 priv fn permit_copy(pane: PrivacyPane, grant: OnbGrant, brand: str) -> str {
     if grant is .Denied || grant is .Waiting { return "Switch on ${brand} in ${onb_settings_name()}" }
     if grant is .Stale { return "An older ${brand} entry can keep this off" }
-    if pane is .Microphone {
-        if std.os.macos() {
-            "macOS shows the mic in use while ${brand} keeps it ready. You can turn that off in Settings."
-        } else if std.os.windows() {
-            "Windows shows the mic in use while ${brand} keeps it ready. You can turn that off in Settings."
-        } else {
-            "Your mic may show as in use while ${brand} keeps it ready. You can turn that off in Settings."
-        }
-    } else {
-        "Notices the shortcut and pastes your words"
-    }
+    if pane is .Microphone { "Records only when you dictate or record a meeting" } else { "Notices the shortcut and pastes your words" }
 }
 
 priv fn onb_permits(v: OnbCanvas, onb: OnboardingState, perms: PermissionsSnap, access: bool, brand: str) -> OnbPermits {

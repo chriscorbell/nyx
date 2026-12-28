@@ -1,0 +1,123 @@
+/// Signs that were said out loud, and the everyday sentences that only sound like it.
+namespace hex
+
+test "spoken signs: paths, commands, flags and names" {
+    for (said, want) in [
+        ("Can you open source slash main dot rs and rename my underscore variable to total underscore count?", "Can you open source/main.rs and rename my_variable to total_count?"),
+        ("Edit package dot json and tsconfig dot json.", "Edit package.json and tsconfig.json."),
+        ("The config is in config slash app dot toml.", "The config is in config/app.toml."),
+        ("Open src slash polish slash words dot blood.", "Open src/polish/words.blood."),
+        ("Look in tilde slash dot config slash nyx.", "Look in ~/.config/nyx."),
+        ("Add dot env to the git ignore file.", "Add .env to the git ignore file."),
+        ("Copy dot env dot example to dot env.", "Copy .env.example to .env."),
+        ("Check the read me dot md file.", "Check the README.md file."),
+        ("The file is called dot git ignore.", "The file is called .gitignore."),
+        ("Open C colon back slash temp backslash logs dot txt.", "Open C:\\temp\\logs.txt."),
+        ("Use slash compact before you start the next task.", "Use /compact before you start the next task."),
+        ("Then run slash compact and slash clear.", "Then run /compact and /clear."),
+        ("The endpoint is slash api slash users.", "The endpoint is /api/users."),
+        ("Run npm install dash dash save dev and then commit it.", "Run npm install --save dev and then commit it."),
+        ("Run git commit dash m and then push.", "Run git commit -m and then push."),
+        ("Run git commit-m and then push.", "Run git commit -m and then push."),
+        ("The flag is dash dash no dash cache.", "The flag is --no-cache."),
+        ("Set the branch name to feature slash dark dash mode.", "Set the branch name to feature/dark-mode."),
+        ("Call it user hyphen settings.", "Call it user-settings."),
+        ("Open paren optional close paren goes after the name.", "(optional) goes after the name."),
+    ] {
+        assert spoken_signs(said) == want
+    }
+}
+
+test "spoken signs: websites, mail and messages" {
+    for (said, want) in [
+        ("Go to example dot com slash pricing and check the second plan.", "Go to example.com/pricing and check the second plan."),
+        ("Go to example.com/slash pricing.", "Go to example.com/pricing."),
+        ("Go to localhost colon 3000 slash admin.", "Go to localhost:3000/admin."),
+        ("My email is robin dot hale at example dot com.", "My email is robin.hale@example.com."),
+        ("Send it to dana at example dot com and tell her it's urgent.", "Send it to dana@example.com and tell her it's urgent."),
+        ("Reach me at robin at example.com.", "Reach me at robin@example.com."),
+        ("Post it with hashtag launch day and hashtag nyx.", "Post it with #launch day and #nyx."),
+        ("Ping at sign robin about the release.", "Ping @robin about the release."),
+        ("Bring milk comma eggs comma and bread.", "Bring milk, eggs, and bread."),
+        ("Bring milk, comma, eggs.", "Bring milk, eggs."),
+        ("Reply all colon we're closed on Monday.", "Reply all: we're closed on Monday."),
+        ("Is the build green question mark", "Is the build green?"),
+        ("What a day exclamation point", "What a day!"),
+        ("She said, quote, we ship on Friday, unquote, and then left.", "She said, \"we ship on Friday\", and then left."),
+        ("It's an and slash or question.", "It's an and/or question."),
+        ("It's an and/slash or question.", "It's an and/or question."),
+        ("Change he slash him to they slash them.", "Change he/him to they/them."),
+        ("Dear team comma new line thanks for coming.", "Dear team, new line thanks for coming."),
+    ] {
+        assert spoken_signs(said) == want
+    }
+}
+
+test "spoken signs: everyday words stay words" {
+    for said in [
+        "Retailers slash prices before the holidays.",
+        "We need to slash the budget by ten percent.",
+        "Stores slash up to half their stock.",
+        "He tried to slash my tires.",
+        "A slash command would be faster.",
+        "Type the forward slash first.",
+        "Put a slash between the two names.",
+        "He made a dash for the door.",
+        "Add a dash of salt and connect the dots.",
+        "I need a dash cam for my car.",
+        "Plan dash B is ready.",
+        "The comma is missing in the second line.",
+        "Use comma separated values.",
+        "She was diagnosed with colon cancer last year.",
+        "He had colon surgery in May.",
+        "There's a colon after the heading.",
+        "Can I get a quote for the new roof by Friday?",
+        "Meet me at the red dot on the map.",
+        "He works at a dot com company.",
+        "We talked about the dot com bubble at dinner.",
+        "I can't underscore enough how important this is.",
+        "These findings underscore problems in the plan.",
+        "Use an underscore instead of a space.",
+        "The hyphen key on my keyboard is stuck.",
+        "Is there a hashtag for the event?",
+        "Which hashtag should we use?",
+        "The at sign is above the two.",
+        "There is a big question mark over the date.",
+        "An open bracket is missing on line ten.",
+        "We're at the store and we'll be home at nine.",
+        "I work at example.com.",
+        "Forward the link to people at example.com.",
+        "It was 3 / 4 full.  Two spaces stay.",
+        "",
+    ] {
+        assert spoken_signs(said) == said
+    }
+}
+
+test "fillers go, with the comma they came with and the words said twice" {
+    for (said, want) in [
+        ("Um, let us uh ship it.", "Let us ship it."),
+        (" um hi", " hi"),
+        ("Keep this, um.", "Keep this."),
+        ("Line one.\nUm, line two.", "Line one.\nLine two."),
+        ("Can you, um, send me the slides before, uh, before lunch?", "Can you send me the slides before lunch?"),
+        ("Yesterday I, um, I finished the export.", "Yesterday I finished the export."),
+        ("We can, um, we can patch it.", "We can patch it."),
+        ("Hey, um, quick question.", "Hey, quick question."),
+        ("A signed copy of the lease, um, proof of insurance, and rent.", "A signed copy of the lease, proof of insurance, and rent."),
+        ("Can you explain, um, why?", "Can you explain why?"),
+        ("Dial 5, uh, 5, 2.", "Dial 5, 5, 2."),
+        ("It's two, um, two, four.", "It's two, two, four."),
+    ] {
+        assert without_fillers(said) == want
+    }
+    for said in ["umbrella is fine", "Take her to the ER.", "Hmm, not sure.", "Mhm.", "Ah, I see.", "A 5 mm screw.", "Um.", "Say \"um\" less.", ""] {
+        assert without_fillers(said) == said
+    }
+}
+
+test "a comma stays after a greeting before a new line" {
+    assert format_spoken_text("Dear team, new line thanks for coming.") == "Dear team,\nthanks for coming."
+    assert format_spoken_text("Best regards, new line Dana") == "Best regards,\nDana"
+    assert format_spoken_text("Milk, new line eggs") == "Milk\neggs"
+}

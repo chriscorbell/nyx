@@ -2,7 +2,7 @@
 /// - Bundle / executable metadata (`hex_mac_bundle_*`, `hex_mac_relaunch_bundle`)
 /// - `HKCU\...\Run` autostart (`hex_mac_login_item_{status,set}`, value `"Nyx"`)
 /// - Desktop actions (`open_url`, `reveal_path`, `trash_path`, `open_settings_pane`, `system_is_dark`)
-/// - Foreground app info & activation (`frontmost_app`, `frontmost_app_name`, `activate_bundle`)
+/// - Foreground app info (`frontmost_app`, `frontmost_app_name`)
 /// - Common Item file dialogs (`pick_open_file`, `pick_save_file`)
 /// - CSPRNG, `lstat` `(dev, ino)`, private NTFS DACL, `realpath`, atomic/private/exclusive writes,
 ///   and the serial async writer thread.
@@ -212,15 +212,6 @@ pub fn win_frontmost_app_name(mut out: [u8]) -> u64 {
         let info = win_frontmost_info(true)
         if !info.ok { return 0 }
         win_write_utf8(info.name, mut out)
-    }
-}
-
-@target(os: "windows")
-@export("hex_mac_activate_bundle")
-pub fn win_activate_bundle(bundle: [u8]) -> u64 {
-    if win_decode_cstr(bundle, 255) is .None { return 0 }
-    provide { WinShim } {
-        if WinShim.activate_app(bundle) != 0 { 1 } else { 0 }
     }
 }
 

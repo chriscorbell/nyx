@@ -1,0 +1,57 @@
+/// What happens to a dictation when it is done: pasted where the cursor is, pasted with a copy
+/// left on the clipboard, or only copied. Zero hex_host imports.
+namespace hex
+
+@derive(Copy, Eq, Show)
+pub enum PasteMode {
+    Paste
+    PasteAndCopy
+    CopyOnly
+}
+
+priv const PASTE_MODE_KEY: str = "paste_mode"
+
+pub fn PasteMode.slug(m: PasteMode) -> str {
+    match m {
+        PasteMode.Paste => "paste"
+        PasteMode.PasteAndCopy => "paste_and_copy"
+        PasteMode.CopyOnly => "copy"
+    }
+}
+
+pub fn PasteMode.from_slug(s: str) -> Option<PasteMode> {
+    let low = std.text.lower(s.trim())
+    if low == "paste" { return .Some(PasteMode.Paste) }
+    if low == "paste_and_copy" { return .Some(PasteMode.PasteAndCopy) }
+    if low == "copy" { return .Some(PasteMode.CopyOnly) }
+    .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn paste_mode_index(m: PasteMode) -> u64 {
+    match m {
+        PasteMode.Paste => 0
+        PasteMode.PasteAndCopy => 1
+        PasteMode.CopyOnly => 2
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn paste_mode_at(i: u64) -> PasteMode {
+    match i {
+        0 => PasteMode.Paste
+        1 => PasteMode.PasteAndCopy
+        _ => PasteMode.CopyOnly
+    }
+}
+
+priv fn paste_mode_labels() -> Vec<str> { ["Paste", "Paste and copy", "Copy"] }
+
+/// One line about the choice, under the setting's name.
+priv fn paste_mode_detail(m: PasteMode) -> str {
+    match m {
+        PasteMode.Paste => "Your clipboard stays as it was"
+        PasteMode.PasteAndCopy => "The text stays on the clipboard too"
+        PasteMode.CopyOnly => "Nyx pastes nothing; you paste it yourself"
+    }
+}

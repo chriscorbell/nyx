@@ -68,7 +68,7 @@ test "ctl protocol parses json/get/set/models/stats/diff/undo/retranscribe & esc
     assert cj.contains("\"sfx_preset\":\"subtle\"") && cj.contains("\"ax_continuation_enabled\":true")
     assert cj.contains("\"live_words_max_width\":420")
     assert !cj.contains("live_words_rim")
-    assert cj.contains("\"keep_mic_open\":true") && cj.contains("\"show_dock_icon\":true") && cj.contains("\"hud_visible\":true")
+    assert cj.contains("\"keep_mic_open\":false") && cj.contains("\"show_menu_bar_icon\":true") && cj.contains("\"paste_mode\":\"paste\"") && cj.contains("\"show_dock_icon\":true") && cj.contains("\"hud_visible\":true")
     assert cj.contains("\"cancel_hotkey\":\"esc\"")
 }
 
@@ -346,10 +346,10 @@ test "default_home_dir_for_exe isolates Release from Dev and CLI" {
 }
 
 test "ctl framing separates reply status from free-form text" {
-    let (f1, r1) = ctl_unwrap_framed("framed get stop_phrase_text\n")
-    assert f1 == .Framed && r1 == "get stop_phrase_text"
-    let (f2, r2) = ctl_unwrap_framed("get stop_phrase_text\n")
-    assert f2 == .Raw && r2 == "get stop_phrase_text\n"
+    let (f1, r1) = ctl_unwrap_framed("framed get meetings_output_folder\n")
+    assert f1 == .Framed && r1 == "get meetings_output_folder"
+    let (f2, r2) = ctl_unwrap_framed("get meetings_output_folder\n")
+    assert f2 == .Raw && r2 == "get meetings_output_folder\n"
     assert ctl_frame_reply(.Framed, false, "err on the side of caution\n") == "ok\nerr on the side of caution\n"
     assert ctl_frame_reply(.Framed, true, "err invalid id\n") == "err\nerr invalid id\n"
     assert ctl_frame_reply(.Raw, true, "err invalid id\n") == "err invalid id\n"

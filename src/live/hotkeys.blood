@@ -544,8 +544,7 @@ priv fn drain_hotkeys_with(
             }
             _ => raw_rk
         }
-        let step_active = if rk is RawKeyEvent.KeyDown { code, .. } && code == KEY_ESCAPE { if !ls.cancel_uses_escape || ls.labs.cancel_any_mode { active } else { esc_recording } } else { active }
-        match ls.matcher.step(rk, step_active) {
+        match ls.matcher.step(rk, active) {
             HotkeyAction.Start { emit_chord_breaker, .. } => {
                 if emit_chord_breaker && hk != 0 { host_hotkey_post_chord_breaker(ls.mod_mask) }
                 active = true

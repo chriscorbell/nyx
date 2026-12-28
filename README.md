@@ -17,8 +17,10 @@ downloaded until you click Update. A build you make yourself never checks.
 ## What it does today
 
 - **Dictate anywhere.** Hold a shortcut, or double-tap for hands-free. The words appear as you speak.
-- **Clean up speech.** Fixes capitals and spacing. On macOS it can also remove filler words, false
-  starts and spoken corrections, and format numbers and emails.
+- **Clean up speech.** Fixes capitals and spacing, and takes out "um" and "uh". On macOS it can also remove
+  false starts and spoken corrections, and format numbers.
+- **Say the signs.** "Slash compact" becomes `/compact`, "main dot py" becomes `main.py`, "dana at example dot
+  com" becomes an address, and "new line" starts one. "Slash the budget" stays as it is. English only.
 - **Say it better.** An optional language model on your computer turns the way you talk into clear writing:
   no rambling, no repeats, nothing you took back, and lists where you listed things. Setup suggests a model
   that suits your hardware. Every rewrite is checked against what you said. When a number, name or meaning

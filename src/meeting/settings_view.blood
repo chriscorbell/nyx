@@ -1,0 +1,158 @@
+/// The Settings page inside Meetings: rows, drawing and clicks. Zero hex_host imports.
+namespace hex
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_settings_card1_rows() -> u64 {
+    4 + (if meeting_timer_supported() { 1 } else { 0 }) + (if meeting_calendar_supported() { 1 } else { 0 })
+}
+
+/// The menu bar shows a running time next to the icon only on a Mac.
+@budget(max_heap_allocs: 0)
+priv fn meeting_timer_supported() -> bool { std.os.macos() }
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_calendar_row() -> u64 { if meeting_timer_supported() { 5 } else { 4 } }
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_settings_card1_rect(st: HistoryUiState) -> ui.Rect { ui.Rect.new(pane_content_x(st.width), DS_HEADER_H - st.page_scroll, pane_content_w(st.width), DS_ROW_H * meeting_settings_card1_rows().to_f32()) }
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_settings_card2_rect(st: HistoryUiState) -> ui.Rect {
+    let c1 = meeting_settings_card1_rect(st)
+    ui.Rect.new(c1.x, c1.y + c1.h + DS_SECTION_GAP, c1.w, DS_ROW_H * (5 + summary_setting_rows(st)).to_f32())
+}
+
+priv fn meeting_settings_bottom(st: HistoryUiState) -> f32 {
+    DS_HEADER_H + DS_ROW_H * meeting_settings_card1_rows().to_f32() + DS_SECTION_GAP + DS_ROW_H * (5 + summary_setting_rows(st)).to_f32() + 24.0
+}
+
+priv fn settings_provider_entry(idx: u64) -> (str, str) {
+    match idx {
+        0 => ("com.tinyspeck.slackmacgap", "Slack huddles")
+        1 => ("us.zoom.xos", "Zoom")
+        _ => ("com.brave.Browser", "Browser calls")
+    }
+}
+
+priv fn meeting_settings_click(st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
+    let c1 = meeting_settings_card1_rect(st)
+    if rect_contains(slop(row_switch_rect(group_row_rect(c1, 0, DS_ROW_H)), 4.0), x, y) {
+        return wrap_m_act(.SetEnabled { enabled: !st.meetings.settings.enabled })
+    }
+    let pseg = row_segmented_rect(group_row_rect(c1, 1, DS_ROW_H), meeting_policy_labels())
+    if segment_at(slop(pseg, 3.0), meeting_policy_labels(), x, y) is .Some(pi) {
+        return wrap_m_act(.SetDefaultPolicy { policy: meeting_policy_at(pi) })
+    }
+    if rect_contains(slop(row_switch_rect(group_row_rect(c1, 2, DS_ROW_H)), 4.0), x, y) {
+        return wrap_m_act(.ToggleStopOnEnd)
+    }
+    let rseg = row_segmented_rect(group_row_rect(c1, 3, DS_ROW_H), meeting_retention_labels())
+    if segment_at(slop(rseg, 3.0), meeting_retention_labels(), x, y) is .Some(ri) {
+        return wrap_m_act(.SetRetention { retention: meeting_retention_at(ri) })
+    }
+    if meeting_timer_supported() && rect_contains(slop(row_switch_rect(group_row_rect(c1, 4, DS_ROW_H)), 4.0), x, y) {
+        return wrap_m_act(.ToggleMenuBarTimer)
+    }
+    if meeting_calendar_supported() {
+        let crow = group_row_rect(c1, meeting_calendar_row(), DS_ROW_H)
+        if !st.meetings.calendar_ok && rect_contains(crow, x, y) {
+            return wrap_m_act(.RequestCalendarPermission)
+        }
+    }
+    let c2 = meeting_settings_card2_rect(st)
+    if rect_contains(slop(row_switch_rect(group_row_rect(c2, 0, DS_ROW_H)), 4.0), x, y) {
+        return wrap_m_act(.ToggleDescriptiveFilenames)
+    }
+    if rect_contains(slop(row_switch_rect(group_row_rect(c2, 1, DS_ROW_H)), 4.0), x, y) {
+        return wrap_m_act(.ToggleSpeakerNames)
+    }
+    let first_app = 2 + summary_setting_rows(st)
+    if first_app > 2 && rect_contains(slop(row_switch_rect(group_row_rect(c2, 2, DS_ROW_H)), 4.0), x, y) { return wrap_m_act(.Summary { act: .ToggleAutomatic }) }
+    for pi in 0..3u64 {
+        let (pkey, plbl) = settings_provider_entry(pi)
+        let prow = group_row_rect(c2, first_app + pi, DS_ROW_H)
+        if rect_contains(prow, x, y) && x >= prow.x + prow.w - 130.0 {
+            return wrap_m_act(.CycleProviderPolicy { key: pkey, label: plbl })
+        }
+    }
+    .None
+}
+
+priv fn draw_meetings_settings(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
+    let clip = page_clip(st.width, st.height)
+    let c1 = meeting_settings_card1_rect(st)
+    draw_group(mut fb, c1, clip, pal)
+    draw_group_separators(mut fb, c1, meeting_settings_card1_rows(), DS_ROW_H, clip, pal)
+
+    let r0 = group_row_rect(c1, 0, DS_ROW_H)
+    draw_row_text(mut fb, mut tb, r0, r0.w - 90.0, clip, "Automatic call detection", "", pal)
+    let sw0 = row_switch_rect(r0)
+    draw_switch(mut fb, sw0, clip, if st.meetings.settings.enabled { 1.0 } else { 0.0 }, 0.0, st.pointer.on(sw0), pal)
+
+    let r1 = group_row_rect(c1, 1, DS_ROW_H)
+    draw_row_text(mut fb, mut tb, r1, r1.w * 0.5, clip, "When a call starts", "", pal)
+    let plbls = meeting_policy_labels()
+    let pseg = row_segmented_rect(r1, plbls)
+    let phov: Option<u64> = if st.pointer.on(pseg) is .Idle { .None } else { segment_at(pseg, plbls, st.pointer.hover_x, st.pointer.hover_y) }
+    draw_segmented(mut fb, mut tb, pseg, clip, plbls, meeting_policy_index(st.meetings.settings.default_policy).to_f32(), Option<u64>.None, phov, pal.control_well, pal)
+
+    let r2 = group_row_rect(c1, 2, DS_ROW_H)
+    draw_row_text(mut fb, mut tb, r2, r2.w - 90.0, clip, "Stop when call ends", "", pal)
+    let sw2 = row_switch_rect(r2)
+    draw_switch(mut fb, sw2, clip, if st.meetings.settings.stop_when_call_ends { 1.0 } else { 0.0 }, 0.0, st.pointer.on(sw2), pal)
+
+    let r3 = group_row_rect(c1, 3, DS_ROW_H)
+    draw_row_text(mut fb, mut tb, r3, r3.w * 0.5, clip, "Audio retention", "", pal)
+    let rlbls = meeting_retention_labels()
+    let rseg = row_segmented_rect(r3, rlbls)
+    let rhov: Option<u64> = if st.pointer.on(rseg) is .Idle { .None } else { segment_at(rseg, rlbls, st.pointer.hover_x, st.pointer.hover_y) }
+    draw_segmented(mut fb, mut tb, rseg, clip, rlbls, meeting_retention_index(st.meetings.settings.effective_retention()).to_f32(), Option<u64>.None, rhov, pal.control_well, pal)
+
+    if meeting_timer_supported() {
+        let rt = group_row_rect(c1, 4, DS_ROW_H)
+        draw_row_text(mut fb, mut tb, rt, rt.w - 90.0, clip, "Show recording time in the menu bar", "", pal)
+        let swt = row_switch_rect(rt)
+        draw_switch(mut fb, swt, clip, if st.meetings.settings.menu_bar_timer { 1.0 } else { 0.0 }, 0.0, st.pointer.on(swt), pal)
+    }
+
+    if meeting_calendar_supported() {
+        let r4 = group_row_rect(c1, meeting_calendar_row(), DS_ROW_H)
+        draw_row_text(mut fb, mut tb, r4, r4.w - 110.0, clip, "Calendar access", "", pal)
+        let r4cy = r4.y + r4.h * 0.5
+        if st.meetings.calendar_ok {
+            push_text(mut fb, mut tb, text_line(r4.x + r4.w - DS_ROW_PX - 80.0, r4cy, 80.0, DS_FONT_SUB), clip, "Allowed", DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_secondary)
+        } else {
+            let cbw = push_button_w("", "Allow")
+            let cbr = ui.Rect.new(r4.x + r4.w - DS_ROW_PX - cbw, r4cy - DS_BUTTON_H * 0.5, cbw, DS_BUTTON_H)
+            draw_push_button(mut fb, mut tb, cbr, clip, "", "Allow", ButtonTone.OnCard, st.pointer.on(cbr), pal)
+        }
+    }
+
+    let c2 = meeting_settings_card2_rect(st)
+    draw_section_label(mut fb, mut tb, c2, clip, "Transcripts & Apps", pal)
+    draw_group(mut fb, c2, clip, pal)
+    draw_group_separators(mut fb, c2, 5 + summary_setting_rows(st), DS_ROW_H, clip, pal)
+
+    let t0 = group_row_rect(c2, 0, DS_ROW_H)
+    draw_row_text(mut fb, mut tb, t0, t0.w - 90.0, clip, "Descriptive Markdown filenames", "", pal)
+    let tsw0 = row_switch_rect(t0)
+    draw_switch(mut fb, tsw0, clip, if st.meetings.settings.descriptive_filenames { 1.0 } else { 0.0 }, 0.0, st.pointer.on(tsw0), pal)
+
+    let t1 = group_row_rect(c2, 1, DS_ROW_H)
+    draw_row_text(mut fb, mut tb, t1, t1.w - 90.0, clip, "Use speaker names in turns", "", pal)
+    let tsw1 = row_switch_rect(t1)
+    draw_switch(mut fb, tsw1, clip, if st.meetings.settings.speaker_names { 1.0 } else { 0.0 }, 0.0, st.pointer.on(tsw1), pal)
+
+    let first_app = 2 + summary_setting_rows(st)
+    if first_app > 2 { draw_summary_setting(mut fb, mut tb, st, group_row_rect(c2, 2, DS_ROW_H), clip, pal) }
+
+    for pi in 0..3u64 {
+        let (pkey, plbl) = settings_provider_entry(pi)
+        let prow = group_row_rect(c2, first_app + pi, DS_ROW_H)
+        draw_row_text(mut fb, mut tb, prow, prow.w - 130.0, clip, plbl, "", pal)
+        let pol = st.meetings.settings.policy_for(pkey)
+        let bw = push_button_w("", pol.label())
+        let br = ui.Rect.new(prow.x + prow.w - DS_ROW_PX - bw, prow.y + (prow.h - DS_BUTTON_H) * 0.5, bw, DS_BUTTON_H)
+        draw_push_button(mut fb, mut tb, br, clip, "", pol.label(), ButtonTone.OnCard, st.pointer.on(br), pal)
+    }
+}

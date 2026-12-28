@@ -1,0 +1,152 @@
+/// What is left of a dictation when it is done or called off, and what the live app does in between.
+namespace hex
+
+test "a canceled dictation leaves nothing behind" {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+        for finalizing in [false, true] {
+            let tmp = std.r#test.TempDir.with_prefix("bh-cancel-")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let db = history_open_memory()?
+            defer { bsqlite.Database.close(move db) }
+            let app = new_test_app(mut db, tmp.path())
+            app.settings.save_audio_enabled = true
+            app.settings.recordings_dir = "${tmp.path()}/recordings"
+            app.audio.captured_16k = Vec.filled(16_000, 0.1f32)
+            let _ = app.machine.step(.AudioLevel { peak: 0.3, rms: 0.12, speech: true, quiet: false, sample_count: 6_400, t_ns: 200 * NS_PER_MS })
+            if finalizing {
+                let _ = app.machine.step(.StopRequested { t_ns: 300 * NS_PER_MS })
+                let _ = app.machine.step(.Tick { t_ns: 600 * NS_PER_MS })
+                assert app.machine.phase == .Finalizing
+                app.hud.last_raw_asr = "words that were heard"
+            }
+            live_step_events(mut app, [Event.CancelRequested { t_ns: 700 * NS_PER_MS }], .Authorized, 700 * NS_PER_MS, mut db)
+            // The speech model may still answer after that.
+            live_step_events(mut app, [Event.OfflineFinished { gen: 1, text: "words that were heard", ok: true, t_ns: 800 * NS_PER_MS }], .Authorized, 800 * NS_PER_MS, mut db)
+            assert app.machine.phase == .Idle && app.pending_paste is .None && app.hud.last_raw_asr == ""
+            let (rows, _) = history_stats(mut db)?
+            assert rows == 0
+            assert !(std.sys.Fs.exists(app.settings.recordings_dir) ?? false)
+        }
+    }
+}
+
+test "finished text is pasted, pasted with a copy, or only copied" {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-paste-mode-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for (mode, pastes, restored) in [(PasteMode.Paste, 1u64, true), (PasteMode.PasteAndCopy, 1u64, false), (PasteMode.CopyOnly, 0u64, false)] {
+            assert PasteMode.from_slug(mode.slug()) == .Some(mode) && paste_mode_at(paste_mode_index(mode)) == mode
+            let db = history_open_memory()?
+            defer { bsqlite.Database.close(move db) }
+            let app = new_test_app(mut db, tmp.path())
+            assert app.settings.paste_mode is .Paste
+            let reload = false
+            assert ctl_set_setting(mut app, "paste_mode", mode.slug(), false, 0, mut db, mut reload) == "ok paste_mode=${mode.slug()}\n"
+            assert ctl_get_setting(app, "paste_mode", mut db) == "${mode.slug()}\n"
+
+            let pb = pb_memory("what was copied before")
+            let cw = FixWatch.new()
+            let evs: Vec<Event> = []
+            execute_paste_now(mut app, "new words", 900 * NS_PER_MS, 800 * NS_PER_MS, "com.test", "", mut evs, mut pb)
+            assert evs.len() == 0 && pb.mem.pastes.len() == pastes && pb.mem.content == "new words"
+            live_step_post_paste_with(mut app, mut cw, 2_000 * NS_PER_MS, mut db, mut pb)
+            assert pb.mem.content == (if restored { "what was copied before" } else { "new words" })
+        }
+        assert validate_setting_kv("paste_mode", "maybe") is .Err
+    }
+}
+
+test "the speech model rests only on a computer with little memory" {
+    let minute: u64 = 60_000_000_000
+    assert model_may_rest(8, minute, 16 * minute)
+    assert !model_may_rest(8, minute, 15 * minute)
+    assert !model_may_rest(16, minute, 90 * minute)
+    // An unknown size counts as enough, and a clock that ran backwards isn't a pause.
+    assert !model_may_rest(0, minute, 90 * minute)
+    assert !model_may_rest(8, 90 * minute, minute)
+}
+
+test "the menu bar icon can be hidden on a Mac" {
+    assert (SettingsSnap {}).show_menu_bar_icon && hide_menu_bar_icon_supported() == std.os.macos()
+    assert validate_setting_kv("show_menu_bar_icon", "off") == .Ok("0")
+    assert validate_setting_kv("show_menu_bar_icon", "sometimes") is .Err
+
+    let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
+    snap.dock_icon_available = true
+    let rows = general_pref_count(snap)
+    snap.menu_bar_icon_available = true
+    assert general_pref_count(snap) == rows + 1 && general_pref_kind_for(snap, 1) == .DockIcon && general_pref_kind_for(snap, 2) == .MenuBarIcon
+    let st = HistoryUiState.new()
+    st.height = 960.0
+    let sw = row_switch_rect(general_pref_row(general_layout(st.width, snap, general_open_target(st)), 2))
+    assert general_click(mut st, snap, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5) == .ToggleShowMenuBarIcon
+    st.find.field.set("show menu bar icon")
+    let found = find_build_entries_for(st, .Mac)
+    assert found.len() >= 1 && found[0].title == "Show menu bar icon"
+    assert find_build_entries_for(st, .Linux).is_empty() && find_build_entries_for(st, .Windows).is_empty()
+
+    // Hex stored it the other way around.
+    let hidden = parse_hex_settings_json(r#"{"labs":{"hide_menu_bar_icon":true}}"#)
+    assert hidden.hide_menu_bar_icon == .Some(true)
+    assert parse_hex_settings_json(r#"{"labs":{"hide_menu_bar_icon":"yes"}}"#).hide_menu_bar_icon is .None
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-menubar-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        assert app.settings.show_menu_bar_icon
+        let applied = apply_hex_import_preview(hidden, mut db)?
+        assert applied.settings_applied == 1 && history_get_setting(mut db, "show_menu_bar_icon")? == .Some("0")
+        let _ = sync_live_hex_import_preview(mut app, hidden, applied, mut db)
+        assert !app.settings.show_menu_bar_icon && ctl_get_setting(app, "show_menu_bar_icon", mut db) == "0\n"
+        let evs: Vec<Event> = []
+        apply_history_action(mut app, .ToggleShowMenuBarIcon, 0, mut db, mut evs)
+        assert app.settings.show_menu_bar_icon && history_get_setting(mut db, "show_menu_bar_icon")? == .Some("1")
+    }
+}
+
+test "shortcuts sheet generated from single table, opens on Cmd+/, filters, and closes on Esc" {
+    let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
+    assert shortcuts_build_entries(snap, "").len() > 25
+    let on_mac = shortcuts_build_entries_for(snap, "go to modes", .Mac)
+    assert on_mac.len() == 2 && on_mac[0].is_header && on_mac[1].keys == "⌘6"
+    let on_linux = shortcuts_build_entries_for(snap, "go to modes", .Linux)
+    assert on_linux.len() == 2 && on_linux[1].keys == "Ctrl+6"
+
+    let st = HistoryUiState.new()
+    provide { ui.WindowHost } {
+        assert companion_dispatch(mut st, 0, snap, w1k(47i32, 1u32)) == .None && st.shortcuts.open
+        let _ = companion_dispatch(mut st, 0, snap, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0i32, b: 108i32, t_ns: 0u64 })
+        assert st.shortcuts.field.value == "l"
+        // First Esc clears filter, second closes sheet.
+        let _ = companion_dispatch(mut st, 0, snap, w1k(27i32, 0u32))
+        assert st.shortcuts.open && st.shortcuts.field.value == ""
+        let _ = companion_dispatch(mut st, 0, snap, w1k(27i32, 0u32))
+        assert !st.shortcuts.open
+        // Cmd+6 is the last page.
+        assert companion_dispatch(mut st, 0, snap, w1k(54i32, 1u32)) == .None && st.tab is .Modes
+        assert companion_dispatch(mut st, 0, snap, w1k(55i32, 1u32)) == .None && st.tab is .Modes
+        // Sidebar Shortcuts button opens sheet and clears mouse_down.
+        let sr = sidebar_shortcuts_rect(st.height)
+        assert companion_dispatch(mut st, 0, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((sr.x + 12.0) * 16.0).to_i32(), b: ((sr.y + 12.0) * 16.0).to_i32(), t_ns: 0u64 }) == .None
+        assert st.shortcuts.open && !st.pointer.mouse_down
+    }
+}
+
+test "the time next to the menu bar icon is a switch in the Meetings settings on a Mac" {
+    assert (MeetingSettings {}).menu_bar_timer
+    let st = HistoryUiState.new()
+    st.width = DS_WINDOW_W
+    st.height = 1200.0
+    st.tab = .Meetings
+    st.meetings.subview = .Settings
+    let fb = ui.engine.FrameBuffers.new()
+    let tb: Vec<u8> = []
+    draw_meetings_settings(mut fb, mut tb, st, ui.Rect.new(0.0, 0.0, st.width, st.height), Palette.dark())
+    let drawn = std.text.from_utf8(tb) ?? ""
+    assert drawn.contains("Show recording time in the menu bar") == std.os.macos()
+    let sw = row_switch_rect(group_row_rect(meeting_settings_card1_rect(st), 4, DS_ROW_H))
+    let hit = meeting_settings_click(st, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5)
+    assert (hit == wrap_m_act(.ToggleMenuBarTimer)) == std.os.macos()
+}

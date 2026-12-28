@@ -80,6 +80,7 @@ priv fn load_meeting_settings(mut db: bsqlite.Database, db_path: str) -> Meeting
         providers,
         retention: ret_opt,
         show_recording_indicator: show_ind,
+        menu_bar_timer: load_bool_setting(mut db, "meetings_menu_bar_timer", true),
         stop_when_call_ends: stop_end,
         speaker_names: spk,
         write_notes: load_bool_setting(mut db, "meetings_write_notes", true),
@@ -96,6 +97,7 @@ priv fn save_meeting_settings(mut db: bsqlite.Database, s: MeetingSettings) need
         let ret_val = match s.retention { .Some(r) => r.slug(), .None => "" }
         history_set_setting(mut db, "meetings_retention", ret_val)?
         history_set_setting(mut db, "meetings_indicator", bool_setting_str(s.show_recording_indicator))?
+        history_set_setting(mut db, "meetings_menu_bar_timer", bool_setting_str(s.menu_bar_timer))?
         history_set_setting(mut db, "meetings_stop_on_end", bool_setting_str(s.stop_when_call_ends))?
         history_set_setting(mut db, "meetings_speaker_names", bool_setting_str(s.speaker_names))?
         history_set_setting(mut db, "meetings_write_notes", bool_setting_str(s.write_notes))?
@@ -486,7 +488,6 @@ pub fn LiveMeetingRuntime.new(settings: MeetingSettings, meetings_root: str) -> 
     }
 }
 
-
 priv fn start_live_meeting(
     mut rt: LiveMeetingRuntime,
     title: Option<str>,
@@ -572,7 +573,6 @@ pub fn LiveMeetingRuntime.release_writer(mut rt: LiveMeetingRuntime) needs { std
         rt.writer = .None
     }
 }
-
 
 priv fn stop_live_meeting(mut rt: LiveMeetingRuntime, now_ms: u64) -> Result<str, str>
     needs { std.sys.Fs, hex_host.AudioHost }

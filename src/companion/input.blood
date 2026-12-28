@@ -136,9 +136,7 @@ pub struct HistoryUiState {
     priv modes: ModesUiState = ModesUiState {}
     priv find: FindPopoverState = FindPopoverState {}
     priv shortcuts: ShortcutsSheetState = ShortcutsSheetState {}
-    priv labs_ui: LabsUiState = LabsUiState {}
     priv onboarding: OnboardingState = OnboardingState {}
-    priv stop_phrase_text: str = DEFAULT_STOP_PHRASE
     priv app_name: str = "Nyx"
     priv app_version: str = HEX_VERSION
     priv dirty: bool = true
@@ -168,6 +166,7 @@ priv enum HistoryUiAction {
     SetHudStyle { index: u64 }
     ToggleLoginItem
     ToggleShowDockIcon
+    ToggleShowMenuBarIcon
     ToggleAvoidBtHfp
     ToggleKeepMicOpen
     ToggleSaveAudio
@@ -199,7 +198,6 @@ priv enum HistoryUiAction {
     ExtraSettings { act: ExtraSettingsAction }
     VocabV2 { act: VocabV2Action }
     Modes { act: ModesUiAction }
-    Labs { act: LabsAction }
     Onboarding { act: OnboardingAction }
     Close
     Quit
@@ -217,7 +215,6 @@ priv fn page_content_bottom(st: HistoryUiState, snap: SettingsSnap) -> f32 {
         WindowTab.Vocabulary => vocab_content_bottom(st)
         WindowTab.Meetings => meetings_page_content_bottom(st)
         WindowTab.Modes => modes_content_bottom_for(st.modes, st.width)
-        WindowTab.Labs => labs_content_bottom(st.width, snap)
         _ => 0.0
     }
 }
@@ -352,7 +349,6 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
     if st.find.open && ev.kind != ui.engine.EV_RESIZE {
         return find_popover_dispatch(mut st, host, ev)
     }
-    if labs_pane_field_event(mut st, host, ev) is .Some(action) { return action }
     if st.field_event(host, ev) is .Some(action) { return action }
     if ev.kind == ui.engine.EV_QUIT {
         return .Close
@@ -424,7 +420,6 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
             WindowTab.History => history_click(mut st, x, y)
             WindowTab.Meetings => meetings_click(mut st, snap, x, y)
             WindowTab.Modes => match modes_pane_click(st.width, st.height, st.page_scroll, st.modes, x, y) { .Some(act) => .Modes { act }, .None => .None }
-            WindowTab.Labs => match labs_pane_click(mut st, snap, x, y) { .Some(act) => .Labs { act }, .None => .None }
         }
     }
     let has_cmd = (ev.mods & 1u32) != 0u32
@@ -433,7 +428,7 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         let code = ev.a
         if snap.recording_hotkey { return general_key(mut st, snap, code) }
         if cmd_only && code == 44i32 { return set_tab(mut st, .General) } // Cmd+,
-        if cmd_only && code >= 49i32 && code < 49i32 + WINDOW_TAB_COUNT.to_i32() { return set_tab(mut st, window_tab_at((code - 49i32).to_u64())) } // Cmd+1..7
+        if cmd_only && code >= 49i32 && code < 49i32 + WINDOW_TAB_COUNT.to_i32() { return set_tab(mut st, window_tab_at((code - 49i32).to_u64())) } // Cmd+1..6
         if cmd_only && (code == 102i32 || code == 70i32) { // Cmd+F fallback opens Find (History/Meetings already handle it)
             st.blur_fields()
             st.find.open_reset()
@@ -467,7 +462,6 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
                     } else { .Close }
                 } else { .None }
             }
-            WindowTab.Labs => if code == 27i32 { .Close } else { .None }
         }
     }
     .None

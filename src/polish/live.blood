@@ -3,10 +3,12 @@ namespace hex
 
 /// Finishes a dictation: through the model when one is running and the text is worth it, and with the
 /// cleaned-up text otherwise. `raw` is what the speech model heard and `cleaned` what basic cleanup made.
-/// Names and tech words that it clearly misspelled are fixed in both.
+/// Names and tech words that it clearly misspelled are fixed in both. The model takes out "um" by itself.
 priv fn live_finish_text(mut app: LiveRuntime, raw: str, cleaned: str, gen: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>) {
     let english = cleanup_is_english(app.settings.model_lang, app.settings.model_label)
-    let simpler = if english { known_words(cleaned, app.machine.replacements.view_of(), app.polish.screen.view_of()).text } else { cleaned.clone() }
+    let tidy = english && app.settings.cleanup_enabled && app.polish.allowed && !(app.polish.style is .Verbatim)
+    let plain = if tidy { without_fillers(cleaned) } else { cleaned.clone() }
+    let simpler = if english { known_words(plain, app.machine.replacements.view_of(), app.polish.screen.view_of()).text } else { plain }
     let wanted = polish_on(app) && english
         && gen == app.machine.gen && !events_has_cancel(events.view_of())
     if !wanted || !polish_wants(raw) {
@@ -14,7 +16,8 @@ priv fn live_finish_text(mut app: LiveRuntime, raw: str, cleaned: str, gen: u64,
         emit_cleanup_finished(is_stream, gen, simpler, now_ns, mut events)
         return
     }
-    app.polish.ask(gen, is_stream, known_words(raw, app.machine.replacements.view_of(), app.polish.screen.view_of()), simpler, now_ns)
+    // The model lays the text out around the line breaks that were said.
+    app.polish.ask(gen, is_stream, known_words(format_spoken_text(raw), app.machine.replacements.view_of(), app.polish.screen.view_of()), simpler, now_ns)
 }
 
 /// Whether dictations go through the writing model.
@@ -39,7 +42,7 @@ priv fn polish_is_pending(app: LiveRuntime) -> bool { app.polish.job is .Some }
 priv fn polish_launch(mut app: LiveRuntime) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     app.polish.exe_path = host_self_path()
     app.polish.server_path = host_polish_server_path(app.polish.exe_path)
-    if app.polish.server_path.len() > 0 { app.settings.polish.hardware = host_polish_hardware() }
+    app.settings.polish.hardware = host_polish_hardware()
     polish_sync_model(mut app)
     if app.settings.polish.chosen is .Some(slot) {
         std.sys.Stdio.eprintln("[nyx] polish model=${slot} engine=${app.settings.polish.available} on_disk=${app.settings.polish.has(slot)}")

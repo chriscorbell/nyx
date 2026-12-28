@@ -29,6 +29,8 @@ pub enum PolishSlipKind {
     /// A "not" is gone, but the same thing was also said without one, so it may be right.
     MaybeNot
     LostName
+    /// A path, address, command or tag that isn't written the way it was: "claude.ai" became "Claude".
+    LostCode
     /// "Maybe", "probably" and the like.
     LostHedge
     /// "If", "until", "only" and other small words a sentence turns on.
@@ -40,6 +42,8 @@ pub enum PolishSlipKind {
     /// Nothing is left of a whole stretch of speech.
     LostPart
     LostQuestion
+    /// Every line break the speaker asked for is gone.
+    LostBreak
     KeptCorrection
     KeptFiller
 }
@@ -62,6 +66,8 @@ priv fn polish_slip_name(kind: PolishSlipKind) -> str {
         .LostNot => "lost not"
         .MaybeNot => "maybe lost not"
         .LostName => "lost name"
+        .LostCode => "changed a path or address"
+        .LostBreak => "lost a line break"
         .LostHedge => "lost maybe"
         .LostWord => "lost small word"
         .Joined => "joined a correction"
@@ -187,6 +193,8 @@ priv struct PolishSide {
     toks: Vec<str>
     /// The words only this side has. One of these can be another spelling of a word on the other side.
     alone: Vec<str> = []
+    /// The signs this side has more of than the other, such as a new "/".
+    signs: str = ""
     stems: Vec<str>
     glue: str
     nums: Vec<str>
@@ -210,7 +218,7 @@ priv fn PolishSide.read(text: str) -> PolishSide {
 
 /// Whether `w` is said here in some form, or written as a sign or a digit.
 priv fn PolishSide.says(s: PolishSide, w: str) -> bool {
-    polish_has(s.stems.view_of(), polish_stem(w)) || s.glue.contains(w) || polish_sign_for(w, s.text)
+    polish_has(s.stems.view_of(), polish_stem(w)) || s.glue.contains(w) || polish_sign_for(w, s.text) || polish_sign_named(w, s.signs)
         || polish_near(w, s.alone.view_of()) || (polish_ordinal(w) is .Some(n) && polish_has(s.nums.view_of(), n))
 }
 
@@ -261,9 +269,18 @@ priv fn polish_slips(before: str, after: str) -> Vec<PolishSlip> {
     for cue in ["scratch that", "no wait", "no, wait"] {
         if low_a.contains(cue) && low_b.contains(cue) { out.push(PolishSlip { kind: .KeptCorrection }) }
     }
+    let codes: Vec<str> = []
+    for code in polish_codes(before) { if !polish_writes_code(low_b, code) && !polish_has(codes.view_of(), code) { codes.push(code.clone()) } }
+    if codes.len() > 0 {
+        let back = polish_taken_back(before)
+        codes = polish_still_meant(codes.view_of(), back.view_of())
+        if codes.len() > 0 { out.push(PolishSlip { kind: .LostCode, words: codes }) }
+    }
+    if before.trim().contains("\n") && !after.contains("\n") { out.push(PolishSlip { kind: .LostBreak }) }
     if a.toks == b.toks { return out }
     for t in a.toks { if !polish_has(b.toks.view_of(), t) { a.alone.push(t.clone()) } }
     for t in b.toks { if !polish_has(a.toks.view_of(), t) { b.alone.push(t.clone()) } }
+    b.signs = polish_new_signs(before, after)
     let back = polish_taken_back(before)
     polish_number_slips(a, b, back.view_of(), listed, mut out)
     polish_not_slips(a, b, polish_stems(back.view_of()).view_of(), mut out)
@@ -273,6 +290,17 @@ priv fn polish_slips(before: str, after: str) -> Vec<PolishSlip> {
     if polish_any_in(" um umm uh uhh erm ", b.toks.view_of()) { out.push(PolishSlip { kind: .KeptFiller }) }
     let floor: u64 = if back.len() > 0 { 20 } else { 30 }
     if a.toks.len() > 6 && b.toks.len() * 100 < a.toks.len() * floor { out.push(PolishSlip { kind: .MuchShorter }) }
+    out
+}
+
+/// The `codes` without the ones the speaker took back.
+priv fn polish_still_meant(codes: [str], back: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for code in codes {
+        let gone = false
+        for t in polish_tokens(code) { if polish_has(back, t) { gone = true } }
+        if !gone { out.push(code.clone()) }
+    }
     out
 }
 

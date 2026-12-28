@@ -99,8 +99,8 @@ priv fn json_is_complete_object(src: str) -> bool {
 }
 
 /// Pure parser for a real Hex `history.json` payload (never touches disk).
-/// Returns `(records, skipped_empty, skipped_cancelled)`.
-priv fn parse_hex_history_json(src: str, include_cancelled: bool) -> Result<(Vec<HexHistoryRecord>, u64, u64), str> {
+/// Returns `(records, skipped_empty, skipped_cancelled)`: a canceled dictation is never brought over.
+priv fn parse_hex_history_json(src: str) -> Result<(Vec<HexHistoryRecord>, u64, u64), str> {
     let bytes: [u8] = src
     let scan = std.json.Cursor.new(bytes)
     let valid_obj: bool = try {
@@ -146,7 +146,7 @@ priv fn parse_hex_history_json(src: str, include_cancelled: bool) -> Result<(Vec
             skipped_empty += 1
             continue
         }
-        if rec.cancelled && !include_cancelled {
+        if rec.cancelled {
             skipped_cancelled += 1
             continue
         }
@@ -221,7 +221,6 @@ priv fn import_hex_history_into_db(
 priv fn import_hex_history_from_path(
     path: str,
     mut db: bsqlite.Database,
-    include_cancelled: bool,
 ) -> Result<HexHistoryImportStats, str> needs { std.sys.Fs } {
     let raw_bytes = match read_file_bounded_bytes(path, MAX_HEX_HISTORY_BYTES) {
         .Ok(b) => b
@@ -234,7 +233,7 @@ priv fn import_hex_history_from_path(
     } catch {
         Malformed { .. } => return .Err("Hex history.json is not valid UTF-8")
     }
-    let (records, skipped_empty, skipped_cancelled) = match parse_hex_history_json(raw, include_cancelled) {
+    let (records, skipped_empty, skipped_cancelled) = match parse_hex_history_json(raw) {
         .Ok(v) => v
         .Err(e) => return .Err("invalid Hex history.json: ${e}")
     }
@@ -352,7 +351,7 @@ priv fn import_live_from_hex_dir(
     let hist_path = path_join(hex_data_dir, "history.json")
     if !hex_import_path_missing(hist_path) {
         out.saw_history = true
-        match import_hex_history_from_path(hist_path, mut db, false) {
+        match import_hex_history_from_path(hist_path, mut db) {
             .Ok(st) => {
                 out.history = st
                 if st.imported > 0 { app.menu.last_refresh_ns = 0 }

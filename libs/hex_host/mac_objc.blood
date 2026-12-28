@@ -1,6 +1,6 @@
 /// Pure-Blood macOS host leaf bridges built on `pkg/objc` (Phase 6a):
 /// - Bundle metadata (`hex_mac_bundle_{short_version,id,path,executable_path}`)
-/// - Workspace & pasteboard (`hex_mac_frontmost_app_name`, `hex_mac_activate_bundle`, `hex_mac_pb_read_text`)
+/// - Workspace & pasteboard (`hex_mac_frontmost_app_name`, `hex_mac_pb_read_text`)
 /// - Coalesced async `SMAppService` login item (`hex_mac_login_item_{status,set}`)
 ///
 /// Every entry is `@target(os: "macos") @export("hex_mac_...")` with no `needs`, so `std.Unsafe`
@@ -32,7 +32,6 @@ priv extern service MacObjc {
     @objc_class("NSMutableArray") fn cls_mut_array() -> objc.ObjcClass
     @objc_class("NSBundle") fn cls_bundle() -> objc.ObjcClass
     @objc_class("NSWorkspace") fn cls_workspace() -> objc.ObjcClass
-    @objc_class("NSRunningApplication") fn cls_running_app() -> objc.ObjcClass
     @objc_class("NSPasteboard") fn cls_pasteboard() -> objc.ObjcClass
     @objc_class("NSOpenPanel") fn cls_open_panel() -> objc.ObjcClass
     @objc_class("NSSavePanel") fn cls_save_panel() -> objc.ObjcClass
@@ -63,13 +62,10 @@ priv extern service MacObjc {
     @objc("bundlePath") fn bundle_path(b: objc.Id<objc.AnyObj>) -> Option<objc.Id<objc.AnyObj>>
     @objc("executablePath") fn executable_path(b: objc.Id<objc.AnyObj>) -> Option<objc.Id<objc.AnyObj>>
 
-    // NSWorkspace / NSRunningApplication
+    // NSWorkspace
     @objc("sharedWorkspace") fn shared_workspace(cls: objc.ObjcClass) -> Option<objc.Id<objc.AnyObj>>
     @objc("frontmostApplication") fn frontmost_app(ws: objc.Id<objc.AnyObj>) -> Option<objc.Id<objc.AnyObj>>
     @objc("localizedName") fn localized_name(app: objc.Id<objc.AnyObj>) -> Option<objc.Id<objc.AnyObj>>
-    @objc("runningApplicationsWithBundleIdentifier:") fn running_apps(cls: objc.ObjcClass, bid: objc.Id<objc.AnyObj>) -> Option<objc.Id<objc.AnyObj>>
-    @objc("isTerminated") fn is_terminated(app: objc.Id<objc.AnyObj>) -> u8
-    @objc("activateWithOptions:") fn activate_with_options(app: objc.Id<objc.AnyObj>, opts: u64) -> u8
     @objc("openURL:") fn open_url(ws: objc.Id<objc.AnyObj>, url: objc.Id<objc.AnyObj>) -> u8
 
     // NSPasteboard
@@ -121,7 +117,6 @@ priv extern service MacObjc {
     // Trampoline addresses for dispatch_{once,sync,async}_f
     @c_symbol("hex_mac_objc_dialog_main") fn dialog_main_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("hex_mac_objc_frontmost_main") fn frontmost_main_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
-    @c_symbol("hex_mac_objc_activate_main") fn activate_main_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("hex_mac_objc_pb_read_main") fn pb_read_main_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("hex_mac_objc_login_init") fn login_init_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("hex_mac_objc_login_worker") fn login_worker_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
@@ -313,11 +308,6 @@ priv struct BytesReply {
     bytes: Option<Vec<u8>>
 }
 
-priv struct ActivateReq {
-    bundle: str
-    ok: u64
-}
-
 priv fn frontmost_name_on_main() -> Option<Vec<u8>> needs { MacObjc, objc.AutoreleasePool } {
     let .Some(ws) = MacObjc.shared_workspace(MacObjc.cls_workspace()) else { return .None }
     defer objc.end_autoreleased(move ws)
@@ -354,50 +344,6 @@ pub fn mac_frontmost_app_name(mut out: [u8]) -> u64 {
         }
         let .Some(bytes) = got else { return 0 }
         mac_copy_prefix_utf8(bytes.view_of(), mut out)
-    }
-}
-
-priv fn activate_bundle_on_main(bundle: str) -> u64 needs { MacObjc, objc.AutoreleasePool } {
-    let .Some(bid) = mac_nsstring(bundle) else { return 0 }
-    defer objc.end_autoreleased(move bid)
-    let .Some(apps) = MacObjc.running_apps(MacObjc.cls_running_app(), bid) else { return 0 }
-    defer objc.end_autoreleased(move apps)
-    let count = MacObjc.array_count(apps)
-    for i in 0..count {
-        let .Some(app) = MacObjc.array_at(apps, i) else { continue }
-        defer objc.end_autoreleased(move app)
-        if MacObjc.is_terminated(app) == 0u8 && MacObjc.activate_with_options(app, 0) != 0u8 {
-            return 1
-        }
-    }
-    0
-}
-
-@target(os: "macos")
-@c_fn("hex_mac_objc_activate_main")
-pub fn mac_objc_activate_main(ctx: Option<std.ffi.Ptr<u8>>) {
-    let .Some(p) = ctx else { return }
-    let id = p.raw()
-    provide { MacObjc, objc.Runtime, objc.DarwinAutoreleasePool } {
-        let req = std.hot.box_take<ActivateReq>(id)
-        defer std.hot.box_put<ActivateReq>(id, move req)
-        req.ok = objc.with_autorelease_pool<u64>() { activate_bundle_on_main(req.bundle) }
-    }
-}
-
-@target(os: "macos")
-@export("hex_mac_activate_bundle")
-pub fn mac_activate_bundle(bundle: [u8]) -> u64 {
-    if bundle.is_empty() || bundle.len() > 256 || has_nul_byte(bundle) { return 0 }
-    let .Some(bid) = slice_to_str_exact(bundle, bundle.len()) else { return 0 }
-    provide { std.Unsafe, MacObjc, objc.Runtime, objc.DarwinAutoreleasePool, objc.MainThreadSys, objc.MainQueueSys } {
-        if objc.MainThreadSys.pthread_main_np() != 0i32 {
-            objc.with_autorelease_pool<u64>() { activate_bundle_on_main(bid) }
-        } else {
-            let box_id = std.hot.box_new_shared<ActivateReq>(move ActivateReq { bundle: bid, ok: 0 })
-            mac_dispatch_sync_main(box_id, MacObjc.activate_main_cb())
-            std.hot.box_into_inner<ActivateReq>(box_id).ok
-        }
     }
 }
 

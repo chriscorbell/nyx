@@ -542,12 +542,11 @@ static void test_displays_theme_and_self(void) {
         assert((meta[2] == 0 || meta[2] == 1) && (meta[3] == 0 || meta[3] == 1));
     }
 
-    // Invalid dialog / relaunch / activate inputs fail closed without spawning UI or processes.
+    // Invalid dialog / relaunch inputs fail closed without spawning UI or processes.
     uint8_t tiny[1] = { 0 };
     assert(hex_mac_win_file_dialog(0, NULL, 0, NULL, 0, NULL, 0, tiny, 1) == 0);
     assert(hex_mac_win_file_dialog(9, NULL, 0, NULL, 0, NULL, 0, id, sizeof(id)) == 0);
     assert(hex_mac_win_relaunch(NULL, 0, NULL, 0) == 0 && hex_mac_win_relaunch((const uint8_t *)"a\"b.exe", 7, NULL, 0) == 0);
-    assert(hex_mac_win_activate_app(NULL, 0) == 0);
 }
 
 static void write_file_w(const wchar_t *path, const char *data) {

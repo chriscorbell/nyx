@@ -54,7 +54,9 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 
 - [x] Remove screen captures, recording, annotations and their routing.
 - [x] Remove four smaller features that came from Hex: transcribing dropped audio files, pressing Return after a paste, voice commands, and scripts with the local API.
-- [ ] Sort out Labs. Good switches become normal settings or automatic, and the rest go. The maintainer sees the list first.
+- [x] Sort out Labs. The page is gone. Pasting or copying, the menu bar icon and the recording time next to it are normal
+  settings now. Signs said out loud ("slash compact", "dana at example.com"), taking out "um", and freeing memory on small
+  computers happen by themselves. A canceled dictation is never stored. The rest was removed.
 - [x] Give Nyx its own folder for speech models, so removing Hex can't break it.
 - [x] Get from download to a first useful dictation in about two minutes. The speech model is a quarter smaller now, and the Mac's cleanup model comes with it. Both download while the guide runs, which takes about 90 seconds at 50 Mbit/s.
 - [x] Check the Mac bugs still open against Hex. All four are fixed in Nyx:
@@ -69,7 +71,7 @@ All of these have to work on both.
 
 - [ ] **Dictation:** hold a key, talk, and text lands in any app, tested on real desktops and microphones.
 - [ ] **The writing model.** It runs on Linux. Windows has no engine yet.
-- [ ] **The small cleanup model**, which only runs on Macs so far. Without it, basic cleanup gets 42% of our test dictations right instead of 74%.
+- [ ] **The small cleanup model**, which only runs on Macs so far. Without it, basic cleanup gets 57% of our test dictations right instead of 75%.
 - [ ] **Meetings** with recording, transcripts and summaries.
 - [ ] **Names in calls**, as in Teams and Slack on the Mac.
 
