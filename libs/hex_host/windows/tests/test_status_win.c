@@ -164,8 +164,8 @@ static void test_icon_rgba(void) {
     }
     CHECK(opaque > 1000 && semi > 50);
     CHECK(sum_b > sum_r && sum_r > sum_g); // purple overall, which also checks R/B order
-    const uint8_t *glare = buf + (24 * 64 + 27) * 4, *light = buf + (34 * 64 + 39) * 4;
-    CHECK(glare[0] > 180 && glare[1] > 180 && glare[2] > 180); // the white glare
+    const uint8_t *glare = buf + (23 * 64 + 26) * 4, *light = buf + (34 * 64 + 39) * 4;
+    CHECK(glare[0] > 200 && glare[1] > 200 && glare[2] > 200); // the white glare
     CHECK(light[2] > light[0] + 30 && light[0] > light[1]); // the light on the ball's far side
 
     // Also verify unscaled 512x512 decode and straight (non-premultiplied) alpha on synthetic PNG.
