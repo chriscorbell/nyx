@@ -669,6 +669,7 @@ if hex_is_windows; then
   cp -f "$SHIM_BIN" "$STAGE_DIR/nyx.com"
   cp -f "$DSP_OUT" "$STAGE_DIR/hex_dsp.dll"
   cp -R "$ROOT/resources/icons" "$STAGE_DIR/resources/icons"
+  rm -rf "$STAGE_DIR/resources/icons/tray"
   rm -f "$STAGE_DIR/resources/icons/onboarding/guide.metal" "$STAGE_DIR/resources/icons/onboarding/guide.wgsl" \
     "$STAGE_DIR/resources/icons/menubar-idle@2x.png" "$STAGE_DIR/resources/icons/menubar-recording@2x.png"
   if [ -d "$ROOT/resources/sounds" ]; then
@@ -741,6 +742,7 @@ else
   cp -f "$ROOT/resources/Nyx.icns" "$APP_DIR/Contents/Resources/Nyx.icns"
 fi
 cp -R "$ROOT/resources/icons" "$APP_DIR/Contents/Resources/icons"
+rm -rf "$APP_DIR/Contents/Resources/icons/tray"
 rm -f "$APP_DIR/Contents/Resources/icons/onboarding/guide.hlsl" "$APP_DIR/Contents/Resources/icons/onboarding/guide.wgsl"
 chmod +x "$APP_DIR/Contents/MacOS/nyx"
 # Keep Contents/MacOS/hex for existing CLI symlinks and MCP configs replacing Rust Hex.

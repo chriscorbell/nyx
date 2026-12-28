@@ -637,14 +637,14 @@ static bool sni_dbus_call(const char *dest, const char *method, const char *a1, 
 }
 
 static void test_sni_mode_mapping_and_dbus(void) {
-    assert(strcmp(hx_sni_mode_icon(0), "audio-input-microphone") == 0);
-    assert(strcmp(hx_sni_mode_icon(1), "media-record") == 0);
-    assert(strcmp(hx_sni_mode_icon(2), "emblem-synchronizing") == 0);
-    assert(strcmp(hx_sni_mode_icon(3), "dialog-error") == 0);
-    assert(strcmp(hx_sni_mode_icon(4), "media-record") == 0);
-    assert(strcmp(hx_sni_mode_icon(5), "call-start") == 0);
-    assert(strcmp(hx_sni_mode_icon(6), "media-record") == 0);
-    assert(strcmp(hx_sni_mode_icon(99), "audio-input-microphone") == 0);
+    assert(strcmp(hx_sni_mode_icon(0), "nyx-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(1), "nyx-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(2), "nyx-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(3), "dialog-error-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(4), "nyx-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(5), "call-start-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(6), "nyx-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(99), "nyx-symbolic") == 0);
 
     assert(strcmp(hx_sni_mode_title(0), "Nyx") == 0);
     assert(strcmp(hx_sni_mode_title(1), "Nyx (Listening)") == 0);
@@ -704,7 +704,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(ready);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
                          "string:org.kde.StatusNotifierItem", "string:IconName", buf, sizeof(buf)));
-    assert(strstr(buf, "audio-input-microphone") != NULL);
+    assert(strstr(buf, "\"nyx-symbolic\"") != NULL);
 
     int new_icon = 0, new_title = 0;
     // 0 -> 1 (Listening): both IconName and Title change.
@@ -721,9 +721,10 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(new_icon == 1 && new_title == 1);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.GetAll",
                          "string:org.kde.StatusNotifierItem", NULL, buf, sizeof(buf)));
-    assert(strstr(buf, "media-record") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
+    assert(strstr(buf, "nyx-active-symbolic") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
+    assert(strstr(buf, "IconThemePath") != NULL);
 
-    // 1 -> 4 (Recording): same IconName (media-record), new Title -> only NewTitle fires.
+    // 1 -> 4 (Recording): same IconName, new Title -> only NewTitle fires.
     assert(hex_mac_status_set_mode(tray, 4u) == 1u);
     for (int i = 0; i < 40 && new_title < 2; i++) {
         assert(conn_rw(obs, 50));
