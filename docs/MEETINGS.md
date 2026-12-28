@@ -12,6 +12,21 @@ Search in Meetings, open a result, then copy the Markdown or reveal the files in
 
 In a Slack huddle or a Microsoft Teams call on a Mac, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the active-speaker outline from the call window, so it needs **Accessibility** access, and the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While both are minimized, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
 
+## Summaries
+
+On a Mac with Apple silicon, Nyx writes a summary when a call ends: a title, a short overview, who will do what, what was decided, and the key points. The **Qwen3.5 4B** writing model does this on your computer, so choose it in **General** first. Nothing leaves your Mac. Summaries are for meetings in English.
+
+- Click a point to go to the line it comes from.
+- A task shows a name only when that person was part of the exchange it comes from. Otherwise it says nobody has taken it on.
+- The arrow beside the summary writes it again. Deleting a line also removes the points that came from it, and renaming a speaker renames them in the summary.
+- The summary goes into the Markdown export too.
+- Dictation comes first: writing pauses while you dictate.
+- Turn it off with **Write a summary after each call**. You can still ask for one on a meeting's page.
+
+A call with only a few words, or one that is just friends catching up, gets no summary. A summary can still miss something or get it wrong, so check a point against its line before you rely on it.
+
+## Files
+
 The library lives next to the history database. Development builds use `~/.nyx-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Nyx writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Nyx Meetings/` by default.
 
 The default retention is **7 days**. On library refresh, expired completed recordings and their Markdown exports move to the Trash. Set retention to **Forever** to keep them. Interrupted recordings stay in the library. You can transcribe their saved WAVs into a new entry.
@@ -31,6 +46,8 @@ Run these from a built checkout. `meeting start` and `meeting stop` talk to the 
 .build/nyx --meetings search "release date"
 .build/nyx --meetings transcribe-tracks --system system.wav --mic microphone.wav
 .build/nyx --meetings import recording.wav --title "Design review"
+.build/nyx --meetings summarize latest          # print a summary
+.build/nyx --meetings summarize latest --save   # and keep it with the meeting
 ```
 
 Use `--db PATH` for another library. `--no-model` is for synthetic tests only. It substitutes fixture labels for recognized speech.

@@ -13,7 +13,7 @@ priv fn mmcp_tools_json() -> str {
     s.push("{\"name\":\"list_meetings\",\"description\":\"List recorded meetings, newest first: id, title, start time, duration, status, transcript kind, and whether notes exist.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"since\":{\"type\":\"string\"},\"until\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"include_in_progress\":{\"type\":\"boolean\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}")
     s.push(",{\"name\":\"search_transcripts\",\"description\":\"Full-text search across meeting transcripts and stored notes. Returns ranked passages with meeting id, title, speaker, offset, and snippet.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"query\"],\"properties\":{\"query\":{\"type\":\"string\"},\"since\":{\"type\":\"string\"},\"until\":{\"type\":\"string\"},\"meeting_id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"fuzzy\":{\"type\":\"boolean\"},\"include_in_progress\":{\"type\":\"boolean\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}")
     s.push(",{\"name\":\"get_transcript\",\"description\":\"Read a meeting transcript as merged You/Them turns with mm:ss offsets. Optionally limit to a time range or one speaker. Long results stop at max_chars and return next_cursor.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"meeting_id\"],\"properties\":{\"meeting_id\":{\"type\":\"string\"},\"start\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\"}]},\"end\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\"}]},\"from\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\"}]},\"to\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\"}]},\"speaker\":{\"type\":\"string\"},\"max_chars\":{\"type\":\"integer\"},\"cursor\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}")
-    s.push(",{\"name\":\"get_meeting_notes\",\"description\":\"The stored title and summary for a meeting. Only a short overview; read the transcript for details. Never generates notes.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"meeting_id\"],\"properties\":{\"meeting_id\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}")
+    s.push(",{\"name\":\"get_meeting_notes\",\"description\":\"A meeting's summary: overview, tasks with who took them on, decisions and key points, each with the mm:ss offset it comes from. Written by a local model, so check the transcript before relying on a detail. Never writes notes.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"meeting_id\"],\"properties\":{\"meeting_id\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}")
     s.push(",{\"name\":\"get_chapters\",\"description\":\"A meeting's chapters: the topics it moved through, each with its name, summary, and mm:ss span. Never generates chapters.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"meeting_id\"],\"properties\":{\"meeting_id\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}")
     s.push("]}")
     s
@@ -313,20 +313,19 @@ priv fn mmcp_query_notes(args: Option<std.json.Cursor>, root: str, tz_at: u64 ->
     let title = meeting_display_title(m.manifest)
     let out = "${m.manifest.id} \"${title}\" · ${format_meeting_date_iso_offset(m.manifest.created_at_ms, meeting_effective_tz_offset_with(m.manifest, tz_at))}\n"
     if m.manifest.notes is .None {
-        if m.in_progress { out.push("No notes yet: the meeting is still ${m.manifest.status.slug()}. Stored notes are shown when present; automatic note generation is not yet enabled.\n") }
+        if m.in_progress { out.push("No notes yet: the meeting is still ${m.manifest.status.slug()}. Nyx writes them after the call.\n") }
         else {
-            out.push(if std.os.macos() { "No Apple Intelligence notes are stored for this meeting.\n" } else { "No summary notes are stored for this meeting.\n" })
+            out.push("There are no notes for this meeting.\n")
             if m.manifest.notes_error is .Some(er) { out.push("Last notes attempt failed: ${er}\n") }
-            out.push("This read-only server never generates notes. Use get_transcript to read the meeting.\n")
+            out.push("This read-only server never writes notes: that happens in Nyx, on the meeting's page. Use get_transcript to read the meeting.\n")
         }
         return .Ok(out)
     }
     let n = match m.manifest.notes { .Some(v) => v, .None => MeetingNotes {} }
-    out.push(if std.os.macos() { "Apple Intelligence title and summary for this meeting\n" } else { "Stored title and summary for this meeting\n" })
     if n.title.trim().len() > 0 { out.push("Title: ${n.title.trim()}\n") }
-    let summ = n.summary.trim()
-    if summ.len() == 0 { out.push("Summary: (none)\n") } else { out.push("Summary: ${summ}\n") }
-    out.push("\nThis is only a short model-written overview and may be wrong. Read the transcript with get_transcript or search_transcripts for details, decisions, and action items.\n")
+    let md = summary_markdown(m.manifest)
+    out.push(if md.len() == 0 { "There was nothing to sum up in this meeting.\n" } else { md })
+    out.push("\nWritten by a local model and may be wrong. The times lead to the lines each point comes from; read them with get_transcript.\n")
     .Ok(out)
 }
 priv fn mmcp_query_chapters(args: Option<std.json.Cursor>, root: str, now_ms: u64, tz_at: u64 -> i64) -> Result<str, str> needs { std.sys.Fs } {
@@ -339,7 +338,7 @@ priv fn mmcp_query_chapters(args: Option<std.json.Cursor>, root: str, now_ms: u6
     let out = "${m.manifest.id} \"${title}\" · ${format_meeting_date_iso_offset(m.manifest.created_at_ms, meeting_effective_tz_offset_with(m.manifest, tz_at))}\n"
     let chs = m.manifest.chapters
     if chs.len() == 0 {
-        if m.in_progress { out.push("No chapters yet: stored chapters are shown when present; automatic chapter generation is not yet enabled.\n") } else { out.push("No chapters are stored for this meeting. This read-only reader never generates them; read the meeting with get_transcript.\n") }
+        if m.in_progress { out.push("No chapters yet: Nyx writes them with the notes, after the call.\n") } else { out.push("No chapters are stored for this meeting. This read-only reader never generates them; read the meeting with get_transcript.\n") }
         return .Ok(out)
     }
     out.push("${chs.len()} chapters:\n")

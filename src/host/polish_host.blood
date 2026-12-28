@@ -40,15 +40,39 @@ priv fn host_spawn_polish_helper(exe_path: str, server_path: str, model_path: st
     }
 }
 
+/// Starts `nyx --internal-summary-engine`, which reads one meeting and says its notes in JSON lines.
+priv fn host_spawn_summary_helper(exe_path: str, server_path: str, job: SummaryJob) -> Option<std.sys.IoChild>
+    needs { std.sys.Process }
+{
+    if exe_path.len() == 0 || server_path.len() == 0 { return .None }
+    let cmd = std.sys.command(exe_path)
+    cmd.args = ["--internal-summary-engine", server_path.clone(), job.model.clone(), job.dir.clone(), if job.names { "names" } else { "no-names" }]
+    let opts = std.sys.SpawnOptions { stderr: std.sys.Stream.Null, own_group: true, ..std.sys.SpawnOptions.piped() }
+    try {
+        .Some(std.sys.spawn_io(cmd, opts)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}
+
+/// Stops a process where it is, or lets it go on.
+priv fn host_freeze_process(pid: u64, frozen: bool) needs { std.sys.Process } {
+    let (stop, go): (i32, i32) = if std.os.macos() { (17, 19) } else { (19, 18) }
+    let _ = try {
+        std.sys.Process.kill(pid, if frozen { stop } else { go })?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
 /// Starts llama-server on this computer's own loopback address. The key goes in the environment, where
-/// other users can't read it, and every request has to carry it.
-priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, key: str) -> Option<std.sys.IoChild>
+/// other users can't read it, and every request has to carry it. `context` is how many tokens fit in one request.
+priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, key: str, context: u64) -> Option<std.sys.IoChild>
     needs { std.sys.Process, std.sys.Env }
 {
     let cmd = std.sys.command(server_path)
     cmd.args = [
         "-m", model_path.clone(), "--host", "127.0.0.1", "--port", "${port}",
-        "-c", "4096", "-np", "1", "-ngl", "99", "--jinja",
+        "-c", "${context}", "-np", "1", "-ngl", "99", "--jinja",
         "--spec-type", "draft-mtp", "--spec-draft-n-max", "6",
         "--cache-ram", "0", "--offline", "--no-ui", "--no-slots", "--log-disable",
         "--sleep-idle-seconds", "900",

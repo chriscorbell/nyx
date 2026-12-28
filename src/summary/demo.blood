@@ -1,0 +1,110 @@
+/// A made-up meeting with notes, for offscreen renders (`--demo notes`) and tests.
+namespace hex
+
+/// How far the sample meeting's notes are.
+@derive(Copy, Eq, Show)
+priv enum SummaryShot {
+    Done
+    Writing
+    /// They can be written, but haven't been.
+    Ready
+    NoModel
+}
+
+pub fn SummaryShot.parse(tok: str) -> Option<SummaryShot> {
+    match tok {
+        "notes" => .Some(.Done)
+        "notes-writing" => .Some(.Writing)
+        "notes-ready" => .Some(.Ready)
+        "notes-no-model" => .Some(.NoModel)
+        _ => .None
+    }
+}
+
+priv fn sample_noted_meeting(now_ms: u64) -> LoadedMeeting {
+    let spk = MeetingSpeakers {}
+    let ids: Vec<SpeakerId> = []
+    for name in ["Iris", "Dev", "Marta"] {
+        let id = SpeakerId { num: ids.len().to_u32() + 1 }
+        if SpeakerName.parse(name) is .Some(n) { let _ = spk.insert_saved(id, n, .Calendar) }
+        ids.push(id)
+    }
+    // Who speaks (0 is you), and what they say.
+    let said: Vec<(u64, str)> = [
+        (1, "Okay, the big question is when we open the new office. We'd said March 1st."),
+        (2, "The landlord told me the floors won't be finished until the middle of March."),
+        (1, "Then let's say April 1st."),
+        (3, "That's the week of the trade show, and half the team is in Denver."),
+        (1, "Good point. What about the 12th?"),
+        (2, "The 12th is fine for me."),
+        (1, "Okay, we open on April 12th. Dev, can you tell the landlord?"),
+        (2, "Yep, I'll call him today."),
+        (0, "What does the delay cost us?"),
+        (1, "One more month of rent on the old place, so $11,500. Can you move it over from the travel line?"),
+        (0, "I can move 8,000. There's nothing left in travel after that, so the rest has to come from training. I'll send you the new numbers on Monday."),
+        (3, "What about the movers? I had them booked for February 26th."),
+        (1, "Can you change it to April 9th?"),
+        (3, "I'll try. They said changes are free if we call before the end of the week."),
+        (2, "And the internet? It took six weeks last time. Somebody has to order it this week or we open without it."),
+        (1, "Fine. Also, we decided against the coffee bar. It was $19,000, and nobody could defend it."),
+    ]
+    let lines: Vec<MeetingLine> = []
+    let at: u64 = 4_000
+    for (who, text) in said {
+        let took = 1_200 + polish_word_count(text) * 380
+        lines.push(MeetingLine {
+            source: if who == 0 { .Microphone } else { .System },
+            start_ms: at,
+            end_ms: at + took,
+            text: text.clone(),
+            speaker: if who == 0 { .None } else { .Some(ids[who - 1]) },
+        })
+        at += took + 900
+    }
+    let points: Vec<MeetingPoint> = [
+        MeetingPoint { kind: .Fact, text: "The floors won't be finished until the middle of March.", start_ms: lines[1].start_ms },
+        MeetingPoint { kind: .Decision, text: "The new office opens on April 12th.", start_ms: lines[6].start_ms },
+        MeetingPoint { kind: .Task, text: "Tell the landlord about the new date today.", who: "Dev", start_ms: lines[7].start_ms },
+        MeetingPoint { kind: .Fact, text: "The delay costs $11,500 for one more month of rent on the old office.", start_ms: lines[9].start_ms, topic: 1 },
+        MeetingPoint { kind: .Decision, text: "Take 8,000 from travel and the rest from training to pay for the delay.", start_ms: lines[10].start_ms, topic: 1 },
+        MeetingPoint { kind: .Task, text: "Send Iris the new budget numbers on Monday.", who: "You", start_ms: lines[10].start_ms, topic: 1 },
+        MeetingPoint { kind: .Task, text: "Try to move the movers from February 26th to April 9th.", who: "Marta", start_ms: lines[13].start_ms, topic: 1 },
+        MeetingPoint { kind: .Task, text: "Order the internet this week.", start_ms: lines[14].start_ms, topic: 1 },
+        MeetingPoint { kind: .Decision, text: "There won't be a coffee bar.", start_ms: lines[15].start_ms, topic: 1 },
+        MeetingPoint { kind: .Fact, text: "The coffee bar would have cost $19,000.", start_ms: lines[15].start_ms, topic: 1 },
+    ]
+    let notes = MeetingNotes {
+        title: "Opening the new office",
+        summary: "The new office opens on April 12th instead of March 1st, because the floors won't be finished until the middle of March. The extra month of rent costs $11,500 and comes out of the travel and training budgets.",
+        points,
+    }
+    let m = MeetingManifest {
+        id: "1765729800000",
+        title: "Microsoft Teams call",
+        status: .Complete,
+        created_at_ms: if now_ms > 1_500_000 { now_ms - 1_500_000 } else { 0 },
+        duration_ms: .Some(at),
+        app: .Some("Microsoft Teams"),
+        title_source: .Some(.Call),
+        speakers: spk,
+        notes: .Some(notes),
+        chapters: [MeetingChapter { title: "Opening date", start_ms: lines[1].start_ms }, MeetingChapter { title: "Cost of the delay", start_ms: lines[9].start_ms }],
+    }
+    LoadedMeeting { dir: "/demo/meetings/1765729800000", manifest: m, in_progress: false, source: .Final, lines }
+}
+
+priv fn apply_summary_demo(mut st: HistoryUiState, shot: SummaryShot, now_ms: u64) {
+    let m = sample_noted_meeting(now_ms)
+    let id = m.manifest.id.clone()
+    if !(shot is .Done) { m.manifest.notes = .None }
+    let items: Vec<LoadedMeeting> = [m]
+    for old in st.meetings.items { items.push(old.clone()) }
+    st.meetings.set_items(move items)
+    st.meetings.selected_idx = 0
+    st.meetings.summary.can_write = true
+    st.meetings.summary.has_model = !(shot is .NoModel)
+    if shot is .Writing {
+        st.meetings.summary.writing = id
+        st.meetings.summary.percent = 40
+    }
+}

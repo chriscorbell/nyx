@@ -170,18 +170,26 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
     if clean.len() == 0 { return .Err("meeting title cannot be empty") }
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
-    let m = loaded.manifest
-    let old_export = m.export_path.clone()
+    let m = loaded.manifest.clone()
     m.title = clean.clone()
     m.title_source = .Some(.User)
-    if loaded.source is .Final {
-        let _ = publish_meeting_transcript_files(dir, m, loaded.lines.view_of())?
-        if old_export is .Some(ep) && ep.len() > 0 {
-            let exp_dir = path_dirname(ep)
-            let eff_off = meeting_effective_tz_offset(m, offset_secs)
-            if export_meeting_markdown(exp_dir, mut m, loaded.lines.view_of(), descriptive_filenames, eff_off) is .Ok(new_ep) {
-                meeting_remove_replaced_export(ep, new_ep)
-            }
+    if loaded.source is .Final { return meeting_republish(dir, move m, loaded.lines.view_of(), descriptive_filenames, offset_secs) }
+    let _ = write_meeting_manifest(dir, m)?
+    .Ok(m)
+}
+
+/// Writes a finished meeting's files again after its title or notes changed. An exported copy moves along
+/// when its name comes from the title.
+priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [MeetingLine], descriptive_filenames: bool, offset_secs: i64) -> Result<MeetingManifest, str>
+    needs { std.sys.Fs }
+{
+    let m = move changed
+    let old_export = m.export_path.clone()
+    let _ = publish_meeting_transcript_files(dir, m, lines)?
+    if old_export is .Some(ep) && ep.len() > 0 {
+        let eff_off = meeting_effective_tz_offset(m, offset_secs)
+        if export_meeting_markdown(path_dirname(ep), mut m, lines, descriptive_filenames, eff_off) is .Ok(new_ep) {
+            meeting_remove_replaced_export(ep, new_ep)
         }
     }
     let _ = write_meeting_manifest(dir, m)?
@@ -221,17 +229,18 @@ priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], off
         return .Err("only finished meeting transcripts can delete lines")
     }
     let kept: Vec<MeetingLine> = []
-    let removed: u64 = 0
+    let removed: Vec<MeetingLine> = []
     for line in loaded.lines {
         let hit = for k in keys {
             if k.matches(line) { break true }
         } else {
             false
         }
-        if hit { removed += 1 } else { kept.push(line.clone()) }
+        if hit { removed.push(line.clone()) } else { kept.push(line.clone()) }
     }
-    if removed > 0 {
+    if removed.len() > 0 {
         let m = loaded.manifest
+        summary_forget(mut m, removed.view_of())
         let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
         if m.export_path is .Some(ep) && ep.len() > 0 {
             let eff_off = meeting_effective_tz_offset(m, offset_secs)
@@ -239,7 +248,7 @@ priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], off
         }
         let _ = write_meeting_manifest(dir, m)?
     }
-    .Ok(removed)
+    .Ok(removed.len())
 }
 
 /// Returns IDs of finished, `retention_applies` meetings older than `retention.max_age_ms()` at `now_ms`.

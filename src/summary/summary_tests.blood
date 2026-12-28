@@ -1,0 +1,241 @@
+/// Meeting summaries: the word checks, writing with a scripted model, what is saved, the engine's lines, and
+/// the notes on the meeting's page.
+namespace hex
+
+test "summary check: numbers and names have to be in the lines" {
+    let said = "Iris: We open on April 12th at 930. It was 22,000 and now it's about 26"
+    assert summary_unsupported("The office opens on April 12th at 9:30.", said) == ""
+    assert summary_unsupported("It went from 22,000 to 26,000.", said) == ""
+    assert summary_unsupported("The office opens on April 14th.", said) == "14"
+    assert summary_unsupported("The office is opened by Marta.", said) == "marta"
+    assert summary_plain_money("It costs $$140.", "I'm at 140 now") == "It costs 140."
+    assert summary_plain_money("It costs $$140.", "that's 140 dollars") == "It costs $$140."
+    assert summary_task_text("Dev will tell the landlord.") == "Tell the landlord."
+    assert summary_quote("Is it 40?", .Fact) == "" && summary_quote("it was forty dollars a month", .Fact) == "It was forty dollars a month"
+}
+
+/// Answers like the model does: a canned reply to each kind of request, and "no" to any question that has
+/// one of the `doubts` in its note.
+priv layer ScriptedModel(notes: str, overview: str, doubts: Vec<str>, up: bool): SummaryModel {
+    fn ask(body: str, _limit_ms: u64) -> Option<str> {
+        if !up { return .None }
+        if body.contains("\"logprobs\":true") {
+            // Only what is asked about counts, not the lines around it.
+            let from = body.find("Note: ") ?? body.find("Earlier note: ") ?? 0
+            let sure = !body.contains("Earlier note: ")
+            for d in doubts { if body[from..body.len()].contains(d) { sure = body.contains("Earlier note: ") } }
+            let (yes, no) = if sure { ("-0.01", "-4.6") } else { ("-4.6", "-0.01") }
+            return .Some("{\"choices\":[{\"logprobs\":{\"content\":[{\"top_logprobs\":[{\"token\":\"yes\",\"logprob\":${yes}},{\"token\":\"no\",\"logprob\":${no}}]}]}}]}")
+        }
+        let reply = if body.contains("\"kind\":{\"enum\"") { notes.clone() } else { overview.clone() }
+        .Some("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"${json_escape_str(reply)}\"}}]}")
+    }
+    fn progress(_done: u64, _total: u64) -> bool { true }
+    fn trace(_what: str) {}
+}
+
+priv fn office_lines() -> Vec<SummaryLine> { summary_lines_from_text(r#"Iris: The big question is when we open the new office, we'd said March 1st
+Dev: The floors won't be finished until the middle of March, the landlord told me
+Iris: Then let's say April 1st for the new office
+Marta: That's the week of the trade show and half the team is in Denver
+Iris: Okay, so we open the new office on April 12th. Dev, can you tell the landlord
+Dev: Yep, I'll call him today
+You: What does the delay cost us
+Iris: One more month of rent on the old place, so 11,500"#) }
+
+test "summary: wrong notes are quoted or dropped, owners have to speak, later notes replace earlier ones" {
+    let notes = r#"{"notes":[
+{"lines":[3],"text":"The new office opens on April 1st.","kind":"decision","who":"Nobody"},
+{"lines":[5],"text":"The new office opens on April 12th.","kind":"decision","who":"Nobody"},
+{"lines":[5,6],"text":"Dev will tell the landlord.","kind":"task","who":"Dev"},
+{"lines":[2],"text":"Finish the floors.","kind":"task","who":"Marta"},
+{"lines":[8],"text":"The delay costs 12,500.","kind":"fact","who":"Nobody"}]}"#
+    let overview = r#"{"title":"Opening the new office","overview":[{"notes":[1],"text":"The new office opens on April 12th."},{"notes":[2],"text":"It costs 99 a month."}]}"#
+    let wrote = provide { ScriptedModel(notes, overview, ["Earlier note: Decided: The new office opens on April 1st"], true) } { summary_write(office_lines().view_of()) }
+    let .Ok(s) = wrote else {
+        assert false
+        return
+    }
+    assert s.title == "Opening the new office" && s.overview == "The new office opens on April 12th."
+    let said = ""
+    for n in s.notes { said.push("${n.kind.slug()} ${n.who}: ${n.text} @${n.start_ms / 1_000}\n") }
+    assert said.contains("decision : The new office opens on April 12th. @40\n") && said.contains("task Dev: Tell the landlord. @40\n")
+    assert said.contains("task : Finish the floors. @10\n") && !said.contains("12,500")
+    // The wrong amount is replaced by what was said.
+    assert s.notes[s.notes.len() - 1].quoted && s.notes[s.notes.len() - 1].text.contains("11,500")
+    assert !said.contains("The new office opens on April 1st.")
+}
+
+test "summary: a model that doesn't answer is an error, and a short hello is no meeting" {
+    let silent = provide { ScriptedModel("", "", [], false) } { summary_write(office_lines().view_of()) }
+    assert silent is .Err(why) && why == "the writing model did not answer"
+    let hello = summary_lines_from_text("Iris: Can you hear me\nDev: Yep")
+    let short = provide { ScriptedModel("", "", [], false) } { summary_write(hello.view_of()) }
+    assert short is .Ok(s) && s.notes.len() == 0
+}
+
+test "summary: a meeting is read in parts, split at the longest silence" {
+    let lines: Vec<SummaryLine> = []
+    for i in 0..60 { lines.push(SummaryLine { who: "You", text: repeat_words("word", 20), start_ms: i * 5_000 + (if i >= 18 { 60_000 } else { 0 }) }) }
+    let starts = summary_sections(lines.view_of(), 450)
+    assert starts.len() == 3 && starts[0] == 0 && starts[1] == 18
+    assert summary_sections(lines.view_of()[0..5], 450) == [0]
+}
+
+test "summary: long meetings keep what matters most, and all the work someone took on" {
+    let notes: Vec<SummaryNote> = []
+    for i in 0..40 { notes.push(SummaryNote { kind: .Fact, text: "Fact ${i}." }) }
+    for i in 0..20 { notes.push(SummaryNote { kind: .Task, text: "Task ${i}.", who: "Dev" }) }
+    notes.push(SummaryNote { kind: .Task, text: "Somebody should look into it." })
+    let kept = provide { ScriptedModel("", "", ["Somebody"], true) } { (try summary_trim("", notes, 1_000)).ok() ?? [] }
+    let (facts, tasks) = (0u64, 0u64)
+    for n in kept { if n.kind is .Fact { facts += 1 } else { tasks += 1 } }
+    assert facts == summary_room(.Fact, 1_000) && tasks == 20
+}
+
+test "summary: saved with the meeting, exported, and kept in step with deleted lines and new names" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let dir = "/m/1765729800000"
+        let demo = sample_noted_meeting(1_765_735_200_000)
+        std.sys.Fs.make_dir_all(dir)?
+        let bare = demo.manifest.clone()
+        bare.notes = .None
+        bare.chapters = []
+        assert publish_meeting_transcript_files(dir, bare, demo.lines.view_of()) is .Ok
+        assert export_meeting_markdown("/out", mut bare, demo.lines.view_of(), true, 0) is .Ok
+        assert write_meeting_manifest(dir, bare) is .Ok
+        let old_copy = bare.export_path ?? ""
+
+        let said = SummarySaid {
+            title: "Opening the new office",
+            overview: "The new office opens on April 12th. The delay costs $$11,500 in rent.",
+            notes: [
+                SummarySaidNote { kind: "decision", text: "The new office opens on April 12th.", start_ms: demo.lines[6].start_ms },
+                SummarySaidNote { kind: "task", text: "Tell Marta about it.", who: "Dev", start_ms: demo.lines[7].start_ms },
+                SummarySaidNote { kind: "fact", text: "The delay costs $$11,500 in rent.", start_ms: demo.lines[9].start_ms },
+            ],
+        }
+        let .Ok(read) = summary_load_lines(dir, true) else {
+            assert false
+            return
+        }
+        assert summary_save(dir, summary_from_said(said), true, 0) is .Ok(saved) && meeting_display_title(saved) == "Opening the new office"
+        let .Ok(m) = summary_load_finished(dir) else {
+            assert false
+            return
+        }
+        let md = summary_markdown(m.manifest)
+        assert md.contains("- [ ] **Dev:** Tell Marta about it. (${format_meeting_duration(demo.lines[7].start_ms)})")
+        let copy = m.manifest.export_path ?? ""
+        assert copy.contains("Opening the new office") && std.sys.Fs.read_text(copy)?.contains("## Decided")
+        assert !meeting_file_exists(old_copy)
+
+        // Speaker 2 turns out to be Devon.
+        assert meeting_set_speaker_in_dir(dir, "s2", "Devon", true, 0) is .Ok
+        assert meeting_set_speaker_in_dir(dir, "s3", "Mara", true, 0) is .Ok
+        let keys: Vec<MeetingLineKey> = [MeetingLineKey.of(demo.lines[9])]
+        assert meeting_delete_lines_in_dir_offset(dir, keys.view_of(), 0) == .Ok(1)
+        let .Ok(after) = summary_load_finished(dir) else {
+            assert false
+            return
+        }
+        assert summary_load_lines(dir, true) is .Ok(now) && summary_mark(now.view_of()) != summary_mark(read.view_of())
+        let n = after.manifest.notes ?? MeetingNotes {}
+        assert n.points.len() == 2 && n.points[1].who == "Devon" && n.points[1].text == "Tell Mara about it."
+        assert n.summary == "The new office opens on April 12th."
+
+        summary_save_failure(dir, "the writing model did not answer")
+        assert read_meeting_manifest(dir) is .Ok(f) && f.notes is .Some && f.notes_error == .Some("the writing model did not answer")
+    }
+}
+
+test "summary: new names replace whole words only" {
+    assert summary_new_name("Ana Ruiz asked Anabel, and Ana's team agreed.", "Ana Ruiz", "Eva Ruiz") == "Eva Ruiz asked Anabel, and Eva's team agreed."
+    assert summary_new_name("Zoé called.", "Zo", "Al") == "Zoé called."
+}
+
+test "summary engine: lines can be cut anywhere, and one meeting waits only once" {
+    let s = SummaryRuntime {}
+    s.add("/m/1")
+    s.add("/m/1")
+    s.dir = "/m/2"
+    s.add("/m/2")
+    assert s.queue.len() == 1
+    let text = "{\"server\":42}\n{\"done\":1,\"total\":4}\nnonsense\n{\"finished\":true,\"title\":\"Café\"}\n"
+    let all = std.bytes.of_str(text)
+    // Between the two bytes of the é.
+    let cut = (text.find("Caf") ?? 0) + 4
+    s.inbox.push_bytes(all.view_of()[0..cut])
+    assert s.receive() is .None
+    s.inbox.push_bytes(all.view_of()[cut..all.len()])
+    assert s.receive() is .Some(said) && said.title == "Café"
+    assert s.server == 42 && s.done == 1 && s.total == 4
+}
+
+priv fn noted_page(shot: SummaryShot) -> HistoryUiState {
+    let st = HistoryUiState.new()
+    st.tab = .Meetings
+    st.meetings.settings.enabled = true
+    st.meetings.set_items([])
+    apply_summary_demo(mut st, shot, 1_765_735_200_000)
+    st
+}
+
+/// The kinds of rows and the first line of each.
+priv fn page_text(st: HistoryUiState) -> str {
+    let out = ""
+    for r in summary_rows(st, st.meetings.items[0], 400.0).rows { out.push(if r.lines.len() > 0 { "${r.lines[0]}|" } else { "-|" }) }
+    out
+}
+
+test "summary page: notes by person and subject, and what stands there without any" {
+    provide { ui.WindowHost } {
+        let done = page_text(noted_page(.Done))
+        let (you, dev, nobody) = (done.find("|You|") ?? 0, done.find("|Dev|") ?? 0, done.find("|Nobody yet|") ?? 0)
+        assert you > 0 && you < dev && dev < nobody && done.contains("|Decided|") && done.contains("|Key points|Opening date|")
+        assert page_text(noted_page(.Writing)) == "Summary|Writing… 40%|-|"
+        assert page_text(noted_page(.Ready)) == "Summary|Write a summary|"
+        assert page_text(noted_page(.NoModel)).contains("|Choose it in General|")
+
+        let st = noted_page(.Ready)
+        st.meetings.summary.can_write = false
+        assert page_text(st) == ""
+        st.meetings.items[0].manifest.notes = .Some(MeetingNotes {})
+        assert page_text(st).contains("There was nothing to sum up.")
+    }
+}
+
+test "summary page: a note leads to its line in both layouts, and the buttons work" {
+    provide { ui.WindowHost } {
+        let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
+        for width in [900.0f32, 640.0] {
+            let st = noted_page(.Done)
+            st.width = width
+            st.height = 500.0
+            st.meetings.detail_open = true
+            let (x, w) = (meeting_detail_doc_x(st), meeting_detail_doc_w(st))
+            let m = st.meetings.items[0].clone()
+            let all = summary_rows(st, m, w)
+            let top = meeting_detail_turns_start_y(st, m, w, meeting_detail_doc_top(st)) - 24.0 - all.h
+            let row = for r in all.rows { if r.kind is .Point { break r.y + 4.0 } } else { 0.0 }
+            let act = meetings_click(mut st, snap, x + 20.0, top + row)
+            assert act == HistoryUiAction.Meeting { act: .Summary { act: .Show { id: m.manifest.id.clone(), start_ms: m.lines[10].start_ms } } }
+            let again = summary_again_rect(x, top, w)
+            assert meetings_click(mut st, snap, again.x + 4.0, again.y + 8.0) == HistoryUiAction.Meeting { act: .Summary { act: .Write { id: m.manifest.id.clone() } } }
+
+            apply_pure_meeting_ui_state(mut st, .Summary { act: .Show { id: m.manifest.id.clone(), start_ms: m.lines[10].start_ms } })
+            // The turn is on screen now, near the top.
+            let turns = coalesce_meeting_turns(m.manifest, m.lines.view_of())
+            let at = for i in 0..turns.len() { if turns[i].start_ms == m.lines[10].start_ms { break i } } else { 0 }
+            let y = meeting_detail_turns_end_y(meeting_detail_turns_start_y(st, m, w, meeting_detail_doc_top(st)), w, turns.view_of()[0..at], st, m)
+            let clip = meeting_detail_clip(st)
+            assert at > 0 && y >= clip.y && y < clip.y + clip.h * 0.5
+        }
+        let st = noted_page(.NoModel)
+        st.meetings.subview = .Settings
+        let sw = row_switch_rect(group_row_rect(meeting_settings_card2_rect(st), 2, DS_ROW_H))
+        assert meetings_click(mut st, snap, sw.x + 4.0, sw.y + 4.0) == HistoryUiAction.Meeting { act: .Summary { act: .ToggleAutomatic } }
+        apply_pure_meeting_ui_state(mut st, .Summary { act: .ToggleAutomatic })
+        assert !st.meetings.settings.write_notes
+    }
+}

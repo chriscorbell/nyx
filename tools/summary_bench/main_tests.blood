@@ -1,0 +1,16 @@
+/// How expectations are read and scored.
+namespace summary_bench
+
+test "summary bench: facts, owners, things that must not be said and the limit" {
+    let s = Summary {
+        overview: "The office opens on April 12th.",
+        notes: [
+            Note { kind: "task", text: "Tell the landlord.", who: "Dev" },
+            Note { kind: "fact", text: "The rent is $$11,500.", who: "" },
+        ],
+    }
+    let got = score(s, "fact: april, 12\nfact: 11500|11.5\ntask Dev: landlord\ntask Iris: landlord\ntask Nobody: landlord\n\nnever: april 1st\nnever task: rent\nat most: 2")
+    assert got.wanted == 5 && got.found == 3 && got.missing.len() == 2 && got.wrong.len() == 0
+    let bad = score(s, "never: 12th\nnever task Dev: landlord\nat most: 1")
+    assert bad.wrong.len() == 3 && bad.wanted == 0
+}

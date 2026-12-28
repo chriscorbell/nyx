@@ -475,10 +475,25 @@ priv struct TrackManifest {
     warning: Option<TrackWarning> = Option<TrackWarning>.None
 }
 
+/// One thing worth knowing from a meeting, and where in it that was said.
+@derive(Eq, Show)
+priv struct MeetingPoint {
+    kind: SummaryKind = SummaryKind.Fact
+    text: str
+    /// Who will do a task. Empty when nobody took it on or it isn't certain.
+    who: str = ""
+    start_ms: u64 = 0
+    /// Which of the meeting's chapters it belongs to, counted from 0.
+    topic: u64 = 0
+    /// The text is what was said, word for word.
+    quoted: bool = false
+}
+
 @derive(Eq, Show)
 priv struct MeetingNotes {
     title: str = ""
     summary: str = ""
+    points: Vec<MeetingPoint> = []
 }
 
 @derive(Eq, Show)

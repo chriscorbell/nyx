@@ -136,6 +136,7 @@ priv struct CliOptions {
     clean_path: Option<str> = Option<str>.None
     polish_check_path: Option<str> = Option<str>.None
     polish_engine: Vec<str> = []
+    summary_engine: Vec<str> = []
     render_png: Option<str> = Option<str>.None
     record_dir: Option<str> = Option<str>.None
     record_scene: str = ""
@@ -338,6 +339,8 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
             o.wav_path = .Some(need_arg(args, mut i, a)?)
         } else if a == "--internal-polish-engine" {
             o.polish_engine = [need_arg(args, mut i, a)?, need_arg(args, mut i, a)?]
+        } else if a == "--internal-summary-engine" {
+            for _ in 0..4 { o.summary_engine.push(need_arg(args, mut i, a)?) }
         } else if a == "--polish-check" {
             o.polish_check_path = .Some(need_arg(args, mut i, a)?)
         } else if a == "--clean-text" {
@@ -468,6 +471,7 @@ pub fn run_main() -> u8
         return 1u8
     }
     if opts.polish_engine.len() == 2 { return cmd_polish_engine(opts.polish_engine[0], opts.polish_engine[1]) }
+    if opts.summary_engine.len() == 4 { return cmd_summary_engine(opts.summary_engine[0], opts.summary_engine[1], opts.summary_engine[2], opts.summary_engine[3] == "names") }
 
     let model_pinned = opts.model_path is .Some || env_or("NYX_MODEL", "").len() > 0
     let model_path = match opts.model_path {
@@ -530,6 +534,8 @@ pub fn run_main() -> u8
         cmd_meeting_mcp_stdio(mroot)
     } else if opts.run_commands_cli {
         cmd_commands_cli(opts.commands_args.view_of(), db_path, std.sys.home_dir() ?? "", env_or("HEX_CONFIG_DIR", ""))
+    } else if opts.run_meetings_cli && opts.meetings_args.len() > 0 && opts.meetings_args[0] == "summarize" {
+        cmd_meetings_summarize(opts.meetings_args[1..opts.meetings_args.len()], default_meetings_root_for_db(db_path), db_path)
     } else if opts.run_meetings_cli {
         cmd_meetings_cli(opts.meetings_args.view_of(), db_path, model_path, MeetingCliFlags { use_gpu: opts.use_gpu, no_model: opts.no_model })
     } else if opts.setting_key is .Some(sk) {

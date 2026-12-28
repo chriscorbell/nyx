@@ -48,7 +48,7 @@ Smart Cleanup handles much of row 1 on macOS. Rows 2 and 3 need the writing mode
 
 ### Gaps against Hex 3
 
-- Meeting summaries and chapters can be stored, searched and shown, but nothing generates them.
+- Meeting summaries are written on Macs with Apple silicon only, because the writing engine is not built for other systems yet.
 
 ## Principles
 
@@ -127,8 +127,9 @@ words; zero changed numbers, names or negations on the benchmark set.
 
 ### 3. Everywhere
 - A cross-platform tagger so Linux and Windows get the *Clean* level.
-- Meeting summaries, chapters and action items from the same local model, with every claim linked
-  to the transcript line it came from.
+- Done on Macs with Apple silicon: meeting summaries, decisions and tasks from the same local model, with every
+  point linked to the transcript line it came from. See [Meetings on Mac](MEETINGS.md#summaries) and
+  [evals/meetings](../evals/meetings/README.md).
 - Languages other than English.
 
 ### 4. Experience

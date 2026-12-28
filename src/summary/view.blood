@@ -1,0 +1,272 @@
+/// The notes on a meeting's page: overview, work by person, decisions, and key points by subject. Every point
+/// leads to the transcript line it comes from. Pure geometry and semantic colors; zero host imports.
+namespace hex
+
+priv const SUMMARY_HEAD_H: f32 = 22.0
+priv const SUMMARY_GROUP_H: f32 = 21.0
+priv const SUMMARY_SECTION_GAP: f32 = 16.0
+priv const SUMMARY_GROUP_GAP: f32 = 8.0
+priv const SUMMARY_POINT_GAP: f32 = 4.0
+priv const SUMMARY_INDENT: f32 = 14.0
+priv const SUMMARY_TIME_W: f32 = 56.0
+priv const SUMMARY_BAR_H: f32 = 3.0
+priv const SUMMARY_AGAIN_SZ: f32 = 22.0
+
+@derive(Copy, Eq, Show)
+priv enum SummaryRowKind {
+    Heading
+    Text
+    Muted
+    Group
+    Point
+    Bar
+    Write
+    GetModel
+}
+
+/// One piece of the notes. `y` counts from their top.
+priv struct SummaryRow {
+    kind: SummaryRowKind
+    lines: Vec<str>
+    y: f32
+    h: f32
+    start_ms: u64 = 0
+}
+
+priv struct SummaryRows {
+    rows: Vec<SummaryRow> = []
+    h: f32 = 0.0
+    /// The notes are done and can be written again.
+    again: bool = false
+}
+
+pub fn SummaryRows.add(mut r: SummaryRows, kind: SummaryRowKind, move lines: Vec<str>, h: f32, after: f32) {
+    r.rows.push(SummaryRow { kind, lines, y: r.h, h })
+    r.h += h + after
+}
+
+pub fn SummaryRows.block(mut r: SummaryRows, kind: SummaryRowKind, text: str, w: f32, after: f32) {
+    let lines = hist_wrap_lines(text, w, MEETING_TURN_FONT)
+    let h = lines.len().to_f32() * MEETING_TURN_LH
+    r.add(kind, move lines, h, after)
+}
+
+pub fn SummaryRows.point(mut r: SummaryRows, p: MeetingPoint, w: f32) {
+    r.block(.Point, summary_point_text(p), hex_dsp.f32_max(w - SUMMARY_INDENT - SUMMARY_TIME_W, 60.0), SUMMARY_POINT_GAP)
+    let last = r.rows.len() - 1
+    r.rows[last].start_ms = p.start_ms
+}
+
+/// Everything the notes part of a meeting's page has to show. Empty when it stays out of the page.
+priv fn summary_rows(st: HistoryUiState, m: LoadedMeeting, w: f32) -> SummaryRows {
+    let r = SummaryRows {}
+    let ui_st = st.meetings.summary
+    if m.in_progress || !(m.manifest.status is .Complete) { return r }
+    let id = m.manifest.id
+    if ui_st.writing == id || polish_has(ui_st.waiting.view_of(), id) {
+        r.add(.Heading, ["Summary"], SUMMARY_HEAD_H, 0.0)
+        if ui_st.writing == id {
+            r.block(.Muted, if ui_st.paused { "Waiting while you dictate…" } else { "Writing… ${ui_st.percent}%" }, w, 6.0)
+            r.add(.Bar, [], SUMMARY_BAR_H, SUMMARY_SECTION_GAP + 6.0)
+        } else {
+            r.block(.Muted, "Next, after the summary being written now.", w, SUMMARY_SECTION_GAP)
+        }
+        return r
+    }
+    if m.manifest.notes is .Some(n) {
+        summary_note_rows(mut r, m, n, w)
+        r.again = ui_st.can_write && ui_st.has_model
+        return r
+    }
+    if !ui_st.can_write || !m.lines_loaded || !summary_is_long_enough(m) { return r }
+    r.add(.Heading, ["Summary"], SUMMARY_HEAD_H, 0.0)
+    if !ui_st.has_model {
+        r.block(.Muted, "Summaries are written on this computer by ${summary_model_name()}, which isn't downloaded yet.", w, 8.0)
+        r.add(.GetModel, ["Choose it in General"], DS_BUTTON_H, SUMMARY_SECTION_GAP + 4.0)
+        return r
+    }
+    if m.manifest.notes_error is .Some(why) { r.block(.Muted, "It couldn't be written: ${why}.", w, 8.0) }
+    r.add(.Write, [if m.manifest.notes_error is .Some { "Try again" } else { "Write a summary" }], DS_BUTTON_H, SUMMARY_SECTION_GAP + 4.0)
+    r
+}
+
+priv fn summary_is_long_enough(m: LoadedMeeting) -> bool {
+    let words: u64 = 0
+    for l in m.lines { words += polish_word_count(l.text) }
+    words >= SUMMARY_MIN_WORDS
+}
+
+priv fn summary_note_rows(mut r: SummaryRows, m: LoadedMeeting, n: MeetingNotes, w: f32) {
+    r.add(.Heading, ["Summary"], SUMMARY_HEAD_H, 0.0)
+    if m.manifest.notes_error is .Some(why) { r.block(.Muted, "It couldn't be written again: ${why}.", w, 8.0) }
+    if n.summary.trim().len() > 0 {
+        r.block(.Text, n.summary.trim(), w, SUMMARY_SECTION_GAP)
+    } else if n.points.len() == 0 {
+        r.block(.Muted, "There was nothing to sum up.", w, SUMMARY_SECTION_GAP)
+    }
+    if summary_points_of(n, .Task).len() > 0 {
+        r.add(.Heading, ["To do"], SUMMARY_HEAD_H, 0.0)
+        for who in summary_owners(n) {
+            r.add(.Group, [if who.len() > 0 { who.clone() } else { "Nobody yet" }], SUMMARY_GROUP_H, 0.0)
+            for p in n.points { if p.kind is .Task && p.who == who { r.point(p, w) } }
+            r.h += SUMMARY_GROUP_GAP
+        }
+        r.h += SUMMARY_SECTION_GAP - SUMMARY_GROUP_GAP
+    }
+    let decisions = summary_points_of(n, .Decision)
+    if decisions.len() > 0 {
+        r.add(.Heading, ["Decided"], SUMMARY_HEAD_H, 0.0)
+        for i in decisions { r.point(n.points[i], w) }
+        r.h += SUMMARY_SECTION_GAP
+    }
+    let facts = summary_points_of(n, .Fact)
+    if facts.len() > 0 {
+        r.add(.Heading, ["Key points"], SUMMARY_HEAD_H, 0.0)
+        let shown: Option<u64> = .None
+        for i in facts {
+            let p = n.points[i]
+            if shown != .Some(p.topic) && p.topic < m.manifest.chapters.len() {
+                if shown is .Some { r.h += SUMMARY_GROUP_GAP }
+                r.add(.Group, hist_wrap_lines(m.manifest.chapters[p.topic].title, w, DS_FONT_CONTROL), SUMMARY_GROUP_H, 0.0)
+                shown = .Some(p.topic)
+            }
+            r.point(p, w)
+        }
+        r.h += SUMMARY_SECTION_GAP
+    }
+}
+
+/// Who has something to do: you first, then the others as they come up, and work nobody took on last.
+priv fn summary_owners(n: MeetingNotes) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in n.points { if p.kind is .Task && p.who == "You" && out.len() == 0 { out.push(p.who.clone()) } }
+    for p in n.points { if p.kind is .Task && p.who.len() > 0 && !polish_has(out.view_of(), p.who) { out.push(p.who.clone()) } }
+    for p in n.points {
+        if p.kind is .Task && p.who.len() == 0 {
+            out.push("")
+            break
+        }
+    }
+    out
+}
+
+priv fn summary_height(st: HistoryUiState, m: LoadedMeeting, w: f32) -> f32 { summary_rows(st, m, w).h }
+
+@budget(max_heap_allocs: 0)
+priv fn summary_again_rect(x: f32, y: f32, w: f32) -> ui.Rect {
+    ui.Rect.new(x + w - SUMMARY_AGAIN_SZ, y - 3.0, SUMMARY_AGAIN_SZ, SUMMARY_AGAIN_SZ)
+}
+
+/// Where a click on the notes leads. `y` is their top.
+priv fn summary_hit(st: HistoryUiState, m: LoadedMeeting, doc_x: f32, y: f32, w: f32, px: f32, py: f32) -> HistoryUiAction {
+    let all = summary_rows(st, m, w)
+    if py < y - 4.0 || py > y + all.h { return .None }
+    let id = m.manifest.id.clone()
+    if all.again && rect_contains(summary_again_rect(doc_x, y, w), px, py) { return wrap_m_act(.Summary { act: .Write { id } }) }
+    for row in all.rows {
+        let r = ui.Rect.new(doc_x, y + row.y, w, row.h)
+        match row.kind {
+            SummaryRowKind.Point => if rect_contains(r, px, py) { return wrap_m_act(.Summary { act: .Show { id, start_ms: row.start_ms } }) }
+            SummaryRowKind.Write => if rect_contains(summary_button_rect(row, r), px, py) { return wrap_m_act(.Summary { act: .Write { id } }) }
+            SummaryRowKind.GetModel => if rect_contains(summary_button_rect(row, r), px, py) { return .Find { act: .SwitchTab { tab: .General } } }
+            _ => ()
+        }
+    }
+    .None
+}
+
+priv fn summary_button_rect(row: SummaryRow, r: ui.Rect) -> ui.Rect { ui.Rect.new(r.x, r.y, push_button_w("", row.lines[0]), DS_BUTTON_H) }
+
+/// Draws the notes and returns where the transcript starts.
+priv fn draw_summary(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, m: LoadedMeeting, doc_x: f32, y: f32, w: f32, ptr: Pointer, clip: ui.Rect, pal: Palette) -> f32 {
+    let all = summary_rows(st, m, w)
+    for row in all.rows {
+        let r = ui.Rect.new(doc_x, y + row.y, w, row.h)
+        if r.y + r.h < clip.y || r.y > clip.y + clip.h { continue }
+        match row.kind {
+            SummaryRowKind.Heading => push_text(mut fb, mut tb, ui.Rect.new(r.x, r.y, w, 16.0), clip, row.lines[0], DS_FONT_CONTROL, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
+            SummaryRowKind.Group => push_text(mut fb, mut tb, ui.Rect.new(r.x, r.y, w, 18.0), clip, row.lines[0], DS_FONT_CONTROL, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_primary)
+            SummaryRowKind.Text => { let _ = draw_meeting_wrapped_block(mut fb, mut tb, row.lines, r.x, r.y, w, MEETING_TURN_LH, MEETING_TURN_FONT, ui.FACE_REGULAR, pal.label_primary, clip) }
+            SummaryRowKind.Muted => { let _ = draw_meeting_wrapped_block(mut fb, mut tb, row.lines, r.x, r.y, w, MEETING_TURN_LH, MEETING_TURN_FONT, ui.FACE_REGULAR, pal.label_secondary, clip) }
+            SummaryRowKind.Bar => {
+                let full = min_f32(w, 240.0)
+                fill_rect(mut fb, ui.Rect.new(r.x, r.y, full, r.h), clip, r.h * 0.5, pal.switch_off)
+                fill_rect(mut fb, ui.Rect.new(r.x, r.y, hex_dsp.f32_max(full * st.meetings.summary.percent.to_f32() / 100.0, r.h), r.h), clip, r.h * 0.5, pal.accent)
+            }
+            SummaryRowKind.Point => draw_summary_point(mut fb, mut tb, row, r, ptr, clip, pal)
+            SummaryRowKind.Write | SummaryRowKind.GetModel => {
+                let b = summary_button_rect(row, r)
+                draw_push_button(mut fb, mut tb, b, clip, "", row.lines[0], ButtonTone.Plain, ptr.on(b), pal)
+            }
+        }
+    }
+    if all.again {
+        let r = summary_again_rect(doc_x, y, w)
+        draw_meeting_ghost_icon(mut fb, mut tb, r, clip, "arrow.clockwise", ptr.on(r), pal.label_tertiary, pal)
+    }
+    y + all.h
+}
+
+priv fn draw_summary_point(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row: SummaryRow, r: ui.Rect, ptr: Pointer, clip: ui.Rect, pal: Palette) {
+    let hot = !(ptr.on(r) is .Idle)
+    fill_rect(mut fb, ui.Rect.new(r.x + 2.0, r.y + MEETING_TURN_LH * 0.5 - 2.0, 4.0, 4.0), clip, 2.0, if hot { pal.link } else { pal.label_tertiary })
+    let _ = draw_meeting_wrapped_block(mut fb, mut tb, row.lines, r.x + SUMMARY_INDENT, r.y, r.w - SUMMARY_INDENT - SUMMARY_TIME_W, MEETING_TURN_LH, MEETING_TURN_FONT, ui.FACE_REGULAR, pal.label_primary, clip)
+    push_text(mut fb, mut tb, ui.Rect.new(r.x + r.w - SUMMARY_TIME_W, r.y + 2.5, SUMMARY_TIME_W, 15.0), clip, format_meeting_duration(row.start_ms), DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_RIGHT, if hot { pal.link } else { pal.label_tertiary })
+}
+
+/// Marks the turn a note was clicked to show.
+priv fn draw_summary_shown(mut fb: ui.engine.FrameBuffers, st: HistoryUiState, m: LoadedMeeting, turn: MeetingTurn, row: ui.Rect, clip: ui.Rect, pal: Palette) {
+    let s = st.meetings.summary
+    if s.shown_id.len() == 0 || s.shown_id != m.manifest.id || turn.start_ms > s.shown_ms || turn.end_ms < s.shown_ms { return }
+    fill_rect(mut fb, ui.Rect.new(row.x - 2.0, row.y, row.w + 4.0, row.h + 4.0), clip, DS_R_CONTROL, pal.row_hover)
+}
+
+priv fn apply_pure_summary_act(mut st: HistoryUiState, act: SummaryAct) {
+    match act {
+        .Show { id, start_ms } => {
+            st.meetings.summary.shown_id = id.clone()
+            st.meetings.summary.shown_ms = start_ms
+            summary_scroll_to(mut st, start_ms)
+        }
+        .ToggleAutomatic => { st.meetings.settings.write_notes = !st.meetings.settings.write_notes }
+        .Write => ()
+    }
+    st.dirty = true
+}
+
+/// Scrolls the page so the turn that was being spoken at `start_ms` is at its top.
+priv fn summary_scroll_to(mut st: HistoryUiState, start_ms: u64) {
+    let .Some(idx) = meeting_active_item_index(st) else { return }
+    let w = meeting_detail_doc_w(st)
+    let m = st.meetings.items[idx]
+    let turns = if meeting_detail_turns_fresh(st.meetings, m) { st.meetings.detail_turns.clone() } else { coalesce_meeting_turns(m.manifest, m.lines.view_of()) }
+    let upto: u64 = 0
+    while upto < turns.len() && turns[upto].start_ms <= start_ms { upto += 1 }
+    if upto == 0 { return }
+    let top = meeting_detail_turns_start_y(st, m, w, 0.0)
+    // The height of everything before the turn, and of the pause it may start with.
+    let y = if upto > 1 { meeting_detail_turns_end_y(top, w, turns.view_of()[0..(upto - 1)], st, m) } else { top }
+    if turns[upto - 1].pause_before_ms is .Some { y += 22.0 }
+    if meeting_split_active(st) {
+        st.meetings.detail_scroll_y = hex_dsp.f32_max(y - DS_SPACE_2, 0.0)
+        clamp_meeting_detail_scroll(mut st)
+        return
+    }
+    let doc_top = meeting_detail_doc_top(st) + st.page_scroll
+    st.page_scroll = doc_top + y - meeting_detail_clip(st).y - DS_SPACE_2
+    let bottom = meetings_page_content_bottom(st)
+    clamp_scroll_bottom(mut st, bottom)
+}
+
+// --- Setting -----------------------------------------------------------------------------------
+
+/// The switch for writing summaries by themselves is there only where they can be written.
+@budget(max_heap_allocs: 0)
+priv fn summary_setting_rows(st: HistoryUiState) -> u64 { if st.meetings.summary.can_write { 1 } else { 0 } }
+
+priv fn draw_summary_setting(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, row: ui.Rect, clip: ui.Rect, pal: Palette) {
+    let note = if st.meetings.summary.has_model { "" } else { "Needs ${summary_model_name()}. Choose it in General" }
+    draw_row_text(mut fb, mut tb, row, row.w - 90.0, clip, "Write a summary after each call", note, pal)
+    let sw = row_switch_rect(row)
+    draw_switch(mut fb, sw, clip, if st.meetings.settings.write_notes { 1.0 } else { 0.0 }, 0.0, st.pointer.on(sw), pal)
+}
