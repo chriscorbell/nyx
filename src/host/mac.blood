@@ -315,6 +315,22 @@ priv fn host_audio_open_device(uid: str) -> (u64, u32) needs { hex_host.AudioHos
     if h == 0 { (0, 0u32) } else { (h, hex_host.AudioHost.sample_rate(h).to_u32()) }
 }
 
+/// Sets a microphone up in the background without listening. 0 when this system doesn't need it.
+priv fn host_audio_prepare(uid: str) -> u64 needs { hex_host.AudioHost } {
+    hex_host.AudioHost.prepare(uid)
+}
+
+/// Starts a microphone that is set up and gives its sample rate, or 0 when it no longer works.
+priv fn host_audio_listen(h: u64) -> u32 needs { hex_host.AudioHost } {
+    if hex_host.AudioHost.listen(h) == 0 { return 0 }
+    hex_host.AudioHost.sample_rate(h).to_u32()
+}
+
+/// Stops listening and keeps the microphone set up. False when it has to be closed.
+priv fn host_audio_rest(h: u64) -> bool needs { hex_host.AudioHost } {
+    hex_host.AudioHost.rest(h) == 1
+}
+
 priv fn host_audio_list_inputs() -> Vec<AudioDevice> needs { hex_host.AudioHost } {
     parse_audio_devices(hex_host.audio_list_inputs())
 }

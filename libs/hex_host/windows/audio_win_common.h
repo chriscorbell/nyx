@@ -302,7 +302,8 @@ typedef struct HxWaStream {
     bool                 event_driven;
 } HxWaStream;
 
-static inline bool hx_wa_start_capture(
+// Gets an initialized client ready to record. The caller starts it.
+static inline bool hx_wa_ready_capture(
     IAudioClient *client, const HxWaFormat *fmt, bool event_driven, HxWaStream *out
 ) {
     HANDLE ev = NULL;
@@ -318,17 +319,23 @@ static inline bool hx_wa_start_capture(
         if (ev) CloseHandle(ev);
         return false;
     }
-    if (FAILED(IAudioClient_Start(client))) {
-        IAudioCaptureClient_Release(cap);
-        if (ev) CloseHandle(ev);
-        return false;
-    }
     out->client = client;
     out->capture = cap;
     out->audio_ev = ev;
     out->fmt = *fmt;
     out->event_driven = event_driven;
     return true;
+}
+
+static inline bool hx_wa_start_capture(
+    IAudioClient *client, const HxWaFormat *fmt, bool event_driven, HxWaStream *out
+) {
+    if (!hx_wa_ready_capture(client, fmt, event_driven, out)) return false;
+    if (SUCCEEDED(IAudioClient_Start(client))) return true;
+    IAudioCaptureClient_Release(out->capture);
+    if (out->audio_ev) CloseHandle(out->audio_ev);
+    memset(out, 0, sizeof(*out));
+    return false;
 }
 
 static inline void hx_wa_close_stream(HxWaStream *s) {

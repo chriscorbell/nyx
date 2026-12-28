@@ -1,0 +1,75 @@
+/// Tests for the microphone that is kept ready while nothing records.
+namespace hex
+
+priv const READY_S: u64 = 1_000_000_000
+
+test "a ready microphone starts and rests without being opened again" {
+    let st = std.sync.Shared.new_mutex(FakeBtAudioState {})
+    defer release_fake_bt_audio(move st)
+    provide { FakeBtAudioIo(st.share()) } {
+        let ap = AudioPipeline.new()
+        // The first look only notes which devices there are. Then it skips the headset for the USB microphone.
+        audio_get_ready_io(mut ap, READY_S)
+        assert ap.ready.handle == 0
+        audio_get_ready_io(mut ap, 2 * READY_S)
+        assert ap.ready.handle == 1 && ap.handle == 0
+        audio_get_ready_io(mut ap, 3 * READY_S)
+
+        for round in 1..3 {
+            assert audio_start_error_io(mut ap, .Authorized, (3 + round) * READY_S) is .None
+            assert ap.handle == 1 && ap.opened_uid == "usb" && ap.ready.handle == 0 && ap.sample_rate == 48_000u32
+            audio_close_idle_io(mut ap)
+            assert ap.handle == 0 && ap.ready.handle == 1
+            audio_get_ready_io(mut ap, (3 + round) * READY_S)
+        }
+
+        // A new device: let go of the old one, wait for things to settle, and set it up again.
+        std.sync.Shared.with_mutex(st) { mut s => s.route_gen = 8 }
+        audio_get_ready_io(mut ap, 10 * READY_S)
+        assert ap.ready.handle == 0
+        audio_get_ready_io(mut ap, 10 * READY_S + 1)
+        assert ap.ready.handle == 0
+        audio_get_ready_io(mut ap, 11 * READY_S)
+        assert ap.ready.handle == 2
+    }
+    let (opened, closed, log) = std.sync.Shared.with_mutex(st) { mut s => (s.opened.clone(), s.closed.clone(), s.ready_log.clone()) }
+    assert opened.is_empty() && closed == [1u64]
+    assert log == ["prepare usb", "listen 1", "rest 1", "listen 1", "rest 1", "prepare usb"]
+}
+
+test "a ready microphone that stopped working, or isn't the right one anymore, is opened the slow way" {
+    let st = std.sync.Shared.new_mutex(FakeBtAudioState {})
+    defer release_fake_bt_audio(move st)
+    provide { FakeBtAudioIo(st.share()) } {
+        let ap = AudioPipeline.new()
+        audio_get_ready_io(mut ap, READY_S)
+        audio_get_ready_io(mut ap, 2 * READY_S)
+        std.sync.Shared.with_mutex(st) { mut s => s.ready_works = false }
+        assert audio_start_error_io(mut ap, .Authorized, 3 * READY_S) is .None
+        assert ap.handle == 2 && ap.opened_uid == "usb"
+        audio_close_idle_io(mut ap)
+        assert ap.handle == 0 && ap.ready.handle == 0
+
+        // A device came or went since it was set up.
+        std.sync.Shared.with_mutex(st) { mut s => s.ready_works = true }
+        audio_get_ready_io(mut ap, 40 * READY_S)
+        assert ap.ready.handle == 3
+        std.sync.Shared.with_mutex(st) { mut s => s.route_gen = 8 }
+        assert audio_start_error_io(mut ap, .Authorized, 41 * READY_S) is .None
+        assert ap.handle == 4 && ap.ready.handle == 0
+        audio_close_idle_io(mut ap)
+
+        // Picking the Bluetooth headset lets go of the ready one, and the headset is never kept ready.
+        audio_get_ready_io(mut ap, 42 * READY_S)
+        audio_get_ready_io(mut ap, 43 * READY_S)
+        assert ap.ready.handle == 5
+        assert audio_select_device_io(mut ap, "bt", 44 * READY_S)
+        assert ap.ready.handle == 0
+        audio_get_ready_io(mut ap, 45 * READY_S)
+        audio_get_ready_io(mut ap, 46 * READY_S)
+        assert ap.ready.handle == 0
+    }
+    let (opened, closed, log) = std.sync.Shared.with_mutex(st) { mut s => (s.opened.clone(), s.closed.clone(), s.ready_log.clone()) }
+    assert opened == ["usb", "usb"] && closed == [1u64, 2u64, 3u64, 4u64, 5u64]
+    assert log == ["prepare usb", "listen 1", "prepare usb", "prepare usb"]
+}

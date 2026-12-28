@@ -1,4 +1,4 @@
-// Thin Windows WASAPI microphone capture host shim (12 hex_mac_* exports).
+// Thin Windows WASAPI microphone capture host shim (15 hex_mac_* exports).
 // Dedicated MTA capture thread with MMCSS "Pro Audio", zero-work IMMNotificationClient,
 // 6-path shared-mode fallback ladder (including Intel SST polling and AutoConvert),
 // and lock-free SPSC mono f32 output via HxFloatRing. Zero business logic.
@@ -11,6 +11,8 @@
 #define AW_SCRATCH_FRAMES    4096u
 #define AW_OPEN_TIMEOUT_MS   15000u
 #define AW_CLOSE_TIMEOUT_MS  5000u
+#define AW_LIVE_TIMEOUT_MS   1000u
+#define AW_REST_TIMEOUT_MS   500u
 #define AW_EVENT_WAIT_MS     100u
 #define AW_POLL_INTERVAL_MS  10u
 #define AW_POLL_BUFFER_HNS   10000000LL // 1 s (100 ns units)
@@ -144,7 +146,16 @@ static void aw_ensure_watcher(void) {
 // 3: ActivateAudioInterfaceAsync(swd path), 4: ActivateAudioInterfaceAsync(default),
 // 5: AutoConvert 16 kHz mono f32 WAVEFORMATEXTENSIBLE.
 
-static bool aw_try_open_path(int path, IMMDevice *dev, const wchar_t *dev_id, bool is_default, HxWaStream *out) {
+typedef struct AwOpen {
+    IMMDevice     *dev;
+    const wchar_t *dev_id;
+    bool           is_default;
+    bool           listen; // Start it too, instead of only getting it ready.
+} AwOpen;
+
+static bool aw_try_open_path(int path, const AwOpen *want, HxWaStream *out) {
+    IMMDevice *dev = want->dev;
+    const wchar_t *dev_id = want->dev_id;
     memset(out, 0, sizeof(*out));
     IAudioClient *client = NULL;
     IAudioClient3 *client3 = NULL;
@@ -170,7 +181,7 @@ static bool aw_try_open_path(int path, IMMDevice *dev, const wchar_t *dev_id, bo
         free(ip);
         if (!client) return false;
     } else if (path == 4) {
-        if (!is_default) return false;
+        if (!want->is_default) return false;
         client = hx_wa_activate_async(kAwDevIfaceCaptureStr, NULL);
         if (!client) return false;
     } else {
@@ -215,7 +226,9 @@ static bool aw_try_open_path(int path, IMMDevice *dev, const wchar_t *dev_id, bo
                       AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, use_fmt, NULL);
     }
-    if (FAILED(hr) || !hx_wa_start_capture(client, &fmt, ev_driven, out)) goto fail;
+    if (FAILED(hr)) goto fail;
+    if (!(want->listen ? hx_wa_start_capture(client, &fmt, ev_driven, out)
+                       : hx_wa_ready_capture(client, &fmt, ev_driven, out))) goto fail;
     if (mix) CoTaskMemFree(mix);
     return true;
 
@@ -232,6 +245,7 @@ typedef struct AwCapture {
     _Atomic bool     stop;
     _Atomic bool     open_ok;
     _Atomic bool     route_dirty;
+    _Atomic bool     want;      // Listen now. Otherwise the stream only stays ready.
     _Atomic uint64_t discontinuities;
     bool             is_default;
     uint64_t         open_default_in_gen;
@@ -240,6 +254,9 @@ typedef struct AwCapture {
     wchar_t         *want_uid;
     HANDLE           ready_ev;
     HANDLE           stop_ev;
+    HANDLE           cmd_ev;    // `want` changed.
+    HANDLE           live_ev;   // Sound arrived since it was last asked to listen.
+    HANDLE           rested_ev; // It stopped listening.
     HANDLE           thread;
     HxFloatRing      ring;
     float            mono_tmp[AW_SCRATCH_FRAMES];
@@ -250,6 +267,9 @@ static void aw_capture_release(AwCapture *a) {
     hx_ring_free(&a->ring);
     if (a->ready_ev) CloseHandle(a->ready_ev);
     if (a->stop_ev) CloseHandle(a->stop_ev);
+    if (a->cmd_ev) CloseHandle(a->cmd_ev);
+    if (a->live_ev) CloseHandle(a->live_ev);
+    if (a->rested_ev) CloseHandle(a->rested_ev);
     free(a->want_uid);
     free(a);
 }
@@ -303,29 +323,58 @@ static DWORD WINAPI aw_capture_proc(LPVOID arg) {
     if (FAILED(hr) || !dev || !aw_is_active_capture(dev)) goto open_fail;
     (void)IMMDevice_GetId(dev, &dev_id);
 
+    bool listening = atomic_load_explicit(&a->want, memory_order_acquire);
+    const AwOpen how = { dev, dev_id, a->is_default, listening };
     for (int path = 0; path < 6; path++) {
         if (atomic_load_explicit(&a->stop, memory_order_acquire)) goto open_fail;
-        if (aw_try_open_path(path, dev, dev_id, a->is_default, &st)) { opened = true; break; }
+        if (aw_try_open_path(path, &how, &st)) { opened = true; break; }
     }
     if (!opened) goto open_fail;
 
-    mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
+    if (listening) mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
     a->sample_rate = st.fmt.sample_rate;
     a->channels = st.fmt.channels;
     uint64_t seen_state = atomic_load_explicit(&g_aw_state_gen, memory_order_acquire);
     atomic_store_explicit(&a->open_ok, true, memory_order_release);
     SetEvent(a->ready_ev);
 
-    HANDLE waits[2] = { a->stop_ev, st.audio_ev };
-    DWORD n_waits = st.event_driven ? 2u : 1u;
+    HANDLE waits[3] = { a->stop_ev, a->cmd_ev, st.audio_ev };
+    DWORD n_waits = st.event_driven ? 3u : 2u;
     DWORD wait_ms = st.event_driven ? AW_EVENT_WAIT_MS : AW_POLL_INTERVAL_MS;
     while (!atomic_load_explicit(&a->stop, memory_order_acquire)) {
+        bool want = atomic_load_explicit(&a->want, memory_order_acquire);
+        if (want && !listening) {
+            if (FAILED(IAudioClient_Start(st.client))) {
+                aw_mark_dirty(a, false);
+                break;
+            }
+            mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
+            seen_state = atomic_load_explicit(&g_aw_state_gen, memory_order_acquire);
+        } else if (!want && listening) {
+            (void)IAudioClient_Stop(st.client);
+            bool reset = SUCCEEDED(IAudioClient_Reset(st.client));
+            if (mmcss) (void)AvRevertMmThreadCharacteristics(mmcss);
+            mmcss = NULL;
+            if (!reset) {
+                aw_mark_dirty(a, false);
+                break;
+            }
+            SetEvent(a->rested_ev);
+        }
+        listening = want;
+        if (!listening) {
+            if (WaitForMultipleObjects(2u, waits, FALSE, INFINITE) != WAIT_OBJECT_0 + 1u) break;
+            continue;
+        }
         DWORD wr = WaitForMultipleObjects(n_waits, waits, FALSE, wait_ms);
         if (wr == WAIT_OBJECT_0 || wr == WAIT_FAILED) break;
-        if (!hx_wa_drain_capture(&st, &a->ring, a->mono_tmp, AW_SCRATCH_FRAMES, &a->discontinuities, NULL)) {
+        if (wr == WAIT_OBJECT_0 + 1u) continue;
+        bool got = false;
+        if (!hx_wa_drain_capture(&st, &a->ring, a->mono_tmp, AW_SCRATCH_FRAMES, &a->discontinuities, &got)) {
             aw_mark_dirty(a, true);
             break;
         }
+        if (got) SetEvent(a->live_ev);
         if (a->is_default &&
             atomic_load_explicit(&g_aw_default_in_gen, memory_order_acquire) != a->open_default_in_gen) {
             aw_mark_dirty(a, false);
@@ -433,7 +482,7 @@ static bool aw_reg_consent_denied(HKEY root, const wchar_t *subkey) {
     return _wcsicmp(buf, L"Deny") == 0;
 }
 
-// ---- Public hex_mac_* exports (12) ----
+// ---- Public hex_mac_* exports (15) ----
 
 uint64_t hex_mac_mic_auth_status(void) {
     static const wchar_t kMic[] =
@@ -522,8 +571,9 @@ uint64_t hex_mac_audio_open(void) {
     return hex_mac_audio_open_device(NULL, 0u);
 }
 
-uint64_t hex_mac_audio_open_device(const uint8_t *uid, uint64_t uid_len) {
-    if (uid_len > 0 && (!uid || uid_len > 1024u)) return 0u;
+// Starts the thread that opens the microphone. It listens at once, or only gets ready to.
+static AwCapture *aw_capture_new(const uint8_t *uid, uint64_t uid_len, bool listen) {
+    if (uid_len > 0 && (!uid || uid_len > 1024u)) return NULL;
     aw_ensure_watcher();
 
     bool is_default = (uid_len == 0);
@@ -531,50 +581,93 @@ uint64_t hex_mac_audio_open_device(const uint8_t *uid, uint64_t uid_len) {
         uint64_t until = atomic_load_explicit(&g_aw_no_mic_until_ms, memory_order_acquire);
         uint64_t gen = atomic_load_explicit(&g_aw_route_gen, memory_order_acquire);
         if (until != 0 && gen == atomic_load_explicit(&g_aw_no_mic_gen, memory_order_acquire) &&
-            GetTickCount64() < until) return 0u;
+            GetTickCount64() < until) return NULL;
     }
 
     wchar_t *wuid = NULL;
     if (!is_default) {
         wuid = hx_utf8_to_wide(uid, uid_len);
-        if (!wuid || !wuid[0]) { free(wuid); return 0u; }
+        if (!wuid || !wuid[0]) { free(wuid); return NULL; }
     }
 
     AwCapture *a = (AwCapture *)calloc(1, sizeof(*a));
-    if (!a) { free(wuid); return 0u; }
+    if (!a) { free(wuid); return NULL; }
     atomic_init(&a->refs, 2);
+    atomic_init(&a->want, listen);
     a->is_default = is_default;
     a->open_default_in_gen = atomic_load_explicit(&g_aw_default_in_gen, memory_order_acquire);
     a->want_uid = wuid;
     a->ready_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     a->stop_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!a->ready_ev || !a->stop_ev || !hx_ring_init(&a->ring, HX_AUDIO_RING_CAP) ||
+    a->cmd_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+    a->live_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    a->rested_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!a->ready_ev || !a->stop_ev || !a->cmd_ev || !a->live_ev || !a->rested_ev ||
+        !hx_ring_init(&a->ring, HX_AUDIO_RING_CAP) ||
         !(a->thread = CreateThread(NULL, 0, aw_capture_proc, a, 0, NULL))) {
         atomic_store_explicit(&a->refs, 1, memory_order_relaxed);
         aw_capture_release(a);
-        return 0u;
+        return NULL;
     }
+    return a;
+}
 
-    DWORD wr = WaitForSingleObject(a->ready_ev, AW_OPEN_TIMEOUT_MS);
-    if (wr == WAIT_OBJECT_0 && atomic_load_explicit(&a->open_ok, memory_order_acquire)) {
-        return (uint64_t)(uintptr_t)a;
-    }
-    atomic_store_explicit(&a->stop, true, memory_order_release);
-    SetEvent(a->stop_ev);
-    if (wr == WAIT_OBJECT_0) (void)WaitForSingleObject(a->thread, AW_CLOSE_TIMEOUT_MS);
-    CloseHandle(a->thread);
-    a->thread = NULL;
-    aw_capture_release(a);
+static bool aw_wait_open(AwCapture *a) {
+    return WaitForSingleObject(a->ready_ev, AW_OPEN_TIMEOUT_MS) == WAIT_OBJECT_0 &&
+           atomic_load_explicit(&a->open_ok, memory_order_acquire);
+}
+
+// Waits for `ev`, or for the thread to give up.
+static bool aw_wait_thread(AwCapture *a, HANDLE ev, DWORD timeout_ms) {
+    HANDLE either[2] = { ev, a->thread };
+    return WaitForMultipleObjects(2u, either, FALSE, timeout_ms) == WAIT_OBJECT_0;
+}
+
+uint64_t hex_mac_audio_open_device(const uint8_t *uid, uint64_t uid_len) {
+    AwCapture *a = aw_capture_new(uid, uid_len, true);
+    if (!a) return 0u;
+    if (aw_wait_open(a)) return (uint64_t)(uintptr_t)a;
+    atomic_store_explicit(&a->want, false, memory_order_release);
+    (void)hex_mac_audio_close((uint64_t)(uintptr_t)a);
     return 0u;
+}
+
+uint64_t hex_mac_audio_prepare(const uint8_t *uid, uint64_t uid_len) {
+    return (uint64_t)(uintptr_t)aw_capture_new(uid, uid_len, false);
+}
+
+uint64_t hex_mac_audio_listen(uint64_t handle) {
+    AwCapture *a = (AwCapture *)(uintptr_t)handle;
+    if (!a || hex_mac_audio_route_dirty(handle) != 0u) return 0u;
+    ResetEvent(a->live_ev);
+    atomic_store_explicit(&a->want, true, memory_order_release);
+    SetEvent(a->cmd_ev);
+    // A stream can go dead while it rests, for example when the computer slept, so wait for real sound.
+    if (aw_wait_open(a) && aw_wait_thread(a, a->live_ev, AW_LIVE_TIMEOUT_MS)) return 1u;
+    atomic_store_explicit(&a->want, false, memory_order_release);
+    return 0u;
+}
+
+uint64_t hex_mac_audio_rest(uint64_t handle) {
+    AwCapture *a = (AwCapture *)(uintptr_t)handle;
+    if (!a || hex_mac_audio_route_dirty(handle) != 0u) return 0u;
+    ResetEvent(a->rested_ev);
+    atomic_store_explicit(&a->want, false, memory_order_release);
+    SetEvent(a->cmd_ev);
+    if (!aw_wait_thread(a, a->rested_ev, AW_REST_TIMEOUT_MS)) return 0u;
+    hx_ring_reset(&a->ring);
+    return 1u;
 }
 
 uint64_t hex_mac_audio_close(uint64_t handle) {
     AwCapture *a = (AwCapture *)(uintptr_t)handle;
     if (!a) return 0u;
+    // Closing takes a while. Nothing has to wait for it when the microphone isn't listening.
+    bool wait = atomic_load_explicit(&a->want, memory_order_acquire);
     atomic_store_explicit(&a->stop, true, memory_order_release);
     if (a->stop_ev) SetEvent(a->stop_ev);
     if (a->thread) {
-        (void)WaitForSingleObject(a->thread, AW_CLOSE_TIMEOUT_MS);
+        if (wait) (void)WaitForSingleObject(a->thread, AW_CLOSE_TIMEOUT_MS);
         CloseHandle(a->thread);
         a->thread = NULL;
     }

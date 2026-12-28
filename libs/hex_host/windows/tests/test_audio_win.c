@@ -304,8 +304,8 @@ static void test_mock_capture_drain_and_agile(void) {
 }
 
 static void test_public_abi_and_bounds(void) {
-    // Force linkage of all 33 exports without calling side-effecting ones.
-    const void *syms[33] = {
+    // Force linkage of all 36 exports without calling side-effecting ones.
+    const void *syms[36] = {
         (const void *)hex_mac_mic_auth_status, (const void *)hex_mac_mic_request_auth,
         (const void *)hex_mac_audio_open, (const void *)hex_mac_audio_open_device,
         (const void *)hex_mac_audio_list_inputs, (const void *)hex_mac_audio_close,
@@ -323,8 +323,10 @@ static void test_public_abi_and_bounds(void) {
         (const void *)hex_mac_sys_audio_sample_rate, (const void *)hex_mac_sys_audio_drain,
         (const void *)hex_mac_sys_audio_dropped, (const void *)hex_mac_sys_audio_close,
         (const void *)hex_mac_active_mic_apps,
+        (const void *)hex_mac_audio_prepare, (const void *)hex_mac_audio_listen,
+        (const void *)hex_mac_audio_rest,
     };
-    for (size_t i = 0; i < 33u; i++) assert(syms[i] != NULL);
+    for (size_t i = 0; i < 36u; i++) assert(syms[i] != NULL);
 
     uint64_t auth = hex_mac_mic_auth_status();
     assert(auth == 2u || auth == 3u);
@@ -354,6 +356,13 @@ static void test_public_abi_and_bounds(void) {
     assert(hex_mac_audio_open_device(bad_utf8, sizeof(bad_utf8)) == 0u);
     assert(hex_mac_audio_open_device(missing_uid, 2048u) == 0u);
     assert(hex_mac_audio_open_device(missing_uid, sizeof(missing_uid) - 1u) == 0u);
+    assert(hex_mac_audio_listen(0u) == 0u && hex_mac_audio_rest(0u) == 0u);
+    assert(hex_mac_audio_prepare(NULL, 4u) == 0u);
+    assert(hex_mac_audio_prepare(nul_uid, sizeof(nul_uid)) == 0u);
+    // Getting a microphone ready happens in the background, so a missing one only shows when it has to listen.
+    uint64_t gone = hex_mac_audio_prepare(missing_uid, sizeof(missing_uid) - 1u);
+    assert(gone != 0u && hex_mac_audio_listen(gone) == 0u && hex_mac_audio_rest(gone) == 0u);
+    assert(hex_mac_audio_close(gone) == 1u);
 
     // Device enumeration TSV schema: uid\tname\tis_def\tis_bt\tis_bi\n
     uint8_t tsv[8192];

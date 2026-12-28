@@ -247,6 +247,7 @@ pub struct AudioPipeline {
     priv last_route_gen: u64 = 0
     priv reopen_after_ns: u64 = 0
     priv backoff_ns: u64 = 0
+    priv ready: ReadyMic = ReadyMic {}
 }
 
 pub fn AudioPipeline.new() -> AudioPipeline {
@@ -310,6 +311,12 @@ priv service AudioDevIo {
     fn list_inputs() -> Vec<AudioDevice>
     fn open_device(uid: str) -> (u64, u32)
     fn close(handle: u64)
+    /// Sets a microphone up in the background without listening. 0 when this computer can't.
+    fn prepare(uid: str) -> u64
+    /// Starts one that is set up and gives its sample rate, or 0 when it no longer works.
+    fn listen(handle: u64) -> u32
+    /// Stops listening and keeps it set up. False when it has to be closed.
+    fn rest(handle: u64) -> bool
 }
 
 priv layer LiveAudioDevIo: AudioDevIo needs { hex_host.AudioHost } {
@@ -320,9 +327,13 @@ priv layer LiveAudioDevIo: AudioDevIo needs { hex_host.AudioHost } {
     fn list_inputs() -> Vec<AudioDevice> { host_audio_list_inputs() }
     fn open_device(uid: str) -> (u64, u32) { host_audio_open_device(uid) }
     fn close(handle: u64) { host_audio_close(handle) }
+    fn prepare(uid: str) -> u64 { host_audio_prepare(uid) }
+    fn listen(handle: u64) -> u32 { host_audio_listen(handle) }
+    fn rest(handle: u64) -> bool { host_audio_rest(handle) }
 }
 
 priv fn audio_open_effective_io(mut ap: AudioPipeline) -> (u64, u32) needs { AudioDevIo } {
+    if audio_use_ready_io(mut ap) is .Some(got) { return got }
     if ap.device_uid.len() > 0 {
         let (h, sr) = AudioDevIo.open_device(ap.device_uid)
         if h != 0 {
@@ -433,8 +444,7 @@ priv fn audio_ensure_open(mut ap: AudioPipeline) -> MicAuth needs { hex_host.Aud
 /// full-band `take.pcm` intact for in-flight finalization and WAV archiving.
 priv fn audio_close_idle_io(mut ap: AudioPipeline) needs { AudioDevIo } {
     if ap.handle != 0 {
-        AudioDevIo.close(ap.handle)
-        ap.handle = 0
+        audio_rest_or_close_io(mut ap)
     }
     ap.opened_uid = ""
     ap.pending_bt_rebind = false
@@ -501,6 +511,7 @@ priv fn audio_begin_capture(mut ap: AudioPipeline, pre_roll_ms: u32) {
 /// Switches the active CoreAudio input device immediately (empty string = System Default).
 /// Rebinds the default input after toggling Avoid Bluetooth HFP only when the resolved device changes.
 priv fn audio_on_avoid_bt_changed_io(mut ap: AudioPipeline, active: bool, now_ns: u64) needs { AudioDevIo } {
+    audio_drop_ready_io(mut ap)
     if ap.device_uid.len() > 0 {
         ap.pending_bt_rebind = false
         return
@@ -528,6 +539,7 @@ priv fn audio_on_avoid_bt_changed(mut ap: AudioPipeline, active: bool) needs { h
 
 priv fn audio_select_device_io(mut ap: AudioPipeline, uid: str, now_ns: u64) -> bool needs { AudioDevIo } {
     ap.device_uid = uid.clone()
+    audio_drop_ready_io(mut ap)
     ap.pending_bt_rebind = false
     ap.backoff_ns = 0
     ap.reopen_after_ns = 0

@@ -774,6 +774,10 @@ uint64_t hex_mac_audio_route_dirty(uint64_t handle) {
     return atomic_load_explicit(&((__bridge HexAudioRouteBox *)a->route_box)->dirty, memory_order_acquire) ? 1u : 0u;
 }
 
+uint64_t hex_mac_audio_prepare(const uint8_t *uid, uint64_t uid_len) { (void)uid; (void)uid_len; return 0; }
+uint64_t hex_mac_audio_listen(uint64_t handle) { (void)handle; return 0; }
+uint64_t hex_mac_audio_rest(uint64_t handle) { (void)handle; return 0; }
+
 uint64_t hex_mac_audio_route_gen(void) {
     return atomic_load_explicit(&g_audio_route_gen, memory_order_acquire);
 }
