@@ -50,7 +50,7 @@ priv fn OnboardingState.offer_models(mut s: OnboardingState) {
 priv fn recommended_here(models: [InstalledModel]) -> bool {
     let .Some(cm) = core_download_model(MODEL_SLOT_PARAKEET) else { return false }
     for m in models {
-        if std.text.eq_ignore_ascii_case(m.filename, cm.filename) { return true }
+        if same_model(m.filename, cm.filename) { return true }
     }
     false
 }
@@ -91,6 +91,15 @@ priv fn OnboardingState.needs(s: OnboardingState, env: OnboardingEnv) -> Onboard
 pub fn OnboardingState.fetches(s: OnboardingState, env: OnboardingEnv) -> bool {
     s.active && s.picked && !s.no_model && s.selected_path.len() == 0 && !env.model_installed
         && !env.download.is_active() && env.download.failed_slot != s.selected_slot + 1
+}
+
+/// Whether the small cleanup model should be fetched now. It comes right after the speech model and goes
+/// before a writing model, because the first dictations read much better with it. One try is enough:
+/// Settings offers it too.
+@budget(max_heap_allocs: 0)
+pub fn OnboardingState.fetches_cleanup(s: OnboardingState, env: OnboardingEnv) -> bool {
+    s.active && s.picked && !s.no_model && !s.cleanup_asked && env.cleans && env.model_installed
+        && (!env.download.is_active() || slot_is_polish(env.download.slot))
 }
 
 priv fn OnboardingState.enter(mut s: OnboardingState, next: OnboardingStep) {

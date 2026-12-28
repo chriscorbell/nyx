@@ -17,7 +17,7 @@ priv fn onb_test_env(mic: bool, ax: bool) -> OnboardingEnv {
 }
 
 priv fn onb_test_fetching(bytes: u64) -> ModelDownloadSnap {
-    ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_PARAKEET, bytes_done: bytes, bytes_total: 731_000_000 }
+    ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_PARAKEET, bytes_done: bytes, bytes_total: 541_000_000 }
 }
 
 /// Lets `secs` pass the way the live loop does, or less if the guide turns to another page first.
@@ -210,6 +210,32 @@ test "onboarding: a model that is already here skips setting up, and resuming sk
     let bare = OnboardingEnv { no_model: true, ..onb_test_env(true, true) }
     s.begin(.Welcome, bare, none, "", false)
     assert s.step == .Demo && !s.fetches(bare) && !s.failed(bare)
+}
+
+test "onboarding: the cleanup model comes right after the speech model, once" {
+    let models = onb_test_parakeet()
+    let none: Vec<InstalledModel> = []
+    let env = OnboardingEnv { cleans: true, ..onb_test_env(false, false) }
+    let s = OnboardingState {}
+    s.begin(.Welcome, env, none, "", false)
+    // Speech comes first.
+    assert s.fetches(env) && !s.fetches_cleanup(env)
+    env.download = onb_test_fetching(9_000_000)
+    assert !s.fetches_cleanup(env)
+    env.download = ModelDownloadSnap {}
+    env.model_installed = true
+    assert !s.fetches(env) && s.fetches_cleanup(env)
+    // A writing model waits for it.
+    env.download = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_POLISH_4B, bytes_total: 100 }
+    assert s.fetches_cleanup(env)
+    s.cleanup_asked = true
+    assert !s.fetches_cleanup(env)
+
+    // Not where it can't run, and not once it is here.
+    env.download = ModelDownloadSnap {}
+    env.cleans = false
+    s.begin(.Welcome, env, models, models[0].path, false)
+    assert !s.fetches_cleanup(env)
 }
 
 test "onboarding: other models found on this Mac are offered first" {

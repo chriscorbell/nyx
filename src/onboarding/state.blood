@@ -122,6 +122,8 @@ pub struct OnboardingEnv {
     priv no_model: bool = false
     /// Writing models can run here.
     priv writes: bool = false
+    /// The small cleanup model can run here and isn't here yet.
+    priv cleans: bool = false
 }
 
 /// The model is on this computer, so the practice can open while it still loads.
@@ -158,6 +160,8 @@ pub struct OnboardingState {
     priv picked: bool = false
     /// The model was here all along: no download follows along the top.
     priv had_model: bool = false
+    /// The cleanup model was asked for in this run.
+    priv cleanup_asked: bool = false
     /// The writing model picked so far, and whether its page is done with.
     priv writing: Option<u64> = Option<u64>.None
     priv wrote: bool = false
@@ -194,9 +198,9 @@ pub struct OnboardingState {
     priv stage: OnbStage = OnbStage {}
 }
 
-priv fn find_installed_by_filename(models: [InstalledModel], filename: str) -> Option<str> {
+priv fn find_installed_model(models: [InstalledModel], filename: str) -> Option<str> {
     for m in models {
-        if std.text.eq_ignore_ascii_case(m.filename, filename) {
+        if same_model(m.filename, filename) {
             return .Some(m.path.clone())
         }
     }
@@ -206,7 +210,7 @@ priv fn find_installed_by_filename(models: [InstalledModel], filename: str) -> O
 priv fn is_core_speech_filename(filename: str) -> bool {
     for slot in 0..MODEL_SPEECH_CATALOG_COUNT {
         if core_download_model(slot) is .Some(cm) {
-            if std.text.eq_ignore_ascii_case(filename, cm.filename) {
+            if same_model(filename, cm.filename) {
                 return true
             }
         }
@@ -223,7 +227,7 @@ priv fn onboarding_model_options(models: [InstalledModel]) -> Vec<OnboardingMode
         out.push(OnboardingModelOption {
             slot: .Some(slot),
             title: cm.display_name.clone(),
-            installed_path: find_installed_by_filename(models, cm.filename) ?? "",
+            installed_path: find_installed_model(models, cm.filename) ?? "",
         })
     }
     let extra_idx: Option<u64> = .None
@@ -262,7 +266,7 @@ priv fn onboarding_chosen_installed_path(s: OnboardingState, models: [InstalledM
         return .None
     }
     let .Some(cm) = core_download_model(s.selected_slot) else { return .None }
-    find_installed_by_filename(models, cm.filename)
+    find_installed_model(models, cm.filename)
 }
 
 /// Points the guide at the model in use, or else one already on this computer (the recommended one
@@ -277,7 +281,7 @@ pub fn OnboardingState.sync_default_model(mut s: OnboardingState, models: [Insta
     s.selected_path = ""
     for slot in 0..MODEL_SPEECH_CATALOG_COUNT {
         let .Some(cm) = core_download_model(slot) else { continue }
-        if find_installed_by_filename(models, cm.filename) is .Some {
+        if find_installed_model(models, cm.filename) is .Some {
             s.selected_slot = slot
             return
         }
@@ -290,7 +294,7 @@ pub fn OnboardingState.sync_default_model(mut s: OnboardingState, models: [Insta
 priv fn OnboardingState.select_installed(mut s: OnboardingState, m: InstalledModel) {
     for slot in 0..MODEL_SPEECH_CATALOG_COUNT {
         let .Some(cm) = core_download_model(slot) else { continue }
-        if std.text.eq_ignore_ascii_case(m.filename, cm.filename) {
+        if same_model(m.filename, cm.filename) {
             s.selected_slot = slot
             s.selected_path = ""
             return

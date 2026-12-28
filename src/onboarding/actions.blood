@@ -22,6 +22,7 @@ priv fn onboarding_env(app: LiveRuntime) -> OnboardingEnv needs { hex_host.AsrHo
         download: app.settings.download,
         no_model: app.history.onboarding.no_model,
         writes: app.settings.polish.available,
+        cleans: cleanup_model_download_supported() && app.settings.cleanup_enabled && app.cleanup is .None && !app.cleanup_loader.is_active(),
     }
 }
 
@@ -210,6 +211,9 @@ priv fn step_live_onboarding(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.
     let env = onboarding_env(app)
     if app.history.onboarding.fetches(env) {
         apply_model_download_action(mut app, .Start { slot: app.history.onboarding.selected_slot })
+    } else if app.history.onboarding.fetches_cleanup(env) {
+        app.history.onboarding.cleanup_asked = true
+        apply_model_download_action(mut app, .Start { slot: MODEL_SLOT_CLEANUP })
     }
     // The chosen model is here, but another one is resident: load it.
     if app.history.onboarding.picked && !env.no_model && !app.models.is_warming() && !app.machine.is_active() {

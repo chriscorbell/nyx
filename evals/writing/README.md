@@ -50,7 +50,11 @@ M5 Pro MacBook Pro, 48 GB. "Before" is Nyx 0.1.12, which only fixed grammar, pun
 | **Qwen3.5 4B** | 111 of 112 | 24 of 28 | 37 of 37 | 14 of 14 | 97% | 223 ms |
 | Qwen3.5 2B | 104 | 21 | 32 | 13 | 89% | 148 ms |
 | Before, Qwen3.5 4B | 109 | 16 | 36 | 10 | 90% | 217 ms |
-| Basic cleanup, no model | 89 | 16 | 24 | 12 | 74% | |
+| Basic cleanup on a Mac | 89 | 16 | 24 | 12 | 74% | |
+| Basic cleanup elsewhere | 55 | 7 | 16 | 3 | 42% | |
+
+Basic cleanup uses no writing model. On a Mac it has a 29 MB cleanup model, which setup fetches right after the speech
+model. Windows and Linux have only the rules so far.
 
 "All" is what the app shows. It lives in `src/polish/catalog.blood`; change it only from a new run. With the 4B, 95% of
 the rewrites were done within 1.4 seconds. About one dictation in six got a second try, and one in 32 ended up as the
