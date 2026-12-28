@@ -439,16 +439,15 @@ test "apply_hex_import_preview persists every parsed HexImportPreview field and 
             Replacement { find: "open code", replace: "ExistingOC", whole_word: true },
         ]))?
         history_set_setting(mut db, "history_retention", "7d")?
-        let sample = r#"{"clean_up_what_i_say":false,"commands_enabled":false,"recording_audio_behavior":"duck","sound_effects":true,"sound_theme":"thock","history_retention":"30_days","transcription_device":"cpu","typing_wpm":88,"avoid_bluetooth_microphone":false,"keep_recordings":true,"screen_vocabulary":false,"replacements":[{"matched_phrase":"OPEN CODE","output":"OpenCode"},{"matched_phrase":"blood hacks","output":"Nyx"}]}"#
+        let sample = r#"{"clean_up_what_i_say":false,"recording_audio_behavior":"duck","sound_effects":true,"sound_theme":"thock","history_retention":"30_days","transcription_device":"cpu","typing_wpm":88,"avoid_bluetooth_microphone":false,"keep_recordings":true,"screen_vocabulary":false,"replacements":[{"matched_phrase":"OPEN CODE","output":"OpenCode"},{"matched_phrase":"blood hacks","output":"Nyx"}]}"#
         let prev = parse_hex_settings_json(sample)
         let applied = apply_hex_import_preview(prev, mut db)?
         assert applied.replacements_added == 1
-        assert applied.settings_applied == 10
+        assert applied.settings_applied == 9
 
         assert history_get_setting(mut db, "while_dictating_media")? == .Some("duck")
         assert history_get_setting(mut db, "sfx_preset")? == .Some("thock")
         assert history_get_setting(mut db, "cleanup_enabled")? == .Some("0")
-        assert history_get_setting(mut db, "commands_enabled")? == .Some("0")
         assert history_get_setting(mut db, "history_retention")? == .Some("30d")
         assert history_get_setting(mut db, "compute_device")? == .Some("cpu")
         assert history_get_setting(mut db, "typing_wpm")? == .Some("88")
@@ -548,7 +547,6 @@ test "ImportFromHex surfaces compute_device swap warning when staging fails" {
             pauses: LivePauseCapture.new(),
             media: MediaGuard.new(),
             paste_gate: PasteGate.new(),
-            auto_submit: AutoSubmitGate.new(),
             panel: ui.Window.headless(.Dark),
             hud: move hs,
             companion: ui.Window.headless(.Dark),
@@ -652,7 +650,7 @@ test "live hex import handles history-only, combined without pruning, and idempo
         // 1. history.json-only import succeeds and refreshes history state.
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        let app = lapi_new_live_app(mut db, home)
+        let app = new_test_app(mut db, home)
         assert !app.settings.hex_import_available
         let evs: Vec<Event> = []
         apply_history_action(mut app, .ImportFromHex, 0, mut db, mut evs)
@@ -673,7 +671,7 @@ test "live hex import handles history-only, combined without pruning, and idempo
         defer { bsqlite.Database.close(move db2) }
         let old_ms = host_epoch_ms() - 30 * 86_400_000
         let _ = history_record(mut db2, HistoryInsert { created_ms: old_ms, raw_text: "old", final_text: "Old.", app_bundle: "com.example", model_name: "parakeet", duration_ms: 400, asr_ms: 10 })?
-        let app2 = lapi_new_live_app(mut db2, home)
+        let app2 = new_test_app(mut db2, home)
         apply_history_action(mut app2, .ImportFromHex, 0, mut db2, mut evs)
         assert !app2.settings.keep_mic_open && !app2.audio.keep_mic_open && !app2.settings.hud_visible
         assert app2.settings.retention is .Forever && history_get_setting(mut db2, "history_retention")? is .None

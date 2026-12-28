@@ -1,0 +1,66 @@
+/// Version numbers like `1.2.3-rc.1`, compared the way semver.org orders them.
+namespace hex
+
+priv fn parse_semver(raw: str) -> Option<(u64, u64, u64, str)> {
+    let t0 = raw.trim()
+    let t = if t0.starts_with("v") || t0.starts_with("V") { t0[1..t0.len()].clone() } else { t0.clone() }
+    if t.len() == 0 { return .None }
+    let plus = t.len()
+    for i in 0..t.len() {
+        if t.byte(i) == '+' {
+            plus = i
+            break
+        }
+    }
+    if plus < t.len() && plus + 1 >= t.len() { return .None }
+    let no_build = t[0..plus]
+    let dash = no_build.len()
+    for i in 0..no_build.len() {
+        if no_build.byte(i) == '-' {
+            dash = i
+            break
+        }
+    }
+    if dash < no_build.len() && dash + 1 >= no_build.len() { return .None }
+    let core = no_build[0..dash].clone()
+    let pre = if dash < no_build.len() { no_build[(dash + 1)..no_build.len()].clone() } else { "" }
+    let parts = core.split(".")
+    if parts.len() == 0 || parts.len() > 3 { return .None }
+    let maj = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+    let min = if parts.len() >= 2 {
+        try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+    } else { 0u64 }
+    let pat = if parts.len() == 3 {
+        try { std.num.parse_u64(parts[2])? } catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+    } else { 0u64 }
+    .Some((maj, min, pat, pre))
+}
+
+/// Compare two semver strings; returns -1 (a < b), 0 (a == b), 1 (a > b), or `.None` if malformed.
+priv fn compare_semver(a: str, b: str) -> Option<i64> {
+    let .Some((amaj, amin, apat, apre)) = parse_semver(a) else { return .None }
+    let .Some((bmaj, bmin, bpat, bpre)) = parse_semver(b) else { return .None }
+    if amaj != bmaj { return .Some(if amaj < bmaj { -1i64 } else { 1i64 }) }
+    if amin != bmin { return .Some(if amin < bmin { -1i64 } else { 1i64 }) }
+    if apat != bpat { return .Some(if apat < bpat { -1i64 } else { 1i64 }) }
+    if apre.len() == 0 && bpre.len() == 0 { return .Some(0i64) }
+    if apre.len() == 0 { return .Some(1i64) }
+    if bpre.len() == 0 { return .Some(-1i64) }
+    let ap = apre.split(".")
+    let bp = bpre.split(".")
+    let n = if ap.len() < bp.len() { ap.len() } else { bp.len() }
+    for i in 0..n {
+        let ai = ap[i]
+        let bi = bp[i]
+        if ai == bi { continue }
+        let an: Option<u64> = try { .Some(std.num.parse_u64(ai)?) } catch { std.Malformed { .. } => .None, std.Overflow {} => .None }
+        let bn: Option<u64> = try { .Some(std.num.parse_u64(bi)?) } catch { std.Malformed { .. } => .None, std.Overflow {} => .None }
+        return match (an, bn) {
+            (.Some(x), .Some(y)) => .Some(if x < y { -1i64 } else { 1i64 })
+            (.Some(_), .None) => .Some(-1i64)
+            (.None, .Some(_)) => .Some(1i64)
+            (.None, .None) => .Some(if ai < bi { -1i64 } else { 1i64 })
+        }
+    }
+    if ap.len() == bp.len() { .Some(0i64) } else if ap.len() < bp.len() { .Some(-1i64) } else { .Some(1i64) }
+}

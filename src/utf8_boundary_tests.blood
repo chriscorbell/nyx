@@ -1,5 +1,5 @@
 /// Regression tests for UTF-8 character-boundary safety across string sanitization,
-/// unescaping, transforms, ITN, URL/path handling, TS stripping, and onboarding helpers.
+/// unescaping, ITN, URL/path handling, and onboarding helpers.
 namespace hex
 
 test "utf8: sanitize_tsv_cell preserves multi-byte scalars and replaces TSV delimiters" {
@@ -58,20 +58,6 @@ test "utf8: startup replacements load and build_asr_vocab_tsv handle non-ASCII r
     assert ok
 }
 
-test "utf8: no-trailing-punctuation transform handles 2/3/4-byte endings" {
-    assert apply_builtin_transformation("no-trailing-punctuation", "привет") == .Some("привет")
-    assert apply_builtin_transformation("no-trailing-punctuation", "привет.") == .Some("привет")
-    assert apply_builtin_transformation("no-trailing-punctuation", "привет。") == .Some("привет")
-    assert apply_builtin_transformation("no-trailing-punctuation", "aéé,") == .Some("aéé")
-    assert apply_builtin_transformation("no-trailing-punctuation", "café") == .Some("café")
-    assert apply_builtin_transformation("no-trailing-punctuation", "cafe\u{0301}.") == .Some("cafe\u{0301}")
-    assert apply_builtin_transformation("no-trailing-punctuation", "Done🔥") == .Some("Done🔥")
-    assert apply_builtin_transformation("no-trailing-punctuation", "Done🔥.  ") == .Some("Done🔥  ")
-    assert apply_builtin_transformation("no-trailing-punctuation", "🎙️、") == .Some("🎙️")
-    assert apply_builtin_transformation("no-trailing-punctuation", "日本語。，") == .Some("日本語")
-    assert apply_builtin_transformation("no-trailing-punctuation", "한국어：") == .Some("한국어")
-}
-
 test "utf8: itn_is_written rejects multi-byte chars after colon without trapping" {
     assert itn_is_written("9:30")
     assert itn_is_written("12:05pm")
@@ -110,24 +96,6 @@ test "utf8: canonicalize_url_host and modes_parse_scopes handle internationalize
     let (apps, hosts) = modes_parse_scopes("host:пример.рф, HOST:日本語.jp, app:Café🔥")
     assert apps.len() == 1 && apps[0] == "Café🔥"
     assert hosts.len() == 2 && hosts[0] == "пример.рф" && hosts[1] == "日本語.jp"
-}
-
-test "utf8: ts_unquote_spec and ts_strip_module handle malformed multi-byte specifiers" {
-    assert ts_unquote_spec("\"./café\"", 0, 9) == "./café"
-    assert ts_unquote_spec("\"./é", 0, 5) == ""
-    assert ts_unquote_spec("'./日", 0, 6) == ""
-    assert ts_unquote_spec("\"./🔥", 0, 7) == ""
-    // Unterminated imports ending in 2/3/4-byte UTF-8 must not trap.
-    let _r1 = ts_strip_module("hex.config.ts", "import \"./é", true)
-    let _r2 = ts_strip_module("hex.config.ts", "import x from \"./日本語", true)
-    let _r3 = ts_strip_module("hex.config.ts", "export { a } from \"./🔥", true)
-    // Unquoted multi-byte or EOF module specifier after `export { a } from` returns a clean error.
-    assert ts_strip_module("hex.config.ts", "export { a } from éé", true) is .Err
-    assert ts_strip_module("hex.config.ts", "export { a } from привет", true) is .Err
-    assert ts_strip_module("hex.config.ts", "export { a } from 🔥🔥", true) is .Err
-    assert ts_strip_module("hex.config.ts", "export { a } from ", true) is .Err
-    // Valid multi-byte re-export still works.
-    assert ts_strip_module("hex.config.ts", "export { a } from \"./café\"", true) is .Ok
 }
 
 test "utf8: mmcp_parse_offset_ms stays on char boundaries" {

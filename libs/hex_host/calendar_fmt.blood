@@ -1,9 +1,6 @@
-/// Pure cross-platform formatting, sanitization, URL extraction, and exclusive-write helpers
+/// Pure cross-platform formatting, sanitization, and URL extraction helpers
 /// shared by the macOS `pkg/objc` host bridges (`mac_objc.blood`, `mac_calendar.blood`) and tests.
 namespace hex_host
-
-/// Maximum path byte length accepted by `write_file_excl_fs` (matches `file_drop_mac.m`).
-pub const WRITE_EXCL_MAX_PATH_BYTES: u64 = 4096
 
 /// Maximum UTF-16 code units scanned when searching calendar event notes for an `https://` URL.
 priv const CAL_NOTES_MAX_UTF16: u64 = 8192
@@ -271,41 +268,3 @@ pub fn calendar_pack_lines(mut rows: Vec<CalendarTsvRow>, mut out: [u8]) -> u64 
     written
 }
 
-/// Writes `data` to a brand-new regular file using `std.sys.OpenHow.CreateNew`
-/// (`O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC`, mode `0644`, refusing existing files and
-/// dangling or live final-component symlinks with `IoKind.Exists`), flushes via `SyncMode.Stable`,
-/// and unlinks on write/sync/close failure. Returns `1` on success, `2` on `Exists`, `0` otherwise.
-pub fn write_file_excl_fs(path: [u8], data: [u8], max_bytes: u64) -> u64 needs { std.sys.Fs } {
-    if path.is_empty() || path.len() > WRITE_EXCL_MAX_PATH_BYTES { return 0 }
-    if data.len() > max_bytes { return 0 }
-    if has_nul_byte(path) { return 0 }
-    let .Some(path_str) = slice_to_str_exact(path, path.len()) else { return 0 }
-    let opened: Result<std.os.Fd, std.sys.IoError> = try std.sys.Fs.open(path_str, .CreateNew)
-    let fd = match opened {
-        .Ok(f) => f
-        .Err(e) => return if e.kind is .Exists { 2 } else { 0 }
-    }
-    let write_ok: bool = try {
-        std.sys.Fs.write_all(fd, data)?
-        std.sys.Fs.sync(fd, std.os.SyncMode.Stable)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-    let close_ok: bool = try {
-        std.sys.Fs.close(move fd)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-    if !write_ok || !close_ok {
-        let _ = try {
-            std.sys.Fs.remove(path_str)?
-            true
-        } catch {
-            std.sys.IoError { .. } => false
-        }
-        return 0
-    }
-    1
-}

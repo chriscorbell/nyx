@@ -50,7 +50,7 @@ priv shareable extern service WinShim {
     fn pb_snap_capture() -> u64 = "hex_mac_win_pb_snap_capture"
     fn pb_snap_restore(handle: u64, expected_seq: u64) -> u64 = "hex_mac_win_pb_snap_restore"
     fn pb_snap_drop(handle: u64) -> u64 = "hex_mac_win_pb_snap_drop"
-    fn send_chord(kind: u64, shift: u64) -> u64 = "hex_mac_win_send_chord"
+    fn send_paste(shift: u64) -> u64 = "hex_mac_win_send_paste"
 }
 
 /// Collision-free flat Win32 imports (`advapi32`, `shell32`, `user32`).
@@ -114,16 +114,12 @@ priv linear struct WinAsyncWriter {
 
 priv linear struct WinState {
     last_transient_seq: u64
-    last_paste_seq: u64
-    jsc_err: str
     writer: Option<WinAsyncWriter>
 }
 
 priv fn win_state_new() -> WinState {
     WinState {
         last_transient_seq: 0,
-        last_paste_seq: 0,
-        jsc_err: "",
         writer: .None,
     }
 }
@@ -190,16 +186,6 @@ priv fn win_write_utf8(s: str, mut out: [u8]) -> u64 {
     for i in 0..n {
         out[i] = s.byte(i)
     }
-    n
-}
-
-priv fn win_write_utf8_z(s: str, mut out: [u8]) -> u64 {
-    let n = s.len()
-    if n == 0 || n >= out.len() { return 0 }
-    for i in 0..n {
-        out[i] = s.byte(i)
-    }
-    out[n] = 0u8
     n
 }
 
@@ -285,32 +271,6 @@ priv fn win_eq_ascii_ci(a: str, b: str) -> bool {
         if ascii_lower_byte(a.byte(i)) != ascii_lower_byte(b.byte(i)) { return false }
     }
     true
-}
-
-priv fn win_ends_with_ascii_ci(s: str, suffix_lower: str) -> bool {
-    let n = s.len()
-    let m = suffix_lower.len()
-    if n < m { return false }
-    matches_ascii_ci(s, n - m, n, suffix_lower)
-}
-
-@overflow(wrap)
-priv fn win_fnv1a(bytes: [u8]) -> u64 {
-    let h: u64 = 14_695_981_039_346_656_037
-    for b in bytes {
-        h = (h ^ b.to_u64()) * 1_099_511_628_211
-    }
-    h
-}
-
-@overflow(wrap)
-priv fn win_fnv1a_mix_u64(seed: u64, v: u64) -> u64 {
-    let h = seed
-    for i in 0..8u64 {
-        let b = (v >> (i * 8)) & 0xFFu64
-        h = (h ^ b) * 1_099_511_628_211
-    }
-    h
 }
 
 priv fn win_hex_digit(nibble: u8) -> u8 {

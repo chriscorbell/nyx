@@ -288,13 +288,9 @@ static void test_bounds_and_guards(void) {
     CHECK(hex_mac_win_pb_snap_restore(0xdeadbeefuLL, 0u) == 0u);
 
     // SendInput guards (never reach SendInput).
-    CHECK(hex_mac_win_send_chord(3u, 0u) == 0u);
-    CHECK(hex_mac_win_send_chord(99u, 1u) == 0u);
     atomic_store(&g_stub_elevated, true);
-    CHECK(hex_mac_win_send_chord(0u, 0u) == 0u);
-    CHECK(hex_mac_win_send_chord(0u, 1u) == 0u);
-    CHECK(hex_mac_win_send_chord(1u, 0u) == 0u);
-    CHECK(hex_mac_win_send_chord(2u, 0u) == 0u);
+    CHECK(hex_mac_win_send_paste(0u) == 0u);
+    CHECK(hex_mac_win_send_paste(1u) == 0u);
     atomic_store(&g_stub_elevated, false);
 }
 

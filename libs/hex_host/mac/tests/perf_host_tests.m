@@ -16,10 +16,6 @@ uint64_t hex_mac_now_ns(void) {
     return atomic_load_explicit(&g_test_now_ns, memory_order_acquire);
 }
 
-uint16_t hex_mac_undo_keycode(void) {
-    return 6u;
-}
-
 #import "../hotkey_mac.m"
 #import "../cleanup_mac.m"
 #import "../audio_mac.m"

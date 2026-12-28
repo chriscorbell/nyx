@@ -3,7 +3,7 @@
 // Usage: test_uia_media_win.exe [input_wav] [scratch_dir]
 //
 // Default build includes ../uia_win.c and ../media_win.c directly (matching
-// mac/tests/ax_url_tests.m) to test static helpers and deterministic slot/drop
+// mac/tests/ax_url_tests.m) to test static helpers and deterministic slot
 // states without adding extra exports. Pass -DHX_TEST_EXTERNAL_OBJS when
 // linking against separately compiled uia_win.obj and media_win.obj.
 
@@ -323,45 +323,6 @@ static void test_uia_internals(void) {
     printf("  [ok] uia internals (zw-strip, url sanitize, bundle map, slots, password, TSV)\n");
 }
 
-// Minimal IDataObject carrying CF_HDROP for testing IDropTarget without mouse input.
-typedef struct { IDataObject iface; LONG refs; bool has_hdrop; const wchar_t *p1, *p2; } FakeDataObj;
-static HRESULT STDMETHODCALLTYPE fdo_qi(IDataObject *o, REFIID r, void **p) {
-    (void)o; (void)r; if (p) *p = NULL; return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE fdo_ar(IDataObject *o) { return (ULONG)++((FakeDataObj *)o)->refs; }
-static ULONG STDMETHODCALLTYPE fdo_rel(IDataObject *o) { return (ULONG)--((FakeDataObj *)o)->refs; }
-static HRESULT STDMETHODCALLTYPE fdo_qgd(IDataObject *o, FORMATETC *fe) {
-    FakeDataObj *f = (FakeDataObj *)o;
-    return (f->has_hdrop && fe && fe->cfFormat == CF_HDROP && (fe->tymed & TYMED_HGLOBAL)) ? S_OK : DV_E_FORMATETC;
-}
-static HRESULT STDMETHODCALLTYPE fdo_gd(IDataObject *o, FORMATETC *fe, STGMEDIUM *sm) {
-    if (fdo_qgd(o, fe) != S_OK || !sm) return DV_E_FORMATETC;
-    FakeDataObj *f = (FakeDataObj *)o;
-    size_t l1 = wcslen(f->p1), l2 = f->p2 ? wcslen(f->p2) : 0;
-    size_t chars = l1 + 1 + (f->p2 ? l2 + 1 : 0) + 1;
-    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + chars * sizeof(wchar_t));
-    if (!hg) return E_OUTOFMEMORY;
-    DROPFILES *df = (DROPFILES *)GlobalLock(hg);
-    df->pFiles = sizeof(DROPFILES);
-    df->fWide = TRUE;
-    wchar_t *dst = (wchar_t *)((uint8_t *)df + sizeof(DROPFILES));
-    memcpy(dst, f->p1, (l1 + 1) * sizeof(wchar_t));
-    if (f->p2) memcpy(dst + l1 + 1, f->p2, (l2 + 1) * sizeof(wchar_t));
-    GlobalUnlock(hg);
-    sm->tymed = TYMED_HGLOBAL; sm->hGlobal = hg; sm->pUnkForRelease = NULL;
-    return S_OK;
-}
-static HRESULT STDMETHODCALLTYPE fdo_ni_gdh(IDataObject *o, FORMATETC *f, STGMEDIUM *s) { (void)o;(void)f;(void)s; return E_NOTIMPL; }
-static HRESULT STDMETHODCALLTYPE fdo_ni_can(IDataObject *o, FORMATETC *a, FORMATETC *b) { (void)o;(void)a;(void)b; return E_NOTIMPL; }
-static HRESULT STDMETHODCALLTYPE fdo_ni_sd(IDataObject *o, FORMATETC *f, STGMEDIUM *s, BOOL r) { (void)o;(void)f;(void)s;(void)r; return E_NOTIMPL; }
-static HRESULT STDMETHODCALLTYPE fdo_ni_ef(IDataObject *o, DWORD d, IEnumFORMATETC **e) { (void)o;(void)d;(void)e; return E_NOTIMPL; }
-static HRESULT STDMETHODCALLTYPE fdo_ni_da(IDataObject *o, FORMATETC *f, DWORD a, IAdviseSink *s, DWORD *c) { (void)o;(void)f;(void)a;(void)s;(void)c; return E_NOTIMPL; }
-static HRESULT STDMETHODCALLTYPE fdo_ni_du(IDataObject *o, DWORD c) { (void)o;(void)c; return E_NOTIMPL; }
-static HRESULT STDMETHODCALLTYPE fdo_ni_ed(IDataObject *o, IEnumSTATDATA **e) { (void)o;(void)e; return E_NOTIMPL; }
-static CONST_VTBL IDataObjectVtbl kFdoVtbl = {
-    fdo_qi, fdo_ar, fdo_rel, fdo_gd, fdo_ni_gdh, fdo_qgd, fdo_ni_can, fdo_ni_sd, fdo_ni_ef, fdo_ni_da, fdo_ni_du, fdo_ni_ed
-};
-
 #endif
 
 static uint32_t verify_wav16k(const char *path) {
@@ -403,14 +364,12 @@ static uint32_t verify_wav16k(const char *path) {
 }
 
 static void test_media_decode_and_frame(const char *in_wav, const char *scratch) {
-    char out_sync[512], out_async[512], out_2[512], out_cancel[512], miss[512], dir_slash[512];
+    char out_sync[512], out_2[512], miss[512], dir_slash[512];
     snprintf(out_sync, sizeof(out_sync), "%s\\sync_16k.wav", scratch);
-    snprintf(out_async, sizeof(out_async), "%s\\async_16k.wav", scratch);
-    snprintf(out_2, sizeof(out_2), "%s\\async2_16k.wav", scratch);
-    snprintf(out_cancel, sizeof(out_cancel), "%s\\cancel_16k.wav", scratch);
+    snprintf(out_2, sizeof(out_2), "%s\\second_16k.wav", scratch);
     snprintf(miss, sizeof(miss), "%s\\does_not_exist.wav", scratch);
     snprintf(dir_slash, sizeof(dir_slash), "%s\\", scratch);
-    DeleteFileA(out_sync); DeleteFileA(out_async); DeleteFileA(out_2); DeleteFileA(out_cancel);
+    DeleteFileA(out_sync); DeleteFileA(out_2);
 
     const uint8_t *in_b = (const uint8_t *)in_wav;
     uint64_t in_l = strlen(in_wav);
@@ -421,142 +380,28 @@ static void test_media_decode_and_frame(const char *in_wav, const char *scratch)
     assert(hex_mac_audio_decode_to_wav16k((const uint8_t *)"a\0b", 3, (const uint8_t *)out_sync, strlen(out_sync)) == 0);
     assert(hex_mac_audio_decode_to_wav16k((const uint8_t *)miss, strlen(miss), (const uint8_t *)out_sync, strlen(out_sync)) == 0);
 
-    assert(hex_mac_audio_decode_start(0, in_b, in_l, (const uint8_t *)out_async, strlen(out_async)) == 0);
-    assert(hex_mac_audio_decode_start(1, NULL, 0, (const uint8_t *)out_async, strlen(out_async)) == 0);
-    assert(hex_mac_audio_decode_start(1, in_b, in_l, NULL, 0) == 0);
-    assert(hex_mac_audio_decode_start(1, (const uint8_t *)"a\0b", 3, (const uint8_t *)out_async, strlen(out_async)) == 0);
-    assert(hex_mac_audio_decode_start(1, in_b, in_l, (const uint8_t *)scratch, strlen(scratch)) == 0);
-    assert(hex_mac_audio_decode_start(1, in_b, in_l, (const uint8_t *)dir_slash, strlen(dir_slash)) == 0);
-    assert(hex_mac_audio_decode_start(1, (const uint8_t *)scratch, strlen(scratch), (const uint8_t *)out_async, strlen(out_async)) == 0);
-    assert(hex_mac_audio_decode_poll(NULL, 1) == 0);
-    uint64_t jid = 99;
-    assert(hex_mac_audio_decode_poll(&jid, 0) == 0);
-    assert(hex_mac_audio_decode_poll(&jid, 1) == 0 && jid == 0);
+    assert(hex_mac_audio_decode_to_wav16k(in_b, in_l, NULL, 0) == 0);
+    assert(hex_mac_audio_decode_to_wav16k(in_b, in_l, (const uint8_t *)dir_slash, strlen(dir_slash)) == 0);
+    assert(hex_mac_audio_decode_to_wav16k((const uint8_t *)scratch, strlen(scratch), (const uint8_t *)out_sync, strlen(out_sync)) == 0);
 
-    // Sync MF decode of real 44.1 kHz stereo WAV -> 16 kHz mono PCM16 WAV.
+    // MF decode of a real 44.1 kHz stereo WAV -> 16 kHz mono PCM16 WAV.
     assert(hex_mac_audio_decode_to_wav16k(in_b, in_l, (const uint8_t *)out_sync, strlen(out_sync)) == 1);
     uint32_t sync_frames = verify_wav16k(out_sync);
     // start.wav is 48020 bytes (~11994 frames @ 44.1 kHz ~= 0.272 s ~= 4351 frames @ 16 kHz).
     assert(sync_frames > 3500u && sync_frames < 5500u);
-
-    // Async MF decode: 1=started, 2=busy or done-pending until poll consumes it!
-    uint64_t wakes_before = atomic_load(&g_test_wakes);
-    assert(hex_mac_audio_decode_start(101, in_b, in_l, (const uint8_t *)out_async, strlen(out_async)) == 1);
-    // Immediately starting a second job MUST return 2 (whether still busy or already done-pending).
-    assert(hex_mac_audio_decode_start(102, in_b, in_l, (const uint8_t *)out_2, strlen(out_2)) == 2);
-    // Wait until worker finishes (wake fired), then confirm done-pending ALSO returns 2 before poll.
-    for (int i = 0; i < 400 && atomic_load(&g_test_wakes) == wakes_before; i++) Sleep(5);
-    assert(hex_mac_audio_decode_start(103, in_b, in_l, (const uint8_t *)out_2, strlen(out_2)) == 2);
-
-    uint64_t st = 1;
-    for (int i = 0; i < 400; i++) {
-        st = hex_mac_audio_decode_poll(&jid, 1);
-        if (st != 1) break;
-        Sleep(5);
-    }
-    assert(st == 2 && jid == 101);
-    assert(hex_mac_audio_decode_poll(&jid, 1) == 0 && jid == 0);
-    uint32_t async_frames = verify_wav16k(out_async);
-    assert(async_frames == sync_frames);
-
-    // Missing input file in async start finishes with state 3 (error).
-    assert(hex_mac_audio_decode_start(104, (const uint8_t *)miss, strlen(miss), (const uint8_t *)out_2, strlen(out_2)) == 1);
-    for (int i = 0; i < 400; i++) {
-        st = hex_mac_audio_decode_poll(&jid, 1);
-        if (st != 1) break;
-        Sleep(5);
-    }
-    assert(st == 3 && jid == 104);
-
-    // Cancel clears pending/done state and returns to idle without publishing.
-    assert(hex_mac_audio_decode_start(105, in_b, in_l, (const uint8_t *)out_cancel, strlen(out_cancel)) == 1);
-    hex_mac_audio_decode_cancel();
-    for (int i = 0; i < 400; i++) {
-        st = hex_mac_audio_decode_poll(&jid, 1);
-        if (st == 0) break;
-        Sleep(5);
-    }
-    assert(st == 0 && jid == 0);
 
     // Reparse-point rejection (symlink when Developer Mode / privilege permits).
     char sym_path[512];
     snprintf(sym_path, sizeof(sym_path), "%s\\sym_link.wav", scratch);
     DeleteFileA(sym_path);
     if (CreateSymbolicLinkA(sym_path, out_sync, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
-        assert(hex_mac_audio_decode_start(106, (const uint8_t *)sym_path, strlen(sym_path), (const uint8_t *)out_2, strlen(out_2)) == 0);
-        assert(hex_mac_audio_decode_start(107, in_b, in_l, (const uint8_t *)sym_path, strlen(sym_path)) == 0);
         assert(hex_mac_audio_decode_to_wav16k((const uint8_t *)sym_path, strlen(sym_path), (const uint8_t *)out_2, strlen(out_2)) == 0);
         assert(hex_mac_audio_decode_to_wav16k(in_b, in_l, (const uint8_t *)sym_path, strlen(sym_path)) == 0);
         DeleteFileA(sym_path);
         printf("  [ok] reparse-point (symlink) input/output rejected\n");
     }
 
-    printf("  [ok] MF audio decode sync+async (%u frames @ 16 kHz mono PCM16), busy=2, invalid=0, cancel\n", sync_frames);
-}
-
-static void test_file_drop_ole(void) {
-    // Register hidden BloodUiWindowClass windows (HUD + Companion) on this STA thread.
-    WNDCLASSW wc = {0};
-    wc.lpfnWndProc = DefWindowProcW;
-    wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = HX_BLOOD_UI_CLASS;
-    assert(RegisterClassW(&wc) != 0);
-
-    uint8_t out[512];
-    assert(hex_mac_file_drop_is_hovering() == 0);
-    assert(hex_mac_file_drop_poll(NULL, 64) == 0);
-    assert(hex_mac_file_drop_poll(out, 0) == 0);
-    assert(hex_mac_file_drop_poll(out, sizeof(out)) == 0);
-    assert(hex_mac_file_drop_attach(NULL, 0) == 0);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Nyx", 3) == 0);
-
-    HWND hud = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Nyx HUD", WS_OVERLAPPED,
-        0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
-    assert(hud != NULL);
-    // Must never attach to the HUD window.
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Nyx HUD", 7) == 0);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Nyx", 3) == 0);
-
-    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Nyx", WS_OVERLAPPED,
-        0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
-    assert(comp != NULL);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Nyx", 3) == 1);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Nyx", 3) == 1); // Idempotent.
-
-#ifndef HX_TEST_EXTERNAL_OBJS
-    assert(g_med_drop_hwnd == comp && g_med_drop_target != NULL);
-    IDropTarget *dt = &g_med_drop_target->iface;
-    POINTL pt = { 5, 5 };
-    DWORD eff = DROPEFFECT_COPY | DROPEFFECT_MOVE;
-    FakeDataObj bad = { { &kFdoVtbl }, 1, false, L"", NULL };
-    assert(IDropTarget_DragEnter(dt, &bad.iface, 0, pt, &eff) == S_OK && eff == DROPEFFECT_NONE);
-    assert(hex_mac_file_drop_is_hovering() == 0);
-
-    FakeDataObj good = { { &kFdoVtbl }, 1, true, L"C:\\audio\\first.wav", L"C:\\audio\\second.mp3" };
-    eff = DROPEFFECT_COPY | DROPEFFECT_MOVE;
-    assert(IDropTarget_DragEnter(dt, &good.iface, 0, pt, &eff) == S_OK && eff == DROPEFFECT_COPY);
-    assert(hex_mac_file_drop_is_hovering() == 1);
-    eff = DROPEFFECT_COPY;
-    assert(IDropTarget_DragOver(dt, 0, pt, &eff) == S_OK && eff == DROPEFFECT_COPY);
-    assert(IDropTarget_DragLeave(dt) == S_OK && hex_mac_file_drop_is_hovering() == 0);
-
-    eff = DROPEFFECT_COPY;
-    assert(IDropTarget_DragEnter(dt, &good.iface, 0, pt, &eff) == S_OK);
-    assert(IDropTarget_Drop(dt, &good.iface, 0, pt, &eff) == S_OK && eff == DROPEFFECT_COPY);
-    assert(hex_mac_file_drop_is_hovering() == 0);
-    uint64_t n1 = hex_mac_file_drop_poll(out, sizeof(out));
-    assert(n1 == strlen("C:\\audio\\first.wav") && memcmp(out, "C:\\audio\\first.wav", n1) == 0);
-    // Oversized buffer drops the entry and returns 0 (matches file_drop_mac.m).
-    assert(hex_mac_file_drop_poll(out, 4) == 0);
-    assert(hex_mac_file_drop_poll(out, sizeof(out)) == 0);
-#endif
-
-    hex_mac_file_drop_detach();
-    assert(hex_mac_file_drop_is_hovering() == 0);
-    DestroyWindow(comp);
-    DestroyWindow(hud);
-    UnregisterClassW(HX_BLOOD_UI_CLASS, wc.hInstance);
-    printf("  [ok] OLE IDropTarget attach/HUD-exclude/hover/CF_HDROP/detach\n");
+    printf("  [ok] MF audio decode (%u frames @ 16 kHz mono PCM16), invalid=0\n", sync_frames);
 }
 
 int main(int argc, char **argv) {
@@ -587,7 +432,6 @@ int main(int argc, char **argv) {
     test_uia_internals();
 #endif
     test_media_decode_and_frame(in_wav, scratch);
-    test_file_drop_ole();
 
     CoUninitialize();
     printf("ok: test_uia_media_win passed\n");

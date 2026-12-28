@@ -180,21 +180,6 @@ priv fn history_view_mode_rect(w_pt: f32) -> ui.Rect {
     ui.Rect.new(sf.x - DS_SPACE_2 - bw, sf.y, bw, DS_FIELD_H)
 }
 
-/// Compact audio file picker button: right-aligned in the split header, or left of view mode when narrow.
-priv fn history_transcribe_file_rect(w_pt: f32) -> ui.Rect {
-    let bw = push_button_w("waveform", "File…")
-    if hist_is_split(w_pt) {
-        return ui.Rect.new(hist_pane_x(w_pt) + hist_pane_w(w_pt) - bw, DS_HEADER_CY - DS_FIELD_H * 0.5, bw, DS_FIELD_H)
-    }
-    let vm = history_view_mode_rect(w_pt)
-    ui.Rect.new(vm.x - DS_SPACE_2 - bw, vm.y, bw, DS_FIELD_H)
-}
-
-/// The file button gives way before it would touch the page title.
-priv fn history_file_button_fits(w_pt: f32) -> bool {
-    history_transcribe_file_rect(w_pt).x >= pane_header_tabs_x(hist_pane_x(w_pt), WindowTab.History)
-}
-
 @budget(max_heap_allocs: 0)
 priv fn history_search_clear_rect(w_pt: f32) -> ui.Rect {
     let f = history_search_rect(w_pt)
@@ -365,7 +350,6 @@ priv fn history_bar_click(mut st: HistoryUiState, x: f32, y: f32) -> Option<Hist
         }
         return .None
     }
-    if st.drop_status.len() > 0 && rect_contains(history_drop_cancel_rect(st), x, y) { return .Some(.CancelDropTranscribe) }
     if st.total_count > 0 && rect_contains(history_clear_rect(st), x, y) {
         st.clear_confirm = true
         st.status_note = ""
@@ -384,10 +368,6 @@ priv fn history_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction
         if rect_contains(history_suggestion_btn_rect(st.width, 1), x, y) { return .DismissSuggestion }
     }
     if history_bar_click(mut st, x, y) is .Some(act) { return act }
-    let tf_r = history_transcribe_file_rect(st.width)
-    if history_file_button_fits(st.width) && rect_contains(tf_r, x, y) {
-        return .TranscribeAudioFile
-    }
     if history_empty_import_rect(st) is .Some(ir) && rect_contains(ir, x, y) { return .ImportFromHex }
     if !history_show_controls(st) { return .None }
     if hist_is_split(st.width) {
@@ -624,7 +604,7 @@ priv fn draw_history_bar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
     }
     // Stats get their own line. Even the narrowest window can now show
     // a status message without pushing retention or Clear off the rail.
-    let note = if st.drop_status.len() > 0 { st.drop_status } else { st.status_note }
+    let note = st.status_note
     if note.len() == 0 && st.total_count == 0 { return }
     let stats = if note.len() > 0 {
         note.clone()
@@ -643,26 +623,17 @@ priv fn draw_history_bar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
     }
     let is_idle_stats = note.trim().len() == 0 && st.query.value.trim().len() == 0
     if !is_idle_stats || snap.labs.history_stats_strip {
-        let has_cancel = st.drop_status.len() > 0
-        let cr = history_drop_cancel_rect(st)
-        let sw = if has_cancel { hex_dsp.f32_max(cr.x - x0 - DS_SPACE_2, 40.0) } else { hist_pane_w(st.width) }
-        let stats_rect = text_line(x0, cy - DS_SPACE_6 - DS_SPACE_1, sw, DS_FONT_MICRO)
+        let stats_rect = text_line(x0, cy - DS_SPACE_6 - DS_SPACE_1, hist_pane_w(st.width), DS_FONT_MICRO)
         push_text(mut fb, mut tb, stats_rect, full, stats, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_LEFT, pal.label_secondary)
-        if has_cancel { draw_push_button(mut fb, mut tb, cr, full, "", "Cancel", ButtonTone.Plain, st.pointer.on(cr), pal) }
     }
 }
 
 priv fn draw_history_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, snap: SettingsSnap, now_ms: i64, full: ui.Rect, pal: Palette) {
     let w_pt = st.width
     let split = hist_is_split(w_pt)
-    let tf_r = history_transcribe_file_rect(w_pt)
-    let show_file = history_file_button_fits(w_pt)
     let vm_r = history_view_mode_rect(w_pt)
-    let right_limit = if split { tf_r.x } else if show_file { tf_r.x } else { vm_r.x }
+    let right_limit = if split { hist_pane_x(w_pt) + hist_pane_w(w_pt) } else { vm_r.x }
     draw_pane_header_bounded(mut fb, mut tb, w_pt, hist_pane_x(w_pt), right_limit, full, WindowTab.History, pal)
-    if show_file {
-        draw_push_button(mut fb, mut tb, tf_r, full, "waveform", "File…", ButtonTone.Plain, st.pointer.on(tf_r), pal)
-    }
     if !split {
         draw_push_button(mut fb, mut tb, vm_r, full, "", st.hist_view_mode.label(), ButtonTone.Plain, st.pointer.on(vm_r), pal)
     }

@@ -59,7 +59,6 @@ pub struct CompanionAnim {
     priv avoid_bt_hfp: Spring = Spring {}
     priv keep_mic_open: Spring = Spring {}
     priv save_audio: Spring = Spring {}
-    priv commands: Spring = Spring {}
     priv continuation: Spring = Spring {}
     priv screen_vocab: Spring = Spring {}
     priv ask_words: Spring = Spring {}
@@ -81,7 +80,6 @@ pub struct CompanionAnim {
     priv model_open: Spring = Spring {}
     priv polish_open: Spring = Spring {}
     priv mic_open: Spring = Spring {}
-    priv auto_submit_open: Spring = Spring {}
     priv sfx_open: Spring = Spring {}
     /// Independent travel for the nine physical modifier bits and the main key.
     priv keys: [Spring; 10] = [Spring {}; 10]
@@ -154,7 +152,6 @@ pub fn CompanionAnim.at_rest(snap: SettingsSnap, picker: GeneralPicker) -> Compa
         avoid_bt_hfp: Spring { x: on_f(snap.avoid_bt_hfp), v: 0.0 },
         keep_mic_open: Spring { x: on_f(snap.keep_mic_open), v: 0.0 },
         save_audio: Spring { x: on_f(snap.save_audio_enabled), v: 0.0 },
-        commands: Spring { x: on_f(snap.commands_enabled), v: 0.0 },
         continuation: Spring { x: on_f(snap.ax_continuation_enabled), v: 0.0 },
         screen_vocab: Spring { x: on_f(snap.screen_vocab_enabled), v: 0.0 },
         ask_words: Spring { x: on_f(snap.ask_words_enabled), v: 0.0 },
@@ -171,7 +168,6 @@ pub fn CompanionAnim.at_rest(snap: SettingsSnap, picker: GeneralPicker) -> Compa
         model_open: Spring { x: on_f(picker is .Model), v: 0.0 },
         polish_open: Spring { x: on_f(picker is .Polish), v: 0.0 },
         mic_open: Spring { x: on_f(picker is .Mic), v: 0.0 },
-        auto_submit_open: Spring { x: on_f(picker is .AutoSubmit), v: 0.0 },
         sfx_open: Spring { x: on_f(picker is .Sfx), v: 0.0 },
         keys: key_targets(snap),
         sc0: scope_on(snap, 0),
@@ -226,7 +222,6 @@ pub fn HistoryUiState.step_anim(mut st: HistoryUiState, dt_s: f32, snap: Setting
     if a.avoid_bt_hfp.step(goal.avoid_bt_hfp.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.keep_mic_open.step(goal.keep_mic_open.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.save_audio.step(goal.save_audio.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
-    if a.commands.step(goal.commands.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.continuation.step(goal.continuation.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.screen_vocab.step(goal.screen_vocab.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.ask_words.step(goal.ask_words.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
@@ -245,7 +240,6 @@ pub fn HistoryUiState.step_anim(mut st: HistoryUiState, dt_s: f32, snap: Setting
     if a.model_open.step(goal.model_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }
     if a.polish_open.step(goal.polish_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }
     if a.mic_open.step(goal.mic_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }
-    if a.auto_submit_open.step(goal.auto_submit_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }
     if a.sfx_open.step(goal.sfx_open.x, DS_ANIM_DISCLOSE_OMEGA, dt) { live = true }
     for i in 0..10u64 {
         if a.keys[i].x == goal.keys[i].x && a.keys[i].v == 0.0 { continue }

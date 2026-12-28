@@ -114,7 +114,6 @@ priv fn path_basename(path: str) -> str {
 }
 
 priv struct CliOptions {
-    listen: Option<ListenSource> = Option<ListenSource>.None
     show_help: bool = false
     show_version: bool = false
     verbose: bool = false
@@ -156,8 +155,6 @@ priv struct CliOptions {
     roundtrip_wav: Option<str> = Option<str>.None
     meetings_args: Vec<str> = []
     run_meetings_cli: bool = false
-    run_commands_cli: bool = false
-    commands_args: Vec<str> = []
     import_hex: bool = false
     import_hex_dir: Option<str> = Option<str>.None
     run_mcp: bool = false
@@ -190,17 +187,6 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
             return .Ok(o)
         } else if a == "--verbose" || a == "-v" {
             o.verbose = true
-        } else if a == "--voice-pcm" {
-            let name = need_arg(args, mut i, a)?
-            if o.listen is .Some { return .Err("--voice-pcm specified twice") }
-            if name == "focus" {
-                o.listen = .Some(.Focus)
-            } else {
-                let .Some(mode) = listen_mode(name) else {
-                    return .Err("--voice-pcm expects standby, board, dictation, opencode or focus")
-                }
-                o.listen = .Some(.Fixed(mode))
-            }
         } else if a == "--stream" {
             o.use_stream = true
         } else if a == "--cpu" {
@@ -250,27 +236,14 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
                 k += 1
             }
             return .Ok(o)
-        } else if a == "vocab" || a == "modes" || a == "api" {
-            o.run_vocab_cli = if a == "api" { 3u8 } else if a == "modes" { 2u8 } else { 1u8 }
+        } else if a == "vocab" || a == "modes" {
+            o.run_vocab_cli = if a == "modes" { 2u8 } else { 1u8 }
             let k = i + 1
             while k < args.len() {
                 if args[k] == "--db" && k + 1 < args.len() {
                     k += 1
                     o.explicit_db = .Some(args[k].clone())
                 } else { o.vocab_args.push(args[k].clone()) }
-                k += 1
-            }
-            return .Ok(o)
-        } else if a == "--commands" {
-            o.run_commands_cli = true
-            let k = i + 1
-            while k < args.len() {
-                if args[k] == "--db" && k + 1 < args.len() {
-                    k += 1
-                    o.explicit_db = .Some(args[k].clone())
-                } else {
-                    o.commands_args.push(args[k].clone())
-                }
                 k += 1
             }
             return .Ok(o)
@@ -423,7 +396,7 @@ pub fn run_main() -> u8
         std.sys.FsSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Random,
         std.os.Libc, release.Darwin, ui.WindowHost, ui.WaylandHost, CompanionResizeSym,
         hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost,
-        hex_net.Ctl, hex_net.LocalApi, hex_net.LoopbackHttp,
+        hex_net.Ctl, hex_net.LoopbackHttp,
     }
 {
     let opts = match parse_cli_args(std.os.args()) {
@@ -459,7 +432,6 @@ pub fn run_main() -> u8
     host_asr_init_logging(opts.verbose)
     defer { host_asr_shutdown() }
 
-    if opts.listen is .Some(source) { return cmd_voice_pcm(source, model_path, opts.use_gpu) }
     if opts.clean_path is .Some(cp) { return cmd_clean_text(cp) }
     if opts.polish_check_path is .Some(cp) { return cmd_polish_check(cp) }
     if opts.hear_path.len() > 0 { 
@@ -503,15 +475,11 @@ pub fn run_main() -> u8
             }
         }
         cmd_headless_daemon(sp, model_path, db_path, opts.preload, opts.use_gpu)
-    } else if opts.run_vocab_cli == 3u8 {
-        cmd_api_cli(opts.vocab_args.view_of(), db_path)
     } else if opts.run_vocab_cli > 0 {
         cmd_vocab_modes_cli(opts.vocab_args.view_of(), db_path, opts.run_vocab_cli == 2u8)
     } else if opts.run_mcp {
         let mroot = opts.mcp_meetings_dir ?? default_meetings_root_for_db(db_path)
         cmd_meeting_mcp_stdio(mroot)
-    } else if opts.run_commands_cli {
-        cmd_commands_cli(opts.commands_args.view_of(), db_path, std.sys.home_dir() ?? "", env_or("HEX_CONFIG_DIR", ""))
     } else if opts.run_meetings_cli && opts.meetings_args.len() > 0 && opts.meetings_args[0] == "summarize" {
         cmd_meetings_summarize(opts.meetings_args[1..opts.meetings_args.len()], default_meetings_root_for_db(db_path), db_path)
     } else if opts.run_meetings_cli {

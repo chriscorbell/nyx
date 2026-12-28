@@ -162,15 +162,6 @@ priv fn history_open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails {
     finish_open(move db, true)?
 }
 
-priv fn history_open_readonly(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
-    reject_symlink(path)?
-    let db = bsqlite.Database.open(path)?
-    errdefer { bsqlite.Database.close(move db) }
-    db.set_busy_timeout(std.time.millis(5_000))
-    let _ = db.exec("PRAGMA trusted_schema = OFF")?
-    move db
-}
-
 priv fn history_open_memory() -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_memory_rw()?
     finish_open(move db, false)?
@@ -488,7 +479,6 @@ priv fn history_set_audio(mut db: bsqlite.Database, id: i64, audio_path: str, au
         [bsqlite.OwnedVal.text(audio_path), .Int(audio_bytes), .Int(cleanup_ms), .Int(id)],
     )?
 }
-
 
 /// Updates a transcript with re-transcribed output, preserving previous `final_text`, `raw_text`,
 /// `model_name`, and `asr_ms` for lossless 1-click Undo.

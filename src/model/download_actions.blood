@@ -32,7 +32,7 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
     if !app.models.is_warming() { return }
     let st = host_asr_ready_state(app.models.staging_handle)
     let err = if st is .Failed { host_asr_last_error() } else { "" }
-    match app.models.poll_stage(st, err, !app.machine.is_active() && app.retranscribe is .None && app.meetings.in_flight is .None && app.drop.asr_job_id == 0) {
+    match app.models.poll_stage(st, err, !app.machine.is_active() && app.retranscribe is .None && app.meetings.in_flight is .None) {
         SwapOutcome.Idle => ()
         SwapOutcome.Promoted { old_handle } => {
             if old_handle != 0 { host_asr_free(old_handle) }

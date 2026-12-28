@@ -403,17 +403,16 @@ static bool pb_is_shell_target(HWND fg, DWORD pid) {
 
 static bool pb_key_down(int vk) { return ((uint16_t)GetAsyncKeyState(vk) & 0x8000u) != 0u; }
 
-static bool pb_conflicting_mod_down(uint64_t kind, bool want_shift) {
+static bool pb_conflicting_mod_down(bool want_shift) {
     return pb_key_down(VK_MENU) || pb_key_down(VK_LWIN) || pb_key_down(VK_RWIN)
-        || (!want_shift && pb_key_down(VK_SHIFT))
-        || (kind == 2u && pb_key_down(VK_CONTROL));
+        || (!want_shift && pb_key_down(VK_SHIFT));
 }
 
-static WORD pb_resolve_char_vk(wchar_t ch, WORD fallback, HKL hkl) {
-    SHORT r = VkKeyScanExW(ch, hkl);
-    if (r == -1) return fallback;
+static WORD pb_resolve_v_vk(HKL hkl) {
+    SHORT r = VkKeyScanExW(L'v', hkl);
+    if (r == -1) return (WORD)'V';
     BYTE vk = (BYTE)(r & 0xFF), mods = (BYTE)((r >> 8) & 0xFF);
-    return (vk == 0u || vk == 0xFFu || mods != 0u) ? fallback : (WORD)vk;
+    return (vk == 0u || vk == 0xFFu || mods != 0u) ? (WORD)'V' : (WORD)vk;
 }
 
 static bool pb_is_extended_vk(WORD vk) {
@@ -440,27 +439,26 @@ static INPUT pb_make_key(WORD vk, HKL hkl, bool up) {
 static bool pb_target_ok(HWND fg, DWORD *out_tid, DWORD *out_pid) {
     if (!fg || hx_win_is_elevated_hwnd(fg)) return false;
     DWORD pid = 0u, tid = GetWindowThreadProcessId(fg, &pid);
-    // Block paste, undo, and Return on bare Explorer shell (desktop/taskbar) unless editing text.
+    // Block pasting on the bare Explorer shell (desktop/taskbar) unless editing text.
     if (pb_is_shell_target(fg, pid)) return false;
     *out_tid = tid; *out_pid = pid;
     return true;
 }
 
-uint64_t hex_mac_win_send_chord(uint64_t kind, uint64_t shift) {
-    if (kind > 2u) return 0u;
+uint64_t hex_mac_win_send_paste(uint64_t shift) {
     HWND fg0 = GetForegroundWindow();
     DWORD fg_tid = 0u, pid0 = 0u;
     if (!pb_target_ok(fg0, &fg_tid, &pid0)) return 0u;
-    DWORD seq0 = (kind == 0u) ? GetClipboardSequenceNumber() : 0u;
+    DWORD seq0 = GetClipboardSequenceNumber();
 
     bool slept = false;
     static const wchar_t *const kRdp[] = { L"mstsc.exe", L"msrdc.exe" };
-    if (kind == 0u && pb_proc_name_is(pid0, kRdp, 2u, false)) {
+    if (pb_proc_name_is(pid0, kRdp, 2u, false)) {
         Sleep(PB_RDP_SETTLE_MS); // Remote Desktop syncs clipboard asynchronously.
         slept = true;
     }
-    bool want_shift = (kind == 0u && shift != 0u);
-    for (unsigned w = 0u; w < PB_MOD_WAIT_MS && pb_conflicting_mod_down(kind, want_shift); w += PB_MOD_POLL_MS) {
+    bool want_shift = shift != 0u;
+    for (unsigned w = 0u; w < PB_MOD_WAIT_MS && pb_conflicting_mod_down(want_shift); w += PB_MOD_POLL_MS) {
         Sleep(PB_MOD_POLL_MS);
         slept = true;
     }
@@ -468,14 +466,13 @@ uint64_t hex_mac_win_send_chord(uint64_t kind, uint64_t shift) {
         HWND fg1 = GetForegroundWindow();
         DWORD pid1 = 0u;
         if (fg1 != fg0 || !pb_target_ok(fg1, &fg_tid, &pid1) || pid1 != pid0) return 0u;
-        if (kind == 0u && GetClipboardSequenceNumber() != seq0) return 0u;
+        if (GetClipboardSequenceNumber() != seq0) return 0u;
     }
 
     HKL hkl = GetKeyboardLayout(fg_tid);
-    WORD vk = kind == 0u ? pb_resolve_char_vk(L'v', (WORD)'V', hkl)
-            : kind == 1u ? pb_resolve_char_vk(L'z', (WORD)'Z', hkl) : (WORD)VK_RETURN;
+    WORD vk = pb_resolve_v_vk(hkl);
     // Never synthesize release of a modifier the user is physically holding.
-    bool press_ctrl  = (kind == 0u || kind == 1u) && !pb_key_down(VK_CONTROL);
+    bool press_ctrl  = !pb_key_down(VK_CONTROL);
     bool press_shift = want_shift && !pb_key_down(VK_SHIFT);
 
     INPUT seq[6];

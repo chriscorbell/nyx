@@ -33,6 +33,23 @@ priv fn apply_spoken_formatting(transcript: str) -> str {
     spf_apply_commands(transcript, true)
 }
 
+/// Lowercase text without the punctuation speech models put after a lone phrase.
+priv fn spf_bare_phrase(s: str) -> str {
+    let n = s.len()
+    while n > 0 && (s.byte(n - 1) == '.' || s.byte(n - 1) == '!' || s.byte(n - 1) == '?' || s.byte(n - 1) == ',') { n -= 1 }
+    std.text.lower(s[0..n].trim())
+}
+
+/// Line breaks and quotes said out loud, keeping the space that continues a sentence.
+priv fn format_spoken_text(input: str) -> str {
+    let core = input.trim()
+    // "newline" is also an ordinary noun in prose, so it only counts when it's all that was said.
+    if spf_bare_phrase(core) == "newline" { return "\n" }
+    let cur = apply_spoken_formatting(core)
+    let starts_line = cur.len() == 0 || cur.byte(0) == '\n' || cur.byte(0) == ' '
+    if input.starts_with(" ") && !starts_line { " ${cur}" } else { cur }
+}
+
 /// Only an explicit, nonempty quote/end-quote pair; other commands stay literal.
 priv fn apply_spoken_paired_quotes(transcript: str) -> str {
     spf_apply_commands(transcript, false)
@@ -251,6 +268,28 @@ priv fn spf_command_at(chars: [u32], start: u64) -> Option<(SpfCommand, u64)> {
         i += 1
     }
     .None
+}
+
+/// "A new line of shoes" talks about a line; it doesn't ask for one.
+priv fn spf_is_named_thing(chars: [u32], start: u64, found: (SpfCommand, u64)) -> bool {
+    let (command, end) = found
+    if !(command is .Line) && !(command is .Para) { return false }
+    let from = start
+    while from > 0 && chars[from - 1] == 32u32 { from -= 1 }
+    let word = from
+    while word > 0 && spf_is_alnum(chars[word - 1]) { word -= 1 }
+    if word < from {
+        for w in ["a", "an", "the", "another", "any", "each", "every", "no", "per", "some", "my", "your", "our", "their", "its", "whole", "entire", "brand"] {
+            if spf_word_at(chars, word, w) == .Some(from) { return true }
+        }
+    }
+    let next = end
+    while next < chars.len() && chars[next] == 32u32 { next += 1 }
+    if next == end { return false }
+    for w in ["of", "item", "items", "character", "characters"] {
+        if spf_word_at(chars, next, w) is .Some { return true }
+    }
+    false
 }
 
 priv fn spf_symbol_at(chars: [u32], start: u64) -> Option<(u32, SpfJoin, u64)> {
@@ -478,7 +517,7 @@ priv fn spf_apply_commands(transcript: str, all_commands: bool) -> str {
             continue
         }
         if all_commands && word_start {
-            if spf_command_at(chars.view_of(), index) is .Some(pair) {
+            if spf_command_at(chars.view_of(), index) is .Some(pair) && !spf_is_named_thing(chars.view_of(), index, pair) {
                 let (command, end) = pair
                 index = spf_emit(mut out, command, chars.view_of(), end)
                 continue

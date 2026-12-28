@@ -45,7 +45,6 @@ static bool hex_is_remote_desktop_bundle_cstr(const char *bid) {
 
 // Main thread only. A newer write supersedes the entire previous generation.
 static HexPasteText *current_paste;
-static pid_t g_paced_target_pid = 0;
 static _Atomic uint64_t g_paced_typing_active = 0;
 
 static void on_main(dispatch_block_t block) {
@@ -62,11 +61,10 @@ static bool should_skip_pasteboard_type(NSPasteboardType t) {
         || [t isEqualToString:@"dyn.ah62d4rv4gu8y6y4grf0gn5xbrzw1gydcr7u1e3cytf2gn"];
 }
 
-// Resolves the virtual keycode that types `ch` in the active keyboard layout
-// (fixes Dvorak/Colemak). `command` reads the layout's Command variant, which
-// "… - QWERTY ⌘" layouts remap. Text Input Sources are main-thread only.
-static CGKeyCode resolve_keycode(UniChar ch, bool command, CGKeyCode fallback) {
-    __block CGKeyCode found = fallback;
+// Resolves the virtual keycode that types 'v' in the active keyboard layout
+// (fixes Dvorak/Colemak). Text Input Sources are main-thread only.
+static CGKeyCode resolve_v_keycode(void) {
+    CGKeyCode found = (CGKeyCode)9;
     TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
     CFDataRef layout_data = src ? (CFDataRef)TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) : NULL;
     if (!layout_data) {
@@ -82,10 +80,9 @@ static CGKeyCode resolve_keycode(UniChar ch, bool command, CGKeyCode fallback) {
                 UInt32 dead = 0;
                 UniChar chars[4] = {0};
                 UniCharCount len = 0;
-                UInt32 mods = command ? ((cmdKey >> 8) & 0xFF) : 0;
-                OSStatus st = UCKeyTranslate(layout, kc, kUCKeyActionDisplay, mods, kb_type, kUCKeyTranslateNoDeadKeysBit, &dead, 4, &len, chars);
+                OSStatus st = UCKeyTranslate(layout, kc, kUCKeyActionDisplay, 0, kb_type, kUCKeyTranslateNoDeadKeysBit, &dead, 4, &len, chars);
                 UniChar lower = (chars[0] >= 'A' && chars[0] <= 'Z') ? (UniChar)(chars[0] + 32) : chars[0];
-                if (st == noErr && len == 1 && lower == ch) {
+                if (st == noErr && len == 1 && lower == 'v') {
                     found = (CGKeyCode)kc;
                     break;
                 }
@@ -94,15 +91,6 @@ static CGKeyCode resolve_keycode(UniChar ch, bool command, CGKeyCode fallback) {
     }
     if (src) CFRelease(src);
     return found;
-}
-
-static CGKeyCode resolve_v_keycode(void) { return resolve_keycode('v', false, (CGKeyCode)9); }
-
-// Cmd+Z for Hex's undo, resolved through the layout like paste's V (6 = ANSI Z).
-CGKeyCode hex_mac_undo_keycode(void) {
-    __block CGKeyCode code = (CGKeyCode)6;
-    on_main(^{ code = resolve_keycode('z', true, (CGKeyCode)6); });
-    return code;
 }
 
 #define HEX_V_KEYCODE_UNCACHED (-1)
@@ -221,7 +209,7 @@ uint64_t hex_mac_pb_restore(uint64_t snap_handle) {
                 ok = 1;
                 return;
             }
-            current_paste = nil; g_paced_target_pid = 0;
+            current_paste = nil;
             ok = restore_items(pb, snap, paste.changeCount);
         }
     });
@@ -506,7 +494,7 @@ static void schedule_paste_cleanup(HexPasteText *paste, NSPasteboard *pb, uint64
         if (atomic_load_explicit(&g_paced_typing_active, memory_order_acquire) != 0) {
             schedule_paste_cleanup(pending, pb, 500ULL * NSEC_PER_MSEC); return;
         }
-        current_paste = nil; g_paced_target_pid = 0;
+        current_paste = nil;
         if (pending.deferred && pending.requested) {
             restore_items(pb, pending.deferred, pending.changeCount);
         } else if (!pending.requested && pb.changeCount == pending.changeCount) {
@@ -534,7 +522,7 @@ static uint64_t pb_write_impl(const uint8_t *utf8, uint64_t len, bool transient)
                 if (![item setDataProvider:paste forTypes:@[NSPasteboardTypeString]] || !mark_transient(item)) return;
             } else if (![item setString:s forType:NSPasteboardTypeString]) return;
             NSPasteboard *pb = [NSPasteboard generalPasteboard];
-            current_paste = nil; g_paced_target_pid = 0;
+            current_paste = nil;
             if (transient) [pb prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
             else [pb clearContents];
             ok = [pb writeObjects:@[item]] ? 1u : 0u;
@@ -617,7 +605,7 @@ static void start_paced_typing(NSString *text, pid_t target_pid, NSString *targe
                 CFRelease(src);
             }
             if (completed && pasteObj) {
-                on_main(^{ if (current_paste == pasteObj) { pasteObj.requested = YES; g_paced_target_pid = target_pid; } });
+                on_main(^{ if (current_paste == pasteObj) { pasteObj.requested = YES; } });
             }
             atomic_fetch_sub_explicit(&g_paced_typing_active, 1u, memory_order_release);
         }
@@ -644,24 +632,6 @@ uint64_t hex_mac_send_cmd_v(void) {
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStatePrivate);
     if (!src) return 0;
     bool ok = post_key_pair(src, cached_v_keycode(), kCGEventFlagMaskCommand, NULL, 0);
-    CFRelease(src);
-    return ok ? 1u : 0u;
-}
-
-uint64_t hex_mac_send_return(void) {
-    if (!AXIsProcessTrusted() || IsSecureEventInputEnabled()) return 0;
-    if (atomic_load_explicit(&g_paced_typing_active, memory_order_acquire) != 0) return 0;
-    // Never submit an editor's previous contents while Cmd+V is still queued.
-    __block bool ready = false;
-    on_main(^{
-        if (atomic_load_explicit(&g_paced_typing_active, memory_order_acquire) != 0) return;
-        ready = current_paste.requested && current_paste.changeCount == [NSPasteboard generalPasteboard].changeCount;
-        if (ready && g_paced_target_pid != 0) ready = ([[NSWorkspace sharedWorkspace] frontmostApplication].processIdentifier == g_paced_target_pid);
-    });
-    if (!ready) return 0;
-    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStatePrivate);
-    if (!src) return 0;
-    bool ok = post_key_pair(src, (CGKeyCode)36, (CGEventFlags)0, NULL, 0);
     CFRelease(src);
     return ok ? 1u : 0u;
 }

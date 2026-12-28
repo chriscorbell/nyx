@@ -145,49 +145,6 @@ test "truncate_utf8_ellipsis trims trailing spaces and never splits multi-byte c
     assert truncate_utf8_ellipsis("short", 20) == "short"
 }
 
-test "auto_submit is off by default, encodes/decodes cleanly, and honors Escape & app switch" {
-    let empty: Vec<str> = []
-    for i in 0..AUTO_SUBMIT_APP_COUNT {
-        let slug = auto_submit_app_slug(i)
-        assert !auto_submit_matches(AUTO_SUBMIT_DEFAULT_MASK, empty.view_of(), slug)
-        assert auto_submit_matches(auto_submit_app_bit(i), empty.view_of(), slug)
-    }
-    assert auto_submit_bundle_bit("COM.Anthropic.ClaudeForDesktop") == AUTO_APP_CLAUDE
-    assert auto_submit_matches(AUTO_APP_CLAUDE, empty.view_of(), "Claude.exe")
-    assert auto_submit_matches(AUTO_APP_SLACK, empty.view_of(), "slack.exe")
-    assert auto_submit_matches(AUTO_APP_TERMINAL, empty.view_of(), "WindowsTerminal.exe")
-    assert auto_submit_matches(AUTO_APP_TERMINAL, empty.view_of(), "pwsh.exe")
-    assert auto_submit_matches(AUTO_APP_TERMINAL, empty.view_of(), "cmd.exe")
-    assert !auto_submit_matches(AUTO_APP_CLAUDE | AUTO_APP_TERMINAL, empty.view_of(), "msedge.exe")
-    let win_extra: Vec<str> = ["Discord.exe"]
-    assert auto_submit_matches(0u32, win_extra.view_of(), "discord.exe")
-    assert auto_submit_summary(AUTO_APP_SLACK, 0) == "Slack"
-    assert auto_submit_summary(AUTO_SUBMIT_DEFAULT_MASK, 0) == "Off"
-    assert auto_submit_summary(0u32, 0) == "Off"
-    let custom: Vec<str> = ["com.custom.chat"]
-    let enc = auto_submit_encode(AUTO_APP_CLAUDE | AUTO_APP_SLACK, custom.view_of())
-    let (dm, de) = auto_submit_decode(enc)
-    assert dm == (AUTO_APP_CLAUDE | AUTO_APP_SLACK) && de.len() == 1 && de[0] == "com.custom.chat"
-    let (off_m, off_e) = auto_submit_decode("")
-    assert off_m == 0u32 && off_e.len() == 0
-
-    // Gate timing: waits max(submitted + 380ms, pasted + 100ms), sends when app matches.
-    let g = AutoSubmitGate.new()
-    assert g.schedule("com.tinyspeck.slackmacgap", 1_000_000_000, 1_120_000_000, g.escape_count)
-    assert g.poll(1_370_000_000, "com.tinyspeck.slackmacgap") is .Wait
-    assert g.poll(1_380_000_000, "com.tinyspeck.slackmacgap") is .Send
-    assert !g.is_pending()
-
-    // Escape during window cancels Return.
-    assert g.schedule("com.tinyspeck.slackmacgap", 2_000_000_000, 2_050_000_000, g.escape_count)
-    g.note_escape()
-    assert !g.is_pending()
-
-    // Switching away before due_ns aborts Return.
-    assert g.schedule("com.tinyspeck.slackmacgap", 3_000_000_000, 3_050_000_000, g.escape_count)
-    assert g.poll(3_500_000_000, "com.apple.Safari") is .Cancelled
-}
-
 test "small HAL drains sharing a VAD frame cannot count as three frames of sustained speech" {
     let cfg = DictationConfig.default()
     let m = DictationMachine.new(cfg)

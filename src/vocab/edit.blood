@@ -16,7 +16,7 @@ priv struct VocabEdit {
 }
 
 priv fn vocab_count(st: HistoryUiState) -> u64 {
-    if st.vocab_mode is .Snippets { st.snippets.len() } else if st.vocab_mode is .Terms { st.vocab_terms.len() } else { st.rules.len() }
+    if st.vocab_mode is .Terms { st.vocab_terms.len() } else { st.rules.len() }
 }
 
 priv fn vocab_draft(st: HistoryUiState) -> VocabDraft {
@@ -68,10 +68,9 @@ pub fn HistoryUiState.leave_vocab_row(mut st: HistoryUiState) -> bool {
 
 pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, i: u64, field: VocabField) {
     if i >= vocab_count(st) || !st.leave_vocab_row() { return }
-    let snip = st.vocab_mode is .Snippets
     let terms = st.vocab_mode is .Terms
-    let spoken = if terms { st.vocab_terms[i].term.clone() } else if snip { st.snippets[i].trigger.clone() } else { st.rules[i].find.clone() }
-    let output = if terms { vocab_join_sounds_like(st.vocab_terms[i].sounds_like.view_of()) } else if snip { st.snippets[i].expansion.clone() } else { st.rules[i].replace.clone() }
+    let spoken = if terms { st.vocab_terms[i].term.clone() } else { st.rules[i].find.clone() }
+    let output = if terms { vocab_join_sounds_like(st.vocab_terms[i].sounds_like.view_of()) } else { st.rules[i].replace.clone() }
     // Do not flatten a multiline expansion in a single-line editor.
     if spoken.contains("\n") || output.contains("\n") || spoken.contains("\r") || output.contains("\r") {
         st.vocab_warning("This entry has multiple lines. Edit it with the command line.")
@@ -81,7 +80,7 @@ pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, i: u64, field: Voca
     st.blur_fields()
     st.vocab_spoken.set(spoken)
     st.vocab_replace.set(output)
-    st.vocab_edit = .Some(VocabEdit { index: i, spoken, output, whole_word: terms || snip || st.rules[i].whole_word, draft })
+    st.vocab_edit = .Some(VocabEdit { index: i, spoken, output, whole_word: terms || st.rules[i].whole_word, draft })
     st.status_note = ""
     st.focus_vocab(field)
     if field is .Spoken { st.vocab_spoken.select_all() } else { st.vocab_replace.select_all() }
@@ -93,17 +92,14 @@ priv fn vocab_row_matches(st: HistoryUiState, edit: VocabEdit) -> bool {
     if i >= vocab_count(st) { return false }
     if st.vocab_mode is .Terms {
         st.vocab_terms[i].term == edit.spoken && vocab_join_sounds_like(st.vocab_terms[i].sounds_like.view_of()) == edit.output
-    } else if st.vocab_mode is .Snippets {
-        st.snippets[i].trigger == edit.spoken && st.snippets[i].expansion == edit.output
     } else {
         st.rules[i].find == edit.spoken && st.rules[i].replace == edit.output && st.rules[i].whole_word == edit.whole_word
     }
 }
 
-/// A blank replacement removes the phrase. A blank snippet has no meaning.
+/// A blank replacement removes the phrase.
 pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
     let key = st.vocab_spoken.value.trim().clone()
-    let snip = st.vocab_mode is .Snippets
     let skip = vocab_count(st)
     if st.vocab_edit is .Some(edit) {
         if !vocab_row_matches(st, edit) {
@@ -112,26 +108,15 @@ pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
         }
         skip = edit.index
     }
-    if key.len() == 0 || key.contains("=>") || (!snip && key.starts_with("~") && key.len() > 1) {
+    if key.len() == 0 || key.contains("=>") || (key.starts_with("~") && key.len() > 1) {
         st.focus_vocab(.Spoken)
         st.vocab_warning(if key.len() == 0 { "Enter the phrase you say." } else { "The phrase can’t contain => or start with ~." })
         return false
     }
-    if snip && st.vocab_replace.value.trim().len() == 0 {
-        st.focus_vocab(.Replace)
-        st.vocab_warning("Enter the text to insert.")
-        return false
-    }
-    let norm = if snip { strip_trailing_punct_lower(key) } else { std.text.lower(key) }
-    if norm.len() == 0 {
-        st.vocab_warning("Enter a spoken phrase.")
-        st.focus_vocab(.Spoken)
-        return false
-    }
+    let norm = std.text.lower(key)
     for i in 0..vocab_count(st) {
         if i == skip { continue }
-        let used = if snip { strip_trailing_punct_lower(st.snippets[i].trigger) } else { std.text.lower(st.rules[i].find) }
-        if used == norm {
+        if std.text.lower(st.rules[i].find) == norm {
             st.focus_vocab(.Spoken)
             st.vocab_spoken.select_all()
             st.vocab_warning("That phrase is already in use. Edit the existing row or use another phrase.")
@@ -170,32 +155,3 @@ priv fn commit_replacement(mut st: HistoryUiState, mut machine: DictationMachine
     if persist_rules(rules, mut st, mut machine, mut db) { st.finish_vocab_edit() }
 }
 
-priv fn commit_snippets(mut st: HistoryUiState, mut active: Vec<VoiceSnippet>, mut db: bsqlite.Database, remove: Option<u64>) needs { std.sys.Fs } {
-    if !(st.vocab_mode is .Snippets) { return }
-    if remove is .Some(i) {
-        if i >= st.snippets.len() || st.vocab_edit is .Some { return }
-    } else if !st.validate_vocab() { return }
-    let next: Vec<VoiceSnippet> = []
-    for i in 0..st.snippets.len() {
-        if remove == .Some(i) { continue }
-        let s = st.snippets[i]
-        next.push(VoiceSnippet { trigger: s.trigger.clone(), expansion: s.expansion.clone() })
-    }
-    if remove is .None {
-        let trigger = st.vocab_spoken.value.trim().clone()
-        let expansion = st.vocab_replace.value.trim().clone()
-        if st.vocab_edit is .Some(e) { next[e.index] = VoiceSnippet { trigger, expansion } }
-        else { next.push(VoiceSnippet { trigger, expansion }) }
-    }
-    let text = serialize_snippets_setting(next.view_of())
-    let ok = try_set_setting(mut db, "snippets", text)
-    if !ok {
-        st.vocab_warning("Could not save snippets. Try again.")
-        return
-    }
-    st.snippets = parse_snippets_setting(text)
-    active = parse_snippets_setting(text)
-    if remove is .None { st.finish_vocab_edit() }
-    st.status_note = ""
-    st.dirty = true
-}

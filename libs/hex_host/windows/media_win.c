@@ -1,9 +1,7 @@
-// Windows Media Foundation audio decode (16 kHz mono PCM16 WAV) and OLE IDropTarget
-// companion file-drop bridge. Mirrors file_drop_mac.m and meeting_mac.m (decode).
+// Windows Media Foundation audio decode (16 kHz mono PCM16 WAV). Mirrors meeting_mac.m.
 
 #include "win_util.h"
 #include <ole2.h>
-#include <shellapi.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -16,8 +14,6 @@
 #include <wchar.h>
 
 // Local GUIDs (never INITGUID) to avoid duplicate-symbol collisions.
-static const GUID kMed_IID_IUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
-static const GUID kMed_IID_DropTgt  = {0x00000122, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const GUID kMed_MT_Audio     = {0x73647561, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 static const GUID kMed_Fmt_PCM      = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 static const GUID kMed_Fmt_Float    = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
@@ -33,28 +29,14 @@ static const GUID kMed_CLSID_Resamp = {0xf447b69e, 0x1884, 0x4a7e, {0x80, 0x55, 
 static const GUID kMed_IID_MFT      = {0xbf94c121, 0x5b05, 0x4e6f, {0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d}};
 static const GUID kMed_IID_ResProps = {0xe7e9984f, 0xf09f, 0x4da4, {0x90, 0x3f, 0x6e, 0x2e, 0x0e, 0xfe, 0x56, 0xb5}};
 
-enum { HX_MED_MAX_PATH = 4096, HX_MED_STAGE_CAP = 4160, HX_MED_DROP_MAX = 64, HX_MED_WAV_HDR = 44 };
-enum { HX_MED_CANCELLED = 0, HX_MED_OK = 2, HX_MED_ERR = 3, HX_MED_TOO_LARGE = 4 };
-#define HX_MED_SYNC_MAX_SEC 43200ULL
-#define HX_MED_DROP_MAX_SEC 14400ULL
-#define HX_MED_DROP_MAX_WAV (14400ULL * 32000ULL + 65536ULL)
+enum { HX_MED_MAX_PATH = 4096, HX_MED_STAGE_CAP = 4160, HX_MED_WAV_HDR = 44 };
+enum { HX_MED_OK = 2, HX_MED_ERR = 3, HX_MED_TOO_LARGE = 4 };
+#define HX_MED_MAX_SEC      43200ULL
 #define HX_MED_BAD_ATTRS    (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)
 
-typedef struct { IDropTarget iface; LONG refs; bool accept; } HxMedDropTarget;
-
-static SRWLOCK            g_med_mf_mu = SRWLOCK_INIT, g_med_mu = SRWLOCK_INIT;
-static CONDITION_VARIABLE g_med_cv = CONDITION_VARIABLE_INIT;
-static bool               g_med_mf_ok = false, g_med_dec_started = false, g_med_dec_pending = false, g_med_ole_init = false;
-static _Atomic uint64_t   g_med_tmp_seq = 0, g_med_dec_gen = 0;
-static _Atomic bool       g_med_stop = false;
-static uint64_t           g_med_dec_busy = 0, g_med_dec_job = 0, g_med_dec_done_state = 0, g_med_dec_done_job = 0;
-static wchar_t           *g_med_dec_in = NULL, *g_med_dec_out = NULL;
-static char              *g_med_drop_q[HX_MED_DROP_MAX];
-static size_t             g_med_drop_head = 0, g_med_drop_count = 0;
-static uint64_t           g_med_drop_hover = 0;
-static HWND               g_med_drop_hwnd = NULL;
-static HxMedDropTarget   *g_med_drop_target = NULL;
-static DWORD              g_med_ole_tid = 0;
+static SRWLOCK          g_med_mf_mu = SRWLOCK_INIT;
+static bool             g_med_mf_ok = false;
+static _Atomic uint64_t g_med_tmp_seq = 0;
 
 // ---- COM, MF, and safe file-staging helpers ----
 #define med_rel(p) do { if (p) (p)->lpVtbl->Release(p); } while (0)
@@ -224,7 +206,7 @@ static int med_drain_mft(IMFTransform *mft, IMFSample *os, IMFMediaBuffer *ob, b
 }
 
 static int med_decode_stage(const wchar_t *in_w, const wchar_t *out_w, uint64_t max_sec,
-                            uint64_t max_data, uint64_t cancel_gen, wchar_t *tmp_w, size_t tmp_cap) {
+                            uint64_t max_data, wchar_t *tmp_w, size_t tmp_cap) {
     tmp_w[0] = L'\0';
     bool uninit = false, allocs = false;
     if (!med_valid_in(in_w, true) || med_bad_out(out_w) || !med_enter_mf(&uninit)) return HX_MED_ERR;
@@ -270,7 +252,6 @@ static int med_decode_stage(const wchar_t *in_w, const wchar_t *out_w, uint64_t 
     uint64_t total = 0;
     rc = HX_MED_OK;
     while (rc == HX_MED_OK) {
-        if (cancel_gen && atomic_load_explicit(&g_med_dec_gen, memory_order_acquire) != cancel_gen) { rc = HX_MED_CANCELLED; break; }
         DWORD flags = 0; IMFSample *s = NULL;
         if (FAILED(IMFSourceReader_ReadSample(rd, stream, 0, NULL, &flags, NULL, &s)) || (flags & MF_SOURCE_READERF_ERROR)) {
             med_rel(s); rc = HX_MED_ERR; break;
@@ -319,222 +300,10 @@ uint64_t hex_mac_audio_decode_to_wav16k(const uint8_t *in_path, uint64_t in_len,
     wchar_t *tw = (iw && ow) ? (wchar_t *)calloc(HX_MED_STAGE_CAP, sizeof(wchar_t)) : NULL;
     uint64_t ok = 0;
     if (tw) {
-        int rc = med_decode_stage(iw, ow, HX_MED_SYNC_MAX_SEC, 32000ULL * HX_MED_SYNC_MAX_SEC, 0, tw, HX_MED_STAGE_CAP);
+        int rc = med_decode_stage(iw, ow, HX_MED_MAX_SEC, 32000ULL * HX_MED_MAX_SEC, tw, HX_MED_STAGE_CAP);
         if (rc == HX_MED_OK && med_publish(tw, ow)) ok = 1u;
         else if (tw[0]) DeleteFileW(tw);
     }
     free(tw); free(iw); free(ow);
     return ok;
-}
-
-static DWORD WINAPI med_decode_worker(LPVOID param) {
-    (void)param;
-    while (!atomic_load_explicit(&g_med_stop, memory_order_acquire)) {
-        AcquireSRWLockExclusive(&g_med_mu);
-        while (!g_med_dec_pending && !atomic_load_explicit(&g_med_stop, memory_order_acquire))
-            SleepConditionVariableSRW(&g_med_cv, &g_med_mu, INFINITE, 0);
-        if (!g_med_dec_pending) { ReleaseSRWLockExclusive(&g_med_mu); break; }
-        uint64_t jid = g_med_dec_job, gen = atomic_load_explicit(&g_med_dec_gen, memory_order_acquire);
-        wchar_t *iw = g_med_dec_in, *ow = g_med_dec_out;
-        g_med_dec_in = g_med_dec_out = NULL; g_med_dec_pending = false;
-        ReleaseSRWLockExclusive(&g_med_mu);
-
-        wchar_t *tw = (wchar_t *)calloc(HX_MED_STAGE_CAP, sizeof(wchar_t));
-        uint64_t st = (tw && iw && ow && jid)
-            ? (uint64_t)med_decode_stage(iw, ow, HX_MED_DROP_MAX_SEC, HX_MED_DROP_MAX_WAV - HX_MED_WAV_HDR, gen, tw, HX_MED_STAGE_CAP)
-            : HX_MED_ERR;
-        AcquireSRWLockExclusive(&g_med_mu);
-        bool keep = jid && g_med_dec_job == jid && atomic_load_explicit(&g_med_dec_gen, memory_order_acquire) == gen;
-        if (keep && st == HX_MED_OK && tw && tw[0]) { if (med_publish(tw, ow)) tw[0] = L'\0'; else st = HX_MED_ERR; }
-        g_med_dec_busy = 0;
-        if (keep && st != HX_MED_CANCELLED) { g_med_dec_done_job = jid; g_med_dec_done_state = st; }
-        ReleaseSRWLockExclusive(&g_med_mu);
-        if (tw && tw[0]) DeleteFileW(tw);
-        free(tw); free(iw); free(ow);
-        if (keep && st != HX_MED_CANCELLED) hex_mac_wake_ui();
-    }
-    return 0;
-}
-
-// Returns 1=started, 2=busy/done-pending (retry later), 0=permanent invalid input.
-uint64_t hex_mac_audio_decode_start(uint64_t job_id, const uint8_t *in_path, uint64_t in_len,
-                                    const uint8_t *out_path, uint64_t out_len) {
-    if (!job_id) return 0;
-    wchar_t *iw = med_to_wide(in_path, in_len), *ow = med_to_wide(out_path, out_len);
-    if (!iw || !ow || !med_valid_in(iw, false) || med_bad_out(ow)) { free(iw); free(ow); return 0; }
-    AcquireSRWLockExclusive(&g_med_mu);
-    if (g_med_dec_busy || g_med_dec_done_state) { ReleaseSRWLockExclusive(&g_med_mu); free(iw); free(ow); return 2u; }
-    if (!g_med_dec_started) {
-        HANDLE th = CreateThread(NULL, 0, med_decode_worker, NULL, 0, NULL);
-        if (!th) { ReleaseSRWLockExclusive(&g_med_mu); free(iw); free(ow); return 0; }
-        CloseHandle(th); g_med_dec_started = true;
-    }
-    atomic_fetch_add_explicit(&g_med_dec_gen, 1u, memory_order_acq_rel);
-    g_med_dec_busy = 1u; g_med_dec_job = job_id; g_med_dec_in = iw; g_med_dec_out = ow; g_med_dec_pending = true;
-    ReleaseSRWLockExclusive(&g_med_mu); WakeConditionVariable(&g_med_cv); return 1u;
-}
-
-void hex_mac_audio_decode_cancel(void) {
-    AcquireSRWLockExclusive(&g_med_mu);
-    atomic_fetch_add_explicit(&g_med_dec_gen, 1u, memory_order_acq_rel);
-    g_med_dec_job = g_med_dec_done_state = g_med_dec_done_job = 0;
-    ReleaseSRWLockExclusive(&g_med_mu);
-}
-
-uint64_t hex_mac_audio_decode_poll(uint64_t *out_job_id, uint64_t cap) {
-    if (!out_job_id || cap < 1) return 0;
-    AcquireSRWLockExclusive(&g_med_mu);
-    uint64_t st = g_med_dec_done_state, jid = g_med_dec_done_job;
-    if (st) g_med_dec_done_state = g_med_dec_done_job = 0;
-    else if (g_med_dec_busy) { st = 1u; jid = g_med_dec_job; }
-    else jid = 0;
-    ReleaseSRWLockExclusive(&g_med_mu); out_job_id[0] = jid; return st;
-}
-
-// ---- OLE IDropTarget companion-window file drop ----
-static void med_set_hover(uint64_t v) {
-    AcquireSRWLockExclusive(&g_med_mu);
-    bool ch = g_med_drop_hover != v; g_med_drop_hover = v;
-    ReleaseSRWLockExclusive(&g_med_mu);
-    if (ch) hex_mac_wake_ui();
-}
-
-static HRESULT STDMETHODCALLTYPE med_dt_qi(IDropTarget *tp, REFIID riid, void **ppv) {
-    if (!ppv) return E_POINTER;
-    if (IsEqualGUID(riid, &kMed_IID_IUnknown) || IsEqualGUID(riid, &kMed_IID_DropTgt)) {
-        *ppv = tp; IDropTarget_AddRef(tp); return S_OK;
-    }
-    *ppv = NULL; return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE med_dt_addref(IDropTarget *tp) { return (ULONG)InterlockedIncrement(&((HxMedDropTarget *)tp)->refs); }
-static ULONG STDMETHODCALLTYPE med_dt_release(IDropTarget *tp) {
-    LONG r = InterlockedDecrement(&((HxMedDropTarget *)tp)->refs);
-    if (!r) free(tp);
-    return (ULONG)r;
-}
-static HRESULT STDMETHODCALLTYPE med_dt_enter(IDropTarget *tp, IDataObject *obj, DWORD ks, POINTL pt, DWORD *eff) {
-    (void)ks; (void)pt;
-    FORMATETC fe = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-    bool ok = eff && (*eff & DROPEFFECT_COPY) && obj && IDataObject_QueryGetData(obj, &fe) == S_OK;
-    ((HxMedDropTarget *)tp)->accept = ok;
-    if (eff) *eff = ok ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-    med_set_hover(ok ? 1u : 0u);
-    return S_OK;
-}
-static HRESULT STDMETHODCALLTYPE med_dt_over(IDropTarget *tp, DWORD ks, POINTL pt, DWORD *eff) {
-    (void)ks; (void)pt;
-    bool ok = ((HxMedDropTarget *)tp)->accept && eff && (*eff & DROPEFFECT_COPY);
-    if (eff) *eff = ok ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-    med_set_hover(ok ? 1u : 0u);
-    return S_OK;
-}
-static HRESULT STDMETHODCALLTYPE med_dt_leave(IDropTarget *tp) {
-    ((HxMedDropTarget *)tp)->accept = false; med_set_hover(0); return S_OK;
-}
-static HRESULT STDMETHODCALLTYPE med_dt_drop(IDropTarget *tp, IDataObject *obj, DWORD ks, POINTL pt, DWORD *eff) {
-    (void)ks; (void)pt;
-    ((HxMedDropTarget *)tp)->accept = false; med_set_hover(0);
-    if (eff) *eff = DROPEFFECT_NONE;
-    FORMATETC fe = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-    STGMEDIUM sm = {0};
-    if (!obj || FAILED(IDataObject_GetData(obj, &fe, &sm))) return S_OK;
-    size_t added = 0;
-    if (sm.tymed == TYMED_HGLOBAL && sm.hGlobal) {
-        HDROP hd = (HDROP)sm.hGlobal;
-        UINT cnt = DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0);
-        for (UINT i = 0; i < cnt && added < HX_MED_DROP_MAX; i++) {
-            UINT wl = DragQueryFileW(hd, i, NULL, 0);
-            if (!wl || wl > HX_MED_MAX_PATH) continue;
-            wchar_t *wb = (wchar_t *)malloc(((size_t)wl + 1u) * sizeof(wchar_t));
-            if (!wb) break;
-            UINT got = DragQueryFileW(hd, i, wb, wl + 1u);
-            char *u8 = (got && !wcschr(wb, L'\n') && !wcschr(wb, L'\r')) ? hx_wide_to_utf8(wb) : NULL;
-            free(wb);
-            size_t ul = u8 ? strlen(u8) : 0;
-            if (!ul || ul > HX_MED_MAX_PATH) { free(u8); continue; }
-            AcquireSRWLockExclusive(&g_med_mu);
-            if (g_med_drop_count < HX_MED_DROP_MAX) {
-                g_med_drop_q[(g_med_drop_head + g_med_drop_count++) % HX_MED_DROP_MAX] = u8;
-                added++; u8 = NULL;
-            }
-            ReleaseSRWLockExclusive(&g_med_mu);
-            if (u8) { free(u8); break; }
-        }
-    }
-    ReleaseStgMedium(&sm);
-    if (added) { if (eff) *eff = DROPEFFECT_COPY; hex_mac_wake_ui(); }
-    return S_OK;
-}
-
-static CONST_VTBL IDropTargetVtbl kMedDropVtbl = {
-    med_dt_qi, med_dt_addref, med_dt_release, med_dt_enter, med_dt_over, med_dt_leave, med_dt_drop
-};
-
-static void med_detach_inner(bool clear_q, bool uninit_ole) {
-    DWORD tid = GetCurrentThreadId();
-    AcquireSRWLockExclusive(&g_med_mu);
-    HWND hwnd = g_med_drop_hwnd; HxMedDropTarget *dt = g_med_drop_target;
-    g_med_drop_hwnd = NULL; g_med_drop_target = NULL; g_med_drop_hover = 0;
-    while (clear_q && g_med_drop_count) {
-        free(g_med_drop_q[g_med_drop_head]); g_med_drop_q[g_med_drop_head] = NULL;
-        g_med_drop_head = (g_med_drop_head + 1u) % HX_MED_DROP_MAX; g_med_drop_count--;
-    }
-    bool do_un = uninit_ole && g_med_ole_init && g_med_ole_tid == tid;
-    if (do_un) { g_med_ole_init = false; g_med_ole_tid = 0; }
-    ReleaseSRWLockExclusive(&g_med_mu);
-    if (hwnd && IsWindow(hwnd) && GetWindowThreadProcessId(hwnd, NULL) == tid) (void)RevokeDragDrop(hwnd);
-    if (dt) IDropTarget_Release(&dt->iface);
-    if (do_un) OleUninitialize();
-}
-
-uint64_t hex_mac_file_drop_attach(const uint8_t *title, uint64_t title_len) {
-    wchar_t *tw = med_to_wide(title, title_len);
-    if (!tw) return 0;
-    HWND hwnd = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, tw, L"Nyx HUD");
-    if (!hwnd && wcscmp(tw, L"Nyx HUD") != 0)
-        hwnd = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, L"Nyx HUD");
-    free(tw);
-    DWORD tid = GetCurrentThreadId();
-    if (!hwnd || !IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, NULL) != tid) return 0;
-    AcquireSRWLockShared(&g_med_mu);
-    bool already = g_med_drop_hwnd == hwnd && g_med_drop_target != NULL;
-    ReleaseSRWLockShared(&g_med_mu);
-    if (already) return 1u;
-    med_detach_inner(false, false);
-    AcquireSRWLockShared(&g_med_mu);
-    bool need_ole = !(g_med_ole_init && g_med_ole_tid == tid);
-    ReleaseSRWLockShared(&g_med_mu);
-    if (need_ole) { HRESULT ohr = OleInitialize(NULL); if (ohr != S_OK && ohr != S_FALSE) return 0; }
-    HxMedDropTarget *dt = (HxMedDropTarget *)calloc(1, sizeof(*dt));
-    if (dt) { dt->iface.lpVtbl = &kMedDropVtbl; dt->refs = 1; }
-    if (!dt || FAILED(RegisterDragDrop(hwnd, &dt->iface))) {
-        if (dt) IDropTarget_Release(&dt->iface); if (need_ole) OleUninitialize(); return 0;
-    }
-    AcquireSRWLockExclusive(&g_med_mu);
-    if (need_ole) { g_med_ole_init = true; g_med_ole_tid = tid; }
-    g_med_drop_hwnd = hwnd; g_med_drop_target = dt;
-    ReleaseSRWLockExclusive(&g_med_mu); return 1u;
-}
-
-void hex_mac_file_drop_detach(void) { med_detach_inner(true, true); }
-
-uint64_t hex_mac_file_drop_is_hovering(void) {
-    AcquireSRWLockExclusive(&g_med_mu);
-    if (g_med_drop_hwnd && !IsWindow(g_med_drop_hwnd)) g_med_drop_hover = 0;
-    uint64_t v = g_med_drop_hover;
-    ReleaseSRWLockExclusive(&g_med_mu); return v;
-}
-
-uint64_t hex_mac_file_drop_poll(uint8_t *out, uint64_t cap) {
-    if (!out || !cap) return 0;
-    uint64_t written = 0;
-    AcquireSRWLockExclusive(&g_med_mu);
-    while (g_med_drop_count) {
-        char *p = g_med_drop_q[g_med_drop_head]; g_med_drop_q[g_med_drop_head] = NULL;
-        g_med_drop_head = (g_med_drop_head + 1u) % HX_MED_DROP_MAX; g_med_drop_count--;
-        size_t len = p ? strlen(p) : 0;
-        if (len && (uint64_t)len <= cap) { memcpy(out, p, len); written = (uint64_t)len; free(p); break; }
-        free(p);
-    }
-    ReleaseSRWLockExclusive(&g_med_mu); return written;
 }

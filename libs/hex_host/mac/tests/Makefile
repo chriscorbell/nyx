@@ -11,7 +11,7 @@ glass := $(mac)/hex_glass_kit.h
 archives := $(addprefix $(vendor)/lib/lib,transcribe.a ggml.a ggml-cpu.a ggml-metal.a ggml-base.a)
 
 .PHONY: test
-test: $(cache)/host_mac_tests $(cache)/parity_host_tests $(cache)/ax_url_tests $(cache)/glass_kit_tests $(cache)/slack_speakers_tests $(cache)/paste_picker_tests $(cache)/download_host_tests $(cache)/updater_host_tests $(cache)/perf_host_tests $(cache)/jsc_host_tests $(cache)/playback_media_tests
+test: $(cache)/host_mac_tests $(cache)/parity_host_tests $(cache)/ax_url_tests $(cache)/glass_kit_tests $(cache)/slack_speakers_tests $(cache)/paste_picker_tests $(cache)/download_host_tests $(cache)/updater_host_tests $(cache)/perf_host_tests $(cache)/playback_media_tests
 	NYX_DECODER=blood-i8 $(cache)/host_mac_tests
 	NYX_DECODER=blood-i8 NYX_NO_SME2=1 $(cache)/host_mac_tests
 	$(cache)/parity_host_tests
@@ -22,7 +22,6 @@ test: $(cache)/host_mac_tests $(cache)/parity_host_tests $(cache)/ax_url_tests $
 	$(cache)/download_host_tests
 	$(cache)/updater_host_tests
 	$(cache)/perf_host_tests
-	$(cache)/jsc_host_tests
 	$(cache)/playback_media_tests
 
 $(cache)/host_mac_tests: $(objects) $(archives)
@@ -51,9 +50,6 @@ $(cache)/download_host_tests: $(mac)/tests/download_host_tests.m $(mac)/download
 
 $(cache)/updater_host_tests: $(mac)/tests/updater_host_tests.m $(mac)/runtime_mac.m $(mac)/hex_host.h | $(cache)
 	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/updater_host_tests.m $(mac)/runtime_mac.m -framework AppKit -framework Foundation -framework ServiceManagement -o $@
-
-$(cache)/jsc_host_tests: $(mac)/tests/jsc_host_tests.m $(mac)/jsc_mac.m $(mac)/jsc_runtime_js.h $(mac)/jsc_trust_io.h $(mac)/hex_host.h | $(cache)
-	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/jsc_host_tests.m $(mac)/jsc_mac.m -framework Foundation -framework JavaScriptCore -o $@
 
 $(cache)/perf_host_tests: $(mac)/tests/perf_host_tests.m $(mac)/hotkey_mac.m $(mac)/cleanup_mac.m $(mac)/audio_mac.m $(mac)/hex_host.h | $(cache)
 	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/perf_host_tests.m -framework AVFoundation -framework ApplicationServices -framework AudioToolbox -framework Carbon -framework CoreAudio -framework CoreML -framework Foundation -framework IOKit -o $@

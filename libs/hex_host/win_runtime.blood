@@ -452,25 +452,6 @@ pub fn win_pick_save_file(title: [u8], default_name: [u8], exts_csv: [u8], mut o
 
 // ---- Random, file metadata/ACL, realpath, and writers ----
 
-priv fn win_file_stat_dev_ino_impl(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
-    let .Ok(st) = try std.sys.Fs.lstat(path) else { return .None }
-    let ino = if st.inode_hi != 0 {
-        win_fnv1a_mix_u64(st.inode, st.inode_hi)
-    } else {
-        st.inode
-    }
-    .Some((st.dev, ino))
-}
-
-priv fn win_realpath_impl(path: str, mut out: [u8]) -> u64 needs { std.sys.Fs } {
-    if out.is_empty() { return 0 }
-    // `Fs.resolve` keeps missing trailing components; require the target to exist like `realpath(3)`.
-    if win_stat_follow(path) is .None { return 0 }
-    let .Ok(resolved) = try std.sys.Fs.resolve(path) else { return 0 }
-    let clean = win_strip_verbatim_prefix(resolved)
-    win_write_utf8_z(clean, mut out)
-}
-
 @target(os: "windows")
 @export("hex_mac_random_u64")
 pub fn win_random_u64() -> u64 {
@@ -485,14 +466,6 @@ pub fn win_write_file_atomic(path: [u8], data: [u8], max_bytes: u64, follow_pare
     let .Some(p) = win_decode_cstr(path, WIN_PATH_MAX) else { return 0 }
     provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.SystemProcess, WinShim } {
         if win_write_file_atomic_impl(p, data, max_bytes, follow_parent != 0, false) { 1 } else { 0 }
-    }
-}
-
-@target(os: "windows")
-@export("hex_mac_write_file_excl")
-pub fn win_write_file_excl(path: [u8], data: [u8], max_bytes: u64) -> u64 {
-    provide { std.sys.SystemFs } {
-        write_file_excl_fs(path, data, max_bytes)
     }
 }
 

@@ -4,7 +4,7 @@
 /// - Desktop actions (`open_url`, `reveal_path`, `trash_path`, `open_settings_pane`, `system_is_dark`)
 /// - Active-window probe (Hyprland / Sway JSON + `LinuxShim.x11_active_window` fallback) & activation
 /// - Random, `lstat` `(dev, ino)`, `O_NOFOLLOW` `fchmod`, `realpath`, descriptor-relative atomic
-///   writes (`std.os.DirFd`), exclusive writes (shared `write_file_excl_fs`), and async writer thread.
+///   writes (`std.os.DirFd`), and async writer thread.
 namespace hex_host
 
 priv const LINUX_PRIVATE_FILE_MAX: u64 = 16 * 1024 * 1024
@@ -682,14 +682,6 @@ pub fn linux_write_file_atomic(path: [u8], data: [u8], max_bytes: u64, follow_pa
     let .Some(p) = linux_decode_cstr(path, LINUX_PATH_MAX - 1) else { return 0 }
     provide { std.os.Libc, std.sys.Random.Live, std.sys.SystemProcess } {
         if linux_write_file_atomic_impl(p, data, max_bytes, follow_parent != 0) { 1 } else { 0 }
-    }
-}
-
-@target(os: "linux")
-@export("hex_mac_write_file_excl")
-pub fn linux_write_file_excl(path: [u8], data: [u8], max_bytes: u64) -> u64 {
-    provide { std.sys.SystemFs } {
-        write_file_excl_fs(path, data, max_bytes)
     }
 }
 

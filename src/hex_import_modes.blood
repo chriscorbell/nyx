@@ -1,5 +1,5 @@
 /// Read-only Hex 3 `settings.json` conversion helpers for `dictation_processing` (modes,
-/// mode-scoped replacements/vocabulary, built-in transformations), `dictation_hotkey`
+/// mode-scoped replacements/vocabulary), `dictation_hotkey`
 /// (+ `shortcut_mode` / `double_tap_lock` / `double_tap_only`), and `paste_last_hotkey`.
 namespace hex
 
@@ -185,28 +185,15 @@ priv fn himp_parse_hosts_array(val: std.json.Cursor, mut out: Vec<str>, mut reas
     }
 }
 
-/// Imports built-in Hex 3 transformations (`lowercase`, `spongebob-case`,
-/// `no-trailing-punctuation`). Custom script IDs are skipped and reported because
-/// `hex.config.ts` is not copied during import.
-priv fn himp_parse_transformations(val: std.json.Cursor, mut reasons: Vec<str>) -> str fails { std.json.Bad } {
-    if !(val.kind()? is .Array) { return "" }
-    let kept: Vec<str> = []
+/// Hex 3 can change text with transformations and scripts; Nyx has neither, so they're reported as skipped.
+priv fn himp_note_transformations(val: std.json.Cursor, mut reasons: Vec<str>) fails { std.json.Bad } {
+    if !(val.kind()? is .Array) { return }
     let cur = val
     loop {
         let .Some(elem) = cur.next_elem()? else { break }
         let .Some(raw) = himp_as_str(elem) else { continue }
         let id = raw.trim()
-        if id.len() == 0 { continue }
-        if is_builtin_transformation(id) {
-            if !kept.contains(id) && kept.len() < SCRIPT_MAX_CHAIN { kept.push(id.clone()) }
-        } else {
-            himp_push_skipped(mut reasons, "transformation '${format_single_line(id, 48)}'")
-        }
-    }
-    if kept.len() == 0 { return "" }
-    match validate_dictation_transform_setting(std.text.join(kept, ",")) {
-        .Ok(canon) => canon
-        .Err(_) => ""
+        if id.len() > 0 { himp_push_skipped(mut reasons, "transformation '${format_single_line(id, 48)}'") }
     }
 }
 
@@ -241,8 +228,7 @@ priv fn himp_parse_default_mode(val: std.json.Cursor, mut p: HexImportPreview, m
         } else if f.key_eq("vocabulary") {
             himp_parse_vocab_array(f.value, mut st.vocab_reps)?
         } else if f.key_eq("transformations") {
-            let tx = himp_parse_transformations(f.value, mut reasons)?
-            if tx.len() > 0 { p.default_transform = .Some(tx) }
+            himp_note_transformations(f.value, mut reasons)?
         } else if f.key_eq("post_processing") || f.key_eq("speech") || f.key_eq("neutral_voice") || f.key_eq("prompt_rewrite") {
             himp_note_unsupported_mode_field(f.key_str()?, f.value, mut reasons)?
         }
@@ -260,7 +246,6 @@ priv fn himp_parse_mode_obj(val: std.json.Cursor, mut p: HexImportPreview) fails
     let hosts: Vec<str> = []
     let reps: Vec<Replacement> = []
     let vocab_reps: Vec<Replacement> = []
-    let transform = ""
     let reasons: Vec<str> = []
     let cur = val
     loop {
@@ -276,7 +261,7 @@ priv fn himp_parse_mode_obj(val: std.json.Cursor, mut p: HexImportPreview) fails
         } else if f.key_eq("vocabulary") {
             himp_parse_vocab_array(f.value, mut vocab_reps)?
         } else if f.key_eq("transformations") {
-            transform = himp_parse_transformations(f.value, mut reasons)?
+            himp_note_transformations(f.value, mut reasons)?
         } else if f.key_eq("post_processing") || f.key_eq("speech") || f.key_eq("neutral_voice") || f.key_eq("prompt_rewrite") {
             himp_note_unsupported_mode_field(f.key_str()?, f.value, mut reasons)?
         }
@@ -292,10 +277,7 @@ priv fn himp_parse_mode_obj(val: std.json.Cursor, mut p: HexImportPreview) fails
     }
     for vr in vocab_reps { push_unique_replacement(mut reps, vr.find, vr.replace) }
     for r in reasons { himp_push_skipped(mut p.skipped, "mode '${name}': ${r}") }
-    // In Hex 3 a matched mode's transformations replace default_mode's even when empty
-    // (or when only unsupported custom scripts were skipped); "none" blocks global fallback.
-    let mode_tx = if transform.len() > 0 { transform } else { "none" }
-    p.modes.push(DictationMode { id: himp_mode_id(name), name, is_global: false, apps, hosts, replacements: reps, transform: mode_tx })
+    p.modes.push(DictationMode { id: himp_mode_id(name), name, is_global: false, apps, hosts, replacements: reps })
 }
 
 priv fn himp_parse_dictation_processing(val: std.json.Cursor, mut p: HexImportPreview, mut st: HexImportScan) fails { std.json.Bad } {
@@ -644,10 +626,6 @@ priv fn himp_apply_modes_and_hotkeys(preview: HexImportPreview, mut db: bsqlite.
             res.merged_modes = parse_dictation_modes(enc)
         }
     }
-    if preview.default_transform is .Some(tx) {
-        history_set_setting(mut db, "dictation_transform", tx)?
-        res.settings_applied += 1
-    }
     if preview.hotkey is .Some(b) {
         if HotkeyBinding.from_preset(b.slug()) is .Some(valid) {
             history_set_setting(mut db, "hotkey", valid.slug())?
@@ -691,7 +669,6 @@ priv fn himp_sync_live_modes_and_hotkeys(mut app: LiveRuntime, preview: HexImpor
         }
         app.paste_picker.custom_modes = true
     }
-    if preview.default_transform is .Some(tx) { app.settings.dictation_transform = tx.clone() }
     if applied.hotkey is .Some(b) {
         let active = app.machine.is_active()
         app.settings.recorder.cancel()

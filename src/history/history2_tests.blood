@@ -248,7 +248,7 @@ test "retention prune unlinks wavs for expired transcripts" {
         } catch { std.sys.IoError { .. } => false }
     }
 }
-test "file-backed bsqlite history uses WAL, opens readonly, and refuses symlinks" {
+test "file-backed bsqlite history uses WAL, reopens, and refuses symlinks" {
     provide { std.sys.Host } {
         let root = ".blood/w13-history-wal"
         let db_path = "${root}/history.sqlite"
@@ -275,13 +275,13 @@ test "file-backed bsqlite history uses WAL, opens readonly, and refuses symlinks
             let .Some(cell) = jm.cell(0, 0) else { fail bsqlite.Error.Mismatch }
             assert cell.as_str() == .Some("wal")
             let _ = history_record(mut db, HistoryInsert { created_ms: 1_700_000_000_000, raw_text: "pure blood wal", final_text: "pure blood wal", app_bundle: "app", model_name: "m", duration_ms: 500, asr_ms: 12, cleanup_ms: 3 })?
-            history_set_setting(mut db, "capture_folder", "/tmp/caps")?
+            history_set_setting(mut db, "model_lang", "en")?
         }
         {
-            let ro = history_open_readonly(db_path)?
-            defer { bsqlite.Database.close(move ro) }
-            assert history_get_setting(mut ro, "capture_folder")? == .Some("/tmp/caps")
-            let hits = history_search(mut ro, "pure", 10)?
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            assert history_get_setting(mut db, "model_lang")? == .Some("en")
+            let hits = history_search(mut db, "pure", 10)?
             assert hits.len() == 1 && hits[0].final_text == "pure blood wal" && hits[0].cleanup_ms == 3
         }
 
@@ -293,12 +293,6 @@ test "file-backed bsqlite history uses WAL, opens readonly, and refuses symlinks
                 true
             }).ok() ?? false
             assert !rw_ok
-            let ro_ok: bool = (try {
-                let bad = history_open_readonly(link_path)?
-                bsqlite.Database.close(move bad)
-                true
-            }).ok() ?? false
-            assert !ro_ok
         }
     }
 }

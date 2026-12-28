@@ -131,7 +131,6 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         paste_last_hotkey: ls.paste_last_binding,
         cancel_hotkey: ls.cancel_binding,
         cancel_uses_escape: ls.cancel_uses_escape,
-        commands_enabled: ls.commands_enabled,
         spoken_symbols_enabled: ls.spoken_symbols_enabled,
         stop_phrase_enabled: ls.stop_phrase_enabled,
         ax_continuation_enabled: ls.ax_continuation_enabled,
@@ -146,8 +145,6 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         shortcut_down: ls.mod_mask | (if ls.shortcut_key_down { KEYCAP_MAIN } else { 0u32 }),
         retention: ls.retention,
         mic_level: ls.mic_level,
-        auto_submit_mask: ls.auto_submit_mask,
-        auto_submit_extra_count: ls.auto_submit_extra.len(),
         motion_preset: hs.motion_preset,
         hud_height_pt: hs.pill_height_pt,
         live_words_max_width: hs.live_words_max_width,
@@ -332,14 +329,12 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
             if std.os.windows() {
                 let _ = host_apply_app_icon(app.status, APP_ICON_SLUG)
             }
-            let _ = host_file_drop_attach(win_title)
         } else {
             sync_live_dock_icon(mut app)
         }
     } else {
         let _ = app.companion.set_theme(theme)
         app.companion.set_visible(true)
-        let _ = host_file_drop_attach(win_title)
     }
     if app.history_open {
         app.history.status_note = ""
@@ -350,10 +345,6 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         refresh_devices(mut app.history, app.settings, app.audio)
         if tab is .General && app.history.models.len() == 0 { app.history.picker = .Model }
         app.history.rules = history_load_replacements(mut db)
-        app.history.snippets = match load_text_setting(mut db, "snippets") {
-            .Some(raw) => parse_snippets_setting(raw)
-            .None => []
-        }
         app.settings.login_available = host_login_item_available()
         app.settings.login_enabled = host_login_item_enabled()
         app.settings.login_init_done = true

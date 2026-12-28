@@ -1,5 +1,5 @@
 /// Pure-Blood Vocabulary v2: bounded terms with sounds-like spellings, RFC-4180 CSV,
-/// `.hexwords` v1 JSON, replacement expansion, and safe personal text commands.
+/// `.hexwords` v1 JSON and replacement expansion.
 namespace hex
 priv const VOCAB_MAX_TERMS: u64 = 500
 priv const VOCAB_MAX_SOUNDS_LIKE: u64 = 16
@@ -335,19 +335,4 @@ priv fn hexwords_v1_parse(src: str) -> Result<Vec<VocabTerm>, str> {
         return .Ok(vocab_merge_terms(empty.view_of(), terms.view_of()))
     }
     .Err("invalid or unsupported vocabulary JSON")
-}
-priv struct PersonalTextCommand {
-    id: str
-    trigger: str
-    replacement: str
-    enabled: bool = true
-}
-priv fn personal_commands_apply(text: str, cmds: [PersonalTextCommand]) -> str {
-    let trimmed = text.trim()
-    for i in 0..cmds.len() {
-        let cmd = cmds[i]
-        let trigger = cmd.trigger.trim()
-        if cmd.enabled && trigger.len() > 0 && std.text.eq_fold(trimmed, trigger) { return cmd.replacement.clone() }
-    }
-    text.clone()
 }

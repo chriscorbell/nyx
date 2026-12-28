@@ -29,17 +29,6 @@ priv fn win_paste_uses_shift(app_id: str, override_env: Option<str>) -> bool {
     win_is_shift_paste_terminal(app_id)
 }
 
-/// Returns `true` only when `send_return` may safely submit after a transient dictation paste.
-priv fn win_send_return_allowed(secure_input: bool, last_paste_seq: u64, cur_seq: u64) -> bool {
-    !secure_input && last_paste_seq != 0 && cur_seq == last_paste_seq
-}
-
-/// Computes the `last_paste_seq` to record after a successful `send_cmd_v`.
-/// Only transient dictation writes that are still current arm `send_return` (matching `paste_mac.m`).
-priv fn win_next_paste_seq(last_transient_seq: u64, cur_seq: u64) -> u64 {
-    if last_transient_seq != 0 && last_transient_seq == cur_seq { cur_seq } else { 0 }
-}
-
 // ---- Clipboard & accessibility exports ----
 
 @target(os: "windows")
@@ -97,7 +86,6 @@ pub fn win_pb_restore(snap: u64) -> u64 {
         if win_state_take() is .Some((box_id, st)) {
             if st.last_transient_seq == expected {
                 st.last_transient_seq = 0
-                st.last_paste_seq = 0
             }
             win_state_put(box_id, move st)
         }
@@ -126,7 +114,6 @@ priv fn win_pb_write_text_impl(utf8: [u8], transient: bool) -> u64
     }
     if win_state_take() is .Some((box_id, st)) {
         st.last_transient_seq = seq
-        st.last_paste_seq = 0
         win_state_put(box_id, move st)
     }
     1
@@ -168,42 +155,8 @@ pub fn win_send_cmd_v() -> u64 {
         if info.ok && (info.is_elevated || info.is_shell_desktop) { return 0 }
         let ov = std.sys.Env.var_non_empty("NYX_PASTE_SHIFT")
         let shift = win_paste_uses_shift(if info.ok { info.id } else { "" }, ov)
-        let shift_flag: u64 = if shift { 1 } else { 0 }
-        // `hex_mac_win_send_chord` in `paste_win.c` handles the 400 ms RDP pre-paste delay.
-        if WinShim.send_chord(0, shift_flag) == 0 { return 0 }
-        let cur_seq = Win32Api.get_clipboard_sequence_number().to_u64()
-        if win_state_take() is .Some((box_id, st)) {
-            st.last_paste_seq = win_next_paste_seq(st.last_transient_seq, cur_seq)
-            win_state_put(box_id, move st)
-        }
-        1
+        // `hex_mac_win_send_paste` in `paste_win.c` handles the 400 ms RDP pre-paste delay.
+        if WinShim.send_paste(if shift { 1 } else { 0 }) != 0 { 1 } else { 0 }
     }
 }
 
-@target(os: "windows")
-@export("hex_mac_send_undo")
-pub fn win_send_undo() -> u64 {
-    provide { WinShim } {
-        if WinShim.send_chord(1, 0) != 0 { 1 } else { 0 }
-    }
-}
-
-@target(os: "windows")
-@export("hex_mac_send_return")
-pub fn win_send_return() -> u64 {
-    provide { WinShim, Win32Api, HotkeyHost } {
-        let secure = HotkeyHost.secure_input_active() != 0
-        if secure { return 0 }
-        let last_seq = match win_state_take() {
-            .Some((box_id, st)) => {
-                let s = st.last_paste_seq
-                win_state_put(box_id, move st)
-                s
-            }
-            .None => 0u64
-        }
-        let cur_seq = Win32Api.get_clipboard_sequence_number().to_u64()
-        if !win_send_return_allowed(secure, last_seq, cur_seq) { return 0 }
-        if WinShim.send_chord(2, 0) != 0 { 1 } else { 0 }
-    }
-}

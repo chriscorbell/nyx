@@ -345,7 +345,7 @@ test "linux host: XDG Trash fallback percent-encodes Path and rolls back on info
     }
 }
 
-test "linux host: exported file, runtime, JSC, download, cleanup, and paste hooks" {
+test "linux host: exported file, runtime, download, cleanup, and paste hooks" {
     if !std.os.linux() { return }
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, PasteHost, StatusHost, CleanupHost } {
         let td = std.r#test.TempDir.with_prefix("bh-lin-exp")?
@@ -355,7 +355,6 @@ test "linux host: exported file, runtime, JSC, download, cleanup, and paste hook
         let fp = "${dir}/hello.txt"
         assert StatusHost.write_file_atomic(fp, "abc", 1024, 1) == 1
         assert StatusHost.write_file_atomic(fp, "toolong", 3, 1) == 0
-        assert StatusHost.write_file_excl(fp, "abc", 1024) == 2
         let sub = "${dir}/sub"
         std.sys.Fs.create_dir_mode(sub, 0o755u32)?
 
@@ -392,30 +391,6 @@ test "linux host: exported file, runtime, JSC, download, cleanup, and paste hook
             let tiny: [u8] = std.slice.new<u8>(1, 0u8)
             assert StatusHost.pick_open_file("", "", mut tiny) == 0
             assert StatusHost.pick_save_file("", "", "", mut tiny) == 0
-
-            // JSC honest unsupported status, JSON escaping, and .ts/.js dir fingerprint.
-            StatusHost.jsc_unload()
-            let sn = StatusHost.jsc_status_json(mut buf)
-            assert slice_to_str(buf, sn).contains("notConfigured")
-            let olen: [u64] = std.slice.new<u64>(1, 0)
-            assert StatusHost.jsc_load_bundle("{}", "hex.config.js", "", "", 100, mut buf, mut olen) == 0
-            assert slice_to_str(buf, olen[0]).contains("not yet supported on Linux")
-            StatusHost.jsc_set_error("bad \"quote\" \\ slash")
-            let sn2 = StatusHost.jsc_status_json(mut buf)
-            assert slice_to_str(buf, sn2).contains("bad \\\"quote\\\" \\\\ slash")
-            StatusHost.jsc_unload()
-
-            let jdir = "${dir}/jsc"
-            std.sys.Fs.create_dir_mode(jdir, 0o700u32)?
-            assert StatusHost.jsc_dir_fingerprint(jdir) == 0
-            std.sys.write_text("${jdir}/.hidden.ts", "1")?
-            std.sys.write_text("${jdir}/note.txt", "1")?
-            assert StatusHost.jsc_dir_fingerprint(jdir) == 0
-            std.sys.write_text("${jdir}/cfg.ts", "export default 1")?
-            let fp1 = StatusHost.jsc_dir_fingerprint(jdir)
-            assert fp1 != 0
-            std.sys.write_text("${jdir}/cfg.ts", "export default 12345")?
-            assert StatusHost.jsc_dir_fingerprint(jdir) != fp1
 
             // Downloader input validation & idle poll (no network traffic).
             let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

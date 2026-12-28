@@ -175,8 +175,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             app.history.shortcuts.close()
             app.history.blur_fields()
             cancel_hotkey_recording(mut app)
-            host_file_drop_detach()
-            app.history.drop_hovering = false
             app.companion.close()
             app.history.window_active = false
             app.history_open = false
@@ -378,14 +376,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.Polish { act: pa } => apply_polish_act(mut app, pa, mut db)
         HistoryUiAction.UpdaterAction => request_updater_action(mut app)
         HistoryUiAction.SelectMic { uid } => select_live_mic(mut app, uid, mut db)
-        HistoryUiAction.ToggleAutoSubmitApp { bit } => {
-            app.settings.auto_submit_mask = app.settings.auto_submit_mask ^ bit
-            save_setting_quiet(mut db, "auto_submit_apps", auto_submit_encode(app.settings.auto_submit_mask, app.settings.auto_submit_extra.view_of()))
-            app.history.dirty = true
-            if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
-        }
-        HistoryUiAction.TranscribeAudioFile => trigger_pick_audio_file(mut app)
-        HistoryUiAction.CancelDropTranscribe => cancel_live_drop_transcribe(mut app)
         HistoryUiAction.CycleHistoryViewMode => {
             hist_cycle_view_mode(mut app.history)
             if !(app.history.hist_view_mode is .Final) && history_has_unloaded(app.history.entries.view_of()) {
@@ -429,11 +419,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.SetVocabMode { mode } => {
             app.history.switch_vocab(mode)
             if tick && app.history.vocab_mode == mode { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
-        }
-        HistoryUiAction.AddSnippet => commit_snippets(mut app.history, mut app.settings.snippets, mut db, .None)
-        HistoryUiAction.DeleteSnippet { index } => {
-            commit_snippets(mut app.history, mut app.settings.snippets, mut db, .Some(index))
-            clamp_vocab_scroll(mut app.history)
         }
         HistoryUiAction.ImportFromHex => run_ui_import_from_hex(mut app, mut db)
         HistoryUiAction.AddReplacement => commit_replacement(mut app.history, mut app.machine, mut db)

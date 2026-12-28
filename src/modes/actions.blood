@@ -1,23 +1,8 @@
-/// Runtime actions for the Modes & Personal Commands companion tab and Vocabulary v2 Terms
+/// Runtime actions for the Modes companion tab and Vocabulary v2 Terms
 /// (including native NSOpenPanel/NSSavePanel CSV and `.hexwords` import/export).
 namespace hex
 
 priv const ma_max_import_bytes: u64 = 4_194_304
-
-priv fn ma_eq_ascii_ci(a: str, b: str) -> bool {
-    if a.len() != b.len() { return false }
-    for j in 0..a.len() {
-        if std.text.ascii_lower(a.byte(j)) != std.text.ascii_lower(b.byte(j)) { return false }
-    }
-    true
-}
-
-priv fn ma_has_cmd_trigger(cmds: [PersonalTextCommand], trig: str) -> bool {
-    for i in 0..cmds.len() {
-        if ma_eq_ascii_ci(cmds[i].trigger.trim(), trig) { return true }
-    }
-    false
-}
 
 priv fn ma_has_other_term(terms: [VocabTerm], skip: u64, term: str) -> bool {
     for i in 0..terms.len() {
@@ -34,7 +19,7 @@ priv fn ma_has_other_term(terms: [VocabTerm], skip: u64, term: str) -> bool {
     false
 }
 
-/// Syncs persisted Vocabulary v2 terms and live Modes/Commands into companion UI state.
+/// Syncs persisted Vocabulary v2 terms and live modes into companion UI state.
 priv fn sync_modes_and_vocab_ui(mut app: LiveRuntime, mut db: bsqlite.Database) needs { std.sys.Fs } {
     match ppa_load_vocab_terms(mut db) {
         .Ok(v) => { app.history.vocab_terms = v }
@@ -43,10 +28,6 @@ priv fn sync_modes_and_vocab_ui(mut app: LiveRuntime, mut db: bsqlite.Database) 
     app.history.modes.modes = []
     for i in 0..app.paste_picker.modes.len() {
         app.history.modes.modes.push(app.paste_picker.modes[i].clone())
-    }
-    app.history.modes.commands = []
-    for i in 0..app.paste_picker.commands.len() {
-        app.history.modes.commands.push(app.paste_picker.commands[i].clone())
     }
 }
 
@@ -259,30 +240,8 @@ priv fn ma_persist_modes(mut app: LiveRuntime, next: Vec<DictationMode>, mut db:
     true
 }
 
-priv fn ma_persist_commands(mut app: LiveRuntime, next: Vec<PersonalTextCommand>, mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
-    if !ppa_save_commands(mut db, next.view_of()) {
-        app.history.status_note = "Could not save personal commands."
-        app.history.dirty = true
-        return false
-    }
-    app.paste_picker.commands = []
-    app.history.modes.commands = []
-    for i in 0..next.len() {
-        app.paste_picker.commands.push(next[i].clone())
-        app.history.modes.commands.push(next[i].clone())
-    }
-    app.history.dirty = true
-    true
-}
-
 priv fn ma_clone_modes(src: [DictationMode]) -> Vec<DictationMode> {
     let out: Vec<DictationMode> = []
-    for i in 0..src.len() { out.push(src[i].clone()) }
-    out
-}
-
-priv fn ma_clone_cmds(src: [PersonalTextCommand]) -> Vec<PersonalTextCommand> {
-    let out: Vec<PersonalTextCommand> = []
     for i in 0..src.len() { out.push(src[i].clone()) }
     out
 }
@@ -293,82 +252,40 @@ priv fn apply_modes_ui_action(mut app: LiveRuntime, act: ModesUiAction, now_ms: 
     let tick = app.hud.haptics_enabled
     let ok_haptic = false
     match act {
-        ModesUiAction.SetSubTab { sub } => {
-            if app.history.modes.subtab != sub {
-                app.history.blur_fields()
-                app.history.modes.subtab = sub
+        ModesUiAction.AddEntry => {
+            let name = format_single_line(app.history.modes.left.value.trim(), 48)
+            if name.len() == 0 {
+                app.history.modes.focus_right = false
+                app.history.status_note = "Enter a mode name."
+                app.history.dirty = true
+                return
+            }
+            let next = ma_clone_modes(app.paste_picker.modes.view_of())
+            if next.len() >= dmd_max_modes {
+                app.history.status_note = "Maximum number of modes reached."
+                app.history.dirty = true
+                return
+            }
+            let (apps, hosts) = modes_parse_scopes(app.history.modes.right.value)
+            if apps.len() == 0 && hosts.len() == 0 {
+                app.history.modes.focus_right = true
+                app.history.status_note = "Enter at least one app name, bundle ID, or host."
+                app.history.dirty = true
+                return
+            }
+            next.push(DictationMode {
+                id: "mode-${now_ms}-${next.len()}",
+                name: name.clone(),
+                is_global: false,
+                apps,
+                hosts,
+            })
+            if ma_persist_modes(mut app, next, mut db) {
                 app.history.modes.left.set("")
                 app.history.modes.right.set("")
                 app.history.modes.focus_right = false
-                app.history.page_scroll = 0.0
-                app.history.status_note = ""
+                app.history.status_note = "Added mode: ${name}"
                 ok_haptic = true
-            }
-        }
-        ModesUiAction.AddEntry => {
-            if app.history.modes.subtab is .Modes {
-                let name = format_single_line(app.history.modes.left.value.trim(), 48)
-                if name.len() == 0 {
-                    app.history.modes.focus_right = false
-                    app.history.status_note = "Enter a mode name."
-                    app.history.dirty = true
-                    return
-                }
-                let next = ma_clone_modes(app.paste_picker.modes.view_of())
-                if next.len() >= dmd_max_modes {
-                    app.history.status_note = "Maximum number of modes reached."
-                    app.history.dirty = true
-                    return
-                }
-                let (apps, hosts) = modes_parse_scopes(app.history.modes.right.value)
-                if apps.len() == 0 && hosts.len() == 0 {
-                    app.history.modes.focus_right = true
-                    app.history.status_note = "Enter at least one app name, bundle ID, or host."
-                    app.history.dirty = true
-                    return
-                }
-                next.push(DictationMode {
-                    id: "mode-${now_ms}-${next.len()}",
-                    name: name.clone(),
-                    is_global: false,
-                    apps,
-                    hosts,
-                })
-                if ma_persist_modes(mut app, next, mut db) {
-                    app.history.modes.left.set("")
-                    app.history.modes.right.set("")
-                    app.history.modes.focus_right = false
-                    app.history.status_note = "Added mode: ${name}"
-                    ok_haptic = true
-                }
-            } else {
-                let trig = format_single_line(app.history.modes.left.value.trim(), 64)
-                let repl = app.history.modes.right.value.trim().clone()
-                if trig.len() == 0 || repl.len() == 0 {
-                    app.history.modes.focus_right = trig.len() > 0
-                    app.history.status_note = if trig.len() == 0 { "Enter a trigger phrase." } else { "Enter text to insert." }
-                    app.history.dirty = true
-                    return
-                }
-                let next = ma_clone_cmds(app.paste_picker.commands.view_of())
-                if ma_has_cmd_trigger(next.view_of(), trig) {
-                    app.history.status_note = "A command with that trigger already exists."
-                    app.history.dirty = true
-                    return
-                }
-                if next.len() >= 256 {
-                    app.history.status_note = "Maximum number of commands reached."
-                    app.history.dirty = true
-                    return
-                }
-                next.push(PersonalTextCommand { id: "cmd-${now_ms}-${next.len()}", trigger: trig.clone(), replacement: repl, enabled: true })
-                if ma_persist_commands(mut app, next, mut db) {
-                    app.history.modes.left.set("")
-                    app.history.modes.right.set("")
-                    app.history.modes.focus_right = false
-                    app.history.status_note = "Added command: ${trig}"
-                    ok_haptic = true
-                }
             }
         }
         ModesUiAction.DeleteMode { index } => {
@@ -401,34 +318,11 @@ priv fn apply_modes_ui_action(mut app: LiveRuntime, act: ModesUiAction, now_ms: 
             app.history.status_note = ""
             ok_haptic = ma_persist_modes(mut app, next, mut db)
         }
-        ModesUiAction.ToggleModeAutoSubmit { index } => {
-            if index >= app.paste_picker.modes.len() { return }
-            let next = ma_clone_modes(app.paste_picker.modes.view_of())
-            next[index].auto_submit = !next[index].auto_submit
-            ok_haptic = ma_persist_modes(mut app, next, mut db)
-        }
         ModesUiAction.ToggleModeCjk { index } => {
             if index >= app.paste_picker.modes.len() { return }
             let next = ma_clone_modes(app.paste_picker.modes.view_of())
             next[index].cjk_spacing = !next[index].cjk_spacing
             ok_haptic = ma_persist_modes(mut app, next, mut db)
-        }
-        ModesUiAction.ToggleCommand { index } => {
-            if index >= app.paste_picker.commands.len() { return }
-            let next = ma_clone_cmds(app.paste_picker.commands.view_of())
-            next[index].enabled = !next[index].enabled
-            ok_haptic = ma_persist_commands(mut app, next, mut db)
-        }
-        ModesUiAction.DeleteCommand { index } => {
-            if index >= app.paste_picker.commands.len() { return }
-            let next: Vec<PersonalTextCommand> = []
-            for i in 0..app.paste_picker.commands.len() {
-                if i != index { next.push(app.paste_picker.commands[i].clone()) }
-            }
-            if ma_persist_commands(mut app, next, mut db) {
-                app.history.status_note = ""
-                ok_haptic = true
-            }
         }
     }
     clamp_scroll_bottom(mut app.history, modes_content_bottom_for(app.history.modes, app.history.width))

@@ -59,7 +59,7 @@ test "ctl protocol parses json/get/set/models/stats/diff/undo/retranscribe & esc
         visible: false, history_open: false, asr_state: "ready", model: "parakeet.gguf",
         audio_sr: 48_000, secure_input: false, hotkey: "cmd-shift", paste_last: "custom:tap:opt+shift+V",
         sfx: "subtle", media: "nothing", compute_device: "auto", model_lang: "auto",
-        cleanup_enabled: true, commands_enabled: true, ax_continuation_enabled: true,
+        cleanup_enabled: true, ax_continuation_enabled: true,
         retention: "forever", save_audio: true,
     }
     let sj = format_state_json(ji)
@@ -72,7 +72,7 @@ test "ctl protocol parses json/get/set/models/stats/diff/undo/retranscribe & esc
     assert cj.contains("\"cancel_hotkey\":\"esc\"")
 }
 
-test "companion UI parity: General SFX/Media, History ViewMode/Play/Undo & Vocab Snippets/Import" {
+test "companion UI parity: General SFX/Media, History ViewMode/Play/Undo" {
     let st = HistoryUiState.new()
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     snap.login_available = true
@@ -113,19 +113,6 @@ test "companion UI parity: General SFX/Media, History ViewMode/Play/Undo & Vocab
     assert history_key(mut st, 32i32, false) == .PlayAudioRow { index: 0 }
     assert history_key(mut st, 114i32, true) == .RetranscribeOrUndoRow { index: 0 }
     assert history_key(mut st, 100i32, true) == .CycleHistoryViewMode
-
-    st.width = DS_WINDOW_W
-    // Vocabulary: Snippets mode switch + add/delete
-    st.tab = WindowTab.Vocabulary
-    let vseg = vocab_mode_rect(st.width)
-    assert vocab_click(mut st, vseg.x + vseg.w - 12.0, vseg.y + 10.0) == .SetVocabMode { mode: .Snippets }
-    st.vocab_mode = .Snippets
-    let vlay = vocab_layout(st)
-    assert vocab_click(mut st, vlay.add_btn.x + 10.0, vlay.add_btn.y + 10.0) == .AddSnippet
-    st.snippets = [VoiceSnippet { trigger: "my email", expansion: "a@b.com" }]
-    let vlay2 = vocab_layout(st)
-    let tr = vocab_trash_rect(group_row_rect(vlay2.list, 0, DS_ROW_H))
-    assert vocab_click(mut st, tr.x + 10.0, tr.y + 10.0) == .DeleteSnippet { index: 0 }
 }
 
 test "Appearance with Live Words: a switcher-free stage, then Style, Position and Rim" {
@@ -524,7 +511,6 @@ priv fn test_hk_mods(mask: u32, t_ms: u64) -> PolledHotkeyEvent {
 test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-free dictation" {
     provide { hex_host.HotkeyHost, hex_host.PasteHost } {
         let opt_auto = HotkeyBinding { opt: .Any, mode: .HoldOrDoubleTap }
-        let auto_sub = AutoSubmitGate.new()
         let pg = PasteLastGesture {}
         let idle_m = DictationMachine.new(DictationConfig.default())
 
@@ -532,7 +518,7 @@ test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-fr
         ls_rec_key.recorder.begin(.HoldOrDoubleTap)
         let tr_rk = HotkeyTriggers {}
         let evs_rk: Vec<Event> = []
-        let rr = drain_hotkeys_with(0, [test_hk_esc(0, false, 510)], mut ls_rec_key, idle_m, 510 * NS_PER_MS, mut auto_sub, false, mut tr_rk, mut pg, mut evs_rk)
+        let rr = drain_hotkeys_with(0, [test_hk_esc(0, false, 510)], mut ls_rec_key, idle_m, 510 * NS_PER_MS, false, mut tr_rk, mut pg, mut evs_rk)
         assert rr is RecorderResult.Cancelled
 
         let rec_m = DictationMachine.new(DictationConfig.default())
@@ -542,7 +528,7 @@ test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-fr
         ls_rec.matcher.lock_hands_free()
         let tr = HotkeyTriggers {}
         let evs: Vec<Event> = []
-        let _ = drain_hotkeys_with(0, [test_hk_esc(0, false, 600)], mut ls_rec, rec_m, 600 * NS_PER_MS, mut auto_sub, false, mut tr, mut pg, mut evs)
+        let _ = drain_hotkeys_with(0, [test_hk_esc(0, false, 600)], mut ls_rec, rec_m, 600 * NS_PER_MS, false, mut tr, mut pg, mut evs)
         assert evs.len() == 1 && (evs[0] is Event.CancelRequested)
     }
 }

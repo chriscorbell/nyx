@@ -25,58 +25,6 @@ priv struct LivePastePickerRuntime {
     pending_item: Option<PendingPickerPaste> = .None
     modes: Vec<DictationMode> = []
     custom_modes: bool = false
-    commands: Vec<PersonalTextCommand> = []
-}
-
-priv fn ppa_unescape(s: str) -> str {
-    if s.len() == 0 { return "" }
-    let out = std.text.with_capacity(s.len())
-    let start: u64 = 0
-    let i: u64 = 0
-    while i < s.len() {
-        if s.byte(i) == '\\' && i + 1 < s.len() {
-            let n = s.byte(i + 1)
-            if n == 't' || n == 'r' || n == 'n' || n == '\\' {
-                if i > start { out.push(s[start..i]) }
-                if n == 't' { out.push("\t") }
-                else if n == 'r' { out.push("\r") }
-                else if n == 'n' { out.push("\n") }
-                else { out.push("\\") }
-                i += 2
-                start = i
-                continue
-            }
-        }
-        i += 1
-    }
-    if start < s.len() { out.push(s[start..s.len()]) }
-    out
-}
-
-priv fn ppa_parse_commands(raw: str) -> Vec<PersonalTextCommand> {
-    let out: Vec<PersonalTextCommand> = []
-    for line in raw.lines() {
-        if line.len() == 0 { continue }
-        let cols = line.split("\t")
-        if cols.len() != 4 { continue }
-        out.push(PersonalTextCommand {
-            id: ppa_unescape(cols[0]),
-            trigger: ppa_unescape(cols[1]),
-            replacement: ppa_unescape(cols[2]),
-            enabled: cols[3] != "0",
-        })
-    }
-    out
-}
-
-priv fn ppa_serialize_commands(cmds: [PersonalTextCommand]) -> str {
-    let out = ""
-    for i in 0..cmds.len() {
-        let c = cmds[i]
-        let en = if c.enabled { "1" } else { "0" }
-        out.push("${ppk_escape_field(c.id)}\t${ppk_escape_field(c.trigger)}\t${ppk_escape_field(c.replacement)}\t${en}\n")
-    }
-    out
 }
 
 priv fn ppa_load_modes(mut db: bsqlite.Database) -> (Vec<DictationMode>, bool) needs { std.sys.Fs } {
@@ -91,12 +39,8 @@ priv fn ppa_load_modes(mut db: bsqlite.Database) -> (Vec<DictationMode>, bool) n
 
 priv fn init_live_paste_picker(mut db: bsqlite.Database) -> LivePastePickerRuntime needs { std.sys.Fs, std.sys.Env } {
     let (modes, custom) = ppa_load_modes(mut db)
-    let commands = match load_text_setting(mut db, "personal_commands") {
-        .Some(raw) => ppa_parse_commands(raw)
-        .None => []
-    }
     let use_blood_ui = std.os.linux() || env_or("NYX_BLOOD_PASTE_PICKER", "") == "1"
-    LivePastePickerRuntime { use_blood_ui, modes, custom_modes: custom, commands }
+    LivePastePickerRuntime { use_blood_ui, modes, custom_modes: custom }
 }
 
 priv fn close_live_paste_picker(mut rt: LivePastePickerRuntime) needs { ui.WindowHost, hex_host.StatusHost } {
@@ -116,7 +60,6 @@ priv fn close_live_paste_picker(mut rt: LivePastePickerRuntime) needs { ui.Windo
 priv struct LiveModeEntry {
     matched: bool = false
     cleanup_enabled: bool = true
-    auto_submit: bool = false
     style: DictationStyle = DictationStyle.Polished
 }
 
@@ -134,24 +77,9 @@ priv fn live_dictation_mode_info(rt: LivePastePickerRuntime, app_bundle: str, ap
     if !app_modes_enabled || !rt.custom_modes { return LiveModeEntry {} }
     if match_dictation_mode_with_name(rt.modes.view_of(), app_bundle, app_name, page_url) is .Some(idx) && idx < rt.modes.len() {
         let m = rt.modes[idx]
-        return LiveModeEntry { matched: true, cleanup_enabled: m.cleanup_enabled, auto_submit: m.auto_submit, style: m.style }
+        return LiveModeEntry { matched: true, cleanup_enabled: m.cleanup_enabled, style: m.style }
     }
     LiveModeEntry {}
-}
-
-/// Returns the active app/URL mode's optional transform spec (empty when unset, `"none"` when cleared).
-priv fn live_dictation_mode_transform(rt: LivePastePickerRuntime, app_bundle: str, app_name: str, page_url: str, app_modes_enabled: bool) -> str {
-    if !app_modes_enabled || !rt.custom_modes { return "" }
-    if match_dictation_mode_with_name(rt.modes.view_of(), app_bundle, app_name, page_url) is .Some(idx) && idx < rt.modes.len() {
-        return rt.modes[idx].transform.clone()
-    }
-    ""
-}
-
-/// Returns `(matched, cleanup_enabled, auto_submit)` for the active app/URL mode.
-priv fn live_dictation_mode_flags(rt: LivePastePickerRuntime, app_bundle: str, app_name: str, page_url: str, app_modes_enabled: bool) -> (bool, bool, bool) {
-    let mi = live_dictation_mode_info(rt, app_bundle, app_name, page_url, app_modes_enabled)
-    (mi.matched, mi.cleanup_enabled, mi.auto_submit)
 }
 
 priv struct DictationModeTarget {
@@ -160,32 +88,17 @@ priv struct DictationModeTarget {
     url: str = ""
 }
 
-@derive(Copy)
-priv struct DictationModeGate {
-    modes: bool = true
-    commands: bool = true
-}
-
-priv fn apply_live_dictation_mode_gated(rt: LivePastePickerRuntime, text: str, target: DictationModeTarget, gate: DictationModeGate) -> str {
-    let use_modes = gate.modes && rt.custom_modes
-    let use_cmds = gate.commands && rt.commands.len() > 0
-    if !use_modes && !use_cmds { return text.clone() }
+priv fn apply_live_dictation_mode(rt: LivePastePickerRuntime, text: str, target: DictationModeTarget, app_modes_enabled: bool) -> str {
+    if !app_modes_enabled || !rt.custom_modes { return text.clone() }
+    let .Some(idx) = match_dictation_mode_with_name(rt.modes.view_of(), target.bundle, target.name, target.url) else { return text.clone() }
+    let m = rt.modes[idx]
     let has_lead_space = text.len() > 0 && text.byte(0) == ' '
-    let core = if has_lead_space { text[1..text.len()].clone() } else { text.clone() }
-    let styled = core.clone()
-    if use_modes {
-        if match_dictation_mode_with_name(rt.modes.view_of(), target.bundle, target.name, target.url) is .Some(idx) && idx < rt.modes.len() {
-            let m = rt.modes[idx]
-            if m.replacements.len() > 0 {
-                let replaced = apply_replacements(styled, m.replacements.view_of())
-                if replaced != styled { styled = normalize_whitespace(replaced) }
-            }
-            styled = apply_dictation_style(styled, m.style, m.cjk_spacing)
-        }
+    let styled = if has_lead_space { text[1..text.len()].clone() } else { text.clone() }
+    if m.replacements.len() > 0 {
+        let replaced = apply_replacements(styled, m.replacements.view_of())
+        if replaced != styled { styled = normalize_whitespace(replaced) }
     }
-    if use_cmds {
-        styled = personal_commands_apply(styled, rt.commands.view_of())
-    }
+    styled = apply_dictation_style(styled, m.style, m.cjk_spacing)
     if has_lead_space && styled.len() > 0 { " ${styled}" } else { styled }
 }
 
@@ -195,12 +108,9 @@ priv fn ppa_paste_text(mut app: LiveRuntime, text: str, target_bundle: str, now_
     let queued = PendingPaste {
         text: text.clone(),
         due_ns: now_ns + app.paste_gate.wait_ns(now_ns),
-        submit_kind: AutoSubmitKind.Off,
         target_bundle: target_bundle.clone(),
         target_url: "",
-        submitted_ns: now_ns,
         release_ns: 0,
-        escape_seq: app.hud.submit_escape_seq,
     }
     enqueue_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, move queued)
     true
@@ -364,10 +274,6 @@ priv fn ppa_save_modes(mut db: bsqlite.Database, modes: [DictationMode]) -> bool
     try_set_setting(mut db, "dictation_modes", serialize_dictation_modes(modes))
 }
 
-priv fn ppa_save_commands(mut db: bsqlite.Database, cmds: [PersonalTextCommand]) -> bool needs { std.sys.Fs } {
-    try_set_setting(mut db, "personal_commands", ppa_serialize_commands(cmds))
-}
-
 priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio }
 {
@@ -452,23 +358,7 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
             println("total=${merged.len()}")
             return 0u8
         }
-        if sub == "add-cmd" {
-            if args.len() < 4 {
-                std.sys.Stdio.eprintln("error: expected <id> <trigger> <replacement>")
-                return 2u8
-            }
-            let raw = load_text_setting(mut db, "personal_commands") ?? ""
-            let cmds = ppa_parse_commands(raw)
-            cmds.push(PersonalTextCommand { id: args[1].clone(), trigger: args[2].clone(), replacement: args[3].clone(), enabled: true })
-            let saved: bool = ppa_save_commands(mut db, cmds.view_of())
-            if !saved {
-                std.sys.Stdio.eprintln("error: failed to save personal commands")
-                return 1u8
-            }
-            println("commands=${cmds.len()}")
-            return 0u8
-        }
-        std.sys.Stdio.eprintln("usage: nyx vocab <export-csv|import-csv|export-json|import-json|add|add-cmd>")
+        std.sys.Stdio.eprintln("usage: nyx vocab <export-csv|import-csv|export-json|import-json|add>")
         return 2u8
     }
     let (modes, _) = ppa_load_modes(mut db)

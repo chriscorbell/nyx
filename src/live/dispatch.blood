@@ -56,7 +56,6 @@ priv fn arm_stop_phrase_finish(mut app: LiveRuntime, now_ns: u64, mut followups:
     app.settings.stop_phrase_armed_text = app.settings.stop_phrase_text.clone()
     if app.machine.phase is .Recording {
         app.hud.release_ns = if now_ns > 0 { now_ns } else { 1u64 }
-        app.hud.submit_escape_seq = app.auto_submit.escape_count
     }
     app.settings.matcher.clear_lock()
     app.settings.matcher.chord_held = false
@@ -123,10 +122,6 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
             }
             if app.retranscribe is .Some(job) && ae.job_id == job.job_id {
                 finish_history_decode(mut app, job, ae.kind is .OfflineFinal, ae.text, (ae.elapsed_us / 1000).to_i64(), mut db)
-                continue
-            }
-            if app.drop.asr_job_id != 0 && ae.job_id == app.drop.asr_job_id {
-                on_drop_transcribe_asr_result(mut app, ae.job_id, ae.kind is .OfflineFinal, ae.text)
                 continue
             }
             if ae.job_id != app.machine.gen || !app.machine.is_active() { continue }
@@ -208,27 +203,6 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
     }
 }
 
-@derive(Copy, Eq, Show)
-priv enum AutoSubmitKind {
-    Off
-    Bundle
-    VerifyUrl
-}
-
-@derive(Copy)
-priv struct AutoSubmitInputs {
-    bundle_auto: bool = false
-    bundle_mode_sub: bool = false
-    resolved_mode_sub: bool = false
-    has_url: bool = false
-}
-
-priv fn classify_auto_submit(inp: AutoSubmitInputs) -> AutoSubmitKind {
-    if !inp.bundle_auto && !inp.resolved_mode_sub { return .Off }
-    if !inp.bundle_auto && !inp.bundle_mode_sub && inp.has_url { return .VerifyUrl }
-    .Bundle
-}
-
 priv fn refresh_dictation_target_url(mut app: LiveRuntime) needs { hex_host.PasteHost } {
     app.hud.target_url = ""
     app.hud.target_url_tok = if app.settings.app_modes_enabled && app.paste_picker.custom_modes {
@@ -238,7 +212,7 @@ priv fn refresh_dictation_target_url(mut app: LiveRuntime) needs { hex_host.Past
     }
 }
 
-/// Freezes the dictation's start-time URL snapshot once so cleanup, transform, and auto-submit agree.
+/// Freezes the dictation's start-time URL snapshot once so cleanup and app modes agree.
 priv fn latch_dictation_target_url(mut app: LiveRuntime) -> str needs { hex_host.PasteHost } {
     if !app.settings.app_modes_enabled || !app.paste_picker.custom_modes {
         app.hud.target_url_tok = 0
@@ -402,16 +376,11 @@ priv fn execute_paste_now(
     text: str,
     now_ns: u64,
     release_ns: u64,
-    submit_kind: AutoSubmitKind,
     target_bundle: str,
     target_url: str,
-    submitted_ns: u64,
-    escape_seq: u64,
     mut events: Vec<Event>,
     mut pb: PasteBoard,
 ) needs { hex_host.PasteHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
-    app.auto_submit.cancel()
-    app.hud.auto_submit_url = ""
     let paste_start = pb_clock_ns(pb, now_ns)
     let pre_cc = pb_change_count(pb)
     // Preserve original clipboard across back-to-back pastes, or adopt key-down pre_snap with zero IPC.
@@ -430,10 +399,7 @@ priv fn execute_paste_now(
     }
     let page_url = if release_ns > 0 && app.settings.app_modes_enabled { target_url } else { "" }
     let mode_target = if release_ns > 0 { DictationModeTarget { bundle: target_bundle.clone(), name: live_target_app_name(app, target_bundle), url: page_url.clone() } } else { DictationModeTarget {} }
-    let out_text = if release_ns > 0 { apply_live_dictation_mode_gated(app.paste_picker, text, mode_target, DictationModeGate { modes: app.settings.app_modes_enabled, commands: app.settings.commands_enabled }) } else { text.clone() }
-    if release_ns > 0 && out_text.len() > 0 {
-        out_text = apply_live_script_transform(app, out_text, mode_target)
-    }
+    let out_text = if release_ns > 0 { apply_live_dictation_mode(app.paste_picker, text, mode_target, app.settings.app_modes_enabled) } else { text.clone() }
     if release_ns > 0 && app.settings.labs.clipboard_phrase_enabled && out_text.len() > 0 {
         let clip_t = labs_read_clipboard_if_needed(out_text, app.settings)
         if clip_t.len() > 0 { out_text = labs_expand_clipboard_phrase(out_text, app.settings.labs_texts.clipboard_phrase_text, clip_t) }
@@ -451,7 +417,7 @@ priv fn execute_paste_now(
         match labs_check_return_to_app(mut app.settings, target_bundle, now_ns) {
             ReturnToAppCheck.Proceed => ()
             ReturnToAppCheck.Defer => {
-                let deferred = PendingPaste { text: text.clone(), due_ns: now_ns + PENDING_PASTE_GAP_NS, submit_kind, target_bundle: target_bundle.clone(), target_url: target_url.clone(), submitted_ns, release_ns, escape_seq }
+                let deferred = PendingPaste { text: text.clone(), due_ns: now_ns + PENDING_PASTE_GAP_NS, target_bundle: target_bundle.clone(), target_url: target_url.clone(), release_ns }
                 enqueue_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, move deferred)
                 return
             }
@@ -472,21 +438,11 @@ priv fn execute_paste_now(
     std.sys.Stdio.eprintln("[nyx] paste paste_after_release_ms=${paste_ms} sent=${sent} clipboard_us=${clipboard_us} prepare_us=${app.hud.paste_prepare_us}")
     if sent {
         let _ = app.paste_gate.begin_paste(post_cc, t_pasted)
-        let submit_scheduled = false
-        if !(submit_kind is .Off) && host_frontmost_bundle() == target_bundle {
-            submit_scheduled = app.auto_submit.schedule(target_bundle, submitted_ns, t_pasted, escape_seq)
-            // Verifies sanitized scheme+host+port+path (query/fragment stripped so secrets never leave AX).
-            let verify = submit_scheduled && submit_kind is .VerifyUrl
-            app.hud.auto_submit_url = if verify { target_url.clone() } else { "" }
-            app.hud.auto_submit_url_tok = if verify { host_ax_url_prefetch() } else { 0u64 }
-        }
         if release_ns > 0 && app.settings.labs.keep_on_clipboard {
             pb_drop_snap(mut pb, app.pending_snap)
             app.pending_snap = 0
             app.paste_gate.cancel_restore()
-            if !submit_scheduled {
-                let _ = pb_copy_user(mut pb, out_text)
-            }
+            let _ = pb_copy_user(mut pb, out_text)
         }
     } else {
         // AX permission missing or send failed: leave transcript safely on clipboard!
@@ -506,10 +462,14 @@ priv fn flush_start_feedback(mut app: LiveRuntime, voice: bool, now_ns: u64) nee
 }
 
 /// `settled` text already has its known words right.
-priv fn live_voice_action(text: str, app_bundle: str, settings: LiveSettings, settled: bool) -> VoiceAction needs { hex_host.PasteHost } {
-    let action = apply_voice_commands_and_snippets(text, settings.snippets.view_of(), settings.commands_enabled)
-    let VoiceAction.Dictate { text: expanded } = action else { return .ScratchLast }
-    let shaped = if !settings.commands_enabled && settings.cleanup_enabled && expanded.len() > 0 { apply_spoken_paired_quotes(expanded) } else { expanded.clone() }
+priv fn live_shape_text(text: str, app_bundle: str, settings: LiveSettings, settled: bool) -> str needs { hex_host.PasteHost } {
+    let shaped = if settings.labs.spoken_formatting_enabled {
+        format_spoken_text(text)
+    } else if settings.cleanup_enabled {
+        apply_spoken_paired_quotes(text)
+    } else {
+        text.clone()
+    }
     if settings.spoken_symbols_enabled && shaped.len() > 0 {
         shaped = apply_spoken_symbols(shaped)
     }
@@ -528,9 +488,9 @@ priv fn live_voice_action(text: str, app_bundle: str, settings: LiveSettings, se
         }
     }
     if shaped.len() > 0 {
-        shaped = labs_apply_text_pipeline(shaped, settings.labs, settings.labs_texts, "", settings.commands_enabled)
+        shaped = labs_apply_text_pipeline(shaped, settings.labs, settings.labs_texts, "")
     }
-    .Dictate { text: shaped }
+    shaped
 }
 
 priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut db: bsqlite.Database, mut followups: Vec<Event>, mut pb: PasteBoard) needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio } {
@@ -582,14 +542,8 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             .None
         }
         let clean_text = stop_phrase_strip_finished(p.text, stop_used)
-        let action = live_voice_action(clean_text, app.machine.target_app, app.settings, app.machine.formatted)
-        if action is .ScratchLast {
-            app.auto_submit.cancel()
-            if !host_paste_send_undo() {
-                followups.push(Event.ErrorOccurred { message: "Undo failed", t_ns: now_ns })
-            }
-        }
-        app.machine.commit_transcript(p, action, mut cmds)
+        let shaped = live_shape_text(clean_text, app.machine.target_app, app.settings, app.machine.formatted)
+        app.machine.commit_transcript(p, shaped, mut cmds)
         app.hud.paste_prepare_us = (host_now_ns() - prepare_ns) / 1000
     }
     let asr = app.models.active_handle
@@ -622,8 +576,6 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if app.settings.cleanup_enabled && cleanup_model_download_supported() { let _ = host_cleanup_warm_v3() }
                 app.polish.wake(now_ns)
                 refresh_dictation_target_url(mut app)
-                app.auto_submit.cancel()
-                app.hud.auto_submit_url = ""
                 if app.settings.hud_visible {
                     position_hud_on_pointer(mut app.panel, mut app.hud, now_ns)
                     app.hud.positioned_for_show = true
@@ -694,22 +646,16 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 if out_text.len() > 0 {
                     let rel_ns = app.hud.release_ns
                     let page_url_s = if remember_last || rel_ns > 0 { latch_dictation_target_url(mut app) } else { "" }
-                    let app_name_s = live_target_app_name(app, app_bundle)
-                    let (mb, _, mb_sub) = live_dictation_mode_flags(app.paste_picker, app_bundle, app_name_s, "", app.settings.app_modes_enabled)
-                    let (mm_s, _, m_sub) = live_dictation_mode_flags(app.paste_picker, app_bundle, app_name_s, page_url_s, app.settings.app_modes_enabled)
-                    let b_auto = auto_submit_matches(app.settings.auto_submit_mask, app.settings.auto_submit_extra.view_of(), app_bundle)
-                    let sub_kind = if remember_last { classify_auto_submit(AutoSubmitInputs { bundle_auto: b_auto, bundle_mode_sub: mb && mb_sub, resolved_mode_sub: mm_s && m_sub, has_url: page_url_s.len() > 0 }) } else { AutoSubmitKind.Off }
-                    if remember_last && (sub_kind is .Off) && !(rel_ns > 0 && app.settings.labs.copy_only) {
+                    if remember_last && !(rel_ns > 0 && app.settings.labs.copy_only) {
                         app.hud.last_pasted_text = out_text.clone()
                         app.hud.last_pasted_app = app_bundle.clone()
                         app.hud.last_pasted_ns = now_ns
                     }
-                    let sub_ns = if rel_ns > 0 { rel_ns } else { now_ns }
                     let wait = app.paste_gate.wait_ns(now_ns)
                     if wait == 0 && app.pending_paste is .None {
-                        execute_paste_now(mut app, out_text, now_ns, rel_ns, sub_kind, app_bundle, page_url_s, sub_ns, app.hud.submit_escape_seq, mut followups, mut pb)
+                        execute_paste_now(mut app, out_text, now_ns, rel_ns, app_bundle, page_url_s, mut followups, mut pb)
                     } else {
-                        let queued = PendingPaste { text: out_text.clone(), due_ns: now_ns + wait, submit_kind: sub_kind, target_bundle: app_bundle.clone(), target_url: page_url_s, submitted_ns: sub_ns, release_ns: rel_ns, escape_seq: app.hud.submit_escape_seq }
+                        let queued = PendingPaste { text: out_text.clone(), due_ns: now_ns + wait, target_bundle: app_bundle.clone(), target_url: page_url_s, release_ns: rel_ns }
                         enqueue_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, move queued)
                     }
                 }

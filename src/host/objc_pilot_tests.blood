@@ -108,53 +108,6 @@ test "objc pilot: utf8_safe_prefix_len and concealed pasteboard type filter" {
     assert !hex_host.is_concealed_pasteboard_type("public.utf8-plain-text")
 }
 
-test "objc pilot: write_file_excl_fs and host_write_file_excl enforce exclusive creation" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, hex_host.StatusHost } {
-        let td = std.r#test.TempDir.with_prefix("hex-excl-pilot")?
-        defer std.r#test.TempDir.close_quiet(move td)
-
-        let p = td.join("note.txt")?
-        assert host_write_file_excl(p, "hello\n", 1024) == 1
-        assert std.sys.Fs.read_text(p)? == "hello\n"
-        // Existing file returns 2 and is not overwritten.
-        assert host_write_file_excl(p, "overwrite", 1024) == 2
-        assert std.sys.Fs.read_text(p)? == "hello\n"
-
-        // Empty payload succeeds.
-        let empty_p = td.join("empty.txt")?
-        assert host_write_file_excl(empty_p, "", 0) == 1
-        assert std.sys.Fs.read_text(empty_p)? == ""
-
-        // Dangling and live symlinks are refused with 2 (Exists), never creating/modifying target.
-        if !std.os.windows() {
-            let ghost = td.join("ghost.txt")?
-            let dangle = td.join("dangle.txt")?
-            std.sys.Fs.symlink(ghost, dangle)?
-            assert host_write_file_excl(dangle, "nope", 1024) == 2
-            assert !std.sys.Fs.exists(ghost)?
-
-            let live_link = td.join("live.txt")?
-            std.sys.Fs.symlink(p, live_link)?
-            assert host_write_file_excl(live_link, "nope", 1024) == 2
-            assert std.sys.Fs.read_text(p)? == "hello\n"
-        }
-
-        // Validation failures return 0.
-        let over = td.join("over.txt")?
-        assert host_write_file_excl(over, "abcdef", 5) == 0
-        assert !std.sys.Fs.exists(over)?
-        assert host_write_file_excl("", "a", 10) == 0
-        assert host_write_file_excl("${p}\0x", "a", 10) == 0
-        assert host_write_file_excl(repeat_ascii('a', 4097), "a", 10) == 0
-        let missing_parent = td.join("no-such-dir/out.txt")?
-        assert host_write_file_excl(missing_parent, "a", 10) == 0
-
-        let bad_utf8: [u8; 2] = [0xFFu8, 0xFEu8]
-        let ok_data: [u8; 1] = ['x']
-        assert hex_host.write_file_excl_fs(bad_utf8, ok_data, 10) == 0
-    }
-}
-
 test "objc pilot: macOS bundle, runtime, pasteboard, calendar, URL, and dialog smoke" {
     if std.os.target_os() != 1u8 { return }
     provide { hex_host.PasteHost, hex_host.StatusHost } {

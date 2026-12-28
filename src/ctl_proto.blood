@@ -39,7 +39,6 @@ priv enum CtlCommand {
     SelectModel { query: str }
     ImportHex { dry_run: bool }
     Update { act: bool }
-    SetSnippets { raw: str }
     Stats
     PlayAudio { id: i64 }
     StopAudio
@@ -308,10 +307,6 @@ priv fn parse_ctl_command(raw: str) -> CtlCommand {
     if req == "update status" { return .Update { act: false } }
     if req == "import-hex" { return .ImportHex { dry_run: false } }
     if req == "import-hex dry" || req == "import-hex --dry-run" { return .ImportHex { dry_run: true } }
-    if req.starts_with("snippets ") {
-        let spec = req[9..req.len()].trim()
-        return .SetSnippets { raw: spec.clone() }
-    }
     if req.starts_with("model ") {
         let q = req[6..req.len()].trim()
         return if q.len() > 0 { .SelectModel { query: q.clone() } } else { .Invalid { message: "err missing model query\n" } }

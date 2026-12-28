@@ -78,10 +78,9 @@ priv fn hk_encode_bare_mod_spec(b: HotkeyBinding) -> u64 {
 priv fn compute_hotkey_wake_filter(
     ls: LiveSettings,
     active: bool,
-    auto_submit_pending: bool,
     paste_held: bool,
 ) -> HotkeyWakeFilter {
-    let wake_all = active || ls.recorder.active || auto_submit_pending || paste_held
+    let wake_all = active || ls.recorder.active || paste_held
         || (ls.pending_click is .Some)
         || (ls.pause.state is .Resuming)
         || ls.matcher.chord_held || ls.matcher.toggled_on
@@ -300,15 +299,15 @@ priv fn hk_consume_secondary_preempt(
 /// The recorder owns the entire poll batch, including releases after it commits a key.
 priv fn drain_hotkeys(
     hk: u64, mut ls: LiveSettings, machine: DictationMachine, now_ns: u64,
-    mut auto_submit: AutoSubmitGate, paste_picker_open: bool, mut triggers: HotkeyTriggers,
+    paste_picker_open: bool, mut triggers: HotkeyTriggers,
     mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
 ) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost } {
-    drain_hotkeys_with(hk, [], mut ls, machine, now_ns, mut auto_submit, paste_picker_open, mut triggers, mut paste_gesture, mut events)
+    drain_hotkeys_with(hk, [], mut ls, machine, now_ns, paste_picker_open, mut triggers, mut paste_gesture, mut events)
 }
 
 priv fn drain_hotkeys_with(
     hk: u64, move injected: Vec<PolledHotkeyEvent>, mut ls: LiveSettings, machine: DictationMachine,
-    now_ns: u64, mut auto_submit: AutoSubmitGate, paste_picker_open: bool, mut triggers: HotkeyTriggers,
+    now_ns: u64, paste_picker_open: bool, mut triggers: HotkeyTriggers,
     mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
 ) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost } {
     let rec_out = RecorderResult.None
@@ -446,11 +445,6 @@ priv fn drain_hotkeys_with(
         }
         if raw_rk is RawKeyEvent.KeyUp { code, .. } && watched == .Some(code) { ls.shortcut_key_down = false }
         if raw_rk is RawKeyEvent.KeyDown { code, .. } && watched == .Some(code) { ls.shortcut_key_down = true }
-        if raw_rk is RawKeyEvent.KeyDown { code: 53u16, mask: 0u32, is_repeat: false, .. } {
-            auto_submit.note_escape()
-        } else if raw_rk is RawKeyEvent.KeyDown || raw_rk is RawKeyEvent.PointerDown {
-            auto_submit.note_activity()
-        }
         if ls.hud_hovering_pill && (raw_rk is RawKeyEvent.PointerDown || raw_rk is RawKeyEvent.PointerClick || raw_rk is RawKeyEvent.PointerDrag) {
             continue
         }
@@ -595,7 +589,7 @@ priv fn drain_hotkeys_with(
     }
     if ls.pause.take_slow_resume_warning(now_ns) { triggers.slow_resume = true }
     if hk != 0 {
-        let want_wake = compute_hotkey_wake_filter(ls, active, auto_submit.is_pending(), paste_gesture.held)
+        let want_wake = compute_hotkey_wake_filter(ls, active, paste_gesture.held)
         if want_wake != ls.hk_wake {
             host_hotkey_set_wake_filter(hk, want_wake)
             ls.hk_wake = want_wake
