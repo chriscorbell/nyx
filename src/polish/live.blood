@@ -3,16 +3,32 @@ namespace hex
 
 /// Finishes a dictation: through the model when one is running and the text is worth it, and with the
 /// cleaned-up text otherwise. `raw` is what the speech model heard and `cleaned` what basic cleanup made.
+/// Names and tech words that it clearly misspelled are fixed in both.
 priv fn live_finish_text(mut app: LiveRuntime, raw: str, cleaned: str, gen: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>) {
-    let wanted = app.polish.allowed && app.polish.state is .Ready && app.settings.cleanup_enabled && !(app.polish.style is .Verbatim)
-        && cleanup_is_english(app.settings.model_lang, app.settings.model_label)
+    let english = cleanup_is_english(app.settings.model_lang, app.settings.model_label)
+    let simpler = if english { known_words(cleaned, app.machine.replacements.view_of(), app.polish.screen.view_of()).text } else { cleaned.clone() }
+    let wanted = polish_on(app) && english
         && gen == app.machine.gen && !events_has_cancel(events.view_of())
     if !wanted || !polish_wants(raw) {
         app.machine.formatted = false
-        emit_cleanup_finished(is_stream, gen, cleaned, now_ns, mut events)
+        emit_cleanup_finished(is_stream, gen, simpler, now_ns, mut events)
         return
     }
-    app.polish.ask(gen, is_stream, raw, cleaned, now_ns)
+    app.polish.ask(gen, is_stream, known_words(raw, app.machine.replacements.view_of(), app.polish.screen.view_of()), simpler, now_ns)
+}
+
+/// Whether dictations go through the writing model.
+priv fn polish_on(app: LiveRuntime) -> bool {
+    app.polish.allowed && app.polish.state is .Ready && app.settings.cleanup_enabled && !(app.polish.style is .Verbatim)
+}
+
+priv fn live_vocabulary_use(app: LiveRuntime) -> VocabularyUse {
+    VocabularyUse { screen: app.settings.screen_vocab_enabled, choosy: polish_on(app) }
+}
+
+/// Remembers which names are on the screen, for the text that is about to come.
+priv fn polish_note_screen(mut app: LiveRuntime) needs { hex_host.PasteHost } {
+    app.polish.screen = screen_terms(app.settings.screen_vocab_enabled)
 }
 
 /// True while a dictation waits for its rewrite.
@@ -193,12 +209,13 @@ priv fn polish_answer(mut app: LiveRuntime, said: PolishSaid, now_ns: u64, mut e
 
 priv fn polish_finish(mut app: LiveRuntime, job: PolishJob, outcome: PolishOutcome, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
     let waited = if now_ns > job.asked_ns { (now_ns - job.asked_ns) / NS_PER_MS } else { 0 }
-    let words = polish_word_count(job.raw)
+    let words = polish_word_count(job.heard.text)
     app.hud.last_cleanup_ms = waited.to_i64()
     match outcome {
-        .Pasted { text, ms } => {
-            std.sys.Stdio.eprintln("[nyx] polish pasted words=${words} ms=${ms} waited_ms=${waited}")
+        .Pasted { text, ms, declined } => {
+            std.sys.Stdio.eprintln("[nyx] polish pasted words=${words} doubts=${job.heard.doubts.len()} ms=${ms} waited_ms=${waited}")
             app.machine.formatted = true
+            app.machine.declined = declined.clone()
             emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
         }
         .Simpler { text, why } => {

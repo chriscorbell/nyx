@@ -64,15 +64,22 @@ priv fn host_freeze_process(pid: u64, frozen: bool) needs { std.sys.Process } {
     } catch { std.os.Errno { .. } => false }
 }
 
+/// How much a llama-server keeps in memory: `slots` requests that each fit `context` tokens.
+@derive(Copy)
+priv struct PolishServerSize {
+    context: u64
+    slots: u64
+}
+
 /// Starts llama-server on this computer's own loopback address. The key goes in the environment, where
-/// other users can't read it, and every request has to carry it. `context` is how many tokens fit in one request.
-priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, key: str, context: u64) -> Option<std.sys.IoChild>
+/// other users can't read it, and every request has to carry it.
+priv fn host_spawn_polish_server(server_path: str, model_path: str, port: u64, key: str, size: PolishServerSize) -> Option<std.sys.IoChild>
     needs { std.sys.Process, std.sys.Env }
 {
     let cmd = std.sys.command(server_path)
     cmd.args = [
         "-m", model_path.clone(), "--host", "127.0.0.1", "--port", "${port}",
-        "-c", "${context}", "-np", "1", "-ngl", "99", "--jinja",
+        "-c", "${size.context * size.slots}", "-np", "${size.slots}", "-ngl", "99", "--jinja",
         "--spec-type", "draft-mtp", "--spec-draft-n-max", "6",
         "--cache-ram", "0", "--offline", "--no-ui", "--no-slots", "--log-disable",
         "--sleep-idle-seconds", "900",

@@ -134,6 +134,8 @@ priv struct CliOptions {
     explicit_db: Option<str> = Option<str>.None
     wav_path: Option<str> = Option<str>.None
     clean_path: Option<str> = Option<str>.None
+    hear_path: str = ""
+    writing_model: str = ""
     polish_check_path: Option<str> = Option<str>.None
     polish_engine: Vec<str> = []
     summary_engine: Vec<str> = []
@@ -343,6 +345,10 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
             for _ in 0..4 { o.summary_engine.push(need_arg(args, mut i, a)?) }
         } else if a == "--polish-check" {
             o.polish_check_path = .Some(need_arg(args, mut i, a)?)
+        } else if a == "--hear" {
+            o.hear_path = need_arg(args, mut i, a)?
+        } else if a == "--writing-model" {
+            o.writing_model = need_arg(args, mut i, a)?
         } else if a == "--clean-text" {
             o.clean_path = .Some(need_arg(args, mut i, a)?)
         } else if a == "--model" {
@@ -484,6 +490,10 @@ pub fn run_main() -> u8
     if opts.listen is .Some(source) { return cmd_voice_pcm(source, model_path, opts.use_gpu) }
     if opts.clean_path is .Some(cp) { return cmd_clean_text(cp) }
     if opts.polish_check_path is .Some(cp) { return cmd_polish_check(cp) }
+    if opts.hear_path.len() > 0 { 
+        let with = HearWith { asr_model: model_path.clone(), writing_model: opts.writing_model.clone(), db_path: opts.explicit_db ?? "" }
+        return cmd_hear(opts.hear_path, with, opts.use_gpu)
+    }
     if opts.wav_path is .Some(wp) {
         return cmd_transcribe_wav(wp, model_path, TranscribeFlags { use_stream: opts.use_stream, use_gpu: opts.use_gpu }, opts.explicit_db, opts.roundtrip_wav)
     }

@@ -1,0 +1,135 @@
+/// Tests for known words: which misspellings are fixed, which are left to the writing model, and which
+/// ordinary words are never touched. Every name here is invented.
+namespace hex
+
+priv fn rule(find: str, replace: str) -> Replacement { Replacement { find: find.clone(), replace: replace.clone(), whole_word: true } }
+
+priv const OWN: str = "Kaelen, Pax, OpenLedger, quillbox, moonrig, kestrel-api, Anneke, Vantix, SOW"
+
+priv fn own_rules() -> Vec<Replacement> {
+    let out: Vec<Replacement> = [rule("nix", "Nyx"), rule("my address", "12 Elm Street")]
+    for w in OWN.split(", ") { out.push(rule(w, w)) }
+    out
+}
+
+test "word lists: sorted, and searched to both ends" {
+    for list in [COMMON_STEMS, COMMON_NAMES] {
+        let last = ""
+        for w in std.text.split_whitespace(list) {
+            assert last < w
+            last = w.clone()
+        }
+        assert known_in_list(list, last)
+        assert !known_in_list(list, "") && !known_in_list(list, "zzzz") && !known_in_list(list, "0")
+    }
+    assert known_in_list(COMMON_STEMS, "a") && known_in_list(COMMON_STEMS, "aardvark") && !known_in_list(COMMON_STEMS, "aardvar")
+    for w in ["Packs", "running", "nix", "slack", "the", "7"] { assert known_is_plain(w) }
+    for w in ["Kaelen", "webpack", "pnpm", "Quinn"] { assert !known_is_plain(w) }
+    assert known_in_list(COMMON_NAMES, "quinn")
+}
+
+test "sounds: the same for what is said the same, near for what is nearly" {
+    let same = [("Kestrel API", "kestrel-api"), ("nix", "Nyx"), ("Quinn", "Qwen"), ("packs", "Pax"), ("Vulcan", "Vulkan"), ("P N P M", "pnpm"), ("S O W", "SOW")]
+    for (a, b) in same {
+        let (x, y) = (sound_key(a), sound_key(b))
+        assert x == y || sound_distance(x, y, 10) <= 10
+    }
+    assert sound_distance(sound_key("Keelan"), sound_key("Kaelen"), 20) <= 20
+    assert sound_distance(sound_key("banana"), sound_key("Kaelen"), 20) == 100
+    assert sound_distance("", "a", 100) == 100 && sound_key("...") == ""
+}
+
+test "known words: clear misspellings are fixed and the spelling is exact" {
+    let rules = own_rules()
+    let cases = [
+        ("Send it to Keelan today.", "Send it to Kaelen today."),
+        ("Is Keelan's laptop back?", "Is Kaelen's laptop back?"),
+        ("Move the Quillbox tests.", "Move the quillbox tests."),
+        ("Restart Moonrig, then Kestrel API.", "Restart moonrig, then kestrel-api."),
+        ("Use PNPM, not NPM.", "Use pnpm, not npm."),
+        ("The pod can't reach postgers.", "The pod can't reach Postgres."),
+        ("Moonrig is down.", "Moonrig is down."),
+    ]
+    for (heard, want) in cases {
+        let got = known_words(heard, rules.view_of(), [])
+        assert got.text == want
+        assert got.doubts.len() == 0
+    }
+}
+
+test "known words: ordinary words are a doubt, and nothing else changes" {
+    let rules = own_rules()
+    let doubts = [
+        ("Fold the packs and go.", "packs", "Pax"),
+        ("There is an open ledger here.", "open ledger", "OpenLedger"),
+        ("Let's nix the second option.", "nix", "Nyx"),
+        ("Create a new work tree on main.", "work tree", "worktree"),
+        ("I'll sow the seeds in April.", "sow", "SOW"),
+    ]
+    for (heard, said, term) in doubts {
+        let got = known_words(heard, rules.view_of(), [])
+        assert got.text == heard
+        assert got.doubts == [WordDoubt { said: said.clone(), term: term.clone() }]
+    }
+    let plain = [
+        "Give the rope some slack before you tie it.",
+        "The rust on the gate is getting worse.",
+        "Hi Sam, thanks for the photos, see you on Tuesday at 3.",
+        "In the config file set max retries to 5.",
+        "Send it to my address, please.",
+        "Is it open? Ledger entries are due.",
+        "",
+    ]
+    for heard in plain {
+        let got = known_words(heard, rules.view_of(), [])
+        assert got.text == heard && got.doubts.len() == 0
+    }
+}
+
+test "known words: names on the screen count, its buttons and headings don't" {
+    let got = known_words("Ask Annika about the restart.", [], ["Anneke", "Restart", "Settings"])
+    assert got.text == "Ask Anneke about the restart." || got.doubts.len() == 1
+    assert known_words("Restart the settings page.", [], ["Restart", "Settings"]).doubts.len() == 0
+}
+
+test "choosing: asks about one sentence, reads letters, and applies only clear answers" {
+    let doubts: Vec<WordDoubt> = [doubt("packs", "Pax"), doubt("open ledger", "OpenLedger")]
+    let text = "It rained. Ask packs to come over today. The open ledger export is broken, packs says."
+    assert choose_question(text, doubts.view_of()) == "1. A: Ask packs to come over today.\n   B: Ask Pax to come over today.\n2. A: The open ledger export is broken, packs says.\n   B: The OpenLedger export is broken, packs says."
+    assert choose_sentence("The build broke. Ask packs.", "packs") == "The build broke. Ask packs."
+    assert choose_read("B A", 2) == [true, false] && choose_read(" A\nB ", 2) == [false, true]
+    for reply in ["", "B", "A B B", "Both are fine.", "B, A"] { assert choose_read(reply, 2).len() == 0 }
+    assert choose_apply(text, doubts.view_of(), [true, false]) == "It rained. Ask Pax to come over today. The open ledger export is broken, Pax says."
+    assert choose_apply(text, doubts.view_of(), []) == text
+    assert choose_declined(doubts.view_of(), [true, false]) == ["open ledger"] && choose_declined(doubts.view_of(), []).len() == 0
+    let body = std.json.decode<PolishRequest>(choose_request_body(text, doubts.view_of()))?
+    assert body.id_slot == CHOOSE_SLOT && body.messages[0].content == CHOOSE_PROMPT
+}
+
+test "known words: a declined word also escapes the user's own replacement" {
+    let rules = own_rules()
+    assert choose_rules(rules.view_of(), ["Nix"]).len() == rules.len() - 1
+    let known = known_words("um let's nix the second option", rules.view_of(), [])
+    let job = PolishJob { id: 1, gen: 1, is_stream: false, heard: known, simpler: "Let's nix the second option.", asked_ns: 0, deadline_ns: 1 }
+    let kept = polish_settle(job, PolishSaid { id: 1, text: "Let's nix the second option.", ms: 1, chosen: [false] })
+    assert kept == .Pasted { text: "Let's nix the second option.", ms: 1, declined: ["nix"] }
+    // The check compares with the name in place, so a chosen name isn't "added".
+    let named = polish_settle(job, PolishSaid { id: 1, text: "Let's Nyx the second option.", ms: 1, chosen: [true] })
+    assert named is .Pasted { .. }
+    // A rewrite that fails the check still gets the chosen name in the simpler text.
+    let wrong = polish_settle(job, PolishSaid { id: 1, text: "Sure, dropped.", ms: 1, chosen: [true] })
+    assert wrong is .Simpler { text, .. } && text == "Let's Nyx the second option."
+}
+
+test "known words: the exact spelling survives the writing model's capitals" {
+    let used = ["moonrig", "pnpm", "Kaelen"]
+    assert known_respell("Run Pnpm on Moonrig. Moonrig is slow, says kaelen.", used) == "Run pnpm on moonrig. Moonrig is slow, says Kaelen."
+    assert known_respell("Moonrigs differ.\nMoonrig doesn't.", used) == "Moonrigs differ.\nMoonrig doesn't."
+}
+
+test "speech vocabulary: with a writing model, words that read as plain English are left out" {
+    let rules = [rule("nix", "Nyx"), rule("open ledger", "OpenLedger"), rule("keelan", "Kaelen"), rule("my address", "12 Elm Street")]
+    let left = known_clear_rules(rules)
+    assert left.len() == 2 && left[0].replace == "Kaelen" && left[1].replace == "12 Elm Street"
+    assert known_clear_terms(["OpenLedger", "Kaelen", "kestrel-api"]) == ["Kaelen", "kestrel-api"]
+}

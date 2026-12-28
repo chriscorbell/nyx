@@ -17,6 +17,8 @@ priv struct PolishAsk {
     text: str = ""
     /// Give up after this long.
     limit_ms: u64 = 0
+    /// Words to settle first.
+    doubts: Vec<WordDoubt> = []
 }
 
 @derive(std.Json)
@@ -26,6 +28,8 @@ pub struct PolishSaid {
     priv text: str = ""
     priv ms: u64 = 0
     priv error: str = ""
+    /// Which doubts were names. Empty when there were none, or no clear answer.
+    priv chosen: Vec<bool> = []
 }
 
 priv fn polish_say(said: PolishSaid) -> bool needs { std.sys.Stdio } {
@@ -41,9 +45,8 @@ priv fn polish_since_ms(start_ns: u64) -> u64 needs { hex_host.AsrHost } {
     if now > start_ns { (now - start_ns) / NS_PER_MS } else { 0 }
 }
 
-/// One rewrite through llama-server. The error says what went wrong, never what was dictated.
-priv fn polish_ask_server(port: u64, auth: str, text: str, limit_ms: u64) -> Result<str, str> needs { hex_net.LoopbackHttp } {
-    let body = polish_request_body(text)
+/// One request to llama-server. The error says what went wrong, never what was dictated.
+priv fn polish_ask_server(port: u64, auth: str, body: str, limit_ms: u64) -> Result<str, str> needs { hex_net.LoopbackHttp } {
     let .Some((status, reply)) = host_loopback_http("POST", "127.0.0.1", port, "/v1/chat/completions", auth, body, limit_ms) else {
         return .Err("no answer in time")
     }
@@ -52,6 +55,29 @@ priv fn polish_ask_server(port: u64, auth: str, text: str, limit_ms: u64) -> Res
         .Some(out) => .Ok(out)
         .None => .Err("the answer was cut off or empty")
     }
+}
+
+/// Settles the doubts, then rewrites.
+priv fn polish_rewrite(port: u64, auth: str, ask: PolishAsk) -> PolishSaid needs { hex_net.LoopbackHttp, hex_host.AsrHost } {
+    let start = host_now_ns()
+    let chosen: Vec<bool> = []
+    if ask.doubts.len() > 0 && polish_ask_server(port, auth, choose_request_body(ask.text, ask.doubts.view_of()), ask.limit_ms / 2) is .Ok(reply) {
+        chosen = choose_read(reply, ask.doubts.len())
+    }
+    let text = choose_apply(ask.text, ask.doubts.view_of(), chosen.view_of())
+    let spent = polish_since_ms(start)
+    let left = if spent < ask.limit_ms { ask.limit_ms - spent } else { 1 }
+    match polish_ask_server(port, auth, polish_request_body(text), left) {
+        .Ok(out) => PolishSaid { id: ask.id, text: out, ms: polish_since_ms(start), chosen }
+        .Err(why) => PolishSaid { id: ask.id, ms: polish_since_ms(start), error: why, chosen }
+    }
+}
+
+/// A first request of each kind, so the instructions are already read when a dictation comes.
+priv fn polish_warm(port: u64, auth: str) -> bool needs { hex_net.LoopbackHttp } {
+    let doubt = WordDoubt { said: "warm up", term: "Warmup" }
+    polish_ask_server(port, auth, choose_request_body("So this is a warm up sentence.", [doubt]), POLISH_WARM_LIMIT_MS) is .Ok
+        && polish_ask_server(port, auth, polish_request_body("So this is a, um, warm up sentence."), POLISH_WARM_LIMIT_MS) is .Ok
 }
 
 /// A port from the private range and a key, both random.
@@ -82,12 +108,12 @@ priv fn polish_wait_up(mut server: std.sys.IoChild, port: u64, auth: str, limit_
     }
 }
 
-/// Waits for the model to load and answers a first request, which also fills the prompt cache.
+/// Waits for the model to load and answers its first requests.
 priv fn polish_wait_ready(mut server: std.sys.IoChild, port: u64, auth: str) -> bool
     needs { hex_net.LoopbackHttp, hex_host.AsrHost }
 {
     polish_wait_up(mut server, port, auth, POLISH_LOAD_LIMIT_NS)
-        && polish_ask_server(port, auth, "So this is a, um, warm up sentence.", POLISH_WARM_LIMIT_MS) is .Ok
+        && polish_warm(port, auth)
 }
 
 priv fn cmd_polish_engine(server_path: str, model_path: str) -> u8
@@ -96,7 +122,7 @@ priv fn cmd_polish_engine(server_path: str, model_path: str) -> u8
     let start = host_now_ns()
     for _ in 0..3 {
         let .Some((port, key)) = polish_address() else { break }
-        let .Some(server) = host_spawn_polish_server(server_path, model_path, port, key, POLISH_CONTEXT) else { break }
+        let .Some(server) = host_spawn_polish_server(server_path, model_path, port, key, PolishServerSize { context: POLISH_CONTEXT, slots: 2 }) else { break }
         let auth = "Bearer ${key}"
         if polish_wait_ready(mut server, port, auth) {
             let _ = polish_say(PolishSaid { id: 0, text: "ready", ms: polish_since_ms(start) })
@@ -122,14 +148,11 @@ priv fn polish_serve(port: u64, auth: str) -> u8 needs { hex_net.LoopbackHttp, h
         for line in text[0..end].lines() {
             if line.trim().len() == 0 { continue }
             let ask = std.json.decode<PolishAsk>(line) ?? continue
-            let start = host_now_ns()
-            let limit = if ask.id == 0 { POLISH_WARM_LIMIT_MS } else { ask.limit_ms }
-            let input = if ask.id == 0 { "So this is a, um, warm up sentence." } else { ask.text.clone() }
-            let said = match polish_ask_server(port, auth, input, limit) {
-                .Ok(out) => PolishSaid { id: ask.id, text: out, ms: polish_since_ms(start) }
-                .Err(why) => PolishSaid { id: ask.id, ms: polish_since_ms(start), error: why }
+            if ask.id == 0 {
+                let _ = polish_warm(port, auth)
+            } else if !polish_say(polish_rewrite(port, auth, ask)) {
+                return 0u8
             }
-            if ask.id != 0 && !polish_say(said) { return 0u8 }
         }
         buf.consume(end + 1)
     }

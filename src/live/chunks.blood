@@ -60,7 +60,7 @@ priv fn live_feed_pauses(
     asr: u64,
     cap: [f32],
     rules: [Replacement],
-    screen_vocab_enabled: bool,
+    how: VocabularyUse,
     now_ns: u64,
     mut followups: Vec<Event>,
 ) -> bool needs { hex_host.AsrHost, hex_host.PasteHost } {
@@ -75,7 +75,7 @@ priv fn live_feed_pauses(
     if sealed.len() == 0 { return false }
     if chunks.gen != lp.gen { chunks.reset() }
     chunks.gen = lp.gen
-    sync_asr_vocabulary(asr, rules, screen_vocab_enabled)
+    sync_asr_vocabulary(asr, rules, how)
     for sp in sealed {
         chunks.spans.push(sp)
         if submit_padded_slice(asr, lp.gen, cap[sp.start..sp.end]) {
@@ -104,7 +104,7 @@ priv fn live_tick_pauses(mut app: LiveRuntime, asr: u64, now_ns: u64, mut follow
         asr,
         app.audio.captured_16k.view_of(),
         app.machine.replacements.view_of(),
-        app.settings.screen_vocab_enabled,
+        live_vocabulary_use(app),
         now_ns,
         mut followups,
     )
@@ -154,7 +154,7 @@ priv fn live_run_offline(mut app: LiveRuntime, gen: u64, now_ns: u64, mut follow
     let fam = app.models.active_family
     let max_win = model_effective_chunk_samples(fam, app.settings.asr_max_audio_ms)
     if app.pauses.gen == gen && app.chunks.gen == gen && app.chunks.next_idx > 0 {
-        let _ = live_feed_pauses(mut app.pauses, mut app.chunks, asr, cap, app.machine.replacements.view_of(), app.settings.screen_vocab_enabled, now_ns, mut followups)
+        let _ = live_feed_pauses(mut app.pauses, mut app.chunks, asr, cap, app.machine.replacements.view_of(), live_vocabulary_use(app), now_ns, mut followups)
         let start = if app.pauses.planner.pending() > 0 {
             match app.pauses.planner.take_tail() { .Some(t) => t.start, .None => app.pauses.planner.sealed_until() }
         } else {

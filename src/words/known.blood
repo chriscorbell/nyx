@@ -1,0 +1,377 @@
+/// Names and tech words the speech model misspells. It writes what it knows: "keel and" for Kaelen, "fire crawl"
+/// for Firecrawl. This finds the places in a transcript that sound like a word Nyx knows, from the user's
+/// vocabulary, the screen, or its own list of tech words. A spelling that means nothing in English is
+/// replaced. Ordinary words are only a doubt, which the writing model settles (`choose.blood`).
+namespace hex
+
+priv const KNOWN_MAX_DOUBTS: u64 = 4
+/// Words that never start or end a match: too short and too common to sound like anything.
+priv const KNOWN_LITTLE_WORDS: str = " the a an and or but is it to of on in for with this that not are was were be so if we you i my your his he she they do did can will just at by from as up out go "
+
+/// A place where the speaker may have meant `term`, though what was heard is ordinary English.
+@derive(Eq, Show, std.Json)
+pub struct WordDoubt {
+    priv said: str
+    priv term: str
+}
+
+/// A transcript with the clear misspellings fixed.
+pub struct KnownText {
+    priv text: str
+    priv doubts: Vec<WordDoubt>
+    /// Known words that are in the text now, spelled right.
+    priv used: Vec<str>
+}
+
+priv struct KnownTerm {
+    text: str
+    key: str
+    flat: str
+    /// From the user's vocabulary or screen, not Nyx's own list.
+    mine: bool
+    /// Another way it comes out, not its own spelling. A capital says nothing about these.
+    alias: bool
+}
+
+priv struct HeardWord {
+    text: str
+    start: u64
+    end: u64
+    /// An ordinary English word, a digit or a letter.
+    plain: bool
+    name: bool
+    /// The first word of a sentence, where a capital says nothing.
+    first: bool
+}
+
+@derive(Copy)
+priv enum KnownMatch {
+    /// Already right, or none of our business.
+    Keep
+    Sure
+    Doubt
+}
+
+priv struct KnownHit {
+    /// Lower wins where two overlap.
+    rank: u64
+    from: u64
+    to: u64
+    term: str
+    how: KnownMatch
+}
+
+/// Whether the sorted `list`, one word after another, has `word`.
+@budget(max_heap_allocs: 0)
+priv fn known_in_list(list: str, word: str) -> bool {
+    let lo: u64 = 0
+    let hi = list.len()
+    while lo < hi {
+        let start = (lo + hi) / 2
+        while start > lo && list.byte(start - 1) > ' ' { start -= 1 }
+        let end = start
+        let order: i64 = 0
+        while end < hi && list.byte(end) > ' ' {
+            if order == 0 {
+                let k = end - start
+                if k >= word.len() || list.byte(end) > word.byte(k) { order = 1 } else if list.byte(end) < word.byte(k) { order = -1 }
+            }
+            end += 1
+        }
+        if order == 0 {
+            if end - start == word.len() { return true }
+            order = -1
+        }
+        if order < 0 { lo = end + 1 } else { hi = start }
+    }
+    false
+}
+
+priv fn known_without_s(word: str) -> str {
+    if word.ends_with("'s") { word[0..(word.len() - 2)].clone() } else { word.clone() }
+}
+
+/// Whether most English speakers know `word` as a word, not a name.
+priv fn known_is_plain(word: str) -> bool {
+    let low = std.text.lower(word)
+    if low.len() == 1 || polish_digit(low.byte(0)) { return true }
+    known_in_list(COMMON_STEMS, polish_stem(low))
+}
+
+priv fn known_word_byte(b: u8) -> bool { sv_is_alpha(b) || sv_is_digit(b) || b >= 0x80u8 }
+
+priv fn known_split(text: str) -> Vec<HeardWord> {
+    let out: Vec<HeardWord> = []
+    let i: u64 = 0
+    let first = true
+    while i < text.len() {
+        let b = text.byte(i)
+        if !known_word_byte(b) {
+            if b == '.' || b == '!' || b == '?' || b == '\n' { first = true }
+            i += 1
+            continue
+        }
+        let start = i
+        let end = i
+        while i < text.len() && (known_word_byte(text.byte(i)) || text.byte(i) == '.' || text.byte(i) == '\'' || text.byte(i) == '_' || text.byte(i) == '-') {
+            i += 1
+            if known_word_byte(text.byte(i - 1)) { end = i }
+        }
+        i = end
+        let word = text[start..end].clone()
+        let plain = known_is_plain(word)
+        out.push(HeardWord { start, end, plain, name: !plain && known_in_list(COMMON_NAMES, std.text.lower(known_without_s(word))), first, text: word })
+        first = false
+    }
+    out
+}
+
+/// Whether a replacement fixes a spelling, and isn't shorthand for something else ("my email").
+priv fn known_is_spelling(rule: Replacement) -> bool {
+    if rule.replace.len() < 2 || rule.replace.len() > 40 || rule.replace.contains("\n") || !rule.whole_word { return false }
+    sound_flat(rule.find) == sound_flat(rule.replace) || sound_distance(sound_key(rule.find), sound_key(rule.replace), 50) <= 50
+}
+
+priv fn known_add(mut terms: Vec<KnownTerm>, text: str, said: str, mine: bool) {
+    let flat = sound_flat(said)
+    if flat.len() < 2 { return }
+    for t in terms { if t.flat == flat { return } }
+    let alias = flat != sound_flat(text)
+    terms.push(KnownTerm { text: text.clone(), key: sound_key(said), flat, mine, alias })
+}
+
+/// Every known word, the user's own first.
+priv fn known_terms(rules: [Replacement], screen: [str]) -> Vec<KnownTerm> {
+    let terms: Vec<KnownTerm> = []
+    for r in rules {
+        if !known_is_spelling(r) { continue }
+        known_add(mut terms, r.replace, r.replace, true)
+        known_add(mut terms, r.replace, r.find, true)
+    }
+    for s in screen {
+        // Ordinary words in capitals are buttons and headings.
+        if split_identifier_parts(s).len() < 2 && known_is_plain(s) { continue }
+        known_add(mut terms, s, s, true)
+    }
+    for line in TECH_WORDS.lines() {
+        let halves = line.split(" = ")
+        known_add(mut terms, halves[0], halves[0], false)
+        if halves.len() > 1 { for said in halves[1].split(", ") { known_add(mut terms, halves[0], said, false) } }
+    }
+    terms
+}
+
+/// Whether every part of `phrase` is ordinary English: "open code", "OpenCode", "Nix".
+priv fn known_reads_plain(phrase: str) -> bool {
+    for word in std.text.split_whitespace(phrase) {
+        for part in split_identifier_parts(word) { if !known_is_plain(part) { return false } }
+    }
+    true
+}
+
+/// The rules whose words can't be mistaken for ordinary English.
+priv fn known_clear_rules(rules: [Replacement]) -> Vec<Replacement> {
+    let out: Vec<Replacement> = []
+    for r in rules { if !known_is_spelling(r) || !(known_reads_plain(r.find) || known_reads_plain(r.replace)) { out.push(r.clone()) } }
+    out
+}
+
+priv fn known_clear_terms(terms: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in terms { if !known_reads_plain(t) { out.push(t.clone()) } }
+    out
+}
+
+/// How far apart two sounds may be, for words heard as `seg`, or `.None` when they may not match at all.
+priv fn known_limit(seg: [HeardWord], term: KnownTerm, shortest: u64) -> Option<u64> {
+    let n = seg.len()
+    let plain = true
+    let common = true
+    for w in seg {
+        if !w.plain { plain = false }
+        if !w.plain && !w.name { common = false }
+    }
+    if plain {
+        if n == 1 { return if term.mine { .Some(4) } else { .None } }
+        return .Some(if n < 4 { 10 } else { 20 })
+    }
+    if common {
+        if !term.mine { return .Some(0) }
+        return .Some(if n == 1 { 15 } else { 10 })
+    }
+    if term.mine { .Some(20) } else if shortest > 3 { .Some(15) } else { .Some(0) }
+}
+
+/// What the words `seg` could be, if they are close to a known word.
+priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, mut hits: Vec<KnownHit>) {
+    let n = seg.len()
+    let last = seg[n - 1]
+    let said = text[seg[0].start..last.end].clone()
+    let base = known_without_s(said)
+    let tail = said[base.len()..said.len()]
+    let plain = true
+    let common = true
+    // The speech model took all of it for a name.
+    let caps = !seg[0].first
+    for w in seg {
+        if !w.plain { plain = false }
+        if !w.plain && !w.name { common = false }
+        if sv_is_lower(w.text.byte(0)) { caps = false }
+    }
+    let to = from + n
+    let flat = sound_flat(base)
+    for t in terms {
+        if t.flat != flat { continue }
+        let capital = seg[0].first && t.text.len() == base.len() && base[1..base.len()] == t.text[1..t.text.len()]
+        if t.text == base || capital {
+            hits.push(KnownHit { rank: 1, from, to, term: said.clone(), how: .Keep })
+            return
+        }
+        let how = if (caps && !t.alias) || (n == 1 && !common) { KnownMatch.Sure } else { KnownMatch.Doubt }
+        hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", how })
+        return
+    }
+    let opens = std.text.lower(seg[0].text)
+    if polish_in(KNOWN_LITTLE_WORDS, opens) && (n < 3 || opens != "to") { return }
+    if polish_in(KNOWN_LITTLE_WORDS, std.text.lower(last.text)) { return }
+    let key = sound_key(base)
+    if key.len() < 3 { return }
+    // A word in capitals may be one that wasn't meant to be spelled out.
+    let keys: Vec<str> = [key]
+    if n == 1 && !sv_has_lower(base) { keys.push(sound_of(flat)) }
+    let best: u64 = 100
+    let found: Option<u64> = .None
+    for ti in 0..terms.len() {
+        let t = terms[ti]
+        if n == 4 && t.key.len() < 8 { continue }
+        for k in keys {
+            if !sound_starts_alike(k, t.key) { continue }
+            let .Some(limit) = known_limit(seg, t, if k.len() < t.key.len() { k.len() } else { t.key.len() }) else { continue }
+            let d = sound_distance(k, t.key, limit)
+            if d <= limit && d < best {
+                best = d
+                found = .Some(ti)
+            }
+        }
+    }
+    let .Some(ti) = found else { return }
+    let how = if plain || n > 2 || (common && best > 5) { KnownMatch.Doubt } else { KnownMatch.Sure }
+    hits.push(KnownHit { rank: 3 + best, from, to, term: "${terms[ti].text}${tail}", how })
+}
+
+priv fn sv_has_lower(s: str) -> bool {
+    for i in 0..s.len() { if sv_is_lower(s.byte(i)) { return true } }
+    false
+}
+
+/// Fixes the known words in what the speech model heard, and lists the ones only the sentence can settle.
+priv fn known_words(heard: str, rules: [Replacement], screen: [str]) -> KnownText {
+    let words = known_split(heard)
+    let terms = known_terms(rules, screen)
+    let hits: Vec<KnownHit> = []
+    for i in 0..words.len() {
+        for n in 1..5 {
+            if i + n > words.len() { break }
+            // Only spaces between the words of a match.
+            if n > 1 && heard[words[i + n - 2].end..words[i + n - 1].start].trim().len() > 0 { break }
+            known_match(heard, words[i..(i + n)], terms.view_of(), i, mut hits)
+        }
+    }
+    // Closest first, and the longer of two as close.
+    hits.sort_by { a, b => (a.rank * 8 + 8 - (a.to - a.from)).cmp(b.rank * 8 + 8 - (b.to - b.from)) }
+    let taken: Vec<bool> = []
+    for _ in 0..words.len() { taken.push(false) }
+    let kept: Vec<KnownHit> = []
+    for h in hits {
+        let free = true
+        for i in h.from..h.to { if taken[i] { free = false } }
+        if !free { continue }
+        for i in h.from..h.to { taken[i] = true }
+        kept.push(h.clone())
+    }
+    kept.sort_by { a, b => a.from.cmp(b.from) }
+
+    let out = KnownText { text: "", doubts: [], used: [] }
+    let at: u64 = 0
+    for h in kept {
+        let said = heard[words[h.from].start..words[h.to - 1].end]
+        match h.how {
+            .Keep => { known_note(mut out.used, known_without_s(h.term)) }
+            .Sure => {
+                out.text.push(heard[at..words[h.from].start])
+                out.text.push(h.term)
+                at = words[h.to - 1].end
+                known_note(mut out.used, known_without_s(h.term))
+            }
+            .Doubt => {
+                let doubt = WordDoubt { said: said.clone(), term: h.term.clone() }
+                let new = true
+                for d in out.doubts { if d == doubt { new = false } }
+                if new && out.doubts.len() < KNOWN_MAX_DOUBTS { out.doubts.push(doubt) }
+            }
+        }
+    }
+    out.text.push(heard[at..heard.len()])
+    out
+}
+
+priv fn known_note(mut used: Vec<str>, term: str) {
+    if !polish_has(used.view_of(), term) { used.push(term.clone()) }
+}
+
+/// Whether the match at `i` stands on its own, not inside a longer word.
+priv fn known_whole(text: str, i: u64, len: u64) -> bool {
+    (i == 0 || !known_word_byte(text.byte(i - 1))) && (i + len >= text.len() || !known_word_byte(text.byte(i + len)))
+}
+
+/// `text` with every `said` written as `term`.
+priv fn known_swap(text: str, doubt: WordDoubt) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let n = doubt.said.len()
+        if text.byte(i) == doubt.said.byte(0) && i + n <= text.len() && text[i..(i + n)] == doubt.said && known_whole(text, i, n) {
+            out.push(doubt.term)
+            i += n
+        } else {
+            let next = i + std.text.scalar_len(text.byte(i))
+            out.push(text[i..next])
+            i = next
+        }
+    }
+    out
+}
+
+/// Puts back the exact spelling of known words the writing model capitalized its own way. The first word of a
+/// sentence keeps its capital.
+priv fn known_respell(text: str, used: [str]) -> str {
+    let out = text.clone()
+    for term in used {
+        let low = std.text.lower(term)
+        let fixed = ""
+        let first = true
+        let i: u64 = 0
+        while i < out.len() {
+            let n = term.len()
+            let b = out.byte(i)
+            if sv_to_lower(b) == low.byte(0) && i + n <= out.len() && std.text.is_char_boundary(out, i + n) && known_whole(out, i, n) && std.text.lower(out[i..(i + n)]) == low {
+                if first && sv_is_lower(term.byte(0)) && out[(i + 1)..(i + n)] == term[1..n] {
+                    fixed.push(out[i..(i + n)])
+                } else {
+                    fixed.push(term)
+                }
+                i += n
+                first = false
+                continue
+            }
+            if known_word_byte(b) { first = false }
+            if (b == '.' || b == '!' || b == '?') && (i + 1 == out.len() || out.byte(i + 1) <= ' ') { first = true }
+            if b == '\n' { first = true }
+            let next = i + std.text.scalar_len(b)
+            fixed.push(out[i..next])
+            i = next
+        }
+        out = fixed
+    }
+    out
+}

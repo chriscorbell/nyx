@@ -67,7 +67,7 @@ test "polish: what is worth sending, and for how long" {
     assert polish_wants("so um hello there") && polish_wants("one two buckle my shoe")
     assert !polish_wants("") && !polish_wants("thank you") && !polish_wants("four one five")
     assert !polish_wants(repeat_words("word", POLISH_MAX_WORDS + 1)) && polish_wants(repeat_words("word", POLISH_MAX_WORDS))
-    assert polish_budget_ms(10) == 1_400 && polish_budget_ms(10_000) == POLISH_BUDGET_MAX_MS
+    assert polish_budget_ms(10, 0) == 1_400 && polish_budget_ms(10, 2) == 1_800 && polish_budget_ms(10_000, 1) == POLISH_BUDGET_MAX_MS
 }
 
 priv fn repeat_words(w: str, n: u64) -> str {
@@ -112,8 +112,8 @@ test "polish engine: reads whole lines, ignores old answers, gives up after thre
     assert p.receive("{\"id\":0,\"te") is .None && p.state is .Loading
     assert p.receive("xt\":\"ready\",\"ms\":5}\n") is .None && p.state is .Ready
 
-    p.ask(7, false, "one two three", "One two three.", 1_000)
-    p.ask(8, false, "four five six", "Four five six.", 2_000)
+    p.ask(7, false, known_words("one two three", [], []), "One two three.", 1_000)
+    p.ask(8, false, known_words("four five six", [], []), "Four five six.", 2_000)
     assert p.receive("{\"id\":1,\"text\":\"late\"}\n") is .None
     assert p.receive("nonsense\n{\"id\":2,\"text\":\"Four, five, six.\",\"ms\":9}\n") is .Some(said) && said.text == "Four, five, six."
 

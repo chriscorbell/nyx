@@ -1,0 +1,145 @@
+/// How words sound, roughly: enough to see that "engine X" is nginx and "grow fauna" is Grafana. English only.
+namespace hex
+
+/// How each letter is said, a to z, for words that are spelled out.
+priv const LETTER_SOUNDS: str = " ay bee see dee ee eff jee aitch eye jay kay ell em en oh pee kyu ar ess tee yu vee dubu ex wy zee "
+/// What a changed vowel costs against 100 for a consonant. Vowels are what speech recognition gets wrong.
+priv const VOWEL_COST: u64 = 35
+
+@budget(max_heap_allocs: 0)
+priv fn sound_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' }
+
+/// The letters and digits of `word`, in lowercase.
+priv fn sound_flat(word: str) -> str {
+    let out = std.text.with_capacity(word.len())
+    for i in 0..word.len() {
+        let b = sv_to_lower(word.byte(i))
+        if sv_is_alpha(b) || sv_is_digit(b) || b >= 0x80u8 { out.push(word[i..(i + 1)]) }
+    }
+    std.text.lower(out)
+}
+
+/// One word the way it's said. Short words in capitals or without a vowel are read out by letter: "SOW", "npm".
+priv fn sound_said(word: str) -> str {
+    let flat = sound_flat(word)
+    let capitals = false
+    let small = false
+    let vowel = false
+    for i in 0..word.len() {
+        if sv_is_upper(word.byte(i)) { capitals = true }
+        if sv_is_lower(word.byte(i)) { small = true }
+    }
+    for i in 0..flat.len() { if sound_vowel(flat.byte(i)) || flat.byte(i) == 'y' || sv_is_digit(flat.byte(i)) { vowel = true } }
+    // "A" and "I" are words.
+    if flat.len() == 0 || flat.len() > 4 || flat == "a" || flat == "i" { return flat }
+    if flat.len() > 1 && vowel && (small || !capitals) { return flat }
+    let letters = std.text.split_whitespace(LETTER_SOUNDS)
+    let out = ""
+    for i in 0..flat.len() {
+        let b = flat.byte(i)
+        if sv_is_alpha(b) { out.push(letters[(b - 'a').to_u64()]) } else { out.push(flat[i..(i + 1)]) }
+    }
+    out
+}
+
+/// The letter at `i` with the ones that always sound alike made the same, or 0 past the end.
+@budget(max_heap_allocs: 0)
+priv fn sound_letter(s: str, i: u64) -> u8 {
+    if i >= s.len() { return 0u8 }
+    let b = s.byte(i)
+    if b == 'y' { 'i' } else if b == 'z' { 's' } else { b }
+}
+
+/// The sound at `i` and how many letters make it.
+@budget(max_heap_allocs: 0)
+priv fn sound_step(s: str, i: u64) -> (str, u64) {
+    let a = sound_letter(s, i)
+    let b = sound_letter(s, i + 1)
+    let c = sound_letter(s, i + 2)
+    match a {
+        't' => if b == 'i' && c == 'o' && sound_letter(s, i + 3) == 'n' { ("shn", 4) } else { ("t", 1) }
+        's' => if b == 'c' && c == 'h' { ("sk", 3) } else { ("s", 1) }
+        'd' => if b == 'g' && c == 'e' { ("j", 3) } else { ("d", 1) }
+        'c' => if b == 'k' { ("k", 2) } else if b == 'h' { ("ch", 2) } else if b == 'e' || b == 'i' { ("s", 1) } else { ("k", 1) }
+        'p' => if b == 'h' { ("f", 2) } else { ("p", 1) }
+        'g' => if b == 'h' { ("g", 2) } else { ("g", 1) }
+        'w' => if b == 'r' { ("r", 2) } else if b == 'h' { ("w", 2) } else { ("w", 1) }
+        'k' => if b == 'n' { ("n", 2) } else { ("k", 1) }
+        'q' => if b == 'u' || b == 'w' { ("kw", 2) } else { ("k", 1) }
+        'x' => ("ks", 1)
+        'e' => if b == 'e' || b == 'a' { ("i", 2) } else if b == 'i' { ("e", 2) } else { ("e", 1) }
+        'i' => if b == 'e' { ("i", 2) } else { ("i", 1) }
+        'o' => if b == 'o' || b == 'u' || b == 'w' { ("u", 2) } else { ("o", 1) }
+        'a' => if b == 'i' { ("e", 2) } else { ("a", 1) }
+        _ => ("", 1)
+    }
+}
+
+/// The sound of letters that are already written the way they're said.
+priv fn sound_of(said: str) -> str {
+    let out = std.text.with_capacity(said.len() + 4)
+    let i: u64 = 0
+    while i < said.len() {
+        let (snd, used) = sound_step(said, i)
+        let piece = if snd.len() == 0 { said[i..(i + 1)].clone() } else { snd.clone() }
+        // Doubled sounds count once.
+        if out.len() == 0 || out.byte(out.len() - 1) != piece.byte(0) {
+            out.push(piece)
+        } else if piece.len() > 1 {
+            out.push(piece[1..piece.len()])
+        }
+        i += used
+    }
+    if out.len() > 2 && out.byte(out.len() - 1) == 'e' { out[0..(out.len() - 1)].clone() } else { out }
+}
+
+/// The sound of a word or phrase as one string, whatever its spaces, dots and dashes.
+priv fn sound_key(phrase: str) -> str {
+    let said = ""
+    let start: u64 = 0
+    for i in 0..(phrase.len() + 1) {
+        let gap = i == phrase.len() || phrase.byte(i) == ' ' || phrase.byte(i) == '-' || phrase.byte(i) == '_' || phrase.byte(i) == '.'
+        if !gap { continue }
+        if i > start { said.push(sound_said(phrase[start..i])) }
+        start = i + 1
+    }
+    sound_of(said)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sound_cost(b: u8) -> u64 { if sound_vowel(b) { VOWEL_COST } else { 100 } }
+
+/// How different two sounds are per letter of the longer one: 0 is the same, 100 nothing alike. Gives up with
+/// 100 when it's sure to be over `limit`.
+priv fn sound_distance(a: str, b: str, limit: u64) -> u64 {
+    let long = if a.len() > b.len() { a.len() } else { b.len() }
+    let short = if a.len() > b.len() { b.len() } else { a.len() }
+    if short == 0 || long > 64 || (long - short) * VOWEL_COST > limit * long { return 100 }
+    let row: Vec<u64> = Vec.with_capacity(b.len() + 1)
+    row.push(0)
+    for j in 0..b.len() { row.push(row[j] + sound_cost(b.byte(j))) }
+    for i in 0..a.len() {
+        let x = a.byte(i)
+        let corner = row[0]
+        row[0] = corner + sound_cost(x)
+        let least = row[0]
+        for j in 0..b.len() {
+            let y = b.byte(j)
+            let swap = if x == y { 0 } else if sound_vowel(x) && sound_vowel(y) { VOWEL_COST } else { 100 }
+            let best = corner + swap
+            corner = row[j + 1]
+            if corner + sound_cost(x) < best { best = corner + sound_cost(x) }
+            if row[j] + sound_cost(y) < best { best = row[j] + sound_cost(y) }
+            row[j + 1] = best
+            if best < least { least = best }
+        }
+        if least > limit * long { return 100 }
+    }
+    row[b.len()] / long
+}
+
+/// Whether two sounds start alike. Any vowel can stand for another.
+@budget(max_heap_allocs: 0)
+priv fn sound_starts_alike(a: str, b: str) -> bool {
+    a.len() > 0 && b.len() > 0 && (a.byte(0) == b.byte(0) || (sound_vowel(a.byte(0)) && sound_vowel(b.byte(0))))
+}
