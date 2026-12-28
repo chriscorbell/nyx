@@ -195,7 +195,8 @@ test "summary page: notes by person and subject, and what stands there without a
         assert you > 0 && you < dev && dev < nobody && done.contains("|Decided|") && done.contains("|Key points|Opening date|")
         assert page_text(noted_page(.Writing)) == "Summary|Writing… 40%|-|"
         assert page_text(noted_page(.Ready)) == "Summary|Write a summary|"
-        assert page_text(noted_page(.NoModel)).contains("|Choose it in General|")
+        assert page_text(noted_page(.NoModel)).ends_with("|Download · 2.8 GB|")
+        assert page_text(noted_page(.Fetching)) == "Summary|Downloading Qwen3.5 4B… 34%|-|Cancel|"
 
         let st = noted_page(.Ready)
         st.meetings.summary.can_write = false
@@ -231,10 +232,19 @@ test "summary page: a note leads to its line in both layouts, and the buttons wo
             let clip = meeting_detail_clip(st)
             assert at > 0 && y >= clip.y && y < clip.y + clip.h * 0.5
         }
-        let st = noted_page(.NoModel)
+        let st = noted_page(.Ready)
         st.meetings.subview = .Settings
-        let sw = row_switch_rect(group_row_rect(meeting_settings_card2_rect(st), 2, DS_ROW_H))
+        let row = group_row_rect(meeting_settings_card2_rect(st), 2, DS_ROW_H)
+        let sw = row_switch_rect(row)
         assert meetings_click(mut st, snap, sw.x + 4.0, sw.y + 4.0) == HistoryUiAction.Meeting { act: .Summary { act: .ToggleAutomatic } }
+        // Without the model, a button gets it and gives up on it, and a computer that is too small has none.
+        let bare = noted_page(.NoModel)
+        bare.meetings.subview = .Settings
+        assert meetings_click(mut bare, snap, sw.x + 4.0, sw.y + 4.0) == HistoryUiAction.Meeting { act: .Summary { act: .GetModel { id: "" } } }
+        bare.meetings.summary.fetch = .Going
+        assert meetings_click(mut bare, snap, sw.x + 4.0, sw.y + 4.0) == HistoryUiAction.Meeting { act: .Summary { act: .StopModel } }
+        bare.meetings.summary.fits = false
+        assert meetings_click(mut bare, snap, sw.x + 4.0, sw.y + 4.0) == HistoryUiAction.None
         apply_pure_meeting_ui_state(mut st, .Summary { act: .ToggleAutomatic })
         assert !st.meetings.settings.write_notes
     }

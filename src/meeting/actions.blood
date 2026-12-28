@@ -71,10 +71,11 @@ priv fn sync_active_meeting_live_lines(mut st: HistoryUiState, mut rt: LiveMeeti
     let .Some(active_id) = rt.menu_state.meeting_id() else { return false }
     let .Some(idx) = meeting_ui_active_index(st.meetings) else { return false }
     if st.meetings.items[idx].manifest.id != active_id { return false }
-    let same_len = st.meetings.items[idx].lines.len() == rt.live_lines.len()
+    let same_len = st.meetings.items[idx].lines.len() == rt.live_synced_len
     let same_rev = rt.live_synced_rev == rt.live_lines_rev && rt.live_synced_items_rev == st.meetings.items_rev
     if same_len && same_rev && st.meetings.items[idx].lines_loaded { return false }
-    st.meetings.items[idx].lines = rt.live_lines.clone()
+    st.meetings.items[idx].lines = meeting_lines_in_order(rt.live_lines.view_of(), rt.speakers.timed.view_of()).lines.clone()
+    rt.live_synced_len = st.meetings.items[idx].lines.len()
     st.meetings.items[idx].lines_loaded = true
     if rt.live_lines.len() > 0 && st.meetings.items[idx].source is .Missing {
         st.meetings.items[idx].source = .Rolling
@@ -276,7 +277,7 @@ priv fn apply_meeting_ui_action(
     act: MeetingUiAction,
     now_ns: u64,
     mut db: bsqlite.Database,
-) needs { ui.WindowHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.AsrHost, std.sys.Fs } {
+) needs { ui.WindowHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Fs } {
     let now_ms = host_epoch_ms().to_u64()
     match act {
         MeetingUiAction.EnableMeetings => {

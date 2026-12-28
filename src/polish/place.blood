@@ -90,6 +90,14 @@ priv fn polish_timing_in(text: str, model: str, with: str) -> Option<PolishTimin
     .None
 }
 
+/// Whether another model ran better on this computer's processor than on its card. A new one is
+/// taken to do the same, which spares its first start a minute of timing.
+priv fn polish_processor_won(text: str, with: str) -> bool {
+    let all = std.json.decode<PolishTimings>(text) ?? return false
+    for t in all.timings { if t.with == with && !t.graphics && t.pace_ms > 0 { return true } }
+    false
+}
+
 /// The file's text with `add` in place of what it said about the same model.
 priv fn polish_timing_put(text: str, move add: PolishTiming) -> str {
     let old = std.json.decode<PolishTimings>(text) ?? PolishTimings {}
@@ -105,6 +113,11 @@ priv fn polish_speed_file(model_path: str) -> str { path_join(path_dirname(model
 priv fn polish_timing_load(model_path: str, cards: [PolishCard]) -> Option<PolishTiming> needs { std.sys.Fs } {
     let text = (try std.sys.Fs.read_text(polish_speed_file(model_path))).ok() ?? return .None
     polish_timing_in(text, path_basename(model_path), polish_timed_with(cards))
+}
+
+priv fn polish_processor_is_known(model_path: str, with: str) -> bool needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(polish_speed_file(model_path))).ok() ?? return false
+    polish_processor_won(text, with)
 }
 
 /// Best effort. Without the file the next start times the model again.

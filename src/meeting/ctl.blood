@@ -158,14 +158,8 @@ priv fn step_meeting_calendar_and_capsule(
         app.meetings.active_reminder = .None
     }
 
-    // 2. Drain floating capsule button/drag events (still expire saved_toast so loop deadlines clear).
-    let use_blood = app.meetings.use_blood_capsule || std.os.linux()
-    if !use_blood && !host_overlays_supported() {
-        if app.meetings.saved_toast_until_ns > 0 && now_ns >= app.meetings.saved_toast_until_ns {
-            clear_saved_toast(mut app.meetings)
-        }
-        return
-    }
+    // 2. Drain floating capsule button/drag events.
+    let use_blood = app.meetings.use_blood_capsule || !std.os.macos()
     loop {
         let raw_tag = if use_blood { meeting_capsule_poll_tag(mut app.meetings, now_ns) } else { host_meeting_capsule_poll() }
         let act = decode_meeting_capsule_tag(raw_tag)
@@ -224,7 +218,8 @@ priv fn step_meeting_calendar_and_capsule(
             MeetingCapsuleAction.Copy => {
                 let is_rec = app.meetings.menu_state is .Recording
                 if is_rec && app.meetings.active_manifest.clone() is .Some(am) {
-                    let md = render_meeting_copy_markdown(am, app.meetings.live_lines.view_of(), app.meetings.settings.speaker_names, meeting_tz_offset_secs(am))
+                    let spoken = meeting_lines_in_order(app.meetings.live_lines.view_of(), app.meetings.speakers.timed.view_of())
+                    let md = render_meeting_copy_markdown(am, spoken.lines.view_of(), app.meetings.settings.speaker_names, meeting_tz_offset_secs(am))
                     if host_paste_copy_user(md) {
                         app.history.meetings.mark_copied(am.id.clone(), .Markdown, now_ns)
                         app.history.status_note = "Copied Markdown"

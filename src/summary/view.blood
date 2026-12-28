@@ -21,7 +21,8 @@ priv enum SummaryRowKind {
     Point
     Bar
     Write
-    GetModel
+    /// A button about the model: get it, stop getting it, or try again.
+    Model
 }
 
 /// One piece of the notes. `y` counts from their top.
@@ -66,7 +67,7 @@ priv fn summary_rows(st: HistoryUiState, m: LoadedMeeting, w: f32) -> SummaryRow
     if ui_st.writing == id || polish_has(ui_st.waiting.view_of(), id) {
         r.add(.Heading, ["Summary"], SUMMARY_HEAD_H, 0.0)
         if ui_st.writing == id {
-            r.block(.Muted, if ui_st.paused { "Waiting while you dictate…" } else { "Writing… ${ui_st.percent}%" }, w, 6.0)
+            r.block(.Muted, if ui_st.paused { "Waiting while you dictate…" } else if ui_st.started { "Writing… ${ui_st.percent}%" } else { "Getting the writing model ready…" }, w, 6.0)
             r.add(.Bar, [], SUMMARY_BAR_H, SUMMARY_SECTION_GAP + 6.0)
         } else {
             r.block(.Muted, "Next, after the summary being written now.", w, SUMMARY_SECTION_GAP)
@@ -81,13 +82,38 @@ priv fn summary_rows(st: HistoryUiState, m: LoadedMeeting, w: f32) -> SummaryRow
     if !ui_st.can_write || !m.lines_loaded || !summary_is_long_enough(m) { return r }
     r.add(.Heading, ["Summary"], SUMMARY_HEAD_H, 0.0)
     if !ui_st.has_model {
-        r.block(.Muted, "Summaries are written on this computer by ${summary_model_name()}, which isn't downloaded yet.", w, 8.0)
-        r.add(.GetModel, ["Choose it in General"], DS_BUTTON_H, SUMMARY_SECTION_GAP + 4.0)
+        summary_model_rows(mut r, ui_st, w)
         return r
     }
     if m.manifest.notes_error is .Some(why) { r.block(.Muted, "It couldn't be written: ${why}.", w, 8.0) }
     r.add(.Write, [if m.manifest.notes_error is .Some { "Try again" } else { "Write a summary" }], DS_BUTTON_H, SUMMARY_SECTION_GAP + 4.0)
     r
+}
+
+/// What stands there while the model isn't on this computer.
+priv fn summary_model_rows(mut r: SummaryRows, ui_st: SummaryUiState, w: f32) {
+    let about = "Summaries are written on this computer by ${summary_model_name()}"
+    if !ui_st.fits {
+        r.block(.Muted, "${about}. That takes ${summary_model_memory()} of memory, more than there is here.", w, SUMMARY_SECTION_GAP)
+        return
+    }
+    match ui_st.fetch {
+        .NotAsked => r.block(.Muted, "${about}, which isn't downloaded yet.", w, 8.0)
+        .Going => {
+            r.block(.Muted, "Downloading ${summary_model_name()}… ${ui_st.fetched}%", w, 6.0)
+            r.add(.Bar, [], SUMMARY_BAR_H, 12.0)
+        }
+        .Stopped => r.block(.Muted, "The download of ${summary_model_name()} stopped.", w, 8.0)
+    }
+    r.add(.Model, [summary_model_button(ui_st)], DS_BUTTON_H, SUMMARY_SECTION_GAP + 4.0)
+}
+
+priv fn summary_model_button(ui_st: SummaryUiState) -> str {
+    match ui_st.fetch {
+        .NotAsked => "Download · ${summary_model_size()}"
+        .Going => "Cancel"
+        .Stopped => "Try again"
+    }
 }
 
 priv fn summary_is_long_enough(m: LoadedMeeting) -> bool {
@@ -168,7 +194,9 @@ priv fn summary_hit(st: HistoryUiState, m: LoadedMeeting, doc_x: f32, y: f32, w:
         match row.kind {
             SummaryRowKind.Point => if rect_contains(r, px, py) { return wrap_m_act(.Summary { act: .Show { id, start_ms: row.start_ms } }) }
             SummaryRowKind.Write => if rect_contains(summary_button_rect(row, r), px, py) { return wrap_m_act(.Summary { act: .Write { id } }) }
-            SummaryRowKind.GetModel => if rect_contains(summary_button_rect(row, r), px, py) { return .Find { act: .SwitchTab { tab: .General } } }
+            SummaryRowKind.Model => if rect_contains(summary_button_rect(row, r), px, py) {
+                return wrap_m_act(.Summary { act: if st.meetings.summary.fetch is .Going { .StopModel } else { .GetModel { id } } })
+            }
             _ => ()
         }
     }
@@ -191,10 +219,10 @@ priv fn draw_summary(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
             SummaryRowKind.Bar => {
                 let full = min_f32(w, 240.0)
                 fill_rect(mut fb, ui.Rect.new(r.x, r.y, full, r.h), clip, r.h * 0.5, pal.switch_off)
-                fill_rect(mut fb, ui.Rect.new(r.x, r.y, hex_dsp.f32_max(full * st.meetings.summary.percent.to_f32() / 100.0, r.h), r.h), clip, r.h * 0.5, pal.accent)
+                fill_rect(mut fb, ui.Rect.new(r.x, r.y, hex_dsp.f32_max(full * (if st.meetings.summary.has_model { st.meetings.summary.percent } else { st.meetings.summary.fetched }).to_f32() / 100.0, r.h), r.h), clip, r.h * 0.5, pal.accent)
             }
             SummaryRowKind.Point => draw_summary_point(mut fb, mut tb, row, r, ptr, clip, pal)
-            SummaryRowKind.Write | SummaryRowKind.GetModel => {
+            SummaryRowKind.Write | SummaryRowKind.Model => {
                 let b = summary_button_rect(row, r)
                 draw_push_button(mut fb, mut tb, b, clip, "", row.lines[0], ButtonTone.Plain, ptr.on(b), pal)
             }
@@ -229,7 +257,7 @@ priv fn apply_pure_summary_act(mut st: HistoryUiState, act: SummaryAct) {
             summary_scroll_to(mut st, start_ms)
         }
         .ToggleAutomatic => { st.meetings.settings.write_notes = !st.meetings.settings.write_notes }
-        .Write => ()
+        .Write | .GetModel | .StopModel => ()
     }
     st.dirty = true
 }
@@ -264,9 +292,34 @@ priv fn summary_scroll_to(mut st: HistoryUiState, start_ms: u64) {
 @budget(max_heap_allocs: 0)
 priv fn summary_setting_rows(st: HistoryUiState) -> u64 { if st.meetings.summary.can_write { 1 } else { 0 } }
 
+priv fn summary_setting_button_rect(st: HistoryUiState, row: ui.Rect) -> ui.Rect {
+    let w = push_button_w("", summary_model_button(st.meetings.summary))
+    ui.Rect.new(row.x + row.w - DS_ROW_PX - w, row.y + (row.h - DS_BUTTON_H) * 0.5, w, DS_BUTTON_H)
+}
+
+/// What a press in the row does: the switch, or the button that gets the model it needs.
+priv fn summary_setting_click(st: HistoryUiState, row: ui.Rect, x: f32, y: f32) -> HistoryUiAction {
+    let s = st.meetings.summary
+    if s.has_model { return if rect_contains(slop(row_switch_rect(row), 4.0), x, y) { wrap_m_act(.Summary { act: .ToggleAutomatic }) } else { .None } }
+    if !s.fits || !rect_contains(slop(summary_setting_button_rect(st, row), 4.0), x, y) { return .None }
+    wrap_m_act(.Summary { act: if s.fetch is .Going { .StopModel } else { .GetModel { id: "" } } })
+}
+
 priv fn draw_summary_setting(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, row: ui.Rect, clip: ui.Rect, pal: Palette) {
-    let note = if st.meetings.summary.has_model { "" } else { "Needs ${summary_model_name()}. Choose it in General" }
-    draw_row_text(mut fb, mut tb, row, row.w - 90.0, clip, "Write a summary after each call", note, pal)
+    let s = st.meetings.summary
+    let note = if s.has_model { "" }
+        else if !s.fits { "Needs ${summary_model_name()} and ${summary_model_memory()} of memory" }
+        else if s.fetch is .Going { "Downloading ${summary_model_name()}… ${s.fetched}%" }
+        else if s.fetch is .Stopped { "The download of ${summary_model_name()} stopped" }
+        else { "Needs ${summary_model_name()}" }
+    draw_row_text(mut fb, mut tb, row, row.w - 160.0, clip, "Write a summary after each call", note, pal)
+    if !s.has_model {
+        if s.fits {
+            let b = summary_setting_button_rect(st, row)
+            draw_push_button(mut fb, mut tb, b, clip, "", summary_model_button(s), ButtonTone.OnCard, st.pointer.on(b), pal)
+        }
+        return
+    }
     let sw = row_switch_rect(row)
     draw_switch(mut fb, sw, clip, if st.meetings.settings.write_notes { 1.0 } else { 0.0 }, 0.0, st.pointer.on(sw), pal)
 }

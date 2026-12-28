@@ -2,7 +2,7 @@
 /// floating-overlay surfaces (ported from `libs/hex_host/linux/ui_linux.c`).
 ///
 /// Every entry matches `libs/hex_host/host.blood` (plus the `hex_host.h`-only symbol
-/// `hex_mac_cleanup_run_v3`) and is strictly `@target(os: "linux")`.
+/// `hex_mac_cleanup_run_v3`) and is `@target(os: "linux")`, except the meeting capsule, which Windows leaves to Blood as well.
 namespace hex_host
 
 // ---- Liquid Glass HUD ----
@@ -140,22 +140,22 @@ pub fn linux_calendar_change_count() -> u64 { 0 }
 @export("hex_mac_calendar_events")
 pub fn linux_calendar_events(_from_ms: i64, _to_ms: i64, mut _out: [u8]) -> u64 { 0 }
 
-// ---- Meeting capsule ----
+// ---- Meeting capsule (drawn in Blood on Linux and Windows) ----
 
-@target(os: "linux")
+@target(os: "linux", os: "windows")
 @export("hex_mac_meeting_capsule_update")
-pub fn linux_meeting_capsule_update(
+pub fn blood_meeting_capsule_update(
     _kind: u64, _corner: u64, _flags: u64, _elapsed_sec: u64, _countdown_sec: u64,
     _level: f32, _title: [u8], _subtitle: [u8], _url: [u8],
 ) -> u64 { 0 }
 
-@target(os: "linux")
+@target(os: "linux", os: "windows")
 @export("hex_mac_meeting_capsule_poll")
-pub fn linux_meeting_capsule_poll() -> u64 { 0 }
+pub fn blood_meeting_capsule_poll() -> u64 { 0 }
 
-@target(os: "linux")
+@target(os: "linux", os: "windows")
 @export("hex_mac_meeting_capsule_close")
-pub fn linux_meeting_capsule_close() -> u64 { 1 }
+pub fn blood_meeting_capsule_close() -> u64 { 1 }
 
 // ---- Paste picker & file drop ----
 

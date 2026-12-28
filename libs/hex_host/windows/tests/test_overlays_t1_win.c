@@ -1,11 +1,10 @@
 // Standalone C11 test + offscreen PNG renderer for Windows 11 Tier-1 overlays:
-// glass_win.h, paste_picker_win.c, and meeting_capsule_win.c.
+// glass_win.h and paste_picker_win.c.
 // Default run is strictly headless (never calls ShowWindow, never installs global hooks).
 // Pass --out <dir> to render real production-draw PNGs (dark/light, 100%/150% DPI).
 // Pass --live-show <ms> ONLY on a dedicated test machine (never on an active desktop).
 #define HEX_WIN_OVERLAY_TEST 1
 #include "../paste_picker_win.c"
-#include "../meeting_capsule_win.c"
 
 #include <assert.h>
 #include <limits.h>
@@ -126,8 +125,7 @@ static void test_glass_helpers(void) {
     CHECK(!hg_surf_ensure(&s, 0, 10) && !hg_surf_ensure(&s, 9000, 10));
     CHECK(hg_surf_ensure(&s, 120, 60));
     CHECK(hg_gfx_begin(&g, &s, 96.0f));
-    hg_draw_glass_pill(&g, hg_rc(10, 10, 100, 40), 20, true, true, 0.2f);
-    hg_draw_glass_rim(&g, hg_rc(10, 10, 100, 40), 20, true, 1.0f);
+    hg_fill_rrect(&g, hg_rc(10, 10, 100, 40), 20, hg_gray(40, 1));
     CHECK(hg_gfx_end(&g));
     // Verify center pixel is non-transparent and corner pixel stays transparent.
     CHECK(s.bits[(30 * 120 + 60) * 4 + 3] > 200);
@@ -285,100 +283,6 @@ static void test_paste_picker_contract(void) {
     CHECK(pp_open_on_ui((const uint8_t *)tsv, strlen(tsv), 0, g_pp_seq - 1u, g_pp_gen) == 0);
 }
 
-static void test_meeting_capsule_contract(void) {
-    // Drain & test 32-slot ring capacity + wrap + 0 ignored.
-    while (hex_mac_meeting_capsule_poll()) {}
-    mc_push_action(0);
-    CHECK(hex_mac_meeting_capsule_poll() == 0);
-    for (uint32_t i = 1; i <= 32; i++) mc_push_action(i);
-    mc_push_action(999);
-    for (uint32_t i = 1; i <= 32; i++) CHECK(hex_mac_meeting_capsule_poll() == i);
-    CHECK(hex_mac_meeting_capsule_poll() == 0);
-
-    // Null/invalid-UTF8/NaN level/out-of-range kind safety.
-    const uint8_t bad_utf8[3] = { 0xFF, 0xFE, 0x00 };
-    CHECK(hex_mac_meeting_capsule_update(99, 7, 0xFFFF, 0, 0, NAN, bad_utf8, 3, NULL, 0, NULL, 0) == 1);
-    CHECK(g_mc.kind == 0);
-
-    // Recording (kind 1), flag masking, WM_MOUSEACTIVATE, WM_NCHITTEST shadow passthrough.
-    CHECK(hex_mac_meeting_capsule_update(1, 1, MC_F_SWITCHES | 0xFF00u, 125, 0, 0.25f,
-          (const uint8_t *)"Design sync", 11, NULL, 0, NULL, 0) == 1);
-    CHECK(g_mc.kind == 1 && g_mc.corner == 1 && g_mc.flags == MC_F_SWITCHES && g_mc_hwnd != NULL);
-    CHECK(!IsWindowVisible(g_mc_hwnd));
-    CHECK(SendMessageW(g_mc_hwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
-    DWORD aff = 0;
-    CHECK(GetWindowDisplayAffinity(g_mc_hwnd, &aff) && aff == HG_WDA_EXCLUDE);
-    // Shadow corner (2,2) must be HTTRANSPARENT; pill center must be HTCLIENT.
-    POINT p_out = { g_mc.win_x + 2, g_mc.win_y + 2 };
-    CHECK(SendMessageW(g_mc_hwnd, WM_NCHITTEST, 0, MAKELPARAM(p_out.x, p_out.y)) == HTTRANSPARENT);
-    float sc = g_mc.dpi / 96.0f;
-    POINT p_in = { g_mc.win_x + (LONG)((MC_PAD_L + g_mc.stage.w.x * 0.5f) * sc),
-                   g_mc.win_y + (LONG)((MC_PAD_T + g_mc.stage.h.x * 0.5f) * sc) };
-    CHECK(SendMessageW(g_mc_hwnd, WM_NCHITTEST, 0, MAKELPARAM(p_in.x, p_in.y)) == HTCLIENT);
-
-    // Step animation with voice -> active tier 2; then silence -> settles to tier 0 (0% CPU).
-    double t0 = hg_now_sec();
-    for (int i = 0; i < 60; i++) mc_tick(t0 + i * (1.0 / 60.0), 1.0f / 60.0f);
-    CHECK(g_mc.wave.presence > 0.5f && !g_mc.moving && g_mc.tier == 2);
-    g_mc.level = 0.0f;
-    for (int i = 0; i < 180; i++) mc_tick(t0 + 1.0 + i * (1.0 / 60.0), 1.0f / 60.0f);
-    CHECK(g_mc.wave.presence == 0.0f && g_mc.tier == 0);
-
-    // Hover expand -> 6 rows, collapse -> compact pill.
-    mc_hover_changed(true);
-    CHECK(g_mc.expanded && g_mc.cw == MC_PANEL_W && mc_rec_rows(g_mc.flags) == 6);
-    mc_hover_changed(false);
-    CHECK(!g_mc.expanded && g_mc.ch == MC_HDR_H);
-
-    // Offer (kind 2) -> More (14) -> Cancel (15), flag masking, title change emits Cancel.
-    CHECK(hex_mac_meeting_capsule_update(2, 1, MC_F_ON_WEB | MC_F_CAN_ALWAYS | MC_F_PAUSED, 0, 0, 0,
-          (const uint8_t *)"Design sync", 11, (const uint8_t *)"Google Meet", 11, (const uint8_t *)"meet.google.com", 15) == 1);
-    CHECK(g_mc.flags == (MC_F_ON_WEB | MC_F_CAN_ALWAYS));
-    mc_on_action(MC_TAG_OFFER_MORE);
-    CHECK(g_mc.expanded && hex_mac_meeting_capsule_poll() == MC_TAG_OFFER_MORE);
-    mc_on_action(MC_TAG_OFFER_CANCEL);
-    CHECK(!g_mc.expanded && hex_mac_meeting_capsule_poll() == MC_TAG_OFFER_CANCEL);
-
-    // Kinds 3, 4, 5, 6 and clamp + corner math.
-    CHECK(hex_mac_meeting_capsule_update(3, 0, 0, 300, 22, 0, (const uint8_t *)"Microsoft Teams", 15, NULL, 0, NULL, 0) == 1);
-    CHECK(hex_mac_meeting_capsule_update(4, 2, 0, 0, 0, 0, (const uint8_t *)"Standup", 7, (const uint8_t *)"Starts in 2m", 12, (const uint8_t *)"https://example.com", 19) == 1);
-    CHECK(hex_mac_meeting_capsule_update(5, 3, MC_F_COPIED_PR, 942, 0, 0, (const uint8_t *)"Weekly review", 13, NULL, 0, NULL, 0) == 1);
-    CHECK(hex_mac_meeting_capsule_update(6, 1, 0, 0, 0, 0, (const uint8_t *)"Slack", 5, (const uint8_t *)"Slack huddle", 12, NULL, 0) == 1);
-    RECT wa = { 100, 50, 1100, 850 }; float px = -50, py = 2000;
-    mc_clamp_pill(&px, &py, 200, 44, wa, 8);
-    CHECK(px == 108.0f && py == 798.0f);
-    // Throw glide settles and emits 100 + corner.
-    g_mc.corner = 0; g_mc.glide_wa = wa;
-    float tx, ty; mc_corner_px(3, g_mc.stage.w.x * sc, g_mc.stage.h.x * sc, wa, MC_MARGIN * sc, &tx, &ty);
-    cap_throw_start_glide(&g_mc.thr, 112, 62, 800, 600, tx, ty, 3);
-    for (int i = 0; i < 120; i++) mc_tick(t0 + 10.0 + i * 0.016, 0.016f);
-    CHECK(!g_mc.thr.gliding && g_mc.corner == 3 && hex_mac_meeting_capsule_poll() == 103u);
-    CHECK(hex_mac_meeting_capsule_update(0, 3, 0, 0, 0, 0, NULL, 0, NULL, 0, NULL, 0) == 1);
-    CHECK(hex_mac_meeting_capsule_close() == 1 && g_mc_hwnd == NULL);
-
-    // Tier-1 timer stops once countdown / stay ring completes.
-    CHECK(hex_mac_meeting_capsule_update(3, 0, 0, 10, 5, 0, (const uint8_t *)"Zoom", 4, NULL, 0, NULL, 0) == 1);
-    g_mc.moving = false; g_mc.cd_rem = 2.0; CHECK(mc_want_tier(&g_mc) == 1);
-    g_mc.cd_rem = 0.0; CHECK(mc_want_tier(&g_mc) == 0);
-    CHECK(hex_mac_meeting_capsule_update(5, 0, 0, 10, 0, 0, (const uint8_t *)"Sync", 4, NULL, 0, NULL, 0) == 1);
-    g_mc.moving = false; g_mc.stay_run = true; g_mc.stay_past = 0.5; CHECK(mc_want_tier(&g_mc) == 1);
-    g_mc.stay_past = 1.0; CHECK(mc_want_tier(&g_mc) == 0);
-
-    // WM_CAPTURECHANGED clears prs_tag and dragging; external WM_CLOSE and DestroyWindow clean up.
-    g_mc.prs_tag = MC_TAG_OPEN; g_mc.dragging = true;
-    (void)SendMessageW(g_mc_hwnd, WM_CAPTURECHANGED, 0, 0);
-    CHECK(g_mc.prs_tag == 0 && !g_mc.dragging);
-    (void)SendMessageW(g_mc_hwnd, WM_CLOSE, 0, 0);
-    CHECK(g_mc_hwnd == NULL && g_mc_tid == 0 && g_mc.kind == 0 && g_mc.title == NULL);
-
-    CHECK(hex_mac_meeting_capsule_update(1, 1, MC_F_SWITCHES, 5, 0, 0.0f, (const uint8_t *)"Sync", 4, NULL, 0, NULL, 0) == 1);
-    CHECK(g_mc_hwnd != NULL && !IsWindowVisible(g_mc_hwnd));
-    CHECK(DestroyWindow(g_mc_hwnd));
-    CHECK(g_mc_hwnd == NULL && g_mc_tid == 0 && g_mc.kind == 0 && g_mc.tier == 0 && !g_mc.visible);
-    CHECK(!g_mc.stage.initialized && g_mc.title == NULL && g_mc_surf.dc == NULL && g_mc_gfx.d2d == NULL);
-    CHECK(hex_mac_meeting_capsule_close() == 1);
-}
-
 static void test_handle_leaks(void) {
     const char *tsv = "1\tHello world\tjust now\tHello world from Nyx\tToday\thello um world\tSlack\t1.8 s\t0\n";
     // Warm up once so one-time D2D/DWrite/WNDCLASS caches settle.
@@ -387,8 +291,6 @@ static void test_handle_leaks(void) {
         CHECK(hg_surf_ensure(&g_pp_surf, 700, 514) && hg_gfx_begin(&g_pp_gfx, &g_pp_surf, 96));
         pp_draw(&g_pp, &g_pp_gfx, 96, false); CHECK(hg_gfx_end(&g_pp_gfx));
         CHECK(hex_mac_paste_picker_close() == 1);
-        CHECK(hex_mac_meeting_capsule_update(1, 1, MC_F_SWITCHES, 42, 0, 0.2f, (const uint8_t *)"Sync", 4, NULL, 0, NULL, 0) == 1);
-        CHECK(hex_mac_meeting_capsule_close() == 1);
     }
     HANDLE proc = GetCurrentProcess();
     DWORD gdi0 = GetGuiResources(proc, GR_GDIOBJECTS), usr0 = GetGuiResources(proc, GR_USEROBJECTS);
@@ -397,9 +299,6 @@ static void test_handle_leaks(void) {
         CHECK(hg_surf_ensure(&g_pp_surf, 700, 514) && hg_gfx_begin(&g_pp_gfx, &g_pp_surf, 96));
         pp_draw(&g_pp, &g_pp_gfx, 96, false); CHECK(hg_gfx_end(&g_pp_gfx));
         CHECK(hex_mac_paste_picker_close() == 1);
-        CHECK(hex_mac_meeting_capsule_update(1, 1, MC_F_SWITCHES, (uint64_t)i, 0, 0.3f, (const uint8_t *)"Sync", 4, NULL, 0, NULL, 0) == 1);
-        CHECK(hex_mac_meeting_capsule_update(2, 1, MC_F_CAN_ALWAYS, 0, 0, 0, (const uint8_t *)"Zoom call detected", 18, (const uint8_t *)"Zoom", 4, NULL, 0) == 1);
-        CHECK(hex_mac_meeting_capsule_close() == 1);
     }
     DWORD gdi1 = GetGuiResources(proc, GR_GDIOBJECTS), usr1 = GetGuiResources(proc, GR_USEROBJECTS);
     printf("handles: GDI %lu -> %lu (delta %ld), USER %lu -> %lu (delta %ld)\n",
@@ -445,55 +344,6 @@ static void render_picker_png(const wchar_t *out_path, const char *tsv, bool dar
     free(bg); hg_surf_free(&sh); hg_surf_free(&card); hg_gfx_free(&g); pp_clear_rows(&st);
 }
 
-static void render_cap_one(HgGfx *g, uint8_t *bg, int bw, int bh, float dpi, float ox_dip, float oy_dip,
-                           bool dark, uint64_t kind, bool exp, uint64_t flags, uint64_t el, uint64_t cd,
-                           float lvl, double stay_past, uint32_t hov_tag,
-                           const wchar_t *t, const wchar_t *s, const wchar_t *u, const wchar_t *caption) {
-    McState *st = (McState *)calloc(1, sizeof(*st));
-    CHECK(st != NULL);
-    st->kind = kind; st->corner = 0; st->flags = flags; st->expanded = exp; st->dark = dark; st->dpi = dpi;
-    st->el_base = st->el_shown = el; st->cd_base = cd; st->cd_rem = (double)cd; st->stay_past = stay_past;
-    st->hov_tag = hov_tag; mc_set_str(&st->title, t); mc_set_str(&st->sub, s); mc_set_str(&st->url, u);
-    mc_compute_size(g, kind, exp, flags, el, t, s, &st->cw, &st->ch);
-    st->bw = st->cw; st->bh = st->ch;
-    float fw = mc_field_w(kind, st->cw, el);
-    cap_stage_snap(&st->stage, st->cw, st->ch, mc_rad_for(kind, exp), fw, 1.0f,
-                   (kind == 1 && exp) ? mc_rec_rows(flags) : 0, kind == 2 && exp);
-    mc_sync_stage_props(st, g);
-    if (kind == 1) hex_wave_seed_fixture(&st->wave, fw, false, (flags & MC_F_PAUSED) ? 0.0f : lvl, 0.92);
-    float sc = dpi / 96.0f, ww = st->bw + MC_PAD_L + MC_PAD_R, wh = st->bh + MC_PAD_T + MC_PAD_B;
-    HgSurface sf = { 0 };
-    CHECK(hg_surf_ensure(&sf, (int)lroundf(ww * sc), (int)lroundf(wh * sc)) && hg_gfx_begin(g, &sf, dpi));
-    mc_draw(st, g, ww, wh, dpi, true);
-    if (caption) hg_draw_text(g, caption, hg_rc(MC_PAD_L, 1, ww - MC_PAD_L, 14), 10.0f, 600u,
-                              dark ? hg_rgba(0xFFFFFFu, 0.62f) : hg_rgba(0x0A0A10u, 0.58f), 0, 2, 0, 0);
-    CHECK(hg_gfx_end(g));
-    blit_pbgra(bg, bw, bh, &sf, (int)lroundf(ox_dip * sc), (int)lroundf(oy_dip * sc));
-    hg_surf_free(&sf); free(st->title); free(st->sub); free(st->url); free(st);
-}
-
-static void render_capsule_sheet(const wchar_t *out_path, bool dark, float dpi) {
-    float sc = dpi / 96.0f, W = 948.0f, H = 548.0f;
-    int bw = (int)lroundf(W * sc), bh = (int)lroundf(H * sc);
-    uint8_t *bg = (uint8_t *)malloc((size_t)bw * bh * 4u); CHECK(bg != NULL);
-    fill_backdrop(bg, bw, bh, dark);
-    HgGfx g = { 0 }; CHECK(hg_gfx_ensure(&g));
-    // Left column: compact recording, paused, muted, and expanded hovered + saved toast.
-    render_cap_one(&g, bg, bw, bh, dpi, 12, 16, dark, 1, false, MC_F_SWITCHES, 267, 0, 0.85f, 0, 0, L"Design sync", L"", L"", L"RECORDING (LIVE WAVEFORM)");
-    render_cap_one(&g, bg, bw, bh, dpi, 12, 92, dark, 1, false, MC_F_SWITCHES | MC_F_PAUSED, 267, 0, 0, 0, 0, L"Design sync", L"", L"", L"PAUSED");
-    render_cap_one(&g, bg, bw, bh, dpi, 12, 168, dark, 1, false, MC_F_SWITCHES | MC_F_MUTED, 3725, 0, 0.65f, 0, 0, L"Design sync", L"", L"", L"MIC MUTED (1H+)");
-    render_cap_one(&g, bg, bw, bh, dpi, 12, 246, dark, 1, true, MC_F_SWITCHES | MC_F_COPIED_MD, 267, 0, 0.80f, 0, MC_TAG_STOP, L"Design sync", L"", L"", L"RECORDING (HOVER EXPANDED)");
-    // Right column: offer, offer rules, call ended, calendar reminder, auto-record, saved toast.
-    render_cap_one(&g, bg, bw, bh, dpi, 300, 16, dark, 2, false, MC_F_ON_WEB | MC_F_CAN_ALWAYS, 0, 0, 0, 0, 0, L"Design sync", L"Google Meet", L"meet.google.com", L"OFFER TO RECORD");
-    render_cap_one(&g, bg, bw, bh, dpi, 300, 96, dark, 2, true, MC_F_ON_WEB | MC_F_CAN_ALWAYS, 0, 0, 0, 0, 0, L"Design sync", L"Google Meet", L"meet.google.com", L"OFFER RULES (MORE)");
-    render_cap_one(&g, bg, bw, bh, dpi, 300, 176, dark, 3, false, 0, 1840, 22, 0, 0, 0, L"Microsoft Teams", L"", L"", L"CALL ENDED (COUNTDOWN RING)");
-    render_cap_one(&g, bg, bw, bh, dpi, 300, 256, dark, 4, false, 0, 0, 0, 0, 0, 0, L"Architecture review", L"Starts in 2 min", L"https://example.com/meet", L"CALENDAR REMINDER");
-    render_cap_one(&g, bg, bw, bh, dpi, 300, 336, dark, 6, false, 0, 0, 0, 0, 0, 0, L"Slack", L"Slack huddle", L"", L"AUTO-RECORDING");
-    render_cap_one(&g, bg, bw, bh, dpi, 636, 336, dark, 5, false, 0, 1452, 0, 0, 0.35, 0, L"Architecture review", L"", L"", L"SAVED TOAST (STAY RING)");
-    CHECK(save_png_bgra(out_path, bg, (UINT)bw, (UINT)bh));
-    free(bg); hg_gfx_free(&g);
-}
-
 static void render_all(const char *dir_utf8) {
     wchar_t dir[MAX_PATH], p[MAX_PATH];
     MultiByteToWideChar(CP_UTF8, 0, dir_utf8, -1, dir, MAX_PATH);
@@ -517,15 +367,11 @@ static void render_all(const char *dir_utf8) {
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_light_150.png", dir); render_picker_png(p, tsv, false, 144, 0, 2, NULL, false, false);
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_copied_dark_150.png", dir); render_picker_png(p, tsv, true, 144, 1, -1, NULL, false, true);
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_empty_dark_100.png", dir); render_picker_png(p, tsv, true, 96, 0, -1, L"nonexistent", false, false);
-    _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_dark_100.png", dir);  render_capsule_sheet(p, true,  96);
-    _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_dark_150.png", dir);  render_capsule_sheet(p, true,  144);
-    _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_light_100.png", dir); render_capsule_sheet(p, false, 96);
-    _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_light_150.png", dir); render_capsule_sheet(p, false, 144);
-    printf("rendered 10 PNGs into %s\n", dir_utf8);
+    printf("rendered 6 PNGs into %s\n", dir_utf8);
 }
 
 static void run_live_show(int ms) {
-    g_pp_test_headless = false; g_mc_test_headless = false;
+    g_pp_test_headless = false;
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
     g_stub_dark = true;
 #endif
@@ -535,7 +381,6 @@ static void run_live_show(int ms) {
         "um live windows 11 acrylic paste picker verification\tVS Code\t3.2 s\t0\n"
         "2\tSecond recent dictation entry for visual check.\t4m ago\tSecond recent dictation entry.\tToday\t\tSlack\t1.9 s\t0\n";
     (void)hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0);
-    (void)hex_mac_meeting_capsule_update(1, 1, MC_F_SWITCHES, 142, 0, 0.35f, (const uint8_t *)"Design sync", 11, NULL, 0, NULL, 0);
     DWORD end = GetTickCount() + (DWORD)(ms > 0 ? ms : 2000);
     while ((LONG)(end - GetTickCount()) > 0) {
         MSG m;
@@ -543,7 +388,6 @@ static void run_live_show(int ms) {
         Sleep(8);
     }
     (void)hex_mac_paste_picker_close();
-    (void)hex_mac_meeting_capsule_close();
 }
 
 int main(int argc, char **argv) {
@@ -557,7 +401,6 @@ int main(int argc, char **argv) {
     if (live_ms > 0) { run_live_show(live_ms); if (SUCCEEDED(chr)) CoUninitialize(); return 0; }
     test_glass_helpers();
     test_paste_picker_contract();
-    test_meeting_capsule_contract();
     test_handle_leaks();
     if (out_dir) render_all(out_dir);
     if (SUCCEEDED(chr)) CoUninitialize();

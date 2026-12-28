@@ -1,0 +1,121 @@
+/// Puts quick exchanges in the order they were spoken. Each side's audio is recognized in pieces of several seconds, so a
+/// short answer can fall into a pause inside a piece of the other side. The recognizer's word times show where that was.
+namespace hex
+
+/// Nobody takes longer over a word. The recognizer can stretch one over the silence after it.
+priv const ORDER_WORD_MAX_MS: u64 = 1_000
+
+priv struct OrderedMeetingLines {
+    lines: Vec<MeetingLine>
+    timed: Vec<TimedMeetingLine>
+}
+
+@budget(max_heap_allocs: 0)
+priv fn order_key(source: MeetingSource, start_ms: u64) -> u64 { start_ms * 2 + (if source is .System { 1 } else { 0 }) }
+
+@budget(max_heap_allocs: 0)
+priv fn order_word_end(w: TranscriptWord) -> u64 { std.num.min(w.t1, w.t0 + ORDER_WORD_MAX_MS) }
+
+/// Whether a value of the sorted `at` lies between `from` and `to`.
+@budget(max_heap_allocs: 0)
+priv fn order_any_between(at: [u64], from: u64, to: u64) -> bool {
+    let lo: u64 = 0
+    let hi = at.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if at[mid] <= from { lo = mid + 1 } else { hi = mid }
+    }
+    lo < at.len() && at[lo] < to
+}
+
+/// Cuts a line in two where the other side spoke during a pause in it, and sorts what comes out. No word is changed or
+/// lost. `timed` comes back cut the same way, so its keys still fit the lines.
+priv fn meeting_lines_in_order(lines: [MeetingLine], timed: [TimedMeetingLine]) -> OrderedMeetingLines {
+    let by_key: Map<u64, u64> = Map.with_capacity(timed.len())
+    for i in 0..timed.len() { by_key.insert(order_key(timed[i].key.source, timed[i].key.start_ms), i) }
+    let times_of: Vec<Option<u64>> = []
+    let remote: Vec<u64> = []
+    let mine: Vec<u64> = []
+    for l in lines {
+        let at: Option<u64> = (try by_key.get(order_key(l.source, l.start_ms))).ok()
+        let found = if at is .Some(i) && timed[i].key.matches(l) { at } else { Option<u64>.None }
+        if found is .Some(i) {
+            for w in timed[i].words {
+                let middle = (w.t0 + order_word_end(w)) / 2
+                if l.source is .System { remote.push(middle) } else { mine.push(middle) }
+            }
+        }
+        times_of.push(found)
+    }
+    remote.sort()
+    mine.sort()
+
+    let out = OrderedMeetingLines { lines: [], timed: [] }
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let .Some(t) = times_of[i] else {
+            out.lines.push(line.clone())
+            continue
+        }
+        let words = timed[t].words.view_of()
+        let others = if line.source is .System { mine.view_of() } else { remote.view_of() }
+        let cuts: Vec<bool> = []
+        let any = false
+        for k in 0..words.len() {
+            let cut = k > 0 && words[k].t0 >= order_word_end(words[k - 1]) + SPLIT_PAUSE_MS && order_any_between(others, order_word_end(words[k - 1]), words[k].t0)
+            cuts.push(cut)
+            any = any || cut
+        }
+        if !any {
+            out.lines.push(line.clone())
+            out.timed.push(timed[t].clone())
+            continue
+        }
+        let parts = cut_timed_line(line, words, cuts.view_of())
+        for p in 0..parts.len() {
+            let part = parts[p].line.clone()
+            if p == 0 { part.start_ms = line.start_ms }
+            if p + 1 < parts.len() { part.end_ms = std.num.max(part.start_ms, order_word_end(words[parts[p].to - 1])) }
+            let own: Vec<TranscriptWord> = []
+            for w in words[parts[p].from..parts[p].to] { own.push(w.clone()) }
+            out.timed.push(TimedMeetingLine { key: MeetingLineKey.of(part), words: own })
+            out.lines.push(part)
+        }
+    }
+    sort_meeting_lines_chronological(mut out.lines)
+    out
+}
+
+priv fn order_test_line(source: MeetingSource, start_ms: u64, end_ms: u64, words: [TranscriptWord]) -> (MeetingLine, TimedMeetingLine) {
+    let texts: Vec<str> = []
+    let own: Vec<TranscriptWord> = []
+    for w in words {
+        texts.push(w.text.clone())
+        own.push(w.clone())
+    }
+    let line = MeetingLine.new(source, start_ms, end_ms, join_words(texts.view_of()))
+    (line, TimedMeetingLine { key: MeetingLineKey.of(line), words: own })
+}
+
+priv fn order_test_word(t0: u64, t1: u64, text: str) -> TranscriptWord { TranscriptWord { t0, t1, text: text.clone() } }
+
+test "meetings: a short answer goes where it was said, not after the whole piece it interrupts" {
+    // The last word before the pause is stretched over it, as the recognizer does without a full stop.
+    let (them, them_words) = order_test_line(.System, 900, 9_000, [
+        order_test_word(1_000, 1_300, "Not"), order_test_word(1_300, 6_900, "yet"), order_test_word(7_000, 7_400, "Thanks."), order_test_word(7_600, 8_000, "Bye."),
+    ])
+    let (me, my_words) = order_test_line(.Microphone, 3_000, 5_000, [order_test_word(3_100, 3_500, "No"), order_test_word(3_500, 4_200, "problem.")])
+    let got = meeting_lines_in_order([them.clone(), me.clone()], [them_words.clone(), my_words.clone()])
+    let texts = got.lines.map { l => l.text.clone() }
+    assert texts == ["Not yet", "No problem.", "Thanks. Bye."]
+    assert got.lines[0].start_ms == 900 && got.lines[0].end_ms == 2_300 && got.lines[2].start_ms == 7_000 && got.lines[2].end_ms == 9_000
+    // A second look at the same meeting finds nothing left to cut.
+    let again = meeting_lines_in_order(got.lines.view_of(), got.timed.view_of())
+    assert again.lines == got.lines && again.timed.len() == 3
+
+    // Without an answer in it, a pause stays inside its line, and so does one the word times don't cover.
+    let alone = meeting_lines_in_order([them.clone()], [them_words, my_words])
+    assert alone.lines.len() == 1 && alone.lines[0] == them
+    let untimed = meeting_lines_in_order([them.clone(), me], [])
+    assert untimed.lines.len() == 2 && untimed.lines[0] == them && untimed.timed.len() == 0
+}

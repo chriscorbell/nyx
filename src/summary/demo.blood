@@ -9,6 +9,8 @@ priv enum SummaryShot {
     /// They can be written, but haven't been.
     Ready
     NoModel
+    /// The model is on its way.
+    Fetching
 }
 
 pub fn SummaryShot.parse(tok: str) -> Option<SummaryShot> {
@@ -17,6 +19,7 @@ pub fn SummaryShot.parse(tok: str) -> Option<SummaryShot> {
         "notes-writing" => .Some(.Writing)
         "notes-ready" => .Some(.Ready)
         "notes-no-model" => .Some(.NoModel)
+        "notes-fetching" => .Some(.Fetching)
         _ => .None
     }
 }
@@ -102,9 +105,14 @@ priv fn apply_summary_demo(mut st: HistoryUiState, shot: SummaryShot, now_ms: u6
     st.meetings.set_items(move items)
     st.meetings.selected_idx = 0
     st.meetings.summary.can_write = true
-    st.meetings.summary.has_model = !(shot is .NoModel)
+    st.meetings.summary.has_model = !(shot is .NoModel || shot is .Fetching)
+    if shot is .Fetching {
+        st.meetings.summary.fetch = .Going
+        st.meetings.summary.fetched = 34
+    }
     if shot is .Writing {
         st.meetings.summary.writing = id
+        st.meetings.summary.started = true
         st.meetings.summary.percent = 40
     }
 }

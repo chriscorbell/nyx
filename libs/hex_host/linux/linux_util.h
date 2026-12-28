@@ -27,8 +27,12 @@ bool hx_has_cmd(const char *name);
 
 // Safe subprocess helpers (posix_spawnp, never /bin/sh -c; used by audio_linux.c and media_linux.c).
 int     hx_spawn_wait(char *const argv[], int timeout_ms);
+// The command speaks English, whatever the desktop's language, because Nyx reads what it says.
 ssize_t hx_spawn_capture(char *const argv[], char *out, size_t out_cap, int timeout_ms);
 bool    hx_spawn_write_stdin(char *const argv[], const uint8_t *data, size_t len, int timeout_ms);
+void    hx_sanitize_tsv(char *s);
+// One `pid\tbinary\tname\n` for each app that is listening on a microphone (mic_apps_linux.c).
+size_t  hx_scan_mic_apps(char *out, size_t cap);
 
 // Process-lifetime state anchor & optional X11/XTest dlopen helpers called by linux_*.blood.
 void     hex_mac_linux_anchor_lock(void);

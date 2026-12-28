@@ -127,6 +127,22 @@ int hx_spawn_wait(char *const argv[], int timeout_ms) {
     return wait_pid_timeout(pid, timeout_ms);
 }
 
+// This process's environment with messages in English. Free the array, not its strings.
+static char **english_environ(void) {
+    size_t n = 0;
+    while (environ[n]) n++;
+    char **env = (char **)malloc((n + 2) * sizeof(*env));
+    if (!env) return NULL;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (strncmp(environ[i], "LC_ALL=", 7) != 0 && strncmp(environ[i], "LANGUAGE=", 9) != 0) env[k++] = environ[i];
+    }
+    static char english[] = "LC_ALL=C.UTF-8";
+    env[k++] = english;
+    env[k] = NULL;
+    return env;
+}
+
 ssize_t hx_spawn_capture(char *const argv[], char *out, size_t out_cap, int timeout_ms) {
     if (!argv || !argv[0] || !out || out_cap < 2) return -1;
     out[0] = '\0';
@@ -140,7 +156,9 @@ ssize_t hx_spawn_capture(char *const argv[], char *out, size_t out_cap, int time
     (void)posix_spawn_file_actions_addclose(&fa, pfd[0]);
     (void)posix_spawn_file_actions_addclose(&fa, pfd[1]);
     pid_t pid = -1;
-    int rc = posix_spawnp(&pid, argv[0], &fa, NULL, argv, environ);
+    char **env = english_environ();
+    int rc = posix_spawnp(&pid, argv[0], &fa, NULL, argv, env ? env : environ);
+    free(env);
     posix_spawn_file_actions_destroy(&fa);
     close(pfd[1]);
     if (rc != 0 || pid <= 0) { close(pfd[0]); return -1; }

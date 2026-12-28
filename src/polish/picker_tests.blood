@@ -130,6 +130,23 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
         apply_polish_act(mut app, .Stop, mut db)
         assert app.settings.polish.chosen == slot && app.settings.polish.wanted is .None
 
+        // Meeting summaries can have the big one while dictations go on with the small one.
+        let big: Option<u64> = .Some(MODEL_SLOT_POLISH_4B)
+        polish_fetch_for_summaries(mut app, MODEL_SLOT_POLISH_4B, true, mut db)
+        assert polish_fetches(app) == big && load_text_setting(mut db, "summary_model_wanted") == .Some("qwen3.5-4b")
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_4B, DL_STATE_FAILED, mut db)
+        assert app.settings.polish.summaries_stopped && polish_fetches(app) is .None
+        polish_fetch_for_summaries(mut app, MODEL_SLOT_POLISH_4B, true, mut db)
+        let .Some(big_model) = polish_download_model(MODEL_SLOT_POLISH_4B) else { return }
+        {
+            let fd = std.sys.Fs.open(polish_model_path(home, MODEL_SLOT_POLISH_4B), .CreateNew)?
+            defer std.sys.close_quiet(move fd)
+            std.sys.Fs.truncate(fd, big_model.bytes)?
+        }
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_4B, DL_STATE_DONE, mut db)
+        assert app.settings.polish.for_summaries is .None && app.settings.polish.chosen == slot && app.settings.polish.has(MODEL_SLOT_POLISH_4B)
+        assert app.polish.model_path == polish_model_path(home, MODEL_SLOT_POLISH_2B)
+
         // Basic cleanup ends the engine and counts as an answer.
         apply_polish_act(mut app, .Pick { slot: .None }, mut db)
         assert app.polish.model_path == "" && load_text_setting(mut db, "polish_model") == .Some("")

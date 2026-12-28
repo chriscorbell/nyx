@@ -1,5 +1,5 @@
-/// Splits a remote transcript line where the speaker changes, using the recognizer's word times.
-/// Cuts only at pauses and sentence ends, and never changes, moves or drops a word.
+/// Splits a transcript line where the speaker changes, using the recognizer's word times.
+/// Cuts only at pauses and sentence ends, and never changes or drops a word.
 namespace hex
 
 priv const SPLIT_PAUSE_MS: u64 = 240
@@ -43,9 +43,8 @@ priv fn timed_meeting_words(timings_tsv: str, start_ms: u64) -> Vec<TranscriptWo
     out
 }
 
-/// Decodes the queued chunk, asking for word times when a remote line may need splitting.
-priv fn submit_meeting_chunk(asr: u64, job_id: u64, ch: PendingMeetingChunk, watching: bool) -> bool needs { hex_host.AsrHost } {
-    if !watching || !(ch.source is .System) { return submit_padded_slice(asr, job_id, ch.samples.view_of()) }
+/// Decodes the queued chunk, asking for word times too.
+priv fn submit_meeting_chunk(asr: u64, job_id: u64, ch: PendingMeetingChunk) -> bool needs { hex_host.AsrHost } {
     if ch.samples.len() == 0 { return false }
     provide { Arena } {
         let buf: [f32] = std.slice.new<f32>(offline_padded_len(ch.samples.len()), 0.0)
@@ -57,7 +56,7 @@ priv fn submit_meeting_chunk(asr: u64, job_id: u64, ch: PendingMeetingChunk, wat
 /// Moves the word times of the chunk just decoded next to the line it became.
 priv fn meeting_keep_word_times(mut sp: LiveMeetingSpeakers, line: MeetingLine, audio_ms: u64) {
     let tsv = std.mem.take(mut sp.timings_tsv)
-    if tsv.len() == 0 || !(line.source is .System) { return }
+    if tsv.len() == 0 { return }
     sp.timed.push(TimedMeetingLine { key: MeetingLineKey.of(line), words: timed_meeting_words(tsv, audio_ms) })
 }
 
@@ -118,25 +117,42 @@ priv fn join_words(words: [str]) -> str {
     out
 }
 
-/// Cuts `line` at every pause and sentence end whose words on both sides are still in the shown text.
-priv fn split_timed_line(line: MeetingLine, words: [TranscriptWord]) -> Vec<MeetingLine> {
+/// Part of a line, and which of its timed words are in it.
+priv struct TimedPiece {
+    line: MeetingLine
+    from: u64
+    to: u64
+}
+
+/// Cuts `line` before each word that `cuts` marks, where the words on both sides are still in the shown text.
+priv fn cut_timed_line(line: MeetingLine, words: [TranscriptWord], cuts: [bool]) -> Vec<TimedPiece> {
     let shown = std.text.split_whitespace(line.text)
     let at = match_words(words, shown.view_of())
-    let out: Vec<MeetingLine> = []
+    let out: Vec<TimedPiece> = []
     let from: u64 = 0
+    let word_from: u64 = 0
     let from_ms = if words.len() > 0 { std.num.clamp(words[0].t0, line.start_ms, line.end_ms) } else { line.start_ms }
     for i in 1..words.len() {
-        let before = words[i - 1]
-        let paused = words[i].t0 >= before.t1 + SPLIT_PAUSE_MS
-        if !paused && !ends_sentence(before.text) { continue }
+        if !cuts[i] { continue }
         let .Some(last) = at[i - 1] else { continue }
         if at[i] != .Some(last + 1) || last < from { continue }
-        out.push(MeetingLine.new(line.source, from_ms, std.num.max(from_ms, before.t1), join_words(shown[from..last + 1])))
+        let part = MeetingLine.new(line.source, from_ms, std.num.max(from_ms, words[i - 1].t1), join_words(shown[from..last + 1]))
+        out.push(TimedPiece { line: part, from: word_from, to: i })
         from = last + 1
+        word_from = i
         from_ms = std.num.min(words[i].t0, line.end_ms)
     }
-    if out.len() == 0 { return [line.clone()] }
-    out.push(MeetingLine.new(line.source, from_ms, line.end_ms, join_words(shown[from..shown.len()])))
+    if out.len() == 0 { return [TimedPiece { line: line.clone(), from: 0, to: words.len() }] }
+    out.push(TimedPiece { line: MeetingLine.new(line.source, from_ms, line.end_ms, join_words(shown[from..shown.len()])), from: word_from, to: words.len() })
+    out
+}
+
+/// Cuts `line` at every pause and sentence end whose words on both sides are still in the shown text.
+priv fn split_timed_line(line: MeetingLine, words: [TranscriptWord]) -> Vec<MeetingLine> {
+    let cuts: Vec<bool> = []
+    for i in 0..words.len() { cuts.push(i > 0 && (words[i].t0 >= words[i - 1].t1 + SPLIT_PAUSE_MS || ends_sentence(words[i - 1].text))) }
+    let out: Vec<MeetingLine> = []
+    for p in cut_timed_line(line, words, cuts.view_of()) { out.push(p.line.clone()) }
     out
 }
 

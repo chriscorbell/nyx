@@ -445,6 +445,8 @@ pub struct LiveMeetingRuntime {
     priv live_lines_rev: u64 = 0
     priv live_synced_rev: u64 = 0
     priv live_synced_items_rev: u64 = 0
+    /// How many lines the page shows of them.
+    priv live_synced_len: u64 = 0
     priv last_sys_text: str = ""
     priv last_mic_text: str = ""
     priv last_detect_ms: u64 = 0
@@ -701,7 +703,7 @@ priv fn drive_meeting_asr(mut rt: LiveMeetingRuntime, asr: u64, dictation_active
     rt.decode_error = .None
     if meeting_ensure_front_loaded(mut rt) {
         let id = generation + 1
-        if submit_meeting_chunk(asr, id, rt.pending_chunks[0], rt.speakers.watching_teams && rt.speakers.evidence.len() > 0) {
+        if submit_meeting_chunk(asr, id, rt.pending_chunks[0]) {
             generation = id
             rt.in_flight = .Some(id)
             rt.decode_deadline = now_ns + 90_000_000_000

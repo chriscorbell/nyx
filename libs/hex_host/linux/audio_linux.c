@@ -407,7 +407,7 @@ uint64_t hex_mac_audio_route_gen(void) {
     return atomic_load_explicit(&g_route_gen, memory_order_acquire);
 }
 
-static void sanitize_tsv(char *s) {
+void hx_sanitize_tsv(char *s) {
     for (; *s; s++) if (*s == '\t' || *s == '\n' || *s == '\r') *s = ' ';
 }
 
@@ -434,9 +434,9 @@ uint64_t hex_mac_audio_list_inputs(uint8_t *out, uint64_t out_cap) {
                         size_t nl = strlen(name);
                         bool is_mon = (nl > 8 && strcmp(name + nl - 8, ".monitor") == 0);
                         if (!is_mon) {
-                            sanitize_tsv(name);
+                            hx_sanitize_tsv(name);
                             if (!desc[0]) hx_strlcpy(desc, name, sizeof(desc));
-                            sanitize_tsv(desc);
+                            hx_sanitize_tsv(desc);
                             int is_def = (def_src[0] && strcmp(name, def_src) == 0) ? 1 : 0;
                             int is_bt = (strstr(name, "bluez") != NULL) ? 1 : 0;
                             int is_bi = (strstr(name, "pci-") != NULL || strstr(name, "platform-") != NULL) ? 1 : 0;
@@ -465,7 +465,7 @@ uint64_t hex_mac_audio_list_inputs(uint8_t *out, uint64_t out_cap) {
     return 0;
 }
 
-// ---- System-audio monitor capture (meetings) & active mic apps ----
+// ---- System-audio monitor capture (meetings) ----
 
 uint64_t hex_mac_sys_audio_auth(void) {
     // Matches meeting_mac.m: 2 = granted, 1 = denied, 0 = unavailable/not-determined.
@@ -489,52 +489,6 @@ uint64_t hex_mac_sys_audio_sample_rate(uint64_t h) { return hex_mac_audio_sample
 uint64_t hex_mac_sys_audio_drain(uint64_t h, float *out, uint64_t cap) { return hex_mac_audio_drain(h, out, cap); }
 uint64_t hex_mac_sys_audio_dropped(uint64_t h) { return hex_mac_audio_dropped(h); }
 uint64_t hex_mac_sys_audio_close(uint64_t h) { return hex_mac_audio_close(h); }
-
-static void extract_quoted_prop(const char *line, char *out, size_t cap) {
-    const char *q1 = strchr(line, '"');
-    if (!q1) return;
-    q1++;
-    const char *q2 = strrchr(q1, '"');
-    if (!q2 || q2 <= q1) return;
-    size_t n = (size_t)(q2 - q1);
-    if (n >= cap) n = cap - 1;
-    memcpy(out, q1, n);
-    out[n] = '\0';
-    sanitize_tsv(out);
-}
-
-uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap) {
-    if (!out || out_cap == 0 || !hx_has_cmd("pactl")) return 0;
-    char *raw = (char *)malloc(32768);
-    if (!raw) return 0;
-    char *argv[] = { "pactl", "list", "source-outputs", NULL };
-    ssize_t rn = hx_spawn_capture(argv, raw, 32768, 800);
-    if (rn <= 0) { free(raw); return 0; }
-    char res[8192];
-    size_t pos = 0;
-    char pid[32] = { 0 }, bin[128] = { 0 }, name[128] = { 0 };
-    pid_t self = getpid();
-    char *save = NULL;
-    for (char *line = strtok_r(raw, "\n", &save); ; line = strtok_r(NULL, "\n", &save)) {
-        if (!line || strncmp(line, "Source Output #", 15) == 0) {
-            long p = pid[0] ? strtol(pid, NULL, 10) : 0;
-            if (p > 0 && (pid_t)p != self) {
-                int w = snprintf(res + pos, sizeof(res) - pos, "%ld\t%s\t%s\n",
-                                 p, bin[0] ? bin : name, name[0] ? name : bin);
-                if (w > 0 && pos + (size_t)w < sizeof(res)) pos += (size_t)w;
-            }
-            pid[0] = bin[0] = name[0] = '\0';
-        }
-        if (!line) break;
-        while (*line == ' ' || *line == '\t') line++;
-        if (strncmp(line, "application.process.id = ", 25) == 0) extract_quoted_prop(line, pid, sizeof(pid));
-        else if (strncmp(line, "application.process.binary = ", 29) == 0) extract_quoted_prop(line, bin, sizeof(bin));
-        else if (strncmp(line, "application.name = ", 19) == 0) extract_quoted_prop(line, name, sizeof(name));
-    }
-    free(raw);
-    res[pos] = '\0';
-    return hx_write_utf8(res, out, out_cap);
-}
 
 // ---- PCM output playback ----
 

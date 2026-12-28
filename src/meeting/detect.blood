@@ -12,6 +12,8 @@ priv const DETECT_MAX_OBS_GAP_MS: u64 = 10_000
 priv const DETECT_ABSENT_RESET_MS: u64 = 60_000
 priv const DETECT_CALL_ENDED_MS: u64 = 3_000
 priv const DETECT_AUTO_STOP_GRACE_MS: u64 = 30_000
+/// Stands for every call in a browser, among the settings for each app.
+priv const MEETING_BROWSER_KEY: str = "browser"
 
 @derive(Eq, Show)
 priv struct ActiveMicApp {
@@ -19,7 +21,10 @@ priv struct ActiveMicApp {
     bundle_id: str
     canonical_key: str
     display_name: str
+    /// A browser on a page that isn't a known call.
     is_browser: bool
+    /// Runs in a browser, on whatever page.
+    in_browser: bool = false
 }
 
 /// Maps a lowercased Windows `.exe` name to its canonical provider key, display label, and browser flag.
@@ -62,6 +67,12 @@ priv fn canonicalize_linux_bin_provider(low: str) -> Option<(str, str, bool)> {
         "google-chrome" | "chrome" | "chromium" | "chromium-browser" => .Some(("com.google.Chrome", "Chrome", true))
         "firefox" | "firefox-bin" | "firefox-esr" => .Some(("org.mozilla.firefox", "Firefox", true))
         "zen" | "zen-bin" => .Some(("app.zen-browser.zen", "Zen", true))
+        "msedge" | "microsoft-edge" => .Some(("com.microsoft.edgemac", "Edge", true))
+        "vivaldi" | "vivaldi-bin" => .Some(("com.vivaldi.Vivaldi", "Vivaldi", true))
+        "opera" => .Some(("com.operasoftware.Opera", "Opera", true))
+        "signal-desktop" => .Some(("org.whispersystems.signal-desktop", "Signal", false))
+        "telegram" | "telegram-desktop" => .Some(("ru.keepcoder.Telegram", "Telegram", false))
+        "ciscocollabhost" | "webex" => .Some(("com.webex.meetingmanager", "Webex", false))
         _ => .None
     }
 }
@@ -158,6 +169,7 @@ priv fn parse_active_mic_apps_tsv(tsv: str) -> Vec<ActiveMicApp> {
                                 canonical_key: ckey,
                                 display_name: label,
                                 is_browser: is_br,
+                                in_browser: is_br,
                             })
                         }
                     }
@@ -215,15 +227,30 @@ priv fn canonicalize_provider_site_key(key: str) -> str {
     if t == "teams.live.com" || t == "teams.microsoft.com" {
         return "com.microsoft.teams2"
     }
+    // The browsers share one setting. It used to be kept under the name of one of them.
+    if meeting_is_unknown_browser_key(t) { return MEETING_BROWSER_KEY }
     t.clone()
 }
 
 pub fn MeetingSettings.policy_for(s: MeetingSettings, key: str) -> MeetingPolicy {
+    s.own_policy_for(key) ?? s.default_policy
+}
+
+/// What was chosen for this app or site itself, if anything.
+pub fn MeetingSettings.own_policy_for(s: MeetingSettings, key: str) -> Option<MeetingPolicy> {
     let ck = canonicalize_provider_site_key(key)
     for p in s.providers {
-        if canonicalize_provider_site_key(p.key) == ck { return p.policy }
+        if canonicalize_provider_site_key(p.key) == ck { return .Some(p.policy) }
     }
-    s.default_policy
+    .None
+}
+
+/// What to do about a call. One in a browser follows its site's setting, then the one for browser calls.
+/// A page that may not be a call at all is never recorded without asking.
+pub fn MeetingSettings.policy_for_app(s: MeetingSettings, app: ActiveMicApp) -> MeetingPolicy {
+    let own = s.own_policy_for(app.canonical_key)
+    let policy = if own is .None && app.in_browser { s.policy_for(MEETING_BROWSER_KEY) } else { own ?? s.default_policy }
+    if app.is_browser && policy is .AlwaysRecord { .Ask } else { policy }
 }
 
 /// Updates `default_policy`, moving any provider entries that followed the previous default
@@ -512,8 +539,7 @@ pub fn MeetingDetector.observe(
     let picked: Option<ActiveMicApp> = .None
     for a in apps {
         if a.canonical_key != d.snoozed_key {
-            let pol = settings.policy_for(a.canonical_key)
-            if !(pol is .NeverOffer) {
+            if !(settings.policy_for_app(a) is .NeverOffer) {
                 picked = .Some(a.clone())
                 break
             }
@@ -545,7 +571,7 @@ pub fn MeetingDetector.observe(
         bundle_id: app.bundle_id.clone(),
         is_browser: app.is_browser,
     }
-    match settings.policy_for(app.canonical_key) {
+    match settings.policy_for_app(app) {
         MeetingPolicy.AlwaysRecord => {
             d.candidate_key = ""
             .AutoRecord { candidate: cand }

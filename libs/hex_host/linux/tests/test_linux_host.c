@@ -465,7 +465,8 @@ static void test_spawn_write_stdin_and_mic_apps(void) {
     assert(dt_ms < 2000uLL);
     free(big);
 
-    // 4. hex_mac_active_mic_apps must not leak bin/name from a pid-less Source Output block.
+    // 4. The apps on the microphone: nothing leaks from an app without a process, one that paused its stream doesn't
+    // count, and the desktop's language makes no difference.
     char tmpl[] = "/tmp/bh-pactl-XXXXXX";
     char *dir = mkdtemp(tmpl);
     assert(dir != NULL);
@@ -474,6 +475,7 @@ static void test_spawn_write_stdin_and_mic_apps(void) {
     FILE *fp = fopen(script, "w");
     assert(fp != NULL);
     fputs("#!/bin/sh\n"
+          "[ \"$LC_ALL\" = C.UTF-8 ] && [ -z \"$LANGUAGE\" ] || exit 1\n"
           "cat <<'EOF'\n"
           "Source Output #1\n"
           "\tProperties:\n"
@@ -483,16 +485,26 @@ static void test_spawn_write_stdin_and_mic_apps(void) {
           "\tProperties:\n"
           "\t\tapplication.process.id = \"999999\"\n"
           "\t\tapplication.name = \"Fresh App\"\n"
+          "Source Output #3\n"
+          "\tCorked: yes\n"
+          "\tProperties:\n"
+          "\t\tapplication.process.id = \"999998\"\n"
+          "\t\tapplication.name = \"Paused App\"\n"
           "EOF\n", fp);
     fclose(fp);
     assert(chmod(script, 0700) == 0);
 
     char *saved_path = path_put_first(dir);
 
-    uint8_t out[512] = { 0 };
-    uint64_t n = hex_mac_active_mic_apps(out, sizeof(out) - 1);
-    out[n] = '\0';
-    assert(strcmp((const char *)out, "999999\tFresh App\tFresh App\n") == 0);
+    char out[512];
+    assert(setenv("LANGUAGE", "de", 1) == 0);
+    size_t n = hx_scan_mic_apps(out, sizeof(out));
+    assert(n == strlen(out) && strcmp(out, "999999\tFresh App\tFresh App\n") == 0);
+    // The app's loop gets it from a thread.
+    uint8_t later[512] = { 0 };
+    for (int i = 0; i < 200 && hex_mac_active_mic_apps(later, sizeof(later) - 1) == 0; i++) (void)usleep(10000);
+    assert(strcmp((const char *)later, out) == 0);
+    assert(unsetenv("LANGUAGE") == 0);
 
     path_restore(saved_path);
     assert(unlink(script) == 0);
