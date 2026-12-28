@@ -1,5 +1,5 @@
 /// Pure-Blood Linux clipboard snapshot/restore (`wl-copy`/`wl-paste` on Wayland, `xclip`/`xsel` on
-/// X11), terminal-aware paste injection (`wtype`/`ydotool` on Wayland, `XTest` via `LinuxShim` /
+/// X11), terminal-aware paste injection (`wtype` / RemoteDesktop portal / `ydotool` on Wayland, `XTest` via `LinuxShim` /
 /// `xdotool` on X11), and honest AX/window-title hooks (replaces `linux/paste_linux.c`).
 ///
 /// Snapshot handles are generational, type-tagged `std.hot` shared boxes (`LinuxPbSnapshot`),
@@ -357,7 +357,7 @@ pub fn linux_pb_read_text(mut out: [u8]) -> u64 {
     }
 }
 
-// ---- Key injection (wtype / ydotool / XTest / xdotool) ----
+// ---- Key injection (wtype / RemoteDesktop portal / ydotool / XTest / xdotool) ----
 
 /// Presses Ctrl+V, or Ctrl+Shift+V for terminals.
 priv fn linux_send_paste(shift: bool) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim } {
@@ -378,6 +378,8 @@ priv fn linux_send_paste(shift: bool) -> u64 needs { std.sys.Env, std.sys.Fs, st
             args.push("ctrl")
             if linux_spawn_wait("wtype", args.view_of(), 2000) { return 1 }
         }
+        // Prefer the XDG RemoteDesktop portal over ydotool on KWin/GNOME: it needs no extra daemon.
+        if LinuxShim.portal_chord(1, if shift { 1 } else { 0 }, 47, 0x0076) != 0 { return 1 }
         if linux_has_cmd("ydotool") {
             let args: Vec<str> = ["key", "29:1"]
             if shift { args.push("42:1") }
@@ -412,9 +414,9 @@ pub fn linux_send_cmd_v() -> u64 {
 @target(os: "linux")
 @export("hex_mac_ax_trusted")
 pub fn linux_ax_trusted() -> u64 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, LinuxShim } {
         if linux_is_wayland() {
-            return if linux_has_cmd("wtype") || linux_has_cmd("ydotool") { 1 } else { 0 }
+            return if linux_has_cmd("wtype") || linux_has_cmd("ydotool") || LinuxShim.portal_paste_available() != 0 { 1 } else { 0 }
         }
         if linux_is_x11() { 1 } else { 0 }
     }
