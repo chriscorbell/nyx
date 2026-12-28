@@ -153,11 +153,9 @@ priv fn mcap_collect_hits(st: MeetingCapsuleState, bw: f32, bh: f32, centered: b
         if !st.url.is_empty() {
             hits.push(CapHit { rect: mcap_take_right(mut rx, pr.y + MCAP_PAD, mcap_btn_w("Join", m.btn_join_w, 24.0, sc), MCAP_ROW_H, MCAP_PAD), tag: MCAP_TAG_JOIN })
         }
-    } else if st.kind == MCAP_KIND_AUTO_REC {
-        let cx0 = if right { pr.x + pr.w - st.target_w } else { pr.x }
-        let rx = cx0 + st.target_w - MCAP_PAD
+    } else if st.kind == MCAP_KIND_NO_SOUND {
+        let rx = (if right { pr.x + pr.w } else { pr.x + st.target_w }) - MCAP_PAD
         hits.push(CapHit { rect: mcap_take_right(mut rx, pr.y + MCAP_PAD, MCAP_ROW_H, MCAP_ROW_H, MCAP_PAD), tag: MCAP_TAG_DISMISS })
-        hits.push(CapHit { rect: mcap_take_right(mut rx, pr.y + MCAP_PAD, mcap_btn_w("Stop", m.btn_stop_w, 24.0, sc), MCAP_ROW_H, MCAP_PAD), tag: MCAP_TAG_STOP })
     }
     hits
 }
@@ -741,23 +739,15 @@ priv fn mcap_paint_body(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Mee
         if has_sub {
             push_text(mut fb, mut tb, text_line(lx, pr.y + 30.5, lw, SYS_FONT_MICRO), clip, system_truncate_w(st.subtitle, lw, SYS_FONT_MICRO, sc), SYS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, c_muted)
         }
-    } else if st.kind == MCAP_KIND_AUTO_REC {
+    } else if st.kind == MCAP_KIND_NO_SOUND {
         let cx0 = if right { pr.x + pr.w - st.target_w } else { pr.x }
-        mcap_draw_app_tile(mut fb, ui.Rect.new(cx0 + MCAP_ICON_INSET, pr.y + MCAP_ICON_INSET, MCAP_ICON_TILE, MCAP_ICON_TILE), clip, 6.0, "${st.title} ${st.subtitle}", dark, pal, op)
+        fb.quads.push(ui.engine.quad(ui.Rect.new(cx0 + MCAP_REST_PX, pr.y + (MCAP_BANNER_H - MCAP_DOT_SIZE) * 0.5, MCAP_DOT_SIZE, MCAP_DOT_SIZE), clip, ui.engine.QUAD_RECT, 0u32, MCAP_DOT_SIZE * 0.5, 0.0, pal.warning, ui.Color.clear(), 0.0, 0.0, 0.0, op))
         let rx = cx0 + st.target_w - MCAP_PAD
         let dr = mcap_take_right(mut rx, pr.y + MCAP_PAD, MCAP_ROW_H, MCAP_ROW_H, MCAP_PAD)
         mcap_draw_dismiss(mut fb, dr, clip, dark, false, st, pal, op)
-        let sr = mcap_take_right(mut rx, pr.y + MCAP_PAD, mcap_btn_w("Stop", m.btn_stop_w, 24.0, sc), MCAP_ROW_H, MCAP_PAD)
-        mcap_draw_btn(mut fb, mut tb, sr, clip, "Stop", MCAP_ROW_RADIUS, .Neutral, dark, MCAP_TAG_STOP, st, pal, op)
-        let lx = cx0 + MCAP_ICON_INSET + MCAP_ICON_TILE + MCAP_BODY_GAP
+        let lx = cx0 + MCAP_REST_PX + MCAP_DOT_SIZE + MCAP_BODY_GAP
         let lw = hex_dsp.f32_max(20.0, rx + MCAP_PAD - MCAP_BODY_GAP - lx)
-        let sub = mcap_auto_subtitle(if !st.subtitle.is_empty() { st.subtitle } else { st.title })
-        let has_sub = !sub.is_empty()
-        let cy = pr.y + (if has_sub { 15.0 } else { MCAP_BANNER_H * 0.5 })
-        fb.quads.push(ui.engine.quad(ui.Rect.new(lx, cy - 3.0, 6.0, 6.0), clip, ui.engine.QUAD_RECT, 0u32, 3.0, 0.0, pal.danger, ui.Color.clear(), 0.0, 0.0, 0.0, op))
-        push_text(mut fb, mut tb, text_line(lx + 12.0, cy, hex_dsp.f32_max(10.0, lw - 12.0), SYS_FONT_BODY), clip, "Recording", SYS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, c_text)
-        if has_sub {
-            push_text(mut fb, mut tb, text_line(lx, pr.y + 30.5, lw, SYS_FONT_MICRO), clip, system_truncate_w(sub, lw, SYS_FONT_MICRO, sc), SYS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, c_muted)
-        }
+        push_text(mut fb, mut tb, text_line(lx, pr.y + 15.0, lw, SYS_FONT_BODY), clip, st.title, SYS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, c_text)
+        push_text(mut fb, mut tb, text_line(lx, pr.y + 30.5, lw, SYS_FONT_MICRO), clip, st.subtitle, SYS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, c_muted)
     }
 }

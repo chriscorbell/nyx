@@ -41,11 +41,6 @@ static CGFloat cap_timer_width(uint64_t secs) {
     uint64_t extra = 0; for (uint64_t t = h; t >= 10u; t /= 10u) extra++;
     return 50.0 + (CGFloat)extra * 8.0;
 }
-static NSString *cap_auto_subtitle(NSString *raw) {
-    NSString *s = [raw ?: @"" stringByReplacingOccurrencesOfString:@" call \u2014 " withString:@" \u00B7 "];
-    s = [s stringByReplacingOccurrencesOfString:@" \u2014 " withString:@" \u00B7 "];
-    return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-}
 static NSString *cap_call_ended_title(NSString *raw) {
     NSString *t = [(raw ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (t.length == 0) return @"Call ended";
@@ -80,7 +75,10 @@ static NSSize cap_compute_size(uint64_t kind, BOOL expanded, uint64_t flags, uin
     if (kind == 3) return NSMakeSize(452.0, kCapBannerH);
     if (kind == 4) return NSMakeSize(512.0, kCapBannerH);
     if (kind == 5) return NSMakeSize(kCapPanelW, 122.0);
-    if (kind == 6) return NSMakeSize(292.0, kCapBannerH);
+    if (kind == 6) {
+        CGFloat textW = fmax(cap_measure_w(title, cap_font(13.0, NSFontWeightMedium, NO), -0.04), cap_measure_w(subtitle, cap_font(11.0, NSFontWeightRegular, NO), 0.05));
+        return NSMakeSize(ceil(kCapRestPx + 6.0 + kCapBodyGap + textW + 2.0 + kCapBodyGap + kCapRowH + kCapPad), kCapBannerH);
+    }
     return NSMakeSize(150.0, kCapHeaderH);
 }
 static CGFloat cap_field_width_for(uint64_t kind, CGFloat pillW, uint64_t elapsed_sec) {
@@ -389,18 +387,13 @@ typedef struct {
         [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY + step, rw, kCapRowH), kCapTagCopy, cMd ? kCapIconCheck : kCapIconCopy, cMd ? "Copied" : "Copy transcript", NO, NO, cMd, NO } ctx:ctx alpha:1.0];
     } else if (_kind == 6) {
         CGFloat fullW = _targetSize.width, cx0 = right ? (px + aw - fullW) : px;
-        cap_draw_app_tile(ctx, NSMakeRect(cx0 + kCapIconInset, py + kCapIconInset, kCapIconTile, kCapIconTile), [NSString stringWithFormat:@"%@ %@", _titleText, _subtitleText], dark, hair);
-        CGFloat rx = cx0 + fullW - kCapPad - kCapRowH;
+        CGContextSetFillColorWithColor(ctx, (dark ? cap_rgb(235, 163, 36, 1.0) : cap_rgb(186, 108, 0, 1.0)).CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx0 + kCapRestPx, py + (kCapBannerH - 6.0) * 0.5, 6.0, 6.0));
+        CGFloat lx = cx0 + kCapRestPx + 6.0 + kCapBodyGap, rx = cx0 + fullW - kCapPad - kCapRowH;
         [self drawDismiss:ctx rect:NSMakeRect(rx, py + kCapPad, kCapRowH, kCapRowH) dark:dark fillRest:NO];
-        rx -= kCapPad;
-        [self pushBtnRight:&rx y:py + kCapPad label:@"Stop" primary:NO dark:dark tag:kCapTagStop ctx:ctx hair:hair addHit:YES];
-        CGFloat lx = cx0 + kCapIconInset + kCapIconTile + kCapBodyGap, lw = rx + kCapPad - kCapBodyGap - lx;
-        NSString *sub = cap_auto_subtitle(_subtitleText.length > 0 ? _subtitleText : _titleText);
-        CGFloat y0 = py + (sub.length > 0 ? 4.5 : 10.5);
-        CGContextSetFillColorWithColor(ctx, (dark ? cap_rgb(237, 114, 111, 1.0) : cap_rgb(186, 50, 58, 1.0)).CGColor);
-        CGContextFillEllipseInRect(ctx, CGRectMake(lx, y0 + 7.0, 6.0, 6.0));
-        cap_draw_text(@"Recording", NSMakeRect(lx + 12.0, y0, lw - 12.0, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
-        if (sub.length > 0) cap_draw_text(sub, NSMakeRect(lx, y0 + 20.0, lw, 12.0), fSmall, cFaint, 0.05, NSTextAlignmentLeft);
+        CGFloat lw = rx - kCapBodyGap - lx;
+        cap_draw_text(_titleText, NSMakeRect(lx, py + 4.5, lw, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
+        cap_draw_text(_subtitleText, NSMakeRect(lx, py + 24.5, lw, 12.0), fSmall, cFaint, 0.05, NSTextAlignmentLeft);
     } else if (_kind == 3) {
         CGFloat fullW = _targetSize.width, cx0 = right ? (px + aw - fullW) : px;
         BOOL hasCd = (_countdownRem > 0.0);

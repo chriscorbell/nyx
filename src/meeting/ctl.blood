@@ -181,7 +181,9 @@ priv fn step_meeting_calendar_and_capsule(
             MeetingCapsuleAction.TogglePause => if app.meetings.menu_state is .Recording { app.meetings.paused = !app.meetings.paused }
             MeetingCapsuleAction.ToggleMicMute => if app.meetings.menu_state is .Recording { app.meetings.mic_muted = !app.meetings.mic_muted }
             MeetingCapsuleAction.Dismiss => {
-                if app.meetings.active_offer is .Some {
+                if app.meetings.menu_state is .Recording {
+                    app.meetings.speakers.silent.dismiss()
+                } else if app.meetings.active_offer is .Some {
                     apply_meeting_ui_action(mut app, .DismissOffer, now_ns, mut db)
                 } else if app.meetings.active_reminder.clone() is .Some(ev) {
                     app.meetings.dismissed_reminders.push(ev.id.clone())
@@ -291,6 +293,10 @@ priv fn step_meeting_calendar_and_capsule(
             countdown_sec = meeting_countdown_sec(app.meetings.call_ended_deadline_ns, now_ns)
             let app_name = if app.meetings.call_ended_app.len() > 0 { app.meetings.call_ended_app.clone() } else { rt_title.clone() }
             title = if app_name.len() > 0 { "${app_name} call ended" } else { "Call ended" }
+        } else if app.meetings.speakers.silent.warns() {
+            kind = MCAP_KIND_NO_SOUND
+            title = "No sound from the call"
+            subtitle = silent_call_hint(app.meetings.sys_tap_handle != 0)
         } else if app.meetings.settings.show_recording_indicator {
             kind = 1
             title = rt_title.clone()
