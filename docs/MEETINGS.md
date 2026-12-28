@@ -1,20 +1,36 @@
-# Meetings on Mac
+# Meetings
 
-Open **Meetings…** in the Nyx menu bar. Allow **Microphone** for your side and **System audio** for the other side. **Record Now** starts a single recording. **Enable Meetings** also lets Nyx detect calls. It asks before recording by default. You can change that choice per app.
+Open **Meetings…** from the Nyx icon in the menu bar or tray. On a Mac, allow **Microphone** for your side and **System audio** for the other side. **Record Now** starts a single recording. **Enable Meetings** also lets Nyx notice calls. By default it asks before recording. You can change that for Slack, Zoom, Microsoft Teams and calls in a browser.
 
 A recording you start yourself during a call, or up to a minute before one, takes the name of the call app and ends with the call too.
 
-While recording, choose **Stop Meeting Recording** in the menu bar or Stop in Meetings. You can dictate during a call. Dictation takes priority on the recognizer while both meeting tracks continue recording.
+While recording, a small pill in the corner of the screen shows the time. Point at it to stop, pause or mute your microphone, or drag it to another corner. You can also choose **Stop Meeting Recording** in the menu, or Stop in Meetings. You can dictate during a call. Dictation takes priority on the recognizer while both meeting tracks continue recording.
+
+### Which calls it notices
+
+Nyx notices a call when one of these apps starts using the microphone.
+
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| Slack, Zoom, Teams and other call apps | Yes | Yes | Yes |
+| Calls in a browser | Named after the site, such as Google Meet | Named after the site | Named after the browser, after 20 seconds |
+| Keeps the pill out of a shared screen | Yes | Yes | No |
+
+On Linux this needs `pactl`, which comes with `pulseaudio-utils`. On a page Nyx doesn't recognize it always asks, even if browser calls are set to record.
 
 ## Find a recording
 
-Search in Meetings, open a result, then copy the Markdown or reveal the files in Finder. **You** comes from the microphone. **Them** covers the system mix, including other apps playing audio.
+Search in Meetings, open a result, then copy the Markdown or show the files in their folder. **You** comes from the microphone. **Them** covers everything else the computer plays, including other apps.
 
-In a Slack huddle or a Microsoft Teams call on a Mac, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the active-speaker outline from the call window, so it needs **Accessibility** access, and the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While both are minimized, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
+When two people talk in quick turns, a line is split where the other side answered, so the transcript reads in the order things were said.
+
+In a Slack huddle or a Microsoft Teams call, on a Mac only for now, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the active-speaker outline from the call window, so it needs **Accessibility** access, and the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While both are minimized, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
 
 ## Summaries
 
-On a Mac with Apple silicon, Nyx writes a summary when a call ends: a title, a short overview, who will do what, what was decided, and the key points. The **Qwen3.5 4B** writing model does this on your computer, so choose it in **General** first. Nothing leaves your Mac. Summaries are for meetings in English.
+Nyx writes a summary when a call ends: a title, a short overview, who will do what, what was decided, and the key points. The **Qwen3.5 4B** writing model does this on your computer, and nothing leaves it. If you dictate with a smaller model, the meeting page offers to download this one just for summaries (2.8 GB). Summaries are for meetings in English, and don't work on Intel Macs.
+
+On our test Mac, 45-minute recordings took 80 to 110 seconds. On a Windows laptop without a graphics card of its own, a 90-second call took 70 seconds, so a long meeting there can take a good while.
 
 - Click a point to go to the line it comes from.
 - A task shows a name only when that person was part of the exchange it comes from. Otherwise it says nobody has taken it on.
@@ -29,7 +45,7 @@ A call with only a few words, or one that is just friends catching up, gets no s
 
 The library lives next to the history database. Development builds use `~/.nyx-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Nyx writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Nyx Meetings/` by default.
 
-The default retention is **7 days**. On library refresh, expired completed recordings and their Markdown exports move to the Trash. Set retention to **Forever** to keep them. Interrupted recordings stay in the library. You can transcribe their saved WAVs into a new entry.
+The default retention is **7 days**. On library refresh, expired completed recordings and their Markdown exports move to the Trash or Recycle Bin. Set retention to **Forever** to keep them. Interrupted recordings stay in the library. You can transcribe their saved WAVs into a new entry.
 
 ## Local commands
 

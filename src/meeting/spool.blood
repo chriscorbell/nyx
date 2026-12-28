@@ -289,6 +289,9 @@ priv fn finalize_live_meeting_publication(mut rt: LiveMeetingRuntime, now_ms: u6
         sort_meeting_lines_chronological(mut rt.live_lines)
         let (final_lines, suppressed) = suppress_microphone_echo(rt.live_lines.view_of(), rt.echo_env)
         m.echo_suppressed_utterances = suppressed
+        let spoken = meeting_lines_in_order(final_lines.view_of(), rt.speakers.timed.view_of())
+        final_lines = spoken.lines.clone()
+        rt.speakers.timed = spoken.timed.clone()
         meeting_speakers_finalize(mut rt, mut m, mut final_lines)
         match publish_meeting_transcript_files(rt.active_dir, m, final_lines.view_of()) {
             .Err(e) => {

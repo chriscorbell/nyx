@@ -24,6 +24,8 @@ pub struct SummaryRuntime {
     priv paused: bool = false
     priv done: u64 = 0
     priv total: u64 = 0
+    /// The meeting to write notes for once the model is downloaded, or empty.
+    priv after_fetch: str = ""
 }
 
 /// What the meetings page shows of it.
@@ -32,9 +34,16 @@ pub struct SummaryUiState {
     /// This copy of Nyx can write notes, in the language being transcribed.
     priv can_write: bool = false
     priv has_model: bool = false
+    /// This computer has room for the model.
+    priv fits: bool = true
+    priv fetch: SummaryFetch = SummaryFetch.NotAsked
+    /// How much of the model is here, in percent.
+    priv fetched: u64 = 0
     /// The meeting being written, and those waiting.
     priv writing: str = ""
     priv waiting: Vec<str> = []
+    /// The model has loaded and is at work.
+    priv started: bool = false
     priv percent: u64 = 0
     priv paused: bool = false
     /// The transcript line a note was clicked to show, and its meeting.
@@ -42,8 +51,20 @@ pub struct SummaryUiState {
     priv shown_ms: u64 = 0
 }
 
+/// How the model for summaries is coming.
+@derive(Copy, Eq, Show)
+priv enum SummaryFetch {
+    NotAsked
+    Going
+    Stopped
+}
+
 @derive(Eq, Show)
 priv enum SummaryAct {
+    /// Downloads the model, and then writes the notes of the meeting `id`, if there is one.
+    GetModel { id: str }
+    /// Gives up on that download.
+    StopModel
     Write { id: str }
     /// Shows where in the transcript a note comes from.
     Show { id: str, start_ms: u64 }
@@ -52,6 +73,15 @@ priv enum SummaryAct {
 
 priv fn summary_model_name() -> str {
     match polish_download_model(SUMMARY_MODEL_SLOT) { .Some(m) => m.display_name.clone(), .None => "" }
+}
+
+priv fn summary_model_size() -> str {
+    match polish_download_model(SUMMARY_MODEL_SLOT) { .Some(m) => m.size_label.clone(), .None => "" }
+}
+
+/// How much memory a computer needs for it.
+priv fn summary_model_memory() -> str {
+    match polish_model(SUMMARY_MODEL_SLOT) { .Some(m) => "${m.needs_gb()} GB", .None => "" }
 }
 
 /// The model's file, or empty when it isn't on this computer.
@@ -104,11 +134,19 @@ priv fn summary_after_call(mut app: LiveRuntime, dir: str) {
     if app.meetings.settings.write_notes && summary_can_write(app) && app.settings.polish.has(SUMMARY_MODEL_SLOT) { app.summary.add(dir) }
 }
 
-priv fn apply_summary_act(mut app: LiveRuntime, act: SummaryAct, mut db: bsqlite.Database) needs { std.sys.Fs } {
+priv fn apply_summary_act(mut app: LiveRuntime, act: SummaryAct, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
     match act {
         .Write { id } => {
             app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
             if summary_can_write(app) && app.settings.polish.has(SUMMARY_MODEL_SLOT) { app.summary.add("${app.meetings.meetings_root}/${id}") }
+        }
+        .GetModel { id } => {
+            app.summary.after_fetch = if id.len() > 0 { "${app.meetings.meetings_root}/${id}" } else { "" }
+            polish_fetch_for_summaries(mut app, SUMMARY_MODEL_SLOT, true, mut db)
+        }
+        .StopModel => {
+            app.summary.after_fetch = ""
+            polish_fetch_for_summaries(mut app, SUMMARY_MODEL_SLOT, false, mut db)
         }
         .Show => apply_pure_summary_act(mut app.history, act)
         .ToggleAutomatic => {
@@ -126,6 +164,10 @@ priv fn step_summary(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
     needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, hex_host.AsrHost, hex_host.StatusHost }
 {
     let busy = app.machine.is_active()
+    if app.summary.after_fetch.len() > 0 && app.settings.polish.has(SUMMARY_MODEL_SLOT) {
+        let dir = std.mem.take(mut app.summary.after_fetch)
+        app.summary.add(dir)
+    }
     let running: Option<std.sys.IoChild> = if move child_in is .Some(old) { .Some(old) } else { summary_start(mut app, busy) }
     let kept: Option<std.sys.IoChild> = if move running is .Some(ch) {
         summary_pause(mut app.summary, busy)
@@ -206,9 +248,18 @@ priv fn summary_publish(mut app: LiveRuntime) {
     let was = app.history.meetings.summary.clone()
     let waiting: Vec<str> = []
     for dir in app.summary.queue { waiting.push(path_basename(dir)) }
+    let p = app.settings.polish
+    let slot: Option<u64> = .Some(SUMMARY_MODEL_SLOT)
+    let fetch = if (p.wanted == slot && !p.stopped) || (p.for_summaries == slot && !p.summaries_stopped) { SummaryFetch.Going }
+        else if p.wanted == slot || p.for_summaries == slot { SummaryFetch.Stopped }
+        else { SummaryFetch.NotAsked }
     let now = SummaryUiState {
         can_write: summary_can_write(app),
-        has_model: app.settings.polish.has(SUMMARY_MODEL_SLOT),
+        has_model: p.has(SUMMARY_MODEL_SLOT),
+        fits: p.offers(SUMMARY_MODEL_SLOT),
+        fetch,
+        fetched: if app.settings.download.is_active_slot(SUMMARY_MODEL_SLOT) { app.settings.download.percent() } else { 0 },
+        started: app.summary.server > 0,
         writing: if app.summary.dir.len() > 0 { path_basename(app.summary.dir) } else { "" },
         waiting,
         percent: if app.summary.total > 0 { app.summary.done * 100 / app.summary.total } else { 0 },

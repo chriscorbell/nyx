@@ -86,7 +86,10 @@ priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.D
     app.settings.polish.stopped = false
     app.settings.polish.asked = true
     match act {
-        .Stop => { app.settings.polish.wanted = .None }
+        .Stop => {
+            if app.settings.polish.for_summaries == app.settings.polish.wanted { app.settings.polish.for_summaries = .None }
+            app.settings.polish.wanted = .None
+        }
         .Pick { slot } => {
             let fetch = slot is .Some(s) && !app.settings.polish.has(s)
             app.settings.polish.wanted = if fetch { slot } else { .None }
@@ -95,27 +98,50 @@ priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.D
     }
     polish_save(app, mut db)
     polish_sync_model(mut app)
-    let d = app.settings.download
-    if d.is_active() && slot_is_polish(d.slot) && app.settings.polish.wanted != .Some(d.slot) { host_download_cancel() }
+    polish_drop_download(app)
     app.history.dirty = true
+}
+
+/// Fetches a model for meeting summaries only, or gives up on it. What dictations go through stays the same.
+priv fn polish_fetch_for_summaries(mut app: LiveRuntime, slot: u64, go: bool, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
+    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    app.settings.polish.summaries_stopped = false
+    app.settings.polish.for_summaries = if go && !app.settings.polish.has(slot) { .Some(slot) } else { .None }
+    if !go && app.settings.polish.wanted == .Some(slot) { app.settings.polish.wanted = .None }
+    polish_save(app, mut db)
+    polish_drop_download(app)
+}
+
+/// Ends the running download of a model that nobody wants any longer.
+priv fn polish_drop_download(app: LiveRuntime) needs { hex_host.StatusHost } {
+    let d = app.settings.download
+    let p = app.settings.polish
+    if d.is_active() && slot_is_polish(d.slot) && p.wanted != .Some(d.slot) && p.for_summaries != .Some(d.slot) { host_download_cancel() }
 }
 
 priv fn polish_save(app: LiveRuntime, mut db: bsqlite.Database) needs { std.sys.Fs } {
     save_setting_quiet(mut db, "polish_model", polish_slot_id(app.settings.polish.chosen))
     save_setting_quiet(mut db, "polish_wanted", polish_slot_id(app.settings.polish.wanted))
+    save_setting_quiet(mut db, "summary_model_wanted", polish_slot_id(app.settings.polish.for_summaries))
 }
 
 /// The model to fetch now, if one was picked and isn't here. Speech comes first: without a speech model
 /// there is nothing to polish.
 priv fn polish_fetches(app: LiveRuntime) -> Option<u64> {
     let p = app.settings.polish
-    if !p.available || p.stopped || (app.models.active_handle == 0 && app.history.models.len() == 0) { return .None }
-    if p.wanted is .Some(slot) && !p.has(slot) { .Some(slot) } else { .None }
+    if !p.available || (app.models.active_handle == 0 && app.history.models.len() == 0) { return .None }
+    if p.wanted is .Some(slot) && !p.has(slot) && !p.stopped { return .Some(slot) }
+    if p.for_summaries is .Some(slot) && !p.has(slot) && !p.summaries_stopped { .Some(slot) } else { .None }
 }
 
 /// The download of a Polish model ended. The model that was being waited for goes into use.
 priv fn polish_download_ended(mut app: LiveRuntime, slot: u64, state: u64, mut db: bsqlite.Database) needs { std.sys.Fs } {
     app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    if app.settings.polish.for_summaries == .Some(slot) {
+        let landed = state == DL_STATE_DONE && app.settings.polish.has(slot)
+        if landed || state == DL_STATE_CANCELLED { app.settings.polish.for_summaries = .None } else { app.settings.polish.summaries_stopped = true }
+        polish_save(app, mut db)
+    }
     if app.settings.polish.wanted != .Some(slot) { return }
     if state == DL_STATE_DONE && app.settings.polish.has(slot) {
         app.settings.polish.chosen = .Some(slot)

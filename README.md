@@ -32,16 +32,16 @@ downloaded until you click Update. A build you make yourself never checks.
   It doesn't save the text it reads, and it adds no word without your yes.
 - **Modes.** Different styles and word replacements for each app or website.
 - **History.** Searchable, with the raw transcript kept next to the final text.
-- **Meetings.** Records and transcribes calls, with search. On Macs with Apple silicon it also writes a
-  summary with decisions and tasks, each linked to the line it came from.
+- **Meetings.** Notices calls and asks before it records them, then transcribes both sides, with search. It
+  also writes a summary with decisions and tasks, each linked to the line it came from.
 
 What comes next is in the [roadmap](docs/ROADMAP.md).
 
 | Platform | State |
 |---|---|
 | macOS 15+, Apple silicon | Main platform. Builds, and passes the full test suite |
-| Windows x86_64 | Dictation and rewriting work, tested on a Windows 11 laptop. Meetings are untested |
-| Linux x86_64 | Dictation and rewriting work, tested on GNOME, KDE Plasma and Xfce. Meetings are untested |
+| Windows x86_64 | Dictation, rewriting and meetings work, tested on a Windows 11 laptop |
+| Linux x86_64 | Dictation, rewriting and meetings work, tested on GNOME, KDE Plasma and Xfce |
 
 ## Build from source
 

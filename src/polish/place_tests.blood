@@ -43,6 +43,8 @@ test "polish place: a timing counts for its model, engine and cards" {
     assert polish_timing_in(text, "small.gguf", with) is .None
     let .Some(now) = polish_timing_in(text, "small.gguf", other) else { return }
     assert !now.graphics && now.pace_ms == 690 && polish_timing_in(text, "big.gguf", with) is .Some
+    // The next model on that laptop doesn't have to try the card. Next to the other cards it does.
+    assert polish_processor_won(text, other) && !polish_processor_won(text, with) && !polish_processor_won("", other)
 }
 
 test "polish place: what is suggested for a computer" {

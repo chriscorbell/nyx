@@ -32,7 +32,6 @@ enum {
     HG_SMOKE = 0x0A0A10u, HG_PAPER = 0xF7F7FAu, HG_RED = 0xFF453Au,
     HG_GREEN = 0x30D158u, HG_AMBER = 0xFFD60Au, HG_BLUE = 0x0A84FFu,
     HG_DWMWA_NO_TRANS = 3, HG_DWMWA_DARK = 20, HG_DWMWA_CORNER = 33, HG_DWMWA_BORDER = 34, HG_DWMWA_BACKDROP = 38,
-    HG_WDA_EXCLUDE = 0x11,
 };
 
 static inline double hg_unit(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
@@ -271,22 +270,6 @@ static inline bool hg_push_rrect_layer(HgGfx *g, HgRect r, float rad, float opac
     return true;
 }
 static inline void hg_pop_layer(HgGfx *g) { HG_CALL(g->rt, 41, void, (HgCom *))(g->rt); }
-static inline void hg_draw_path(HgGfx *g, const HgPt *pts, int n, bool fill, float lw, HgColor c) {
-    if (n < (fill ? 3 : 2) || c.a <= 0.0f) return;
-    HgCom *pg = NULL, *sk = NULL;
-    if (FAILED(HG_CALL(g->d2d, 10, HRESULT, (HgCom *, HgCom **))(g->d2d, &pg))) return;
-    if (SUCCEEDED(HG_CALL(pg, 17, HRESULT, (HgCom *, HgCom **))(pg, &sk))) {
-        HG_CALL(sk, 5, void, (HgCom *, HgPt, UINT32))(sk, pts[0], fill ? 0u : 1u);
-        for (int i = 1; i < n; i++) HG_CALL(sk, 10, void, (HgCom *, HgPt))(sk, pts[i]);
-        HG_CALL(sk, 8, void, (HgCom *, UINT32))(sk, fill ? 1u : 0u);
-        (void)HG_CALL(sk, 9, HRESULT, (HgCom *))(sk);
-        if (fill) HG_CALL(g->rt, 23, void, (HgCom *, HgCom *, HgCom *, HgCom *))(g->rt, pg, hg_col(g, c), NULL);
-        else      HG_CALL(g->rt, 22, void, (HgCom *, HgCom *, HgCom *, float, HgCom *))(g->rt, pg, hg_col(g, c), lw, g->round_stroke);
-        hg_rel(&sk);
-    }
-    hg_rel(&pg);
-}
-
 // ---- DirectWrite text & Segoe Fluent Icons ----
 static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT32 weight,
                                     float mw, float mh, int align, int valign, int flags, float line_h) {
@@ -348,23 +331,6 @@ static inline void hg_draw_shadow_rrect(HgGfx *g, HgRect r, float rad, float blu
         hg_fill_rrect(g, (HgRect){ r.l - pad, r.t - pad + oy, r.r + pad, r.b + pad + oy }, rad + pad, hg_gray(0, alpha * (wt[i] / total) * 1.35f));
     }
 }
-static inline void hg_draw_glass_pill(HgGfx *g, HgRect r, float rad, bool dark, bool shadow, float lift) {
-    if (shadow) {
-        float l = hg_clampf(lift, 0.0f, 1.0f);
-        hg_draw_shadow_rrect(g, r, rad, dark ? (12.0f + 10.0f * l) : (12.0f + 8.0f * l),
-                             dark ? (4.0f + 4.0f * l) : (3.5f + 3.0f * l), dark ? (0.34f + 0.14f * l) : (0.16f + 0.08f * l));
-        hg_draw_shadow_rrect(g, r, rad, 3.2f, 1.2f, dark ? 0.36f : 0.14f);
-    }
-    hg_stroke_rrect(g, hg_inset(r, -0.5f, -0.5f), rad + 0.5f, 1.0f, dark ? hg_gray(0, 0.52f) : hg_rgba(HG_SMOKE, 0.09f));
-    if (dark) hg_fill_rrect_vgrad(g, r, rad, hg_rgba(0x202026u, 0.92f), hg_rgba(0x131317u, 0.95f));
-    else      hg_fill_rrect_vgrad(g, r, rad, hg_rgba(0xFFFFFFu, 0.94f), hg_rgba(0xF1F2F6u, 0.96f));
-}
-static inline void hg_draw_glass_rim(HgGfx *g, HgRect r, float rad, bool dark, float hair) {
-    HgRect ir = hg_inset(r, hair * 0.5f, hair * 0.5f); float rr = hg_inner_r(rad, hair * 0.5f);
-    if (dark) hg_stroke_rrect_vgrad(g, ir, rr, hair, hg_rgba(0xF2F7FFu, 0.32f), hg_rgba(0xF2F7FFu, 0.06f));
-    else      hg_stroke_rrect_vgrad(g, ir, rr, hair, hg_rgba(0xFFFFFFu, 0.90f), hg_rgba(HG_SMOKE, 0.10f));
-}
-
 // ---- Win32 / DWM overlay window helpers ----
 static inline float hg_win_dpi(HWND hwnd) { UINT d = hwnd ? GetDpiForWindow(hwnd) : GetDpiForSystem(); return d >= 48u ? (float)d : 96.0f; }
 static inline void hg_win_work_area(POINT pt, RECT *out_work) {
@@ -388,19 +354,6 @@ static inline void hg_win_apply_acrylic(HWND hwnd, bool dark) {
         (void)DwmExtendFrameIntoClientArea(hwnd, &m);
     }
     (void)SetPropW(hwnd, L"NonRudeHWND", (HANDLE)1);
-}
-static inline void hg_win_apply_layered(HWND hwnd, bool exclude_capture) {
-    if (!hwnd) return;
-    BOOL no_tr = TRUE;
-    (void)DwmSetWindowAttribute(hwnd, HG_DWMWA_NO_TRANS, &no_tr, sizeof(no_tr));
-    (void)SetPropW(hwnd, L"NonRudeHWND", (HANDLE)1);
-    if (exclude_capture) (void)SetWindowDisplayAffinity(hwnd, HG_WDA_EXCLUDE);
-}
-static inline void hg_surf_present_layered(HWND hwnd, const HgSurface *s, int x, int y, BYTE alpha) {
-    if (!hwnd || !s || !s->dc) return;
-    POINT dst = { x, y }, src = { 0, 0 }; SIZE sz = { s->w, s->h };
-    BLENDFUNCTION bf = { AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA };
-    (void)UpdateLayeredWindow(hwnd, NULL, &dst, &sz, s->dc, &src, 0, &bf, ULW_ALPHA);
 }
 static inline void hg_surf_blit(HDC dst, const HgSurface *s) {
     if (dst && s && s->dc) (void)BitBlt(dst, 0, 0, s->w, s->h, s->dc, 0, 0, SRCCOPY);

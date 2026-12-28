@@ -101,7 +101,7 @@ priv fn polish_start_best(l: PolishLaunch) -> Option<(PolishServer, PolishTiming
     let fast = polish_best_card(cards.view_of()).is_fast()
     if fast && move polish_start_timed(l, .Graphics) is .Some((s, ms)) { return .Some((s, polish_remember(l, with, .Graphics, ms))) }
     let (processor_ms, processor) = if move polish_start_timed(l, .Processor) is .Some((s, ms)) { (ms, Option<PolishServer>.Some(s)) } else { (0u64, Option<PolishServer>.None) }
-    if fast || cards.len() == 0 {
+    if fast || cards.len() == 0 || (processor_ms > 0 && polish_processor_is_known(l.model_path, with)) {
         let s = processor?
         // A fast card gets another chance at the next start: something else may have had its memory.
         let t = if fast { PolishTiming { model: path_basename(l.model_path), with, graphics: false, pace_ms: processor_ms } } else { polish_remember(l, with, .Processor, processor_ms) }

@@ -3,10 +3,11 @@
 /// Zero `hex_host` calls.
 namespace hex
 
-/// Pure gate: always enabled on Linux; opt-in via `NYX_BLOOD_CAPSULE=1` on macOS/Windows.
+/// Pure gate: always on for Linux and Windows; opt-in via `NYX_BLOOD_CAPSULE=1` on macOS, which
+/// draws its own.
 @budget(max_heap_allocs: 0)
-priv fn blood_capsule_enabled_for(is_linux: bool, env_val: str) -> bool {
-    if is_linux { return true }
+priv fn blood_capsule_enabled_for(on_mac: bool, env_val: str) -> bool {
+    if !on_mac { return true }
     let t = env_val.trim()
     !t.is_empty() && t != "0" && t != "false"
 }
@@ -512,7 +513,7 @@ pub fn MeetingCapsuleWin.close(mut cw: MeetingCapsuleWin) needs { ui.WindowHost 
 // --- `LiveMeetingRuntime` integration helpers ---------------------------------------------------
 
 priv fn init_blood_meeting_capsule(mut rt: LiveMeetingRuntime, env_val: str) {
-    rt.use_blood_capsule = blood_capsule_enabled_for(std.os.linux(), env_val)
+    rt.use_blood_capsule = blood_capsule_enabled_for(std.os.macos(), env_val)
     rt.capsule_allow_window = true
 }
 
