@@ -110,6 +110,23 @@ priv fn model_file_stem(file: str) -> str {
     }
 }
 
+/// A model file's name without `.gguf` and without the size it was packed to:
+/// `parakeet-unified-en-0.6b-Q8_0.gguf` -> `parakeet-unified-en-0.6b`
+priv fn model_base_name(file: str) -> str {
+    let stem = model_file_stem(file)
+    let dash = stem.len()
+    for i in 0..stem.len() {
+        if stem.byte(i) == '-' { dash = i }
+    }
+    if dash + 2 >= stem.len() { return stem }
+    let packed = std.text.lower(stem[(dash + 1)..stem.len()])
+    let is_size = (packed.byte(0) == 'q' || packed.byte(0) == 'f') && packed.byte(1) >= '0' && packed.byte(1) <= '9'
+    if is_size { stem[0..dash].clone() } else { stem }
+}
+
+/// Whether two file names are the same model, packed to the same size or not.
+priv fn same_model(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(model_base_name(a), model_base_name(b)) }
+
 priv fn is_quant_suffix_token(tok: str) -> bool {
     std.text.eq_ignore_ascii_case(tok, "k") || std.text.eq_ignore_ascii_case(tok, "m")
         || std.text.eq_ignore_ascii_case(tok, "s") || std.text.eq_ignore_ascii_case(tok, "l")

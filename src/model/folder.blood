@@ -40,11 +40,16 @@ priv fn model_file_there(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
 }
 
-/// `name` in the first of `dirs` that has it, else where it would go in the first folder.
+/// The speech model `name` in the first of `dirs` that has it, packed to any size. Otherwise where it
+/// would go in the first folder.
 priv fn find_in_model_dirs(dirs: [str], name: str) -> str needs { std.sys.Fs } {
     for dir in dirs {
         let path = path_join(dir, name)
         if model_file_there(path) { return path }
+        let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+        for e in entries {
+            if is_speech_model_name(e.name) && same_model(e.name, name) { return path_join(dir, e.name) }
+        }
     }
     if dirs.len() > 0 { path_join(dirs[0], name) } else { name.clone() }
 }

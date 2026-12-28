@@ -7,10 +7,10 @@ test "core model download catalog pins exact Hex artifact metadata and builds va
         assert false
         return
     }
-    assert pk.filename == "parakeet-unified-en-0.6b-Q8_0.gguf"
-    assert pk.bytes == 731_357_568u64 && pk.sha256.len() == 64 && pk.kind == DL_KIND_GGUF
-    assert core_model_download_url(pk, "") == "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q8_0.gguf"
-    assert core_model_download_url(pk, " https://hf-mirror.com/ ") == "https://hf-mirror.com/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q8_0.gguf"
+    assert pk.filename == "parakeet-unified-en-0.6b-Q5_K_M.gguf"
+    assert pk.bytes == 540_795_264u64 && pk.sha256.len() == 64 && pk.kind == DL_KIND_GGUF
+    assert core_model_download_url(pk, "") == "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q5_K_M.gguf"
+    assert core_model_download_url(pk, " https://hf-mirror.com/ ") == "https://hf-mirror.com/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q5_K_M.gguf"
 
     let .Some(ch) = core_download_model(MODEL_SLOT_COHERE) else {
         assert false
@@ -40,6 +40,16 @@ test "resolve_hf_endpoint rejects non-HTTPS, credentials, queries, fragments and
     assert resolve_hf_endpoint("https://hf-mirror.com:") == HF_DEFAULT_ENDPOINT
     assert resolve_hf_endpoint("https://") == HF_DEFAULT_ENDPOINT
     assert resolve_hf_endpoint("https://mirror.example:8443/hf/") == "https://mirror.example:8443/hf"
+}
+
+test "the same model packed to another size counts as the same model" {
+    assert model_base_name("parakeet-unified-en-0.6b-Q8_0.gguf") == "parakeet-unified-en-0.6b"
+    assert model_base_name("/m/cohere-transcribe-2.0-f16.gguf") == "cohere-transcribe-2.0"
+    for whole in ["parakeet-unified-en-0.6b.gguf", "my-model-final.gguf", "model-Q.gguf", "plain.gguf"] {
+        assert "${model_base_name(whole)}.gguf" == whole
+    }
+    assert same_model("Parakeet-Unified-EN-0.6b-Q8_0.GGUF", DEFAULT_MODEL_FILE)
+    assert !same_model("parakeet-tdt-0.6b-v2-Q8_0.gguf", DEFAULT_MODEL_FILE)
 }
 
 test "missing_core_speech_count filters already installed models case-insensitively and routes clicks" {

@@ -6,6 +6,8 @@
 namespace hex
 
 priv const MODEL_SLOT_PARAKEET: u64 = 0
+/// Hears as well as the Q8_0 file and is a quarter smaller (`evals/words`).
+priv const DEFAULT_MODEL_FILE: str = "parakeet-unified-en-0.6b-Q5_K_M.gguf"
 priv const MODEL_SLOT_COHERE: u64 = 1
 priv const MODEL_SLOT_CLEANUP: u64 = 2
 priv const MODEL_SPEECH_CATALOG_COUNT: u64 = 2
@@ -43,10 +45,10 @@ priv fn core_download_model(slot: u64) -> Option<DownloadableModel> {
             slot: MODEL_SLOT_PARAKEET,
             kind: DL_KIND_GGUF,
             display_name: "Parakeet 0.6B",
-            size_label: "697 MB",
-            filename: "parakeet-unified-en-0.6b-Q8_0.gguf",
-            bytes: 731_357_568u64,
-            sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
+            size_label: "516 MB",
+            filename: DEFAULT_MODEL_FILE,
+            bytes: 540_795_264u64,
+            sha256: "f9def6f9b4e83ab7d006df3e1b676dfa1f973a3b6da232a9c99fcaa66bcd2836",
             hf_repo: "handy-computer/parakeet-unified-en-0.6b-gguf",
             hf_rev: "7e948f21b7bdbac698d3318db9d350f1096f3b6c",
             direct_url: "",
@@ -257,7 +259,7 @@ priv fn dl_progress_label(d: ModelDownloadSnap) -> str {
 
 priv fn model_filename_installed(models: [InstalledModel], filename: str) -> bool {
     for m in models {
-        if std.text.eq_ignore_ascii_case(m.filename, filename) { return true }
+        if same_model(m.filename, filename) { return true }
     }
     false
 }

@@ -56,8 +56,8 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 - [x] Remove four smaller features that came from Hex: transcribing dropped audio files, pressing Return after a paste, voice commands, and scripts with the local API.
 - [ ] Sort out Labs. Good switches become normal settings or automatic, and the rest go. The maintainer sees the list first.
 - [x] Give Nyx its own folder for speech models, so removing Hex can't break it.
-- [ ] Get from download to a first useful dictation in about two minutes.
-- [ ] Check the Mac bugs still open against Hex:
+- [x] Get from download to a first useful dictation in about two minutes. The speech model is a quarter smaller now, and the Mac's cleanup model comes with it. Both download while the guide runs, which takes about 90 seconds at 50 Mbit/s.
+- [x] Check the Mac bugs still open against Hex. All four are fixed in Nyx:
   [microphone stays on](https://github.com/anomalyco/hex/issues/4508),
   [paused video starts again](https://github.com/anomalyco/hex/issues/4505),
   [the dictation key also starts macOS dictation](https://github.com/anomalyco/hex/issues/4504),
@@ -65,10 +65,11 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 
 ### 4. Windows and Linux
 
-All four of these have to work on both.
+All of these have to work on both.
 
 - [ ] **Dictation:** hold a key, talk, and text lands in any app, tested on real desktops and microphones.
 - [ ] **The writing model.** It runs on Linux. Windows has no engine yet.
+- [ ] **The small cleanup model**, which only runs on Macs so far. Without it, basic cleanup gets 42% of our test dictations right instead of 74%.
 - [ ] **Meetings** with recording, transcripts and summaries.
 - [ ] **Names in calls**, as in Teams and Slack on the Mac.
 

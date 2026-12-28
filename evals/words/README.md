@@ -77,5 +77,21 @@ Whisper alone hears best (3.9% wrong words before any fixing, Parakeet Unified 4
 gone after the fixes. The top four are too close to call on this few sentences. Parakeet Unified stays the
 default: it is the smallest of them, the quickest, and shows words while you talk.
 
+### Smaller files of the same model
+
+Parakeet Unified comes in several sizes. The maintainer's 42 sentences were each heard twice, with and without names on
+the screen, along with 32 of their real dictations. "Wrong words" is what the speech model itself got wrong in the 42
+sentences, before any fixing.
+
+| File | Size | Wrong words, names on the screen | Without | Same words as Q8_0 | Median, M5 Pro | 11 seconds of speech on 8 CPU cores |
+|---|---:|---:|---:|---:|---:|---:|
+| Q8_0 | 731 MB | 4.1% | 5.1% | | 35 ms | 488 ms |
+| Q6_K | 602 MB | 4.1% | 5.1% | 116 of 116 | 43 ms | |
+| **Q5_K_M** (default) | 541 MB | 4.1% | 5.1% | 115 of 116 | 43 ms | 456 ms |
+| Q4_K_M | 477 MB | 4.3% | 5.3% | 114 of 116 | 42 ms | 455 ms |
+
+Q5_K_M also gets 133 of 142 words right in the benchmark above, the same as Q8_0. It is a quarter smaller, so a new
+user can dictate sooner. Nyx keeps using a Q8_0 file that is already there.
+
 Limits: the speech is synthetic and cleaner than a person talking, and the tech words are ones Nyx already lists
 in `src/words/tech.blood`.
