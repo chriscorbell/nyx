@@ -52,6 +52,7 @@ Nyx already has a first version of this from Hex: it reads nearby text to correc
 ### 3. A simpler app
 
 - [ ] Remove screen captures, recording, annotations and their routing.
+- [ ] Remove four smaller features that came from Hex: transcribing dropped audio files, pressing Return after a paste, voice commands, and scripts with the local API.
 - [ ] Sort out Labs. Good switches become normal settings or automatic, and the rest go. The maintainer sees the list first.
 - [ ] Give Nyx its own folder for speech models, so removing Hex can't break it.
 - [ ] Get from download to a first useful dictation in about two minutes.
@@ -87,10 +88,6 @@ All four of these have to work on both.
 ## Not planned
 
 Different rewriting levels per app, a shortcut that brings back the raw words, other languages, Intel Macs, a website, and published comparisons with other apps. The raw words stay in History.
-
-## Still open
-
-- Whether to keep four smaller features that came from Hex: transcribing audio files, pressing Return after a paste, voice commands, and scripts with the local API.
 
 ## Working with Hex
 

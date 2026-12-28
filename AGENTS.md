@@ -6,7 +6,7 @@ Native, local-only dictation and meeting notes written in **Blood**, for Macs wi
 
 - **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and released builds checking for a new version of Nyx.
 - **Say it better, meaning first.** The goal is to rewrite for clarity by default, within one to two seconds. Post-processing never changes a name, number, date, negation or commitment. When a check fails or a model is late, paste the simpler text.
-- **Dictation and meetings, English only.** Don't build on screen captures: they are being removed. The roadmap lists what isn't planned.
+- **Dictation and meetings, English only.** Don't build on screen captures, dropped audio files, pressing Return after a paste, voice commands, or scripts with the local API: they are being removed. The roadmap lists what isn't planned.
 - **Ask before learning.** Nyx may read the current window and notice fixes after a paste, but adds a word only after a yes.
 - **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so changes picked from upstream apply cleanly. Everything a user can see says Nyx.
 - **Pick from upstream, don't merge it.** Bring over single changes that help, through `scripts/sync-upstream.sh --no-merge` and `git cherry-pick -m 1 upstream-nyx` as the roadmap describes. Never merge or pick from `upstream/blood` directly, because the script renames its tree first.
