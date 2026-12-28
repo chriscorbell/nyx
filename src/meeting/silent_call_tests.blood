@@ -1,0 +1,82 @@
+/// Unit tests for the warning about a call that records as silence.
+namespace hex
+
+/// Looks every half second from `from_ms` up to `to_ms`.
+priv fn silent_test_talk(mut s: SilentCall, from_ms: u64, to_ms: u64, talking: bool) {
+    let at = from_ms
+    while at < to_ms {
+        s.looked(at, talking)
+        at += 500
+    }
+}
+
+test "SilentCall: warns after five seconds of talking without sound, and stops once there is sound" {
+    let s = SilentCall {}
+    silent_test_talk(mut s, 0, 30_000, false)
+    assert !s.warns()
+    silent_test_talk(mut s, 30_000, 34_500, true)
+    assert !s.warns()
+    silent_test_talk(mut s, 34_500, 35_500, true)
+    assert s.warns()
+    // A pause in the talk doesn't take it back.
+    silent_test_talk(mut s, 35_500, 90_000, false)
+    silent_test_talk(mut s, 90_000, 91_000, true)
+    assert s.warns()
+
+    s.heard(94_000)
+    assert !s.warns()
+    // Looks from before the sound came back arrive late.
+    silent_test_talk(mut s, 91_000, 95_000, true)
+    assert !s.warns()
+}
+
+test "SilentCall: a call with sound never warns" {
+    let s = SilentCall {}
+    let at: u64 = 0
+    while at < 120_000 {
+        // Gaps between sentences are often pure silence.
+        if at % 4_000 < 2_500 { s.heard(at) }
+        s.looked(at, at % 4_000 < 3_000)
+        assert !s.warns()
+        at += 500
+    }
+}
+
+test "SilentCall: stray noises far apart don't add up" {
+    let s = SilentCall {}
+    for i in 1..20u64 {
+        silent_test_talk(mut s, i * 30_000, i * 30_000 + 2_000, true)
+        silent_test_talk(mut s, i * 30_000 + 2_000, (i + 1) * 30_000, false)
+        assert !s.warns()
+    }
+}
+
+test "SilentCall: a hidden call window doesn't count as talking" {
+    let s = SilentCall {}
+    s.looked(10_000, true)
+    s.looked(60_000, true)
+    assert !s.warns()
+}
+
+test "SilentCall: once dismissed, warns again only after someone was heard" {
+    let s = SilentCall {}
+    silent_test_talk(mut s, 2_000, 9_000, true)
+    assert s.warns()
+    s.dismiss()
+    silent_test_talk(mut s, 9_000, 60_000, true)
+    assert !s.warns()
+
+    s.heard(60_000)
+    silent_test_talk(mut s, 60_000, 61_000, true)
+    silent_test_talk(mut s, 61_000, 70_000, true)
+    assert s.warns()
+}
+
+test "other_talks: counts everyone but the user" {
+    let roster: Vec<ObservedParticipant> = [ObservedParticipant { id: "me", name: .None, is_local: true }, ObservedParticipant { id: "ana", name: .None, is_local: false }]
+    assert other_talks(.Active { roster: roster.clone(), floor: .Some("ana"), local_speaking: false })
+    assert !other_talks(.Active { roster: roster.clone(), floor: .Some("me"), local_speaking: true })
+    assert !other_talks(.Active { roster: roster.clone(), floor: .None, local_speaking: false })
+    assert !other_talks(.Active { roster, floor: .Some("gone"), local_speaking: false })
+    assert !other_talks(.NoCallWindow)
+}

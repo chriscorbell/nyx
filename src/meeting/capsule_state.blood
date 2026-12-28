@@ -44,10 +44,6 @@ priv fn mcap_timer_width(secs: u64, measured: f32) -> f32 {
     if measured > 0.0 { hex_dsp.f32_max(38.0, std.f32.ceil(measured) + 2.0) } else { base }
 }
 
-priv fn mcap_auto_subtitle(raw: str) -> str {
-    raw.replace(" call — ", " · ").replace(" — ", " · ").trim().clone()
-}
-
 priv fn mcap_call_ended_title(raw: str) -> str {
     let t = raw.trim().clone()
     if t.is_empty() { return "Call ended" }
@@ -107,9 +103,9 @@ priv fn mcap_compute_size(kind: u64, expanded: bool, flags: u64, elapsed_sec: u6
     }
     if kind == MCAP_KIND_REMINDER { return (512.0, MCAP_BANNER_H) }
     if kind == MCAP_KIND_SAVED { return (MCAP_PANEL_W, MCAP_SAVED_H) }
-    if kind == MCAP_KIND_AUTO_REC {
-        let stop_w = mcap_btn_w("Stop", m.btn_stop_w, 24.0, sc)
-        return (hex_dsp.f32_max(292.0, std.f32.ceil(MCAP_ICON_INSET + MCAP_ICON_TILE + MCAP_BODY_GAP + 116.0 + MCAP_BODY_GAP + stop_w + MCAP_PAD + MCAP_ROW_H + MCAP_PAD)), MCAP_BANNER_H)
+    if kind == MCAP_KIND_NO_SOUND {
+        let text_w = hex_dsp.f32_max(mcap_est_w(title, SYS_FONT_BODY, m.title_w, sc), mcap_est_w(subtitle, SYS_FONT_MICRO, m.subtitle_w, sc))
+        return (std.f32.ceil(MCAP_REST_PX + MCAP_DOT_SIZE + MCAP_BODY_GAP + text_w + 2.0 + MCAP_BODY_GAP + MCAP_ROW_H + MCAP_PAD), MCAP_BANNER_H)
     }
     (150.0, MCAP_HEADER_H)
 }
@@ -394,7 +390,7 @@ pub fn MeetingCapsuleState.apply_update(
     elapsed: u64, countdown: u64, level: f32, title: str, subtitle: str, url: str,
     prefer_dark: bool, now_ns: u64,
 ) {
-    let kind = if raw_kind > MCAP_KIND_AUTO_REC { MCAP_KIND_HIDDEN } else { raw_kind }
+    let kind = if raw_kind > MCAP_KIND_NO_SOUND { MCAP_KIND_HIDDEN } else { raw_kind }
     if kind == MCAP_KIND_HIDDEN {
         st.hide(st.stage.initialized, now_ns)
         return

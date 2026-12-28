@@ -1,0 +1,78 @@
+/// Notices a call that records as pure silence while someone in it is talking: the computer is muted, the
+/// call switched its own sound off, or Nyx may not record this computer. Without it, that only shows once
+/// the call is over and the words are gone.
+namespace hex
+
+/// Below this there is no sound at all. While someone talked, calls that worked reached 0.007 to 1.0, and
+/// calls that were cut off stayed at exactly 0.
+priv const CALL_SOUND_PEAK: f32 = 0.0001
+/// Someone can show as talking this long before or after they are heard.
+priv const CALL_SOUND_NEAR_MS: u64 = 1_000
+/// How much talking without sound it takes to say something.
+priv const SILENT_TALK_MS: u64 = 5_000
+/// Talking further apart than this isn't added up, so stray noises never get there.
+priv const SILENT_TALK_GAP_MS: u64 = 20_000
+/// The most one look counts for. They come about twice a second unless the call window is hidden.
+priv const SILENT_LOOK_MS: u64 = 1_000
+
+/// All times are on the meeting clock.
+@derive(Copy)
+pub struct SilentCall {
+    priv last_sound_ms: u64 = 0
+    priv last_look_ms: u64 = 0
+    priv last_talk_ms: u64 = 0
+    priv talk_ms: u64 = 0
+    priv dismissed: bool = false
+}
+
+/// The call's track had sound, or was paused.
+pub fn SilentCall.heard(mut s: SilentCall, at_ms: u64) {
+    s.last_sound_ms = at_ms
+    s.talk_ms = 0
+}
+
+/// One look at the call. Looks may arrive seconds late, but always in order.
+pub fn SilentCall.looked(mut s: SilentCall, at_ms: u64, other_talks: bool) {
+    let since = if at_ms > s.last_look_ms { at_ms - s.last_look_ms } else { 0 }
+    s.last_look_ms = at_ms
+    if !other_talks { return }
+    if at_ms <= s.last_sound_ms + CALL_SOUND_NEAR_MS {
+        s.talk_ms = 0
+        s.dismissed = false
+        return
+    }
+    if !s.is_silent() && at_ms > s.last_talk_ms + SILENT_TALK_GAP_MS { s.talk_ms = 0 }
+    s.last_talk_ms = at_ms
+    s.talk_ms += if since < SILENT_LOOK_MS { since } else { SILENT_LOOK_MS }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn SilentCall.is_silent(s: SilentCall) -> bool { s.talk_ms >= SILENT_TALK_MS }
+
+/// Whether to warn.
+@budget(max_heap_allocs: 0)
+pub fn SilentCall.warns(s: SilentCall) -> bool { s.is_silent() && !s.dismissed }
+
+/// Stays quiet about it until someone is heard again.
+pub fn SilentCall.dismiss(mut s: SilentCall) { s.dismissed = true }
+
+/// Whether someone other than the user is talking.
+priv fn other_talks(seen: SpeakerObservation) -> bool {
+    match seen {
+        .Active { roster, floor, .. } => {
+            let .Some(id) = floor else { return false }
+            for p in roster {
+                if p.id == id { return !p.is_local }
+            }
+            false
+        }
+        .NoCallWindow => false
+        .Untrusted { .. } => false
+    }
+}
+
+/// The second line of the warning. `records` is whether Nyx is recording this computer's sound at all.
+priv fn silent_call_hint(records: bool) -> str {
+    if records { return "Nyx can't hear the others. Is this computer muted?" }
+    if std.os.macos() { "Allow System audio for Nyx in its meeting settings." } else { "Nyx can't record this computer's sound." }
+}

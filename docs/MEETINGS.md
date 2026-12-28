@@ -20,6 +20,8 @@ On Linux this needs `pactl`, which comes with `pulseaudio-utils`. On a page Nyx 
 
 Don't mute your computer during a call in the Teams app on Windows. Teams stops playing the other side then, so Nyx can't record it. Turn the volume down low instead.
 
+When someone in a Slack or Teams call is talking but Nyx gets no sound, the pill says **No sound from the call** after about eight seconds, and goes back to the time once it hears them. Nyx sees who is talking the same way it reads [their names](#who-said-what), so where names don't work there is no warning either.
+
 ## Find a recording
 
 Search in Meetings, open a result, then copy the Markdown or show the files in their folder. **You** comes from the microphone. **Them** covers everything else the computer plays, including other apps.

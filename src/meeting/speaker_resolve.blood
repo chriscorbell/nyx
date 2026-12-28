@@ -503,6 +503,7 @@ priv struct LiveMeetingSpeakers {
     /// Word times of the chunk just decoded, then of every line kept so far.
     timings_tsv: str = ""
     timed: Vec<TimedMeetingLine> = []
+    silent: SilentCall = SilentCall {}
 }
 
 pub fn LiveMeetingSpeakers.new() -> LiveMeetingSpeakers {
@@ -547,6 +548,7 @@ priv fn meeting_speakers_keep_looks(mut rt: LiveMeetingRuntime, looks: [TeamsLoo
 }
 
 priv fn meeting_speakers_keep(mut rt: LiveMeetingRuntime, at_ms: u64, took_ms: u64, obs: SpeakerObservation) needs { std.sys.Fs } {
+    rt.speakers.silent.looked(at_ms, other_talks(obs))
     let added = rt.speakers.poll_state.observe_timed(at_ms, took_ms, obs)
     if added.len() == 0 { return }
     let write_res = if !rt.speakers.file_checked {
