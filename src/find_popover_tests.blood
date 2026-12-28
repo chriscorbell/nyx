@@ -84,8 +84,6 @@ test "Cmd+K Find popover toggles, filters via EV_TEXT, navigates, and executes" 
     let st = HistoryUiState.new()
     st.entries.push(TranscriptEntry { id: 42, created_ms: 1, raw_text: "hello", final_text: "quarterly budget memo", app_bundle: "com.example.app", model_name: "parakeet", duration_ms: 500, asr_ms: 10, word_count: 3 })
     st.entries_rev += 1
-    st.captures.rows.push(CapturesUiRow { kind: .Screenshot, name: "shot-alpha.png", path: "/tmp/shot-alpha.png", detail: "2m" })
-    st.captures.rows_rev += 1
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
 
     provide { ui.WindowHost } {
@@ -112,10 +110,6 @@ test "Cmd+K Find popover toggles, filters via EV_TEXT, navigates, and executes" 
         assert companion_dispatch(mut st, 0, snap, click_out) == .None
         assert !st.find.open
     }
-    assert is_editable_image_path("/Users/example/shot.PNG")
-    assert is_editable_image_path("/Users/example/photo.jpeg")
-    assert !is_editable_image_path("/Users/example/rec.mov")
-    assert !is_editable_image_path("/Users/example/a.hexannotation")
 }
 test "Find popover scroll persistence, bottom padding dead zone, small card height, and >64-byte transcript match" {
     let st = HistoryUiState.new()
@@ -204,18 +198,12 @@ priv fn fp_test_entry(id: i64, text: str) -> TranscriptEntry {
     }
 }
 
-test "Find cache invalidates on same-length history eviction, in-place edit, capture swap, and meeting swap" {
+test "Find cache invalidates on same-length history eviction, in-place edit, and meeting swap" {
     let st = HistoryUiState.new()
     for i in 1..=64u64 {
         let label = "alpha archived transcript row ${i} payload"
         st.entries.push(fp_test_entry(i.to_i64(), label))
     }
-    st.captures.rows.push(CapturesUiRow {
-        kind: .Screenshot,
-        name: "capture-alpha-0001.png",
-        path: "/tmp/capture-alpha-0001.png",
-        detail: "1m ago",
-    })
     st.meetings.items.push(LoadedMeeting {
         dir: "/tmp/m-alpha-1",
         manifest: MeetingManifest {
@@ -266,18 +254,6 @@ test "Find cache invalidates on same-length history eviction, in-place edit, cap
         assert fp_cache_fresh(st)
         st.entries[0] = fp_test_entry(1000, "zzq same length transcript version bravo two")
         st.entries_rev += 1
-        assert !fp_cache_fresh(st)
-        let _ = companion_dispatch(mut st, 0, snap, mv)
-        assert fp_cache_fresh(st)
-
-        // Same-length capture swap invalidates cache.
-        st.captures.rows[0] = CapturesUiRow {
-            kind: .Screenshot,
-            name: "capture-bravo-0002.png",
-            path: "/tmp/capture-bravo-0002.png",
-            detail: "1m ago",
-        }
-        st.captures.rows_rev += 1
         assert !fp_cache_fresh(st)
         let _ = companion_dispatch(mut st, 0, snap, mv)
         assert fp_cache_fresh(st)
@@ -350,13 +326,13 @@ test "Shortcuts sheet shows the dictation mode only in the row title" {
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     for mode in [HotkeyMode.Hold, HotkeyMode.Tap, HotkeyMode.HoldOrDoubleTap, HotkeyMode.DoubleTap] {
         snap.hotkey.mode = mode
-        let rows = shortcuts_build_entries_for(snap, CaptureSettings {}, "Dictate (", .Mac)
+        let rows = shortcuts_build_entries_for(snap, "Dictate (", .Mac)
         assert rows.len() == 2
         if mode is .Hold { assert rows[1].title == "Dictate (hold)" }
         assert rows[1].keys == "⌘ + ⇧"
-        let lin = shortcuts_build_entries_for(snap, CaptureSettings {}, "Dictate (", .Linux)
+        let lin = shortcuts_build_entries_for(snap, "Dictate (", .Linux)
         assert lin[1].keys == "Super + Shift"
-        let win = shortcuts_build_entries_for(snap, CaptureSettings {}, "Dictate (", .Windows)
+        let win = shortcuts_build_entries_for(snap, "Dictate (", .Windows)
         assert win[1].keys == "Win + Shift"
     }
 }
@@ -381,8 +357,8 @@ test "Shortcuts sheet scrolls, clamps with Home/End, and closes on a backdrop pr
         assert companion_dispatch(mut st, 0, snap, inside) == .None && st.shortcuts.open
         let outside = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 16, b: 16, t_ns: 0 }
         assert companion_dispatch(mut st, 0, snap, outside) == .None && !st.shortcuts.open
-        // An unbound capture hotkey renders as an unset row, never as a literal keycap string.
-        let rows = shortcuts_build_entries(snap, CaptureSettings {}, "")
+        // An unbound hotkey renders as an unset row, never as a literal keycap string.
+        let rows = shortcuts_build_entries(snap, "")
         let saw_unset = false
         let saw_set = false
         for e in rows {
@@ -425,16 +401,16 @@ test "Quick Find rows give the subtitle its full width when the row has room" {
     assert sw >= approx_text_w("General  hold tap double-tap", 11.0) && tw >= approx_text_w("Shortcut Mode", 13.0)
     // A long title still keeps a readable subtitle floor and never overlaps it.
     let long_t = "Here the deploy button stays grey after the build finishes again"
-    let (tw2, sw2) = fp_row_split(452.0, long_t, "Capture  Screen recording · 2m")
+    let (tw2, sw2) = fp_row_split(452.0, long_t, "Meeting  Notes and transcript · 2m")
     assert sw2 >= 120.0 && tw2 + sw2 + 16.0 <= 452.0 - 44.0 + 0.01
 }
 
 test "Quick Find subtitle truncation strips trailing separators before the ellipsis" {
     let cases = [
-        "Capture  Screenshot · 2880 × 1800",
-        "Capture  Screen recording · 0:42",
-        "Capture  Annotation - 0:18",
-        "Capture  Note | 2m",
+        "Meeting  Transcript · 48 minutes",
+        "Meeting  Notes and transcript · 0:42",
+        "Meeting  Recording - 0:18",
+        "Meeting  Note | 2m",
         "Alpha · - | \t Beta",
     ]
     for s in cases {
@@ -444,49 +420,17 @@ test "Quick Find subtitle truncation strips trailing separators before the ellip
             assert !fitted.ends_with("-…") && !fitted.ends_with("|…")
         }
     }
-    let shot_sub = "Capture  Screenshot · 2880 × 1800"
-    let (_, sw) = fp_row_split(452.0, "Nyx Screenshot 2026-11-08 at 14.03.22", shot_sub)
-    assert fp_fit_subtitle(shot_sub, sw) == "Capture  Screenshot…"
+    let long_sub = "Meeting  Transcript · 48 minutes"
+    let (_, sw) = fp_row_split(452.0, "Planning for the November release at noon", long_sub)
+    assert fp_fit_subtitle(long_sub, sw) == "Meeting  Transcript…"
     assert fp_fit_subtitle("Action  ⌘/", 132.0) == "Action  ⌘/"
-    assert fp_fit_subtitle(shot_sub, 300.0) == shot_sub
-    assert fp_fit_subtitle(shot_sub, 0.0) == ""
+    assert fp_fit_subtitle(long_sub, 300.0) == long_sub
+    assert fp_fit_subtitle(long_sub, 0.0) == ""
 
-    // Drawn "screen" query emits the stripped subtitle, never a dangling middot before `…`.
-    let st = HistoryUiState.new()
-    st.captures.rows = sample_captures_rows()
-    st.captures.rows_rev += 1
-    st.find.open_reset()
-    st.find.field.set("screen")
-    let fb = ui.engine.FrameBuffers.new()
-    let tb: Vec<u8> = []
-    draw_find_popover(mut fb, mut tb, st, ui.Rect.new(0.0, 0.0, st.width, st.height), Palette.dark())
-    let saw_clean = false
-    for run in fb.runs {
-        let from = run.byte_off.to_u64()
-        let txt = std.text.from_utf8_slice(tb[from..(from + run.byte_len.to_u64())]) ?? ""
-        assert !txt.ends_with("·…") && !txt.ends_with(" …")
-        if txt == "Capture  Screenshot…" { saw_clean = true }
-    }
-    assert saw_clean
 }
 
-test "Quick Find omits interactive capture and annotate on Linux while keeping Paste Last Picker" {
+test "Quick Find offers the paste list and the appearance switch everywhere" {
     let st = HistoryUiState.new()
-    let queries = [
-        "Capture Area Screenshot",
-        "Capture Window Screenshot",
-        "Record Screen",
-        "Copy Text from Screen (OCR)",
-        "Annotate Screen",
-    ]
-    for q in queries {
-        st.find.field.set(q)
-        assert find_build_entries_for(st, .Linux).is_empty()
-        assert find_build_entries_for(st, .Mac).len() == 1
-        assert find_build_entries_for(st, .Windows).len() == 1
-        let cur = find_build_entries(st)
-        assert cur.len() == (if std.os.linux() { 0u64 } else { 1u64 })
-    }
     st.find.field.set("Open Paste Last Picker")
     assert find_build_entries_for(st, .Linux).len() == 1
     assert find_build_entries_for(st, .Mac).len() == 1

@@ -101,31 +101,6 @@ priv fn companion_apply_nav(mut st: HistoryUiState, snap: SettingsSnap, code: i3
             }
             .None
         }
-        WindowTab.Captures => {
-            if st.captures.settings_open {
-                companion_scroll_page(mut st, snap, nav)
-                return .None
-            }
-            let idxs = captures_filtered_indices(st.captures)
-            let n = idxs.len()
-            if n == 0 { return .None }
-            let pos: u64 = 0
-            for i in 0..n {
-                if idxs[i] == st.captures.selected_idx {
-                    pos = i
-                    break
-                }
-            }
-            let rows = hex_dsp.f32_max(std.f32.floor((st.height - DS_HEADER_H) / 56.0) - 1.0, 1.0).to_u64()
-            let next_pos = nav_step_index(pos, n, rows, nav)
-            if idxs[next_pos] != st.captures.selected_idx {
-                st.captures.selected_idx = idxs[next_pos]
-                st.page_scroll = captures_scroll_for_selection(st.captures, st.page_scroll, st.height)
-                clamp_page_scroll(mut st, snap)
-                st.dirty = true
-            }
-            .None
-        }
         WindowTab.General | WindowTab.AppIcon | WindowTab.Vocabulary | WindowTab.Modes | WindowTab.Labs => {
             companion_scroll_page(mut st, snap, nav)
             .None

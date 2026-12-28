@@ -23,9 +23,6 @@ uint16_t hex_mac_undo_keycode(void) {
 #import "../hotkey_mac.m"
 #import "../cleanup_mac.m"
 #import "../audio_mac.m"
-#define HEX_TEST_SCREEN_REC_FIT_ONLY 1
-#import "../screen_rec_mac.m"
-#undef HEX_TEST_SCREEN_REC_FIT_ONLY
 #import "../transcribe_parakeet_hooks.m"
 
 static bool g_test_mel_hook_installed = false;
@@ -621,52 +618,6 @@ int main(void) {
             (void)CFBridgingRelease((CFTypeRef)(uintptr_t)out_h);
             assert(hex_mac_cleanup_poll(lh, &out_h, 1u) == 2u);
             assert(out_h == 0u);
-        }
-
-        // hex_screen_rec_fit_size never lets minSide upscaling exceed max_h.
-        {
-            uint32_t w = 0, h = 0;
-            hex_screen_rec_fit_size(10u, 200u, 100u, &w, &h);
-            assert(w == 36u && h == 100u);
-            hex_screen_rec_fit_size(10u, 50u, 100u, &w, &h);
-            assert(w == 36u && h == 100u);
-            hex_screen_rec_fit_size(10u, 49u, 100u, &w, &h);
-            assert(w == 36u && h == 100u);
-            hex_screen_rec_fit_size(10u, 200u, 101u, &w, &h);
-            assert(w == 36u && h == 100u);
-            hex_screen_rec_fit_size(20u, 40u, 100u, &w, &h);
-            assert(w == 36u && h == 72u);
-            hex_screen_rec_fit_size(200u, 10u, 100u, &w, &h);
-            assert(w == 720u && h == 36u);
-            hex_screen_rec_fit_size(200u, 10u, 20u, &w, &h);
-            assert(w == 400u && h == 20u);
-            hex_screen_rec_fit_size(100u, 100u, 20u, &w, &h);
-            assert(w == 20u && h == 20u);
-            hex_screen_rec_fit_size(100u, 100u, 1u, &w, &h);
-            assert(w == 1u && h == 1u);
-            hex_screen_rec_fit_size(1920u, 1080u, 720u, &w, &h);
-            assert(w == 1280u && h == 720u);
-            hex_screen_rec_fit_size(10u, 20u, 0u, &w, &h);
-            assert(w == 36u && h == 72u);
-            hex_screen_rec_fit_size(10000u, 10u, 0u, &w, &h);
-            assert(w == 16384u && h == 36u);
-            hex_screen_rec_fit_size(0u, 100u, 100u, &w, &h);
-            assert(w == 0u && h == 0u);
-            hex_screen_rec_fit_size(100u, 0u, 100u, &w, &h);
-            assert(w == 0u && h == 0u);
-
-            hex_screen_rec_cap_codec(5120u, 2880u, 0, &w, &h);
-            assert(w == 3840u && h == 2160u);
-            hex_screen_rec_cap_codec(2880u, 5120u, 0, &w, &h);
-            assert(w == 2160u && h == 3840u);
-            hex_screen_rec_cap_codec(5120u, 2880u, 1, &w, &h);
-            assert(w == 5120u && h == 2880u);
-            hex_screen_rec_cap_codec(10000u, 5000u, 1, &w, &h);
-            assert(w <= 8192u && h <= 4320u && (w % 2u) == 0u && (h % 2u) == 0u && w >= 2u && h >= 2u);
-            hex_screen_rec_cap_codec(1920u, 1080u, 0, &w, &h);
-            assert(w == 1920u && h == 1080u);
-            hex_screen_rec_cap_codec(0u, 1080u, 0, &w, &h);
-            assert(w == 0u && h == 0u);
         }
 
         // hex_dsp ABI gate rejects missing/mismatched versions and missing symbols.

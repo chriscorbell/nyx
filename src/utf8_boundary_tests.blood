@@ -130,7 +130,7 @@ test "utf8: ts_unquote_spec and ts_strip_module handle malformed multi-byte spec
     assert ts_strip_module("hex.config.ts", "export { a } from \"./café\"", true) is .Ok
 }
 
-test "utf8: mmcp_parse_offset_ms and router_shorten_home stay on char boundaries" {
+test "utf8: mmcp_parse_offset_ms stays on char boundaries" {
     assert mmcp_parse_offset_ms("5s") == .Some(5_000)
     assert mmcp_parse_offset_ms("2M") == .Some(120_000)
     assert mmcp_parse_offset_ms("1H") == .Some(3_600_000)
@@ -139,12 +139,6 @@ test "utf8: mmcp_parse_offset_ms and router_shorten_home stay on char boundaries
     assert mmcp_parse_offset_ms("5ß") is .None
     assert mmcp_parse_offset_ms("5日") is .None
     assert mmcp_parse_offset_ms("5🔥") is .None
-    // Length-changing Unicode lowercase (U+212A Kelvin sign -> 'k', 3 -> 1 bytes) must not misalign slices.
-    assert !reng_cwd_prefix("C:\\Users\\k\\a\\é", "C:\\Users\\\u{212A}")
-    assert router_shorten_home("C:\\Users\\k\\a\\é", "C:\\Users\\\u{212A}") == "C:\\Users\\k\\a\\é"
-    assert router_shorten_home("\\\\k\\s\\aé", "\\\\\u{212A}\\s\\") == "\\\\k\\s\\aé"
-    assert router_shorten_home("/home/user/café/日本語/🔥", "/home/user") == "~/café/日本語/🔥"
-    assert router_shorten_home("C:\\Users\\Alex\\привет", "c:\\users\\alex") == "~/привет"
 }
 
 test "utf8: onboarding script playback and avatar initial handle multi-byte UTF-8" {

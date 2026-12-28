@@ -155,34 +155,6 @@ static char *c_path(const uint8_t *path, uint64_t len) {
     char *p = malloc((size_t)len + 1); if (!p) return NULL; memcpy(p, path, (size_t)len); p[len] = '\0'; return p;
 }
 
-uint64_t hex_mac_file_stat_dev_ino(const uint8_t *path, uint64_t path_len, uint64_t *out_words, uint64_t cap) {
-    if (!out_words || cap < 2) return 0;
-    char *p = c_path(path, path_len); if (!p) return 0;
-    struct stat st; int ok = lstat(p, &st) == 0; free(p);
-    if (!ok) return 0;
-    out_words[0] = (uint64_t)st.st_dev; out_words[1] = (uint64_t)st.st_ino; return 1;
-}
-uint64_t hex_mac_chmod_private(const uint8_t *path, uint64_t path_len, uint64_t is_dir) {
-    char *p = c_path(path, path_len); if (!p) return 0;
-    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    free(p);
-    if (fd < 0) return 0;
-    struct stat st;
-    int ok = 0;
-    if (fstat(fd, &st) == 0 && (is_dir ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode))) {
-        ok = (fchmod(fd, is_dir ? 0700 : 0600) == 0);
-    }
-    close(fd);
-    return ok ? 1 : 0;
-}
-uint64_t hex_mac_realpath(const uint8_t *path, uint64_t path_len, uint8_t *out, uint64_t out_cap) {
-    if (!out || !out_cap) return 0;
-    char *p = c_path(path, path_len); if (!p) return 0;
-    char *resolved = realpath(p, NULL); free(p); if (!resolved) return 0;
-    size_t len = strlen(resolved);
-    if (len >= (size_t)out_cap) { free(resolved); return 0; }
-    memcpy(out, resolved, len + 1); free(resolved); return (uint64_t)len;
-}
 uint64_t hex_mac_random_u64(void) { return ((uint64_t)arc4random() << 32) | (uint64_t)arc4random(); }
 uint64_t hex_mac_write_file_atomic(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len, uint64_t max_bytes, uint64_t follow_parent) {
     if ((data_len > 0 && !data) || data_len > max_bytes) return 0;
@@ -222,6 +194,14 @@ uint64_t hex_mac_write_file_atomic(const uint8_t *path, uint64_t path_len, const
     close(pfd); free(p);
     return ok ? 1 : 0;
 }
-uint64_t hex_mac_write_file_private(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len) {
-    return hex_mac_write_file_atomic(path, path_len, data, data_len, 16u * 1024u * 1024u, 0);
+
+// ---- System appearance ----
+
+uint64_t hex_mac_system_is_dark(void) {
+    @autoreleasepool {
+        NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
+        return style && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame ? 1u : 0u;
+    }
 }
+// Only Windows 11 paints a system backdrop behind the window.
+uint64_t hex_mac_system_has_backdrop(void) { return 0; }

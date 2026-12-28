@@ -541,58 +541,9 @@ uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap) {
     return n;
 }
 
-// Reads the focused window title fail-closed: only after confirming a non-secure focused element.
-static uint64_t query_focused_window_title(uint8_t *out, uint64_t out_cap) {
-    if (!out || out_cap == 0 || secure_input() || !AXIsProcessTrusted()) return 0;
-    @autoreleasepool {
-        AXUIElementRef sys = AXUIElementCreateSystemWide();
-        if (!sys) return 0;
-        AXUIElementSetMessagingTimeout(sys, 0.012f);
-        NSString *title = nil;
-        BOOL verified_nonsecure = NO;
-        CFTypeRef focused_cf = NULL;
-        if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute, &focused_cf) == kAXErrorSuccess && focused_cf) {
-            AXUIElementRef el = (AXUIElementRef)focused_cf;
-            AXUIElementSetMessagingTimeout(el, 0.012f);
-            if (!element_is_secure(el) && !secure_input()) {
-                verified_nonsecure = YES;
-                title = copy_focused_window_title(el);
-            }
-            CFRelease(el);
-        }
-        if (!title && verified_nonsecure && !secure_input()) {
-            CFTypeRef app_cf = NULL;
-            if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute, &app_cf) == kAXErrorSuccess && app_cf) {
-                AXUIElementRef app_el = (AXUIElementRef)app_cf;
-                AXUIElementSetMessagingTimeout(app_el, 0.012f);
-                CFTypeRef win_cf = NULL;
-                if (!secure_input() && AXUIElementCopyAttributeValue(app_el, kAXFocusedWindowAttribute, &win_cf) == kAXErrorSuccess && win_cf) {
-                    AXUIElementRef win = (AXUIElementRef)win_cf;
-                    AXUIElementSetMessagingTimeout(win, 0.010f);
-                    CFTypeRef t_cf = NULL;
-                    if (!secure_input() && AXUIElementCopyAttributeValue(win, kAXTitleAttribute, &t_cf) == kAXErrorSuccess && t_cf) {
-                        if (CFGetTypeID(t_cf) == CFStringGetTypeID()) title = CFBridgingRelease(t_cf);
-                        else CFRelease(t_cf);
-                    }
-                    CFRelease(win);
-                }
-                CFRelease(app_el);
-            }
-        }
-        CFRelease(sys);
-        if (secure_input() || !title || title.length == 0) return 0;
-        NSData *data = [title dataUsingEncoding:NSUTF8StringEncoding];
-        if (!data || data.length == 0 || secure_input()) return 0;
-        uint64_t n = hex_utf8_safe_prefix((const char *)data.bytes, (uint64_t)data.length, out_cap);
-        if (secure_input() || n == 0) return 0;
-        memcpy(out, data.bytes, (size_t)n);
-        return n;
-    }
-}
-
 // Starts an isolated, token-scoped off-thread page URL snapshot (returns 0 if unavailable).
-// Runs on its own serial queue so URL/title traversal never delays caret prefix or screen context.
-static uint64_t ax_slot_prefetch(bool is_title) {
+// Runs on its own serial queue so the traversal never delays caret prefix or screen context.
+uint64_t hex_mac_ax_url_prefetch(void) {
     if (secure_input() || !AXIsProcessTrusted()) return 0;
     pthread_mutex_lock(&g_ax_url_mu);
     uint64_t sec_gen = atomic_load_explicit(&g_ax_url_sec_gen, memory_order_acquire);
@@ -613,9 +564,7 @@ static uint64_t ax_slot_prefetch(bool is_title) {
         pthread_mutex_unlock(&g_ax_url_mu);
         if (!active) return;
         uint8_t tmp[1024];
-        uint64_t n = is_title
-            ? query_focused_window_title(tmp, sizeof(tmp))
-            : query_focused_url_until(deadline, tmp, sizeof(tmp));
+        uint64_t n = query_focused_url_until(deadline, tmp, sizeof(tmp));
         bool sec_now = false;
         pthread_mutex_lock(&g_ax_url_mu);
         HexAxUrlSlot *s = &g_ax_url_slots[tok & (HEX_AX_URL_SLOTS - 1u)];
@@ -653,12 +602,6 @@ uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap) {
     }
     pthread_mutex_unlock(&g_ax_url_mu);
     return res;
-}
-
-uint64_t hex_mac_ax_url_prefetch(void) { return ax_slot_prefetch(false); }
-uint64_t hex_mac_ax_title_prefetch(void) { return ax_slot_prefetch(true); }
-uint64_t hex_mac_ax_title_read(uint64_t token, uint8_t *out, uint64_t cap) {
-    return hex_mac_ax_url_read(token, out, cap);
 }
 
 // Reads the text around the cursor off the main thread, to see whether the user fixed a word after a paste.

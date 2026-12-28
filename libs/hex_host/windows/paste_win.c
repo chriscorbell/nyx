@@ -1,9 +1,8 @@
-// Windows multi-format clipboard snapshot/restore, file/image write, and SendInput chords.
-// Exports ONLY the 8 internal hex_mac_win_* leaf shims declared in win_util.h (win_paste.blood
+// Windows multi-format clipboard snapshot/restore and SendInput chords.
+// Exports ONLY the 7 internal hex_mac_win_* leaf shims declared in win_util.h (win_paste.blood
 // owns the 12 public hex_mac_* pasteboard symbols).
 #include "win_util.h"
 #include <objbase.h>
-#include <wincodec.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,24 +13,15 @@
 #define PB_MAX_SNAP_BYTES   (16u * 1024u * 1024u)
 #define PB_MAX_SNAP_HANDLES 64u
 #define PB_MAX_TEXT_BYTES   (64u * 1024u * 1024u)
-#define PB_MAX_IMAGE_BYTES  (64u * 1024u * 1024u)
-#define PB_MAX_DIB_BYTES    (128u * 1024u * 1024u)
-#define PB_MAX_IMAGE_DIM    16384u
-#define PB_MAX_PATH_BYTES   32767u
 #define PB_MOD_WAIT_MS      250u
 #define PB_MOD_POLL_MS      5u
 #define PB_RDP_SETTLE_MS    400u
-#define PB_LCS_SRGB         0x73524742u
-#define PB_LCS_GM_IMAGES    4u
 
 typedef struct {
     UINT exclude_monitor, can_history, can_cloud, viewer_ignore;
-    UINT png, fgd_w, fgd_a, file_contents, restore_token;
+    UINT fgd_w, fgd_a, file_contents, restore_token;
 } PbFormats;
 
-// Exact Win32 DROPFILES header (avoids <shlobj.h> emitting selectany CLSID_CUrlHistory GUIDs).
-typedef struct { DWORD pFiles; POINT pt; BOOL fNC; BOOL fWide; } PbDropFiles;
-_Static_assert(sizeof(PbDropFiles) == 20u, "DROPFILES must be 20 bytes");
 _Static_assert(sizeof(GUID) == 16u, "GUID must be 16 bytes");
 
 typedef struct { UINT fmt; size_t len; uint8_t *data; } PbEntry;
@@ -66,7 +56,6 @@ static BOOL CALLBACK pb_init_formats_cb(PINIT_ONCE once, PVOID param, PVOID *ctx
     g_fmt.can_history     = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
     g_fmt.can_cloud       = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
     g_fmt.viewer_ignore   = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
-    g_fmt.png             = RegisterClipboardFormatW(L"PNG");
     g_fmt.fgd_w           = RegisterClipboardFormatW(L"FileGroupDescriptorW");
     g_fmt.fgd_a           = RegisterClipboardFormatW(L"FileGroupDescriptor");
     g_fmt.file_contents   = RegisterClipboardFormatW(L"FileContents");
@@ -255,147 +244,6 @@ uint64_t hex_mac_win_pb_write_text(const uint8_t *utf8, uint64_t len, uint64_t t
     DWORD seq = ok ? GetClipboardSequenceNumber() : 0u;
     free(wide);
     if (ok && out_seq && seq_cap >= 1u) out_seq[0] = (uint64_t)seq;
-    return ok ? 1u : 0u;
-}
-
-static bool pb_read_file_exact(HANDLE hf, size_t cap, uint8_t **out_buf, size_t *out_len) {
-    uint8_t *buf = (uint8_t *)malloc(cap);
-    if (!buf) return false;
-    size_t off = 0u;
-    for (;;) {
-        uint8_t extra = 0u;
-        DWORD want = off < cap ? (DWORD)(cap - off > (1u << 20) ? (1u << 20) : cap - off) : 1u;
-        DWORD got = 0u;
-        if (!ReadFile(hf, off < cap ? buf + off : &extra, want, &got, NULL)) { free(buf); return false; }
-        if (got == 0u) break;
-        if (off >= cap) { free(buf); return false; }
-        off += (size_t)got;
-    }
-    if (off == 0u) { free(buf); return false; }
-    *out_buf = buf;
-    *out_len = off;
-    return true;
-}
-
-static bool pb_decode_dibv5(const uint8_t *bytes, size_t len, uint8_t **out_dib, size_t *out_len) {
-    if (!bytes || len == 0u || len > PB_MAX_IMAGE_BYTES) return false;
-    HRESULT co_hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    bool co_uninit = (co_hr == S_OK || co_hr == S_FALSE);
-    if (FAILED(co_hr) && co_hr != RPC_E_CHANGED_MODE) return false;
-
-    IWICImagingFactory *fac = NULL;
-    IWICStream *stm = NULL;
-    IWICBitmapDecoder *dec = NULL;
-    IWICBitmapFrameDecode *frm = NULL;
-    IWICFormatConverter *cvt = NULL;
-    uint8_t *dib = NULL, *row = NULL;
-    bool ok = false;
-
-    if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
-                                &IID_IWICImagingFactory, (void **)&fac))) goto done;
-    if (FAILED(IWICImagingFactory_CreateStream(fac, &stm))) goto done;
-    if (FAILED(IWICStream_InitializeFromMemory(stm, (BYTE *)(uintptr_t)bytes, (DWORD)len))) goto done;
-    if (FAILED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)stm, NULL,
-                                                          WICDecodeMetadataCacheOnDemand, &dec))) goto done;
-    if (FAILED(IWICBitmapDecoder_GetFrame(dec, 0u, &frm))) goto done;
-
-    UINT w = 0u, h = 0u;
-    if (FAILED(IWICBitmapFrameDecode_GetSize(frm, &w, &h))) goto done;
-    if (w == 0u || h == 0u || w > PB_MAX_IMAGE_DIM || h > PB_MAX_IMAGE_DIM) goto done;
-    uint64_t stride64 = (uint64_t)w * 4u, img64 = stride64 * (uint64_t)h;
-    if (img64 > PB_MAX_DIB_BYTES) goto done;
-
-    if (FAILED(IWICImagingFactory_CreateFormatConverter(fac, &cvt))) goto done;
-    if (FAILED(IWICFormatConverter_Initialize(cvt, (IWICBitmapSource *)frm, &GUID_WICPixelFormat32bppBGRA,
-                                              WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom))) goto done;
-
-    size_t stride = (size_t)stride64, img_sz = (size_t)img64, total = sizeof(BITMAPV5HEADER) + img_sz;
-    dib = (uint8_t *)calloc(1u, total);
-    row = (uint8_t *)malloc(stride);
-    if (!dib || !row) goto done;
-
-    // Bottom-up positive height 32-bit BGRA BI_BITFIELDS matches Rust Hex & Win32 consumers.
-    *(BITMAPV5HEADER *)dib = (BITMAPV5HEADER){
-        .bV5Size = (DWORD)sizeof(BITMAPV5HEADER), .bV5Width = (LONG)w, .bV5Height = (LONG)h,
-        .bV5Planes = 1u, .bV5BitCount = 32u, .bV5Compression = BI_BITFIELDS, .bV5SizeImage = (DWORD)img_sz,
-        .bV5RedMask = 0x00FF0000u, .bV5GreenMask = 0x0000FF00u, .bV5BlueMask = 0x000000FFu,
-        .bV5AlphaMask = 0xFF000000u, .bV5CSType = PB_LCS_SRGB, .bV5Intent = PB_LCS_GM_IMAGES,
-    };
-    uint8_t *px = dib + sizeof(BITMAPV5HEADER);
-    if (FAILED(IWICFormatConverter_CopyPixels(cvt, NULL, (UINT)stride, (UINT)img_sz, px))) goto done;
-    for (UINT y = 0u; y < h / 2u; y++) {
-        uint8_t *top = px + (size_t)y * stride, *bot = px + (size_t)(h - 1u - y) * stride;
-        memcpy(row, top, stride); memcpy(top, bot, stride); memcpy(bot, row, stride);
-    }
-    *out_dib = dib; *out_len = total; dib = NULL; ok = true;
-
-done:
-    free(row); free(dib);
-    if (cvt) IWICFormatConverter_Release(cvt);
-    if (frm) IWICBitmapFrameDecode_Release(frm);
-    if (dec) IWICBitmapDecoder_Release(dec);
-    if (stm) IWICStream_Release(stm);
-    if (fac) IWICImagingFactory_Release(fac);
-    if (co_uninit) CoUninitialize();
-    return ok;
-}
-
-uint64_t hex_mac_win_pb_write_file(const uint8_t *path, uint64_t len) {
-    if (!path || len == 0u || len > PB_MAX_PATH_BYTES) return 0u;
-    wchar_t *wpath = hx_utf8_to_wide(path, len);
-    if (!wpath || !wpath[0]) { free(wpath); return 0u; }
-
-    DWORD need = GetFullPathNameW(wpath, 0u, NULL, NULL);
-    wchar_t *full = need > 0u ? (wchar_t *)malloc((size_t)need * sizeof(wchar_t)) : NULL;
-    DWORD got = full ? GetFullPathNameW(wpath, need, full, NULL) : 0u;
-    free(wpath);
-    if (got == 0u || got >= need) { free(full); return 0u; }
-
-    // FILE_FLAG_OPEN_REPARSE_POINT avoids following symlinks/junctions (TOCTOU-safe).
-    HANDLE hf = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (hf == INVALID_HANDLE_VALUE) { free(full); return 0u; }
-
-    BY_HANDLE_FILE_INFORMATION fi;
-    const DWORD bad = FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE;
-    if (GetFileType(hf) != FILE_TYPE_DISK || !GetFileInformationByHandle(hf, &fi) || (fi.dwFileAttributes & bad)) {
-        CloseHandle(hf); free(full); return 0u;
-    }
-
-    const wchar_t *dot = wcsrchr(full, L'.'), *slash = wcsrchr(full, L'\\');
-    if (dot && slash && dot < slash) dot = NULL;
-    bool is_png = dot && _wcsicmp(dot, L".png") == 0;
-    bool is_jpg = dot && (_wcsicmp(dot, L".jpg") == 0 || _wcsicmp(dot, L".jpeg") == 0);
-    uint64_t fsize = ((uint64_t)fi.nFileSizeHigh << 32) | (uint64_t)fi.nFileSizeLow;
-
-    uint8_t *img = NULL, *dib = NULL;
-    size_t img_len = 0u, dib_len = 0u;
-    if ((is_png || is_jpg) && fsize > 0u && fsize <= PB_MAX_IMAGE_BYTES
-        && pb_read_file_exact(hf, (size_t)fsize, &img, &img_len)) {
-        (void)pb_decode_dibv5(img, img_len, &dib, &dib_len);
-    }
-    CloseHandle(hf);
-
-    size_t plen = wcslen(full), drop_sz = sizeof(PbDropFiles) + (plen + 2u) * sizeof(wchar_t);
-    uint8_t *drop = (uint8_t *)calloc(1u, drop_sz);
-    if (!drop) { free(img); free(dib); free(full); return 0u; }
-    ((PbDropFiles *)drop)->pFiles = (DWORD)sizeof(PbDropFiles);
-    ((PbDropFiles *)drop)->fWide = TRUE;
-    memcpy(drop + sizeof(PbDropFiles), full, plen * sizeof(wchar_t));
-    free(full);
-
-    pb_ensure_formats();
-    bool ok = false;
-    if (pb_open()) {
-        (void)pb_restore_invalidate();
-        ok = EmptyClipboard() != FALSE;
-        if (ok) ok = pb_set_hglobal(CF_HDROP, drop, drop_sz);
-        if (ok && is_png && img && g_fmt.png) (void)pb_set_hglobal(g_fmt.png, img, img_len);
-        if (ok && dib) (void)pb_set_hglobal(CF_DIBV5, dib, dib_len);
-        if (!ok) EmptyClipboard();
-        CloseClipboard();
-    }
-    free(drop); free(img); free(dib);
     return ok ? 1u : 0u;
 }
 

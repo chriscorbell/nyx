@@ -109,12 +109,6 @@ static uint16_t rd_u16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p
 static uint32_t rd_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-#ifndef HX_TEST_EXTERNAL_OBJS
-static uint32_t rd_u32_be(const uint8_t *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-}
-#endif
-
 static bool test_desktop_locked(void) {
     HDESK d = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (d) { CloseDesktop(d); return false; }
@@ -125,15 +119,11 @@ static void test_uia_public_safety(void) {
     uint8_t buf[1024];
     assert(hx_win_uia_is_password_focused() == 0);
 
-    // Null, zero-cap, and unknown-token safety for URL and title reads.
+    // Null, zero-cap, and unknown-token safety for URL reads.
     assert(hex_mac_ax_url_read(0, buf, sizeof(buf)) == 0);
     assert(hex_mac_ax_url_read(12345, buf, sizeof(buf)) == 0);
     assert(hex_mac_ax_url_read(1, NULL, sizeof(buf)) == 0);
     assert(hex_mac_ax_url_read(1, buf, 0) == 0);
-    assert(hex_mac_ax_title_read(0, buf, sizeof(buf)) == 0);
-    assert(hex_mac_ax_title_read(99999, buf, sizeof(buf)) == 0);
-    assert(hex_mac_ax_title_read(1, NULL, sizeof(buf)) == 0);
-    assert(hex_mac_ax_title_read(1, buf, 0) == 0);
 
     // Caret, screen context, correction, and click null/zero safety.
     assert(hex_mac_ax_caret_prefetch(0) == 0);
@@ -160,22 +150,22 @@ static void test_uia_public_safety(void) {
     memset(huge, 'a', sizeof(huge));
     assert(hex_mac_browser_call_pages((const uint8_t *)huge, sizeof(huge), buf, sizeof(buf)) == 0);
 
-    // Live async title prefetch settles without hanging (does not instantiate UIA).
-    uint64_t tok = hex_mac_ax_title_prefetch();
+    // Live async URL prefetch settles without hanging.
+    uint64_t tok = hex_mac_ax_url_prefetch();
     if (!test_desktop_locked()) {
         assert(tok != 0 && tok != UINT64_MAX);
         uint64_t r = UINT64_MAX;
         for (int i = 0; i < 200; i++) {
-            r = hex_mac_ax_title_read(tok, buf, sizeof(buf));
+            r = hex_mac_ax_url_read(tok, buf, sizeof(buf));
             if (r != UINT64_MAX) break;
             Sleep(5);
         }
         assert(r != UINT64_MAX && r <= sizeof(buf));
-        if (r > 1) assert(hex_mac_ax_title_read(tok, buf, 1) == 0); // Oversized returns 0.
+        if (r > 1) assert(hex_mac_ax_url_read(tok, buf, 1) == 0); // Oversized returns 0.
     } else {
         assert(tok == 0);
     }
-    printf("  [ok] uia public safety & async title prefetch\n");
+    printf("  [ok] uia public safety & async URL prefetch\n");
 }
 
 #ifndef HX_TEST_EXTERNAL_OBJS
@@ -255,7 +245,6 @@ static void test_uia_internals(void) {
     sl->token = t; sl->len = 0; sl->ready = false;
     ReleaseSRWLockExclusive(&g_uia_mu);
     assert(hex_mac_ax_url_read(t, out, sizeof(out)) == (locked ? 0 : UINT64_MAX));
-    assert(hex_mac_ax_title_read(t, out, sizeof(out)) == (locked ? 0 : UINT64_MAX));
 
     const char *sample = "https://meet.google.com/abc-defg-hij";
     AcquireSRWLockExclusive(&g_uia_mu);
@@ -373,28 +362,6 @@ static CONST_VTBL IDataObjectVtbl kFdoVtbl = {
     fdo_qi, fdo_ar, fdo_rel, fdo_gd, fdo_ni_gdh, fdo_qgd, fdo_ni_can, fdo_ni_sd, fdo_ni_ef, fdo_ni_da, fdo_ni_du, fdo_ni_ed
 };
 
-static void test_wic_png_encode(const char *scratch) {
-    char png_path[512];
-    snprintf(png_path, sizeof(png_path), "%s\\test_frame.png", scratch);
-    wchar_t *pw = hx_utf8_to_wide((const uint8_t *)png_path, strlen(png_path));
-    assert(pw);
-    uint8_t px[16 * 8 * 4];
-    for (int i = 0; i < 16 * 8; i++) {
-        px[i * 4 + 0] = 0x20; px[i * 4 + 1] = 0x80; px[i * 4 + 2] = 0xE0; px[i * 4 + 3] = 0x00;
-    }
-    assert(med_encode_png(px, 16, 8, 8, 4, pw));
-    free(pw);
-    FILE *f = fopen(png_path, "rb");
-    assert(f);
-    uint8_t hdr[24] = {0};
-    assert(fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr));
-    fclose(f);
-    static const uint8_t kSig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
-    assert(memcmp(hdr, kSig, 8) == 0);
-    assert(memcmp(hdr + 12, "IHDR", 4) == 0);
-    assert(rd_u32_be(hdr + 16) == 8u && rd_u32_be(hdr + 20) == 4u);
-    printf("  [ok] WIC PNG encode + Fant downscale (16x8 -> 8x4)\n");
-}
 #endif
 
 static uint32_t verify_wav16k(const char *path) {
@@ -436,13 +403,12 @@ static uint32_t verify_wav16k(const char *path) {
 }
 
 static void test_media_decode_and_frame(const char *in_wav, const char *scratch) {
-    char out_sync[512], out_async[512], out_2[512], out_cancel[512], miss[512], out_png[512], dir_slash[512];
+    char out_sync[512], out_async[512], out_2[512], out_cancel[512], miss[512], dir_slash[512];
     snprintf(out_sync, sizeof(out_sync), "%s\\sync_16k.wav", scratch);
     snprintf(out_async, sizeof(out_async), "%s\\async_16k.wav", scratch);
     snprintf(out_2, sizeof(out_2), "%s\\async2_16k.wav", scratch);
     snprintf(out_cancel, sizeof(out_cancel), "%s\\cancel_16k.wav", scratch);
     snprintf(miss, sizeof(miss), "%s\\does_not_exist.wav", scratch);
-    snprintf(out_png, sizeof(out_png), "%s\\nope.png", scratch);
     snprintf(dir_slash, sizeof(dir_slash), "%s\\", scratch);
     DeleteFileA(out_sync); DeleteFileA(out_async); DeleteFileA(out_2); DeleteFileA(out_cancel);
 
@@ -521,17 +487,9 @@ static void test_media_decode_and_frame(const char *in_wav, const char *scratch)
         assert(hex_mac_audio_decode_start(107, in_b, in_l, (const uint8_t *)sym_path, strlen(sym_path)) == 0);
         assert(hex_mac_audio_decode_to_wav16k((const uint8_t *)sym_path, strlen(sym_path), (const uint8_t *)out_2, strlen(out_2)) == 0);
         assert(hex_mac_audio_decode_to_wav16k(in_b, in_l, (const uint8_t *)sym_path, strlen(sym_path)) == 0);
-        assert(hex_mac_annot_extract_frame((const uint8_t *)sym_path, strlen(sym_path), 0, 640, (const uint8_t *)out_png, strlen(out_png)) == 0);
         DeleteFileA(sym_path);
         printf("  [ok] reparse-point (symlink) input/output rejected\n");
     }
-
-    // Video frame extract rejects missing, audio-only, embedded NUL, overflow seek_ms, and dir output.
-    assert(hex_mac_annot_extract_frame((const uint8_t *)miss, strlen(miss), 0, 640, (const uint8_t *)out_png, strlen(out_png)) == 0);
-    assert(hex_mac_annot_extract_frame(in_b, in_l, 0, 640, (const uint8_t *)out_png, strlen(out_png)) == 0);
-    assert(hex_mac_annot_extract_frame((const uint8_t *)"a\0b", 3, 0, 640, (const uint8_t *)out_png, strlen(out_png)) == 0);
-    assert(hex_mac_annot_extract_frame(in_b, in_l, UINT64_MAX, 640, (const uint8_t *)out_png, strlen(out_png)) == 0);
-    assert(hex_mac_annot_extract_frame(in_b, in_l, 0, 640, (const uint8_t *)scratch, strlen(scratch)) == 0);
 
     printf("  [ok] MF audio decode sync+async (%u frames @ 16 kHz mono PCM16), busy=2, invalid=0, cancel\n", sync_frames);
 }
@@ -627,7 +585,6 @@ int main(int argc, char **argv) {
     test_uia_public_safety();
 #ifndef HX_TEST_EXTERNAL_OBJS
     test_uia_internals();
-    test_wic_png_encode(scratch);
 #endif
     test_media_decode_and_frame(in_wav, scratch);
     test_file_drop_ole();

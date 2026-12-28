@@ -21,7 +21,7 @@ priv fn linux_test_wait_text(path: str, want: str) -> bool needs { std.sys.Fs, s
     false
 }
 
-test "linux host: terminal detection, hex, seek formatting, autostart parsing, and web links" {
+test "linux host: terminal detection, hex, autostart parsing, and web links" {
     assert linux_is_terminal_app("Alacritty")
     assert linux_is_terminal_app("com.mitchellh.ghostty")
     assert linux_is_terminal_app("org.kde.konsole")
@@ -41,10 +41,6 @@ test "linux host: terminal detection, hex, seek formatting, autostart parsing, a
     assert linux_eq_ascii_ci("AbC9", "abc9")
     assert !linux_eq_ascii_ci("abc", "abcd")
     assert linux_fnv1a("abc") != linux_fnv1a("abd")
-    assert linux_format_seek_ms(0) == "0.000"
-    assert linux_format_seek_ms(7) == "0.007"
-    assert linux_format_seek_ms(42) == "0.042"
-    assert linux_format_seek_ms(12_345) == "12.345"
     assert linux_escape_desktop_exec("/opt/a\"b\\c$$d`e") == "/opt/a\\\"b\\\\c\\$$d\\`e"
     assert linux_escape_desktop_exec("/opt/100%f/nyx") == "/opt/100%%f/nyx"
     assert !linux_has_control_byte("/opt/nyx")
@@ -52,9 +48,6 @@ test "linux host: terminal detection, hex, seek formatting, autostart parsing, a
     assert linux_has_control_byte("/opt/a\x7fb")
     assert linux_percent_encode_path("/tmp/my shot #1 (100%)?.png") == "/tmp/my%20shot%20%231%20%28100%25%29%3F.png"
     assert linux_percent_encode_path("/tmp/a\r\nb") == "/tmp/a%0D%0Ab"
-    assert (linux_pb_file_uri("/tmp/a b#1.png") ?? "") == "file:///tmp/a%20b%231.png\r\n"
-    assert linux_pb_file_uri("relative/a.png") is .None
-    assert linux_pb_file_uri("") is .None
     assert (linux_settings_pane_url(3) ?? "") == "https://opencode.ai"
     assert linux_settings_pane_url(0) is .None
     assert linux_settings_pane_valid(0) && linux_settings_pane_valid(5) && !linux_settings_pane_valid(6)
@@ -71,9 +64,6 @@ test "linux host: terminal detection, hex, seek formatting, autostart parsing, a
     assert !m1 && h1
     let (m2, h2) = linux_autostart_parse("[Desktop Entry]\nX-Hex-Managed = true\nHidden=false\n")
     assert m2 && !h2
-    assert linux_f64_to_i64(0.0 / 0.0) == 0
-    assert linux_f64_to_i64(1.0 / 0.0) == 0
-    assert linux_f64_to_i64(1920.7) == 1920
 
     assert linux_is_http_url("https://example.com")
     assert linux_is_http_url("http://example.com/a")
@@ -366,19 +356,13 @@ test "linux host: exported file, runtime, JSC, download, cleanup, and paste hook
         assert StatusHost.write_file_atomic(fp, "abc", 1024, 1) == 1
         assert StatusHost.write_file_atomic(fp, "toolong", 3, 1) == 0
         assert StatusHost.write_file_excl(fp, "abc", 1024) == 2
-        assert StatusHost.chmod_private(fp, 0) == 1
-        assert StatusHost.chmod_private(fp, 1) == 0
         let sub = "${dir}/sub"
         std.sys.Fs.create_dir_mode(sub, 0o755u32)?
-        assert StatusHost.chmod_private(sub, 1) == 1
-        let sub_st = std.sys.Fs.lstat(sub)?
-        assert (sub_st.mode & 0o777u16) == 0o700u16
 
-        // Symlinked parent is rejected when follow_parent == 0 (and by write_file_private).
+        // Symlinked parent is rejected when follow_parent == 0.
         let sub_link = "${dir}/sub-link"
         std.sys.Fs.symlink(sub, sub_link)?
-        assert StatusHost.chmod_private(sub_link, 1) == 0
-        assert StatusHost.write_file_private("${sub_link}/nope.txt", "x") == 0
+        assert StatusHost.write_file_atomic("${sub_link}/nope.txt", "x", 16, 0) == 0
         assert StatusHost.write_file_atomic("${sub_link}/ok.txt", "x", 16, 1) == 1
 
         // Async writer creates missing parent directories and writes atomically.
@@ -393,14 +377,7 @@ test "linux host: exported file, runtime, JSC, download, cleanup, and paste hook
 
         provide { std.mem.Arena } {
             let words: [u64] = std.slice.new<u64>(5, 0)
-            assert StatusHost.file_stat_dev_ino(fp, mut words) == 1
-            assert words[1] != 0
-
             let buf: [u8] = std.slice.new<u8>(512, 0u8)
-            let rn = StatusHost.realpath_buf("${sub_link}/ok.txt", mut buf)
-            assert slice_to_str(buf, rn) == "${sub}/ok.txt"
-            assert StatusHost.realpath_buf("${dir}/missing.txt", mut buf) == 0
-
             let en = PasteHost.bundle_executable_path(mut buf)
             assert slice_to_str(buf, en).starts_with("/")
             assert PasteHost.bundle_id(mut buf) == 0
@@ -415,9 +392,6 @@ test "linux host: exported file, runtime, JSC, download, cleanup, and paste hook
             let tiny: [u8] = std.slice.new<u8>(1, 0u8)
             assert StatusHost.pick_open_file("", "", mut tiny) == 0
             assert StatusHost.pick_save_file("", "", "", mut tiny) == 0
-            assert PasteHost.screen_capture_png(3, 0, 0.0, 0.0, 100.0, 100.0, 0, 90, 0, 0, "${dir}/bad.png") == 0
-            assert PasteHost.screen_capture_png(1, 0, 0.0, 0.0, 0.0, 0.0, 0, 90, 0, 0, "${dir}/bad.png") == 0
-            assert PasteHost.screen_capture_png(2, 0, 0.0, 0.0, 0.0, 100.0, 0, 90, 0, 0, "${dir}/bad.png") == 0
 
             // JSC honest unsupported status, JSON escaping, and .ts/.js dir fingerprint.
             StatusHost.jsc_unload()
@@ -467,7 +441,6 @@ test "linux host: exported file, runtime, JSC, download, cleanup, and paste hook
             assert PasteHost.change_count() >= 1
             assert PasteHost.drop_snap(0) == 0
             assert PasteHost.restore(0) == 0
-            assert PasteHost.ax_title_read(0, mut buf) == 0
             assert PasteHost.ax_correction_prefetch() == 0
             assert PasteHost.ax_correction_poll(mut buf) == 0
         }
@@ -641,27 +614,8 @@ test "linux host: Sway get_tree JSON walk and Wayland activate_bundle" {
     }
 }
 
-test "linux host: capture mode/MIME, curl exit errors, and dialog extension filters" {
+test "linux host: curl exit errors, and dialog extension filters" {
     // Native capture mode contract: 0=Screen, 1=Window, 2=Area (matches src/capture/actions.blood).
-    assert linux_capture_uses_rect(0, 0.0, 0.0) == .Some(false)
-    assert linux_capture_uses_rect(0, 800.0, 600.0) == .Some(false)
-    assert linux_capture_uses_rect(2, 300.0, 200.0) == .Some(true)
-    assert linux_capture_uses_rect(1, 400.0, 300.0) == .Some(true)
-    assert linux_capture_uses_rect(1, 0.0, 0.0) is .None
-    assert linux_capture_uses_rect(2, 0.0, 200.0) is .None
-    assert linux_capture_uses_rect(2, 1.0, 200.0) is .None
-    assert linux_capture_uses_rect(2, 0.0 / 0.0, 200.0) is .None
-    assert linux_capture_uses_rect(2, 1.0 / 0.0, 200.0) is .None
-    assert linux_capture_uses_rect(3, 300.0, 200.0) is .None
-
-    assert linux_capture_image_mime("/tmp/shot.png") == "image/png"
-    assert linux_capture_image_mime("/tmp/shot.jpg") == "image/jpeg"
-    assert linux_capture_image_mime("/tmp/shot.JPG") == "image/jpeg"
-    assert linux_capture_image_mime("/tmp/shot.jpeg") == "image/jpeg"
-    assert linux_capture_image_mime("/tmp/shot.JpEg") == "image/jpeg"
-    assert linux_capture_image_mime("/tmp/café.jpg") == "image/jpeg"
-    assert linux_capture_image_mime("/tmp/café.png") == "image/png"
-    assert linux_capture_image_mime("x") == "image/png"
 
     assert linux_curl_exit_error(.Some(.Code { code: 22u8 })) == "curl download failed (exit 22: HTTP error)"
     assert linux_curl_exit_error(.Some(.Code { code: 99u8 })) == "curl download failed (exit 99)"
@@ -677,73 +631,6 @@ test "linux host: capture mode/MIME, curl exit errors, and dialog extension filt
     assert linux_dialog_ext_filter("../bad, a/b, foo bar, *") is .None
     assert linux_dialog_decode_filter("wav\0mp3") is .None
     assert linux_dialog_decode_filter("") is .None
-}
-
-test "linux host: pb_write_file copies PNG/JPEG bytes (nofollow, bounded) and URI-lists other files" {
-    assert linux_pb_image_mime("/tmp/shot.png") == .Some("image/png")
-    assert linux_pb_image_mime("/tmp/shot.PNG") == .Some("image/png")
-    assert linux_pb_image_mime("/tmp/shot.jpg") == .Some("image/jpeg")
-    assert linux_pb_image_mime("/tmp/shot.JPG") == .Some("image/jpeg")
-    assert linux_pb_image_mime("/tmp/shot.jpeg") == .Some("image/jpeg")
-    assert linux_pb_image_mime("/tmp/café.JpEg") == .Some("image/jpeg")
-    assert linux_pb_image_mime("/tmp/demo.mp4") is .None
-    assert linux_pb_image_mime("/tmp/clip.wav") is .None
-    assert linux_pb_image_mime("/tmp/pic.webp") is .None
-    assert linux_pb_image_mime("/tmp/note.txt") is .None
-    assert linux_pb_image_mime("png") is .None
-    assert linux_pb_image_mime("") is .None
-
-    let wl_be = LinuxPbBackend { is_wayland: true, has_wl_copy: true }
-    let x11_be = LinuxPbBackend { is_x11: true, has_xclip: true }
-    let .Some((wp, wa)) = linux_pb_write_plan(wl_be, "image/jpeg") else { assert false }
-    let want_wl_jpg: Vec<str> = ["--type", "image/jpeg"]
-    assert wp == "wl-copy" && wa == want_wl_jpg
-    let .Some((xp, xa)) = linux_pb_write_plan(x11_be, "image/jpeg") else { assert false }
-    let want_x_jpg: Vec<str> = ["-selection", "clipboard", "-t", "image/jpeg", "-i"]
-    assert xp == "xclip" && xa == want_x_jpg
-
-    if std.os.windows() { return }
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let td = std.r#test.TempDir.with_prefix("bh-lin-pbf-")?
-        defer std.r#test.TempDir.close_quiet(move td)
-        let dir = td.path()
-
-        let png_bytes: Vec<u8> = [0x89u8, 'P', 'N', 'G', 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8]
-        let png_p = "${dir}/shot.png"
-        std.sys.Fs.write(png_p, png_bytes)?
-        let .Some(pp) = linux_pb_file_payload(png_p, LINUX_CAPTURE_CLIP_MAX_BYTES) else { assert false }
-        assert pp.mime == "image/png" && pp.data == png_bytes
-
-        let jpg_bytes: Vec<u8> = [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8]
-        let jpg_p = "${dir}/photo.JPEG"
-        std.sys.Fs.write(jpg_p, jpg_bytes)?
-        let .Some(jp) = linux_pb_file_payload(jpg_p, LINUX_CAPTURE_CLIP_MAX_BYTES) else { assert false }
-        assert jp.mime == "image/jpeg" && jp.data == jpg_bytes
-
-        // Non-image files stay text/uri-list (percent-encoded).
-        let mp4_p = "${dir}/my clip#1.mp4"
-        let .Some(mp) = linux_pb_file_payload(mp4_p, LINUX_CAPTURE_CLIP_MAX_BYTES) else { assert false }
-        assert mp.mime == "text/uri-list"
-        assert (std.text.from_utf8(mp.data) ?? "") == "file://${linux_percent_encode_path(mp4_p)}\r\n"
-        let wav_p = "${dir}/take.wav"
-        let .Some(wv) = linux_pb_file_payload(wav_p, LINUX_CAPTURE_CLIP_MAX_BYTES) else { assert false }
-        assert wv.mime == "text/uri-list"
-
-        // Image files fail closed on oversize, empty, missing, directory, symlink, and relative paths.
-        assert linux_pb_file_payload(png_p, 4) is .None
-        let empty_p = "${dir}/empty.png"
-        std.sys.write_text(empty_p, "")?
-        assert linux_pb_file_payload(empty_p, LINUX_CAPTURE_CLIP_MAX_BYTES) is .None
-        assert linux_pb_file_payload("${dir}/missing.png", LINUX_CAPTURE_CLIP_MAX_BYTES) is .None
-        let dir_p = "${dir}/sub.png"
-        std.sys.Fs.make_dir_all(dir_p)?
-        assert linux_pb_file_payload(dir_p, LINUX_CAPTURE_CLIP_MAX_BYTES) is .None
-        let link_p = "${dir}/link.png"
-        std.sys.Fs.symlink(png_p, link_p)?
-        assert linux_pb_file_payload(link_p, LINUX_CAPTURE_CLIP_MAX_BYTES) is .None
-        assert linux_pb_file_payload("rel/shot.png", LINUX_CAPTURE_CLIP_MAX_BYTES) is .None
-        assert linux_pb_file_payload("", LINUX_CAPTURE_CLIP_MAX_BYTES) is .None
-    }
 }
 
 test "linux host: read_bundle_version reads stamped VERSION and fails closed" {

@@ -15,7 +15,7 @@ priv enum CtlCommand {
     StartDictate
     StopDictate
     ToggleDictate
-    CaptureTrigger { kind: str }
+    PastePicker
     /// Cancels any active dictation session (never-stuck escape hatch).
     CancelDictate
     SetMode { mode: HudMode }
@@ -160,8 +160,6 @@ priv fn parse_window_tab(name: str) -> Option<WindowTab> {
         .Some(WindowTab.History)
     } else if t == "meetings" {
         .Some(WindowTab.Meetings)
-    } else if t == "captures" {
-        .Some(WindowTab.Captures)
     } else if t == "modes" || t == "replacements" {
         .Some(WindowTab.Modes)
     } else if t == "labs" {
@@ -238,7 +236,7 @@ priv fn parse_ctl_command(raw: str) -> CtlCommand {
         let arg = req[7..req.len()].trim()
         return match parse_window_tab(arg) {
             .Some(tab) => .OpenWindow { tab }
-            .None => .Invalid { message: "err invalid window tab (expected general|settings|appearance|vocabulary|history|meetings|captures|modes|labs)\n" }
+            .None => .Invalid { message: "err invalid window tab (expected general|settings|appearance|vocabulary|history|meetings|modes|labs)\n" }
         }
     }
     if req == "onboarding" { return .OpenOnboarding { reset: false } }
@@ -378,13 +376,7 @@ priv fn parse_ctl_command(raw: str) -> CtlCommand {
             .None => .Invalid { message: "err invalid id\n" }
         }
     }
-    if req.starts_with("capture ") {
-        let arg = req[8..req.len()].trim()
-        if arg == "area" || arg == "window" || arg == "screen" || arg == "text" || arg == "ocr" || arg == "record" || arg == "stop" || arg == "pause" || arg == "resume" || arg == "cancel" || arg == "status" || arg == "list" || arg == "save-settings" || arg == "annotate" || arg == "annotate-stop" || arg == "annotate-cancel" || arg == "annotate-status" || arg == "route-retries" || arg == "route-status" || arg == "paste-picker" {
-            return .CaptureTrigger { kind: arg.clone() }
-        }
-        return .Invalid { message: "err invalid capture mode (expected area|window|screen|text|ocr|record|stop|pause|resume|cancel|status|list|save-settings|annotate|annotate-stop|annotate-cancel|annotate-status|route-retries|route-status|paste-picker)\n" }
-    }
+    if req == "paste-picker" { return .PastePicker }
     if req == "take-48k" { return .Take48k { arm: true } }
     if req == "take-48k off" { return .Take48k { arm: false } }
     if req.starts_with("reload-shaders ") {

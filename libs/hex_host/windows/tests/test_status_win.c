@@ -271,15 +271,13 @@ static void test_tsv_menu_parser(void) {
         L"I\t2999\t1\t1\t\t\tDefault\n"
         L"I\t21\t0\t1\t\t\tDup B\n"
         L"E\n"
-        L"R\t5000\t5100\t5200\t0\tC:\\shot.png\tA & B.png\t42 KB & PNG\n"
-        L"R\t5001\t0\t5201\t1\tC:\\rec.mp4\tClip.mp4\t\n"
         L"I\tbad\n" // malformed: ignored
         L"E\n";     // stray E at root: safe no-op
 
     HxCmdMap map = { 0 };
     HMENU m = hx_build_menu_tsv(spec, &map);
     CHECK(m != NULL);
-    CHECK(GetMenuItemCount(m) == 14);
+    CHECK(GetMenuItemCount(m) == 12);
 
     wchar_t txt[256];
     // 0: Header
@@ -322,21 +320,6 @@ static void test_tsv_menu_parser(void) {
     CHECK(sub && GetMenuItemCount(sub) == 2);
     CHECK(map.tags[GetMenuItemID(sub, 0) - 1] == 2999);
     CHECK(map.tags[GetMenuItemID(sub, 1) - 1] == 21);
-    // 12: R screenshot (Open, Copy, Pin)
-    (void)GetMenuStringW(m, 12, txt, 256, MF_BYPOSITION);
-    CHECK(wcscmp(txt, L"A && B.png  (42 KB && PNG)") == 0);
-    HMENU rs = GetSubMenu(m, 12);
-    CHECK(rs && GetMenuItemCount(rs) == 3);
-    CHECK(map.tags[GetMenuItemID(rs, 0) - 1] == 5200);
-    CHECK(map.tags[GetMenuItemID(rs, 1) - 1] == 5000);
-    CHECK(map.tags[GetMenuItemID(rs, 2) - 1] == 5100);
-    // 13: R recording (Open, Copy; no Pin; empty meta)
-    (void)GetMenuStringW(m, 13, txt, 256, MF_BYPOSITION);
-    CHECK(wcscmp(txt, L"Clip.mp4") == 0);
-    HMENU rr = GetSubMenu(m, 13);
-    CHECK(rr && GetMenuItemCount(rr) == 2);
-    CHECK(map.tags[GetMenuItemID(rr, 0) - 1] == 5201);
-    CHECK(map.tags[GetMenuItemID(rr, 1) - 1] == 5001);
     DestroyMenu(m);
 
     // Deep nesting: 12 B's, item inside overflow, 12 E's, then root item.
@@ -402,7 +385,7 @@ static void test_lifecycle_ring_and_app_icon(void) {
     CHECK(st->nid_added == true);
 
     // Modes 0..6 + title + menu validation.
-    for (uint64_t mode = 0; mode <= 6; mode++) CHECK(hex_mac_status_set_mode(h, mode) == 1);
+    for (uint64_t mode = 0; mode <= 5; mode++) CHECK(hex_mac_status_set_mode(h, mode) == 1);
     CHECK(hex_mac_status_set_visible(h, 0) == 0);
     CHECK(hex_mac_status_set_title(h, (const uint8_t *)" 01:23 ", 7) == 1);
     CHECK(wcscmp(st->last_tip, L"Nyx - 01:23") == 0);
@@ -543,11 +526,11 @@ static void test_hud_hooks_with_hidden_window(void) {
 
 static void test_tray_rasterizer(void) {
     const int sizes[4] = { 16, 20, 24, 32 };
-    uint8_t dark[7][32 * 32 * 4], light[7][32 * 32 * 4];
+    uint8_t dark[6][32 * 32 * 4], light[6][32 * 32 * 4];
     for (int si = 0; si < 4; si++) {
         int s = sizes[si];
         size_t n = (size_t)s * (size_t)s * 4u;
-        for (uint64_t m = 0; m <= 6; m++) {
+        for (uint64_t m = 0; m <= 5; m++) {
             hx_render_tray_pbgra(m, false, s, s, dark[m]);
             hx_render_tray_pbgra(m, true, s, s, light[m]);
             int nz_d = 0, nz_l = 0;
@@ -567,9 +550,7 @@ static void test_tray_rasterizer(void) {
         CHECK(memcmp(dark[0], dark[1], n) != 0);
         CHECK(memcmp(dark[0], dark[3], n) != 0);
         CHECK(memcmp(dark[0], dark[5], n) != 0);
-        CHECK(memcmp(dark[0], dark[6], n) != 0);
         CHECK(memcmp(dark[1], dark[5], n) != 0);
-        CHECK(memcmp(dark[3], dark[6], n) != 0);
     }
 }
 
@@ -616,8 +597,8 @@ static void write_contact_sheet(const char *out_utf8) {
     HGDIOBJ old_font = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
 
-    static const wchar_t *const mlabels[7] = {
-        L"0: idle", L"1: listen", L"2: proc", L"3: error", L"4: meeting", L"5: call", L"6: scr-rec"
+    static const wchar_t *const mlabels[6] = {
+        L"0: idle", L"1: listen", L"2: proc", L"3: error", L"4: meeting", L"5: call"
     };
     static const int row_sizes[4] = { 16, 20, 24, 32 };
     uint8_t icon_buf[32 * 32 * 4];
@@ -634,7 +615,7 @@ static void write_contact_sheet(const char *out_utf8) {
         TextOutW(dc, 16, y0 + 132, L"16px @ 4x zoom", 14);
         TextOutW(dc, 16, y0 + 228, L"32px @ 2x zoom", 14);
 
-        for (int m = 0; m < 7; m++) {
+        for (int m = 0; m < 6; m++) {
             int cx = col_x0 + m * col_w;
             TextOutW(dc, cx, y0 + 30, mlabels[m], (int)wcslen(mlabels[m]));
             // 1:1 native HICON rendered via real USER32 DrawIconEx.
@@ -665,7 +646,7 @@ static void write_contact_sheet(const char *out_utf8) {
             rp[i + 2] = (uint8_t)((ruby[i] * a + 127u) / 255u);
             rp[i + 3] = (uint8_t)a;
         }
-        int rx = col_x0 + 7 * col_w + 6;
+        int rx = col_x0 + 6 * col_w + 6;
         for (int th = 0; th < 2; th++) {
             uint8_t bg = th ? 0xF3 : 0x1C;
             SetTextColor(dc, th ? RGB(0x22, 0x22, 0x22) : RGB(0xE8, 0xE8, 0xE8));

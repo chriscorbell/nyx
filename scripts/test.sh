@@ -225,7 +225,7 @@ elif hex_is_windows; then
   fi
   WIN_TEST_DIR="$ROOT/.build/win-host-tests"
   rm -rf "$WIN_TEST_DIR"
-  mkdir -p "$WIN_TEST_DIR/cap-scratch" "$WIN_TEST_DIR/uia-scratch"
+  mkdir -p "$WIN_TEST_DIR/uia-scratch"
   WIN_HOST="libs/hex_host/windows"
   WIN_CFLAGS=(
     -std=c11 -O1 -g -fuse-ld=lld
@@ -234,7 +234,7 @@ elif hex_is_windows; then
     -Wall -Wextra -Werror
     -Ilibs/hex_host/windows -Ilibs/hex_host/mac -Ilibs/hex_host/vendor/transcribe/include
   )
-  echo "test.sh: compiling and running 12 Windows C11 host test suites (silent, non-invasive)..."
+  echo "test.sh: compiling and running 6 Windows C11 host test suites (silent, non-invasive)..."
   "$CC" "${WIN_CFLAGS[@]}" \
     "$WIN_HOST/tests/test_runtime_win.c" libs/hex_host/asr_shim.c \
     "$WIN_HOST/runtime_win.c" "$WIN_HOST/runtime_shell_win.c" \
@@ -251,7 +251,7 @@ elif hex_is_windows; then
 
   "$CC" "${WIN_CFLAGS[@]}" \
     "$WIN_HOST/tests/test_input_win.c" "$WIN_HOST/hotkey_win.c" "$WIN_HOST/paste_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -luuid -lwindowscodecs -lwtsapi32 \
+    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -luuid -lwtsapi32 \
     -o "$WIN_TEST_DIR/test_input_win.exe"
   "$WIN_TEST_DIR/test_input_win.exe"
 
@@ -262,14 +262,8 @@ elif hex_is_windows; then
   "$WIN_TEST_DIR/test_status_win.exe"
 
   "$CC" "${WIN_CFLAGS[@]}" \
-    "$WIN_HOST/tests/test_capture_win.c" "$WIN_HOST/capture_win.c" "$WIN_HOST/screen_rec_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -lmfplat -lmfreadwrite -lmfuuid -lruntimeobject \
-    -o "$WIN_TEST_DIR/test_capture_win.exe"
-  "$WIN_TEST_DIR/test_capture_win.exe" "$(cygpath -w "$WIN_TEST_DIR/cap-scratch")"
-
-  "$CC" "${WIN_CFLAGS[@]}" \
     "$WIN_HOST/tests/test_uia_media_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -lmfplat -lmfreadwrite -lmfuuid \
+    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lmfplat -lmfreadwrite -lmfuuid \
     -o "$WIN_TEST_DIR/test_uia_media_win.exe"
   "$WIN_TEST_DIR/test_uia_media_win.exe" \
     "$(cygpath -w "$ROOT/resources/sounds/classic/start.wav")" \
@@ -281,41 +275,8 @@ elif hex_is_windows; then
     -o "$WIN_TEST_DIR/test_overlays_t1_win.exe"
   "$WIN_TEST_DIR/test_overlays_t1_win.exe"
 
-  "$CC" "${WIN_CFLAGS[@]}" \
-    "$WIN_HOST/tests/test_overlays_t2_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -ld2d1 -ldwrite \
-    -o "$WIN_TEST_DIR/test_overlays_t2_win.exe"
-  "$WIN_TEST_DIR/test_overlays_t2_win.exe"
-
-  "$CC" "${WIN_CFLAGS[@]}" \
-    "$WIN_HOST/tests/test_overlays_rec_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -ld2d1 -ldwrite \
-    -lmf -lmfplat -lmfreadwrite -lmfuuid \
-    -o "$WIN_TEST_DIR/test_overlays_rec_win.exe"
-  "$WIN_TEST_DIR/test_overlays_rec_win.exe"
-
-  "$CC" "${WIN_CFLAGS[@]}" \
-    "$WIN_HOST/tests/test_annot_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -ld2d1 -ldwrite \
-    -lmfplat -lmfreadwrite -lmfuuid \
-    -o "$WIN_TEST_DIR/test_annot_win.exe"
-  "$WIN_TEST_DIR/test_annot_win.exe"
-
-  "$CC" "${WIN_CFLAGS[@]}" \
-    "$WIN_HOST/tests/test_shot_editor_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -ld2d1 -ldwrite \
-    -o "$WIN_TEST_DIR/test_shot_editor_win.exe"
-  "$WIN_TEST_DIR/test_shot_editor_win.exe"
-
-  "$CC" "${WIN_CFLAGS[@]}" \
-    "$WIN_HOST/tests/test_rec_editor_win.c" \
-    -luser32 -lgdi32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -ld2d1 -ldwrite \
-    -lmfplat -lmfreadwrite -lmfuuid \
-    -o "$WIN_TEST_DIR/test_rec_editor_win.exe"
-  "$WIN_TEST_DIR/test_rec_editor_win.exe"
-
-  rm -rf "$WIN_TEST_DIR/cap-scratch" "$WIN_TEST_DIR/uia-scratch"
-  echo "test.sh: all 12 Windows C11 host test suites passed."
+  rm -rf "$WIN_TEST_DIR/uia-scratch"
+  echo "test.sh: all 6 Windows C11 host test suites passed."
 fi
 }
 

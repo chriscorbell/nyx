@@ -192,19 +192,18 @@ test "companion Cmd+W, Cmd+1..8 order, Cmd+F, and Up/Down/Page/Home/End navigati
         assert st.selected_idx == 0
     }
 
-    // Find popover shortcut badges match ⌘5 Meetings, ⌘6 Captures, ⌘2 Appearance (Ctrl+ off macOS).
+    // Find popover shortcut badges match ⌘5 Meetings, ⌘6 Modes, ⌘2 Appearance (Ctrl+ off macOS).
     let fp = find_build_entries_for(st, .Mac)
     assert fp[4].title == "Meetings" && fp[4].subtitle.contains("⌘5")
-    assert fp[5].title == "Captures" && fp[5].subtitle.contains("⌘6")
     assert fp[1].title == "Appearance" && fp[1].subtitle.contains("⌘2")
-    assert fp[6].title == "Modes" && fp[6].subtitle.contains("⌘7")
-    assert fp[7].title == "Labs" && fp[7].subtitle.contains("⌘8")
+    assert fp[5].title == "Modes" && fp[5].subtitle.contains("⌘6")
+    assert fp[6].title == "Labs" && fp[6].subtitle.contains("⌘7")
     assert !fp[4].subtitle.contains("Cmd+")
     let fl = find_build_entries_for(st, .Linux)
-    assert fl[4].subtitle.contains("Ctrl+5") && fl[7].subtitle.contains("Ctrl+8")
+    assert fl[4].subtitle.contains("Ctrl+5") && fl[6].subtitle.contains("Ctrl+7")
 }
 
-test "history_search_count returns exact FTS total beyond page limit and router preserves url" {
+test "history_search_count returns exact FTS total beyond page limit" {
     provide { std.sys.Host } {
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
@@ -217,32 +216,4 @@ test "history_search_count returns exact FTS total beyond page limit and router 
         assert history_search_count(mut db, "")? == 71
     }
 
-    let rp = RouterPickerState {
-        active: true,
-        app_name: "Brave Browser",
-        bundle_id: "com.brave.Browser",
-        window_title: "PR #180",
-        url: "https://github.com/anomalyco/hex",
-        cwd: "",
-    }
-    let ctx = rpa_context(rp)
-    assert ctx.app == "Brave Browser" && ctx.bundle_id == "com.brave.Browser"
-    assert ctx.window_title == "PR #180" && ctx.url == "https://github.com/anomalyco/hex"
-    assert rpv_scope_label(rp) == "github.com"
-
-    // URL-only target still exposes Remember footer and Skip button.
-    let url_only = RouterPickerState {
-        active: true,
-        url: "https://docs.example.com/guide",
-        suggested_session: "ses_1",
-        sessions: [OpenCodeSession { id: "ses_1", title: "Docs", directory: "/tmp/d", updated_ms: 1 }],
-    }
-    assert rpv_scope_label(url_only) == "docs.example.com"
-    assert router_picker_card_height(url_only) == rpv_hdr_h + 2.0 * rpv_row_h
-
-    // Site-specific last_host must not auto-match a browser capture with an empty URL.
-    let live: Vec<OpenCodeSession> = [OpenCodeSession { id: "ses_gh", title: "GH", directory: "/tmp/g", updated_ms: 1 }]
-    let rcfg = RouterConfig { auto_send: .Confident, last_session: "ses_gh", last_title: "GH", last_host: "github.com", last_app: "com.brave.Browser" }
-    let no_url = RouteInput { app: "Brave Browser", bundle_id: "com.brave.Browser", url: "" }
-    assert router_decide(rcfg, no_url, live.view_of()) is RouterDecision.Ask { suggested_session: "", .. }
 }

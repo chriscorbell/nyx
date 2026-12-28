@@ -175,20 +175,6 @@ priv fn refresh_perms(mut ls: LiveSettings, now_ns: u64) -> bool needs { hex_hos
     changed
 }
 
-/// Refreshes global and Captures privacy grants on the idle poll cadence.
-priv fn refresh_companion_perms(mut app: LiveRuntime, now_ns: u64) -> bool needs { hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost } {
-    let prev_ts = app.settings.perms_checked_ns
-    let changed = refresh_perms(mut app.settings, now_ns)
-    if app.settings.perms_checked_ns != prev_ts && (app.history.tab is .Captures) {
-        let missing = !host_screen_cap_auth()
-        if missing != app.history.captures.screen_rec_missing {
-            app.history.captures.screen_rec_missing = missing
-            changed = true
-        }
-    }
-    changed
-}
-
 /// Rescans local models and CoreAudio inputs for the inline pickers.
 priv fn refresh_devices(mut hist_st: HistoryUiState, ls: LiveSettings, audio: AudioPipeline) needs { hex_host.AudioHost, std.sys.Fs } {
     hist_st.models = discover_models_in(ls.model_path, live_hex_models_dir(ls), ls.nyx_home)
@@ -377,6 +363,5 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.history.stop_phrase_text = app.settings.stop_phrase_text.clone()
         app.history.labs_ui.sync_from(app.settings.labs_texts)
         sync_modes_and_vocab_ui(mut app, mut db)
-        if tab is .Captures { refresh_captures_ui(mut app) } else { sync_captures_panel_mem(mut app) }
     }
 }

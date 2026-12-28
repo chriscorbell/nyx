@@ -212,52 +212,7 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
         stage_onboarding_shot(mut st, mut snap, shot)
         st.onboarding.stage.still = demo.still
     }
-    apply_captures_demo(mut st, demo)
     apply_meetings_demo(mut st, demo, now_ms)
-}
-
-priv fn sample_captures_rows() -> Vec<CapturesUiRow> {
-    [
-        CapturesUiRow {
-            kind: CaptureKind.Screenshot,
-            name: "Nyx Screenshot 2026-11-08 at 14.03.22",
-            path: "/demo/captures/shot-1.png",
-            detail: "Screenshot · 2880 × 1800",
-            age: "2m ago",
-        },
-        CapturesUiRow {
-            kind: CaptureKind.Annotation,
-            name: "The send button overlaps the counter once the list scrolls.",
-            path: "/demo/captures/annot-1.hexannotation",
-            detail: "Annotation · 0:18",
-            age: "20m ago",
-        },
-        CapturesUiRow {
-            kind: CaptureKind.Recording,
-            name: "Here the deploy button stays grey after the build finishes, even though the logs say it passed.",
-            path: "/demo/captures/rec-1.mp4",
-            detail: "Screen recording · 0:42",
-            age: "48m ago",
-        },
-        CapturesUiRow {
-            kind: CaptureKind.Screenshot,
-            name: "The settings sheet clips its last row on a small display.",
-            path: "/demo/captures/shot-2.png",
-            detail: "Screenshot · 2880 × 1800",
-            age: "1d ago",
-        },
-    ]
-}
-
-priv fn apply_captures_demo(mut st: HistoryUiState, demo: CompanionDemo) {
-    if demo.banner && st.tab is .Captures { st.captures.screen_rec_missing = true }
-    if demo.custom && st.tab is .Captures { st.captures.settings_open = true }
-    if demo.empty || st.captures.rows.len() > 0 { return }
-    st.captures.rows = sample_captures_rows()
-    st.captures.rows_rev += 1
-    st.captures.selected_idx = 0
-    st.captures.loaded_once = true
-    st.captures.needs_refresh = false
 }
 
 priv fn sample_meetings_library(now_ms: i64) -> Vec<LoadedMeeting> {

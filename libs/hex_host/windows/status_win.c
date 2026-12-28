@@ -203,7 +203,7 @@ static void hx_render_tray_pbgra(uint64_t mode, bool light, int cx, int cy, uint
     // The outline is never thinner than a pixel.
     const float ri = HX_ORB_R - (unit > 1.05f ? unit : 1.05f);
     const bool lit = (mode == 1u || mode == 4u || mode == 5u), err = (mode == 3u);
-    const float *const base = (err || mode == 6u) ? red : ink;
+    const float *const base = err ? red : ink;
     for (int y = 0; y < cy; y++) {
         for (int x = 0; x < cx; x++) {
             float sr = 0, sg = 0, sb = 0, sa = 0;
@@ -272,29 +272,6 @@ static void hx_fmt_label(wchar_t *d, size_t cap, const wchar_t *t, size_t tl,
     (void)hx_wpush(d, cap, p, up ? &up : k, up ? 1u : kl, !up);
 }
 
-static void hx_add_recent(HMENU cur, HxCmdMap *map, const wchar_t *col[], const size_t cl[]) {
-    bool is_rec = (cl[4] == 1 && col[4][0] == L'1');
-    const wchar_t *t = cl[6] ? col[6] : (is_rec ? L"Recording" : L"Screenshot");
-    wchar_t lbl[512];
-    size_t p = hx_wpush(lbl, 512, 0, t, cl[6] ? cl[6] : wcslen(t), true);
-    if (cl[7]) {
-        p = hx_wpush(lbl, 512, p, L"  (", 3, false);
-        p = hx_wpush(lbl, 512, p, col[7], cl[7], true);
-        (void)hx_wpush(lbl, 512, p, L")", 1, false);
-    }
-    HMENU sub = CreatePopupMenu();
-    if (!sub) return;
-    static const wchar_t *const names[3] = { L"Open", L"Copy", L"Pin" };
-    UINT ids[3] = { hx_cmd_add(map, hx_parse_u64(col[3], cl[3])),
-                    hx_cmd_add(map, hx_parse_u64(col[1], cl[1])),
-                    is_rec ? 0u : hx_cmd_add(map, hx_parse_u64(col[2], cl[2])) };
-    int added = 0;
-    for (int i = 0; i < 3; i++) if (ids[i] && AppendMenuW(sub, MF_STRING, ids[i], names[i])) added++;
-    if (added && AppendMenuW(cur, MF_POPUP | MF_STRING, (UINT_PTR)sub, lbl)) return;
-    DestroyMenu(sub);
-    if (!added) (void)AppendMenuW(cur, MF_STRING | MF_DISABLED | MF_GRAYED, 0, lbl);
-}
-
 static HMENU hx_build_menu_tsv(const wchar_t *spec, HxCmdMap *map) {
     HMENU root = CreatePopupMenu(), stack[HX_MENU_MAX_DEPTH] = { root };
     if (!root || !spec) return root;
@@ -331,7 +308,7 @@ static HMENU hx_build_menu_tsv(const wchar_t *spec, HxCmdMap *map) {
             UINT fl = MF_STRING | (chk ? MF_CHECKED : 0u) | (id ? MF_ENABLED : (MF_DISABLED | MF_GRAYED));
             hx_fmt_label(lbl, 512, col[6], cl[6], col[4], cl[4], col[5], cl[5]);
             (void)AppendMenuW(stack[depth], fl, id, lbl);
-        } else if (kind == L'R' && nc >= 8) { hx_add_recent(stack[depth], map, col, cl); }
+        }
     }
     return root;
 }

@@ -80,7 +80,6 @@ priv fn compute_hotkey_wake_filter(
     active: bool,
     auto_submit_pending: bool,
     paste_held: bool,
-    cap_cfg: CaptureSettings,
 ) -> HotkeyWakeFilter {
     let wake_all = active || ls.recorder.active || auto_submit_pending || paste_held
         || (ls.pending_click is .Some)
@@ -95,14 +94,6 @@ priv fn compute_hotkey_wake_filter(
         f.bare_mod_spec = hk_encode_bare_mod_spec(ls.binding)
     }
     hk_add_key_binding(mut f, ls.paste_last_binding)
-    if cap_cfg.enabled {
-        hk_add_key_binding(mut f, cap_cfg.area_hotkey)
-        hk_add_key_binding(mut f, cap_cfg.window_hotkey)
-        hk_add_key_binding(mut f, cap_cfg.screen_hotkey)
-        hk_add_key_binding(mut f, cap_cfg.text_hotkey)
-        hk_add_key_binding(mut f, cap_cfg.record_hotkey)
-        hk_add_key_binding(mut f, cap_cfg.annotate_hotkey)
-    }
     f
 }
 
@@ -117,40 +108,14 @@ priv fn hk_encode_swallow_chord(ob: Option<HotkeyBinding>) -> u64 {
     (kc << 32) | (1u64 << 31) | mod_spec
 }
 
-priv fn compute_hotkey_swallow_chords(
-    ls: LiveSettings,
-    take: HotkeyTakeFlags,
-    paste_held: bool,
-    cap_cfg: CaptureSettings,
-) -> HotkeySwallowChords {
-    let _ = paste_held
+priv fn compute_hotkey_swallow_chords(ls: LiveSettings) -> HotkeySwallowChords {
     if ls.pause.is_suspended() { return HotkeySwallowChords { valid: true } }
     if ls.recorder.active {
         return HotkeySwallowChords { valid: true, c7: hk_encode_swallow_chord(.Some(HotkeyBinding { key_code: .Some(KEY_MICROPHONE) })) }
     }
     // Keep paste-last and the primary dictation key chord armed across holds, ReleaseTail,
     // Finalizing, and hands-free so ⌥⇧V never leaks and toggle-stop/Mic (176) stays swallowed.
-    let c0 = hk_encode_swallow_chord(ls.paste_last_binding)
-    let c7 = hk_encode_swallow_chord(.Some(ls.binding))
-    if !cap_cfg.enabled {
-        return HotkeySwallowChords { valid: true, c0, c7 }
-    }
-    // Still-capture shortcuts never touch the mic, so keep them armed across
-    // ReleaseTail, Finalizing, and hands-free dictation.
-    let c1 = hk_encode_swallow_chord(cap_cfg.area_hotkey)
-    let c2 = hk_encode_swallow_chord(cap_cfg.window_hotkey)
-    let c3 = hk_encode_swallow_chord(cap_cfg.screen_hotkey)
-    let c4 = hk_encode_swallow_chord(cap_cfg.text_hotkey)
-    if !hk_can_preempt_for_secondary(take, ls.matcher) {
-        return HotkeySwallowChords { valid: true, c0, c1, c2, c3, c4, c7 }
-    }
-    HotkeySwallowChords {
-        valid: true,
-        c0, c1, c2, c3, c4,
-        c5: hk_encode_swallow_chord(cap_cfg.record_hotkey),
-        c6: hk_encode_swallow_chord(cap_cfg.annotate_hotkey),
-        c7,
-    }
+    HotkeySwallowChords { valid: true, c0: hk_encode_swallow_chord(ls.paste_last_binding), c7: hk_encode_swallow_chord(.Some(ls.binding)) }
 }
 
 @derive(Copy)
@@ -162,11 +127,6 @@ priv struct PendingClick {
 
 @derive(Copy)
 priv struct HotkeyTriggers {
-    capture: Option<CaptureMode> = .None
-    capture_cancel: bool = false
-    annotate: bool = false
-    annotate_down: bool = false
-    annotate_up: bool = false
     paste_open: bool = false
     paste_close: bool = false
     pause_changed: bool = false
@@ -288,8 +248,8 @@ priv struct HotkeyTakeFlags {
     esc_recording: bool = false
 }
 
-/// True when a secondary shortcut (capture, annotate, paste-last) may cancel an in-flight
-/// bare-modifier hold dictation (for example `⌘⇧` starting just before `⌘⇧4` arrives).
+/// True when Paste Last may cancel an in-flight bare-modifier hold dictation (for example `⌥`
+/// starting just before `⌥⇧V` arrives).
 /// Never preempts tap/double-tap/hands-free dictation, key-chord dictation, or post-capture processing.
 priv fn hk_can_preempt_for_secondary(take: HotkeyTakeFlags, matcher: HotkeyMatcher) -> bool {
     if !take.active { return true }
@@ -337,86 +297,20 @@ priv fn hk_consume_secondary_preempt(
     }
 }
 
-@budget(max_heap_allocs: 0)
-priv fn hk_sides_overlap(a: ModSide, b: ModSide) -> bool {
-    match (a, b) {
-        (ModSide.Off, _) | (_, ModSide.Off) => false
-        (ModSide.Left, ModSide.Right) | (ModSide.Right, ModSide.Left) => false
-        _ => true
-    }
-}
-
-@budget(max_heap_allocs: 0)
-priv fn hk_bindings_share_mod(a: HotkeyBinding, b: HotkeyBinding) -> bool {
-    (a.fn_key && b.fn_key)
-        || hk_sides_overlap(a.cmd, b.cmd)
-        || hk_sides_overlap(a.opt, b.opt)
-        || hk_sides_overlap(a.ctrl, b.ctrl)
-        || hk_sides_overlap(a.shift, b.shift)
-}
-
-@budget(max_heap_allocs: 0)
-priv fn hk_match_still_capture(cap_cfg: CaptureSettings, ev: RawKeyEvent) -> Option<(CaptureMode, HotkeyBinding)> {
-    if cap_cfg.area_hotkey is .Some(b) && matches_paste_last_binding(.Some(b), ev) { return .Some((.Area, b)) }
-    if cap_cfg.window_hotkey is .Some(b) && matches_paste_last_binding(.Some(b), ev) { return .Some((.Window, b)) }
-    if cap_cfg.screen_hotkey is .Some(b) && matches_paste_last_binding(.Some(b), ev) { return .Some((.Screen, b)) }
-    if cap_cfg.text_hotkey is .Some(b) && matches_paste_last_binding(.Some(b), ev) { return .Some((.OcrText, b)) }
-    .None
-}
-
-/// Applies a matched still-capture shortcut without cancelling unrelated dictation.
-/// Preempts an active bare-modifier hold only when `chord` shares a modifier with the
-/// dictation binding (e.g. `⌘⇧` + `⌘⇧4`, not `⌥` + `⌘⇧4`). Returns true if it cancelled.
-priv fn hk_consume_still_capture(
-    mut matcher: HotkeyMatcher,
-    mut take: HotkeyTakeFlags,
-    chord: HotkeyBinding,
-    mod_mask: u32,
-    now_ns: u64,
-    mut events: Vec<Event>,
-) -> bool {
-    let shares = hk_bindings_share_mod(matcher.binding, chord)
-    if take.active {
-        if shares && hk_can_preempt_for_secondary(take, matcher) {
-            hk_consume_secondary_preempt(mut matcher, mut take, mod_mask, now_ns, mut events)
-            return true
-        }
-        if shares && matcher.chord_held && (matcher.binding.key_code is .None) {
-            matcher.dirtied_by_other_key = true
-        }
-        return false
-    }
-    if matcher.chord_held || (shares && (matcher.binding.key_code is .None) && mod_mask != 0) {
-        matcher.cancel_active(mod_mask)
-    }
-    false
-}
-
-@derive(Copy)
-priv struct HotkeyActiveModes {
-    annotate: bool = false
-    recording: bool = false
-    paste_picker_open: bool = false
-    capture_countdown: bool = false
-    capture_picking: bool = false
-}
-
 /// The recorder owns the entire poll batch, including releases after it commits a key.
 priv fn drain_hotkeys(
     hk: u64, mut ls: LiveSettings, machine: DictationMachine, now_ns: u64,
-    mut auto_submit: AutoSubmitGate, cap_cfg: CaptureSettings, mut triggers: HotkeyTriggers,
-    mut paste_gesture: PasteLastGesture, mut events: Vec<Event>, modes: HotkeyActiveModes,
+    mut auto_submit: AutoSubmitGate, paste_picker_open: bool, mut triggers: HotkeyTriggers,
+    mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
 ) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost } {
-    drain_hotkeys_with(hk, [], mut ls, machine, now_ns, mut auto_submit, cap_cfg, mut triggers, mut paste_gesture, mut events, modes)
+    drain_hotkeys_with(hk, [], mut ls, machine, now_ns, mut auto_submit, paste_picker_open, mut triggers, mut paste_gesture, mut events)
 }
 
 priv fn drain_hotkeys_with(
     hk: u64, move injected: Vec<PolledHotkeyEvent>, mut ls: LiveSettings, machine: DictationMachine,
-    now_ns: u64, mut auto_submit: AutoSubmitGate, cap_cfg: CaptureSettings, mut triggers: HotkeyTriggers,
-    mut paste_gesture: PasteLastGesture, mut events: Vec<Event>, modes: HotkeyActiveModes,
+    now_ns: u64, mut auto_submit: AutoSubmitGate, paste_picker_open: bool, mut triggers: HotkeyTriggers,
+    mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
 ) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost } {
-    let annot_active = modes.annotate
-    let rec_active = modes.recording
     let rec_out = RecorderResult.None
     // Commands run after the poll. Reflect transitions now so a drag queued with key-down
     // cannot dirty the chord without also cancelling the just-started recording.
@@ -566,40 +460,6 @@ priv fn drain_hotkeys_with(
             if !(r is .None) { rec_out = r }
             continue
         }
-        if modes.capture_countdown && !triggers.capture_cancel && raw_rk is RawKeyEvent.KeyDown { code, mask: 0u32, is_repeat: false, .. } && code == KEY_ESCAPE {
-            triggers.capture_cancel = true
-            continue
-        }
-        if rec_active && matches_paste_last_binding(cap_cfg.record_hotkey, raw_rk) {
-            let stop_take = HotkeyTakeFlags { active, capturing, esc_recording }
-            if hk_can_preempt_for_secondary(stop_take, ls.matcher) {
-                hk_consume_secondary_preempt(mut ls.matcher, mut stop_take, ls.mod_mask, now_ns, mut events)
-                active = stop_take.active
-                capturing = stop_take.capturing
-                esc_recording = stop_take.esc_recording
-            }
-            triggers.capture = .Some(.Record)
-            continue
-        }
-        if annot_active && matches_paste_last_binding(cap_cfg.annotate_hotkey, raw_rk) {
-            let stop_take = HotkeyTakeFlags { active, capturing, esc_recording }
-            if hk_can_preempt_for_secondary(stop_take, ls.matcher) {
-                hk_consume_secondary_preempt(mut ls.matcher, mut stop_take, ls.mod_mask, now_ns, mut events)
-                active = stop_take.active
-                capturing = stop_take.capturing
-                esc_recording = stop_take.esc_recording
-            }
-            triggers.annotate_down = true
-            continue
-        }
-        if annot_active && cap_cfg.annotate_hotkey is .Some(ab) && ab.key_code is .Some(ak) {
-            if raw_rk is RawKeyEvent.KeyUp { code, .. } && code == ak {
-                triggers.annotate_up = true
-            }
-            if raw_rk is RawKeyEvent.ModifiersChanged { mask, .. } && !binding_mods_match(ab, mask) {
-                triggers.annotate_up = true
-            }
-        }
         if ls.pause.is_suspended() {
             ls.pending_click = .None
             paste_gesture.cancel()
@@ -640,11 +500,10 @@ priv fn drain_hotkeys_with(
             _ => ls.mod_mask
         }
         let take = HotkeyTakeFlags { active, capturing, esc_recording }
-        let sec_ok = hk_can_preempt_for_secondary(take, ls.matcher)
         let sec_consumed = false
         if matches_paste_last_binding(ls.paste_last_binding, raw_rk) {
             let paste_ok = hk_can_preempt_for_paste_last(take, ls.matcher, ev_mask, machine.heard_signal)
-            if modes.paste_picker_open {
+            if paste_picker_open {
                 triggers.paste_close = true
                 paste_gesture.cancel()
                 if paste_ok {
@@ -657,23 +516,6 @@ priv fn drain_hotkeys_with(
                 let _ = paste_gesture.on_down(raw_event_ts(raw_rk))
             } else {
                 continue
-            }
-        } else if cap_cfg.enabled && hk_match_still_capture(cap_cfg, raw_rk) is .Some((cm, sb)) {
-            if hk_consume_still_capture(mut ls.matcher, mut take, sb, ev_mask, now_ns, mut events) {
-                ls.pending_click = .None
-                active = take.active
-                capturing = take.capturing
-                esc_recording = take.esc_recording
-            }
-            triggers.capture = .Some(cm)
-            continue
-        } else if sec_ok && cap_cfg.enabled {
-            if matches_paste_last_binding(cap_cfg.record_hotkey, raw_rk) {
-                sec_consumed = true
-                triggers.capture = .Some(.Record)
-            } else if !annot_active && matches_paste_last_binding(cap_cfg.annotate_hotkey, raw_rk) {
-                sec_consumed = true
-                triggers.annotate = true
             }
         }
         if sec_consumed {
@@ -712,16 +554,12 @@ priv fn drain_hotkeys_with(
         match ls.matcher.step(rk, step_active) {
             HotkeyAction.Start { emit_chord_breaker, .. } => {
                 if emit_chord_breaker && hk != 0 { host_hotkey_post_chord_breaker(ls.mod_mask) }
-                if modes.capture_picking && binding_uses_option_only(ls.binding) {
-                    ls.matcher.cancel_active(ls.mod_mask)
-                } else {
-                    active = true
-                    capturing = true
-                    esc_recording = true
-                    ls.pending_click = .None
-                    target = host_frontmost_bundle()
-                    events.push(Event.StartRequested { is_tap_mode: is_tap_binding, app_bundle: target.clone(), t_ns: now_ns })
-                }
+                active = true
+                capturing = true
+                esc_recording = true
+                ls.pending_click = .None
+                target = host_frontmost_bundle()
+                events.push(Event.StartRequested { is_tap_mode: is_tap_binding, app_bundle: target.clone(), t_ns: now_ns })
             }
             HotkeyAction.Stop => {
                 esc_recording = false
@@ -757,12 +595,12 @@ priv fn drain_hotkeys_with(
     }
     if ls.pause.take_slow_resume_warning(now_ns) { triggers.slow_resume = true }
     if hk != 0 {
-        let want_wake = compute_hotkey_wake_filter(ls, active, auto_submit.is_pending() || (modes.capture_countdown && !triggers.capture_cancel), paste_gesture.held, cap_cfg)
+        let want_wake = compute_hotkey_wake_filter(ls, active, auto_submit.is_pending(), paste_gesture.held)
         if want_wake != ls.hk_wake {
             host_hotkey_set_wake_filter(hk, want_wake)
             ls.hk_wake = want_wake
         }
-        let want_swallow = compute_hotkey_swallow_chords(ls, HotkeyTakeFlags { active, capturing, esc_recording }, paste_gesture.held, cap_cfg)
+        let want_swallow = compute_hotkey_swallow_chords(ls)
         if want_swallow != ls.hk_swallow {
             host_hotkey_set_swallow_chords(hk, want_swallow)
             ls.hk_swallow = want_swallow

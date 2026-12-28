@@ -84,6 +84,11 @@ static const uint8_t kTestPng[86] = {
     0x60, 0x82,
 };
 
+static const uint8_t kTestPx[16] = {
+    255, 0, 0, 255,   64, 32, 16, 128,
+    0, 0, 255, 255,   0, 255, 0, 255,
+};
+
 static const int kFkeyKvks[20] = {
     122, 120, 99, 118, 96, 97, 98, 100, 101, 109,
     103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
@@ -277,16 +282,6 @@ static void test_bounds_and_guards(void) {
     CHECK(hex_mac_win_pb_write_text((const uint8_t *)"x", (64u * 1024u * 1024u) + 1u, 0u, &seq, 1u) == 0u);
     CHECK(seq == 123u);
 
-    CHECK(hex_mac_win_pb_write_file(NULL, 0u) == 0u);
-    CHECK(hex_mac_win_pb_write_file(NULL, 5u) == 0u);
-    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"", 0u) == 0u);
-    CHECK(hex_mac_win_pb_write_file(nul_str, 3u) == 0u);
-    CHECK(hex_mac_win_pb_write_file(bad_utf8, 2u) == 0u);
-    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"x", 32768u) == 0u);
-    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"NUL", 3u) == 0u);
-    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"C:\\Windows", 10u) == 0u);
-    CHECK(hex_mac_win_pb_write_file((const uint8_t *)"C:\\__nyx_no_such_file_99999.png", 37u) == 0u);
-
     CHECK(hex_mac_win_pb_snap_drop(0u) == 0u);
     CHECK(hex_mac_win_pb_snap_drop(0xdeadbeefuLL) == 0u);
     CHECK(hex_mac_win_pb_snap_restore(0u, 0u) == 0u);
@@ -463,68 +458,39 @@ static void test_live_clipboard(void) {
         free(big);
     }
 
-    // 5. PNG write_file (CF_HDROP + PNG + bottom-up CF_DIBV5) and exact image round-trip.
-    wchar_t tdir[MAX_PATH], tpng[MAX_PATH];
-    DWORD tlen = GetTempPathW(MAX_PATH, tdir);
-    CHECK(tlen > 0u && tlen < MAX_PATH - 40u);
-    swprintf(tpng, MAX_PATH, L"%snyx_test_%lu.png", tdir, (unsigned long)GetCurrentProcessId());
-    HANDLE hf = CreateFileW(tpng, GENERIC_WRITE, 0u, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    CHECK(hf != INVALID_HANDLE_VALUE);
-    if (hf != INVALID_HANDLE_VALUE) {
-        DWORD wr = 0u;
-        CHECK(WriteFile(hf, kTestPng, (DWORD)sizeof(kTestPng), &wr, NULL) && wr == sizeof(kTestPng));
-        CloseHandle(hf);
-        uint8_t p8[MAX_PATH * 3];
-        uint64_t p8len = hx_wide_to_utf8_out(tpng, p8, sizeof(p8));
-        CHECK(hex_mac_win_pb_write_file(p8, p8len) == 1u);
-        CHECK(IsClipboardFormatAvailable(CF_HDROP));
-        CHECK(IsClipboardFormatAvailable(cf_png));
-        CHECK(IsClipboardFormatAvailable(CF_DIBV5));
-        CHECK(!IsClipboardFormatAvailable(CF_UNICODETEXT));
+    // 5. A copied image (file, PNG and DIBV5) comes back exactly, never as text.
+    static const wchar_t kPath[] = L"C:\\nyx_test.png";
+    uint8_t hd[sizeof(DROPFILES) + sizeof(kPath) + sizeof(wchar_t)] = {0};
+    ((DROPFILES *)hd)->pFiles = (DWORD)sizeof(DROPFILES);
+    ((DROPFILES *)hd)->fWide = TRUE;
+    memcpy(hd + sizeof(DROPFILES), kPath, sizeof(kPath));
+    uint8_t dib[sizeof(BITMAPV5HEADER) + 16u];
+    BITMAPV5HEADER v5 = {
+        .bV5Size = (DWORD)sizeof(BITMAPV5HEADER), .bV5Width = 2, .bV5Height = 2,
+        .bV5Planes = 1u, .bV5BitCount = 32u, .bV5Compression = BI_BITFIELDS, .bV5SizeImage = 16u,
+        .bV5RedMask = 0x00FF0000u, .bV5GreenMask = 0x0000FF00u, .bV5BlueMask = 0x000000FFu,
+        .bV5AlphaMask = 0xFF000000u, .bV5CSType = 0x73524742u, .bV5Intent = 4u,
+    };
+    memcpy(dib, &v5, sizeof(v5));
+    memcpy(dib + sizeof(v5), kTestPx, sizeof(kTestPx));
+    CHECK(raw_open_cb()); EmptyClipboard();
+    raw_put_cb(CF_HDROP, hd, sizeof(hd));
+    raw_put_cb(cf_png, kTestPng, sizeof(kTestPng));
+    raw_put_cb(CF_DIBV5, dib, sizeof(dib));
+    CloseClipboard();
 
-        uint64_t isnap = hex_mac_win_pb_snap_capture();
-        CHECK(isnap > 0u);
-        CHECK(hex_mac_win_pb_write_text((const uint8_t *)"over-image", 10u, 1u, &seq, 1u) == 1u);
-        CHECK(hex_mac_win_pb_snap_restore(isnap, seq) == 1u);
-        CHECK(!IsClipboardFormatAvailable(CF_UNICODETEXT)); // never turned image into text
-        CHECK(IsClipboardFormatAvailable(CF_HDROP) && IsClipboardFormatAvailable(cf_png) && IsClipboardFormatAvailable(CF_DIBV5));
-
-        uint8_t *png_out = NULL, *dib_out = NULL, *hd_out = NULL;
-        size_t png_l = 0u, dib_l = 0u, hd_l = 0u;
-        CHECK(raw_read_cb(cf_png, &png_out, &png_l) && png_l >= sizeof(kTestPng)
-              && memcmp(png_out, kTestPng, sizeof(kTestPng)) == 0);
-        CHECK(raw_read_cb(CF_DIBV5, &dib_out, &dib_l) && dib_l >= sizeof(BITMAPV5HEADER) + 16u);
-        if (dib_out && dib_l >= sizeof(BITMAPV5HEADER) + 16u) {
-            const BITMAPV5HEADER *hdr = (const BITMAPV5HEADER *)dib_out;
-            const uint8_t *px = dib_out + sizeof(BITMAPV5HEADER);
-            CHECK(hdr->bV5Width == 2 && hdr->bV5Height == 2 && hdr->bV5BitCount == 32);
-            CHECK(hdr->bV5Compression == BI_BITFIELDS && hdr->bV5CSType == 0x73524742u && hdr->bV5Intent == 4u);
-            // Bottom-up row 0 is PNG bottom row in BGRA: blue (255,0,0,255), (64,32,16,128).
-            static const uint8_t kWant[16] = {
-                255, 0, 0, 255,   64, 32, 16, 128,
-                0, 0, 255, 255,   0, 255, 0, 255,
-            };
-            CHECK(memcmp(px, kWant, 16u) == 0);
-        }
-        CHECK(raw_read_cb(CF_HDROP, &hd_out, &hd_l) && hd_l >= sizeof(DROPFILES) + 4u);
-        if (hd_out && hd_l >= sizeof(DROPFILES) + 4u) {
-            const DROPFILES *df = (const DROPFILES *)hd_out;
-            CHECK(df->fWide == TRUE && df->pFiles == sizeof(DROPFILES));
-            const wchar_t *wp = (const wchar_t *)(hd_out + df->pFiles);
-            size_t wl = wcslen(wp);
-            CHECK(_wcsicmp(wp, tpng) == 0 && wp[wl + 1u] == L'\0');
-        }
-        free(png_out); free(dib_out); free(hd_out);
-        // Reject file symlinks (reparse points) when the OS allows creating one.
-        wchar_t tlnk[MAX_PATH];
-        swprintf(tlnk, MAX_PATH, L"%snyx_link_%lu.png", tdir, (unsigned long)GetCurrentProcessId());
-        if (CreateSymbolicLinkW(tlnk, tpng, 0x2u /* ALLOW_UNPRIVILEGED_CREATE */)) {
-            uint8_t l8[MAX_PATH * 3];
-            uint64_t l8len = hx_wide_to_utf8_out(tlnk, l8, sizeof(l8));
-            CHECK(hex_mac_win_pb_write_file(l8, l8len) == 0u);
-            DeleteFileW(tlnk);
-        }
-        DeleteFileW(tpng);
+    uint64_t isnap = hex_mac_win_pb_snap_capture();
+    CHECK(isnap > 0u);
+    CHECK(hex_mac_win_pb_write_text((const uint8_t *)"over-image", 10u, 1u, &seq, 1u) == 1u);
+    CHECK(hex_mac_win_pb_snap_restore(isnap, seq) == 1u);
+    CHECK(!IsClipboardFormatAvailable(CF_UNICODETEXT));
+    const struct { UINT fmt; const void *want; size_t len; } kParts[3] = {
+        { CF_HDROP, hd, sizeof(hd) }, { cf_png, kTestPng, sizeof(kTestPng) }, { CF_DIBV5, dib, sizeof(dib) },
+    };
+    for (int i = 0; i < 3; i++) {
+        uint8_t *got = NULL; size_t gl = 0u;
+        CHECK(raw_read_cb(kParts[i].fmt, &got, &gl) && gl >= kParts[i].len && memcmp(got, kParts[i].want, kParts[i].len) == 0);
+        free(got);
     }
 
     if (saved_orig > 0u) (void)hex_mac_win_pb_snap_restore(saved_orig, 0u);

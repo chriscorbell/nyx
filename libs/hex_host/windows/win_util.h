@@ -76,9 +76,6 @@ bool hx_win_apps_use_dark_theme(void);
 // is supported and active (composition on, transparency effects on, high contrast off).
 bool hx_win_supports_mica(uint32_t major, uint32_t build, bool dwm_enabled,
                           bool transparency_enabled, bool high_contrast);
-// Returns 1-based monitor handle matching hex_mac_display_rect / hex_mac_cursor_display_rect.
-HMONITOR hx_win_monitor_by_id(uint64_t did, RECT *out_rc);
-uint64_t hx_win_monitor_id(HMONITOR mon, RECT *out_rc);
 
 // ---- Lock-free SPSC float ring (runtime_win.c; used by audio_win.c & loopback_win.c) ----
 #define HX_AUDIO_RING_CAP  (1u << 18)
@@ -157,7 +154,6 @@ uint64_t hex_mac_win_pb_read_text(uint8_t *out, uint64_t out_cap);
 // On success writes new GetClipboardSequenceNumber() to out_seq[0] (if seq_cap >= 1) and returns 1.
 uint64_t hex_mac_win_pb_write_text(const uint8_t *utf8, uint64_t len, uint64_t transient,
                                    uint64_t *out_seq, uint64_t seq_cap);
-uint64_t hex_mac_win_pb_write_file(const uint8_t *path, uint64_t len);
 // Snapshots all safe clipboard formats (<=16 MiB). Returns handle (>0) even for an empty clipboard
 // (so restore clears transient text back to empty); returns 0 on secret/delayed-render/oversized/error.
 uint64_t hex_mac_win_pb_snap_capture(void);

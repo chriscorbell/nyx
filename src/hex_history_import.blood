@@ -22,19 +22,6 @@ priv struct HexHistoryImportStats {
     skipped_cancelled: u64 = 0
 }
 
-/// Decodes a JSON string literal starting at `open_quote`, handling escapes and surrogate pairs.
-priv fn json_decode_string_at(src: str, open_quote: u64) -> Option<(str, u64)> {
-    if open_quote >= src.len() || src.byte(open_quote) != '"' { return .None }
-    let bytes: [u8] = src
-    let at = open_quote
-    try {
-        let s = std.json.get_str(bytes, mut at)?
-        .Some((s, at))
-    } catch {
-        std.json.Bad { .. } => .None
-    }
-}
-
 /// Maximum size (64 MiB) read from Hex's `history.json`.
 priv const MAX_HEX_HISTORY_BYTES: u64 = 67_108_864
 

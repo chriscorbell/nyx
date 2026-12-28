@@ -9,6 +9,8 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <objbase.h>
+#include <wincodec.h>
 
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
 static int  g_stub_inits = 0, g_stub_wakes = 0;
@@ -110,7 +112,6 @@ static void blit_pbgra(uint8_t *dst, int dw, int dh, const HgSurface *src, int o
 // ---- Unit tests ----
 static void test_glass_helpers(void) {
     CHECK(fabs(hg_unit(-1.0)) < 1e-9 && fabs(hg_unit(2.0) - 1.0) < 1e-9);
-    CHECK(fabs(hg_ease(0.5) - 0.5) < 1e-9);
     CHECK(hg_inner_r(22.0f, 6.0f) == 16.0f && hg_inner_r(4.0f, 8.0f) == 0.0f);
     HgTrack tr = hg_from(0.0, 1.0);
     for (int i = 0; i < 240; i++) (void)hg_step(&tr, HG_C_ENTER, 1.0 / 120.0, 0.001);
@@ -146,35 +147,33 @@ static void test_paste_picker_contract(void) {
     CHECK(hex_mac_paste_picker_poll(out, 1) == 0);
     CHECK(hex_mac_paste_picker_poll(out, 2) == 0 && out[0] == 0 && out[1] == 0);
 
-    // Escapes, embedded NUL in previewPath, 6-col day inference, kind clamping, has_raw.
+    // Escapes, four-column day inference, has_raw.
     const char esc_tsv[] =
-        "0\t1\tLine1\\nLine2\\tTab\\\\Slash\tjust now\t\tHello there\tToday\thello um there\tVS Code\t2.1 s\t1000\n"
-        "1\t2\tshot.png\t1m ago\tC:\\bad\0path.png\t\tToday\t\t\t12 KB\t900\n"
-        "2\t3\tclip.mp4\t2m ago\tC:\\x\\clip.mp4\t\tToday\t\t\t1.2 MB\t800\n"
-        "3\t4\tFix glass rim\t3m ago\t\tFix glass rim\tToday\t\tEdge\t4.0 s\t700\n"
-        "9\t5\tPlain six col\t1d ago\t\tPlain six col\n";
+        "1\tLine1\\nLine2\\tTab\\\\Slash\tjust now\tHello there\tToday\thello um there\tVS Code\t2.1 s\t1000\n"
+        "2\tFix glass rim\t3m ago\tFix glass rim\tToday\t\tEdge\t4.0 s\t700\n"
+        "3\tPlain four col\t1d ago\tPlain four col\n";
     PpState st; memset(&st, 0, sizeof(st));
-    CHECK(pp_parse_tsv(&st, (const uint8_t *)esc_tsv, sizeof(esc_tsv) - 1u, true) == 5);
+    CHECK(pp_parse_tsv(&st, (const uint8_t *)esc_tsv, sizeof(esc_tsv) - 1u, true) == 3);
     CHECK(wcscmp(st.rows[0].title, L"Line1\nLine2\tTab\\Slash") == 0);
     CHECK(wcscmp(st.rows[0].disp_title, L"Line1 Line2 Tab\\Slash") == 0);
     CHECK(st.rows[0].has_raw == true);
-    CHECK(st.rows[1].preview_path[0] == L'\0');
-    CHECK(st.rows[4].kind == 0 && wcscmp(st.rows[4].day_label, L"Yesterday") == 0 && !st.rows[4].has_raw);
+    CHECK(wcscmp(st.rows[1].stats, L"4.0 s") == 0 && !st.rows[1].has_raw);
+    CHECK(wcscmp(st.rows[2].day_label, L"Yesterday") == 0 && !st.rows[2].has_raw);
     pp_clear_rows(&st);
 
     // PP_MAX_ROWS cap (140 -> 128).
     char *big = (char *)calloc(1, 140 * 32);
     CHECK(big != NULL);
-    for (int i = 0; i < 140; i++) strcat(big, "0\t1\tHi\tjust now\t\tHi\n");
+    for (int i = 0; i < 140; i++) strcat(big, "1\tHi\tjust now\tHi\n");
     CHECK(pp_parse_tsv(&st, (const uint8_t *)big, strlen(big), true) == PP_MAX_ROWS);
     free(big); pp_clear_rows(&st);
 
-    // Open, scope/query filter preserving orig_idx, raw toggle, keyboard nav, empty guard, hotkey intercept.
+    // Open, filter preserving orig_idx, raw toggle, keyboard nav, empty guard, hotkey intercept.
     const char *tsv =
-        "0\t1\tFirst dictation\tjust now\t\tHello there\tToday\thello um there\tNotes\t\t0\n"
-        "1\t2\tshot.png\t1m ago\t\t\tToday\t\t\t12 KB\t0\n"
-        "2\t3\tclip.mp4\t2m ago\t\t\tToday\t\t\t1.2 MB\t0\n"
-        "3\t4\tFix glass rim\t3m ago\t\tFix glass rim\tToday\t\tEdge\t4.0 s\t0\n";
+        "1\tFirst dictation\tjust now\tHello there\tToday\thello um there\tNotes\t\t0\n"
+        "2\tSecond one\t1m ago\tSecond one\tToday\t\t\t\t0\n"
+        "3\tRead the clip\t2m ago\tRead the clip\tToday\t\t\t\t0\n"
+        "4\tFix glass rim\t3m ago\tFix glass rim\tToday\t\tEdge\t4.0 s\t0\n";
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
     g_stub_wakes = 0;
 #endif
@@ -184,7 +183,6 @@ static void test_paste_picker_contract(void) {
     CHECK(g_stub_intercept != NULL);
 #endif
     CHECK(SendMessageW(g_pp_hwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
-    CHECK(g_pp.scope_n == 5);
 
     // Theme + DPI messages.
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
@@ -210,10 +208,11 @@ static void test_paste_picker_contract(void) {
     CHECK(g_stub_intercept == NULL);
 #endif
 
-    // Scope filter to Annotations via Right arrows -> visual row 0 emits orig_idx 3.
+    // Filtering by app -> visual row 0 emits orig_idx 3. Arrows sideways stay in the list.
     CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
-    for (int i = 0; i < 4; i++) CHECK(pp_handle_vk(&g_pp, VK_RIGHT, false, false));
-    CHECK(g_pp.scope == PP_SCOPE_ANNOT && g_pp.filt_n == 1);
+    CHECK(pp_handle_vk(&g_pp, VK_RIGHT, false, false) && g_pp.sel == 0);
+    for (const wchar_t *p = L"edge"; *p; p++) CHECK(pp_handle_char(&g_pp, *p, false));
+    CHECK(g_pp.filt_n == 1);
     CHECK(pp_handle_vk(&g_pp, VK_RETURN, false, false));
     CHECK(hex_mac_paste_picker_poll(out, 2) == 1u && out[1] == 3u);
 
@@ -223,7 +222,7 @@ static void test_paste_picker_contract(void) {
     CHECK(g_pp.filt_n == 1 && g_pp.search_focused);
     CHECK(pp_handle_vk(&g_pp, 'C', true, false));
     CHECK(hex_mac_paste_picker_poll(out, 2) == 2u && out[1] == 2u);
-    // Space intercept works when search is focused; Ctrl+O emits 3 (open) on video row.
+    // Space intercept works when search is focused.
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
     CHECK(g_stub_intercept(1, 49, 0, 1) == 1u);
     CHECK(g_stub_intercept(1, 49, 1, 1) == 0u);
@@ -235,15 +234,12 @@ static void test_paste_picker_contract(void) {
     pp_emit(&g_pp, 4u, true);
     CHECK(hex_mac_paste_picker_poll(out, 2) == 4u && out[1] == UINT64_MAX);
 
-    // Quick-pick digit '2' pastes orig_idx 1; j/k and Ctrl+O on media row.
+    // Quick-pick digit '2' pastes orig_idx 1; j/k move.
     CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
     CHECK(pp_handle_char(&g_pp, L'j', false) && g_pp.sel == 1);
     CHECK(pp_handle_char(&g_pp, L'k', false) && g_pp.sel == 0);
     CHECK(pp_handle_char(&g_pp, L'2', false));
     CHECK(hex_mac_paste_picker_poll(out, 2) == 1u && out[1] == 1u);
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 2) == 1);
-    CHECK(pp_handle_vk(&g_pp, 'O', true, false));
-    CHECK(hex_mac_paste_picker_poll(out, 2) == 3u && out[1] == 2u);
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
     CHECK(g_stub_wakes >= 6);
 #endif
@@ -384,7 +380,7 @@ static void test_meeting_capsule_contract(void) {
 }
 
 static void test_handle_leaks(void) {
-    const char *tsv = "0\t1\tHello world\tjust now\t\tHello world from Nyx\tToday\thello um world\tSlack\t1.8 s\t0\n";
+    const char *tsv = "1\tHello world\tjust now\tHello world from Nyx\tToday\thello um world\tSlack\t1.8 s\t0\n";
     // Warm up once so one-time D2D/DWrite/WNDCLASS caches settle.
     for (int w = 0; w < 2; w++) {
         CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
@@ -413,25 +409,6 @@ static void test_handle_leaks(void) {
 }
 
 // ---- Offscreen production-draw PNG rendering ----
-static void make_sample_shot(const wchar_t *path) {
-    HgGfx g = { 0 }; HgSurface s = { 0 };
-    CHECK(hg_surf_ensure(&s, 640, 360) && hg_gfx_begin(&g, &s, 96));
-    hg_fill_rrect_vgrad(&g, hg_rc(0, 0, 640, 360), 0, hg_rgba(0x1B2338u, 1), hg_rgba(0x0F1320u, 1));
-    hg_fill_rrect(&g, hg_rc(28, 28, 584, 304), 10, hg_rgba(0x23293Du, 0.92f));
-    hg_stroke_rrect(&g, hg_rc(28.5f, 28.5f, 583, 303), 10, 1, hg_rgba(0xFFFFFFu, 0.12f));
-    hg_draw_text(&g, L"Latency benchmark (ms)", hg_rc(52, 48, 400, 26), 16, 600u, hg_gray(244, 1), 0, 2, 0, 0);
-    float vals[6] = { 190, 145, 220, 110, 82, 64 };
-    for (int i = 0; i < 6; i++) {
-        float bx = 56.0f + i * 90.0f, bh = vals[i];
-        hg_fill_rrect_vgrad(&g, hg_rc(bx, 290 - bh, 56, bh), 6,
-                            i == 5 ? hg_rgba(0x4ADE80u, 1) : hg_rgba(0x6E8BFFu, 1),
-                            i == 5 ? hg_rgba(0x16A34Au, 0.85f) : hg_rgba(0x3B5BDBu, 0.85f));
-    }
-    CHECK(hg_gfx_end(&g));
-    CHECK(save_png_bgra(path, s.bits, 640, 360));
-    hg_surf_free(&s); hg_gfx_free(&g);
-}
-
 static void render_picker_png(const wchar_t *out_path, const char *tsv, bool dark, float dpi,
                               uint32_t sel, int hov_row, const wchar_t *query, bool show_raw, bool copied) {
     PpState st; memset(&st, 0, sizeof(st));
@@ -518,44 +495,32 @@ static void render_capsule_sheet(const wchar_t *out_path, bool dark, float dpi) 
 }
 
 static void render_all(const char *dir_utf8) {
-    wchar_t dir[MAX_PATH], shot[MAX_PATH], p[MAX_PATH];
+    wchar_t dir[MAX_PATH], p[MAX_PATH];
     MultiByteToWideChar(CP_UTF8, 0, dir_utf8, -1, dir, MAX_PATH);
     CreateDirectoryW(dir, NULL);
-    _snwprintf(shot, MAX_PATH, L"%ls\\sample_shot.png", dir);
-    make_sample_shot(shot);
-    char shot_esc[MAX_PATH * 2] = { 0 }; size_t o = 0;
-    for (const char *c = dir_utf8; *c && o + 22 < sizeof(shot_esc); c++) {
-        if (*c == '\\') { shot_esc[o++] = '\\'; shot_esc[o++] = '\\'; } else shot_esc[o++] = *c;
-    }
-    CHECK(o + 20 < sizeof(shot_esc));
-    strcat(shot_esc, "\\\\sample_shot.png");
-    char tsv[4096];
-    snprintf(tsv, sizeof(tsv),
-        "0\t1\tShip the Windows 11 Paste Picker with Acrylic and non-activating keyboard navigation.\tjust now\t\t"
+    static const char tsv[] =
+        "1\tShip the Windows 11 Paste Picker with Acrylic and non-activating keyboard navigation.\tjust now\t"
         "Ship the Windows 11 Paste Picker with Acrylic and non-activating keyboard navigation.\\n\\n"
         "Keep focus in the target editor so pressing Enter or 1-9 pastes straight at the caret without flickering the titlebar. "
-        "Also verify both dark and light themes at 100%% and 150%% DPI.\tToday\t"
+        "Also verify both dark and light themes at 100% and 150% DPI.\tToday\t"
         "uh ship the windows 11 paste picker with acrylic and like non activating keyboard navigation\tVS Code\t6.4 s\t0\n"
-        "1\t2\tlatency-bench.png\t3m ago\t%s\tHotkey-to-paste latency dropped to 64 ms on the warm path.\tToday\t\t\t48 KB\t0\n"
-        "0\t3\tSounds good, I will send the updated notes after the design sync wraps up.\t18m ago\t\t"
+        "2\tSounds good, I will send the updated notes after the design sync wraps up.\t18m ago\t"
         "Sounds good, I will send the updated notes after the design sync wraps up.\tToday\t\tSlack\t3.1 s\t0\n"
-        "2\t4\tcapsule-spring-demo.mp4\t1h ago\t\t\tToday\t\t\t2.4 MB\t0\n"
-        "3\t5\tTighten specular rim on compact pill\tYesterday\t%s\tMatch the 1 px top-to-bottom inner highlight and keep shadow padding click-through.\tYesterday\t\tEdge\t5.0 s\t0\n"
-        "0\t6\tRemember to check GDI and USER handle counts across repeated open and close cycles.\tYesterday\t\t"
-        "Remember to check GDI and USER handle counts across repeated open and close cycles.\tYesterday\t\tTerminal\t4.2 s\t0\n",
-        shot_esc, shot_esc);
+        "3\tMatch the top-to-bottom inner highlight and keep shadow padding click-through.\t1h ago\t"
+        "Match the top-to-bottom inner highlight and keep shadow padding click-through.\tToday\t\tEdge\t5.0 s\t0\n"
+        "4\tRemember to check GDI and USER handle counts across repeated open and close cycles.\tYesterday\t"
+        "Remember to check GDI and USER handle counts across repeated open and close cycles.\tYesterday\t\tTerminal\t4.2 s\t0\n";
 
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_dark_100.png", dir);  render_picker_png(p, tsv, true,  96,  0, 2, NULL, false, false);
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_dark_150.png", dir);  render_picker_png(p, tsv, true,  144, 0, 2, NULL, false, false);
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_light_100.png", dir); render_picker_png(p, tsv, false, 96,  0, 2, NULL, false, false);
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_light_150.png", dir); render_picker_png(p, tsv, false, 144, 0, 2, NULL, false, false);
-    _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_shot_dark_150.png", dir); render_picker_png(p, tsv, true, 144, 1, -1, NULL, false, true);
+    _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_copied_dark_150.png", dir); render_picker_png(p, tsv, true, 144, 1, -1, NULL, false, true);
     _snwprintf(p, MAX_PATH, L"%ls\\paste_picker_empty_dark_100.png", dir); render_picker_png(p, tsv, true, 96, 0, -1, L"nonexistent", false, false);
     _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_dark_100.png", dir);  render_capsule_sheet(p, true,  96);
     _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_dark_150.png", dir);  render_capsule_sheet(p, true,  144);
     _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_light_100.png", dir); render_capsule_sheet(p, false, 96);
     _snwprintf(p, MAX_PATH, L"%ls\\capsule_sheet_light_150.png", dir); render_capsule_sheet(p, false, 144);
-    DeleteFileW(shot);
     printf("rendered 10 PNGs into %s\n", dir_utf8);
 }
 
@@ -565,10 +530,10 @@ static void run_live_show(int ms) {
     g_stub_dark = true;
 #endif
     const char *tsv =
-        "0\t1\tLive Windows 11 Acrylic Paste Picker verification.\tjust now\t\t"
+        "1\tLive Windows 11 Acrylic Paste Picker verification.\tjust now\t"
         "Live Windows 11 Acrylic Paste Picker verification.\\nFocus stays in the foreground app.\tToday\t"
         "um live windows 11 acrylic paste picker verification\tVS Code\t3.2 s\t0\n"
-        "0\t2\tSecond recent dictation entry for visual check.\t4m ago\t\tSecond recent dictation entry.\tToday\t\tSlack\t1.9 s\t0\n";
+        "2\tSecond recent dictation entry for visual check.\t4m ago\tSecond recent dictation entry.\tToday\t\tSlack\t1.9 s\t0\n";
     (void)hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0);
     (void)hex_mac_meeting_capsule_update(1, 1, MC_F_SWITCHES, 142, 0, 0.35f, (const uint8_t *)"Design sync", 11, NULL, 0, NULL, 0);
     DWORD end = GetTickCount() + (DWORD)(ms > 0 ? ms : 2000);

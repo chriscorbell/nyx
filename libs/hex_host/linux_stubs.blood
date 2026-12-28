@@ -1,35 +1,9 @@
 /// Honest capability-gated Linux stubs for macOS-only AppKit, CoreML cleanup v3, EventKit, and
 /// floating-overlay surfaces (ported from `libs/hex_host/linux/ui_linux.c`).
 ///
-/// Every entry matches `libs/hex_host/host.blood` (plus the two `hex_host.h`-only symbols
-/// `hex_mac_screen_list_windows` and `hex_mac_cleanup_run_v3`) and is strictly `@target(os: "linux")`.
+/// Every entry matches `libs/hex_host/host.blood` (plus the `hex_host.h`-only symbol
+/// `hex_mac_cleanup_run_v3`) and is strictly `@target(os: "linux")`.
 namespace hex_host
-
-// ---- Window list & unsupported screen-recorder knobs ----
-
-@target(os: "linux")
-@export("hex_mac_screen_list_windows")
-pub fn linux_screen_list_windows(mut _out: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_screen_rec_set_audio_mute")
-pub fn linux_screen_rec_set_audio_mute(_mic_muted: u64, _sys_muted: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_screen_rec_set_effects_flags")
-pub fn linux_screen_rec_set_effects_flags(_flags: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_screen_rec_levels")
-pub fn linux_screen_rec_levels(mut _out: [f32]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_screen_rec_set_mic_uid")
-pub fn linux_screen_rec_set_mic_uid(_uid: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_screen_rec_video_offset_ms")
-pub fn linux_screen_rec_video_offset_ms() -> u64 { 0 }
 
 // ---- Liquid Glass HUD ----
 
@@ -164,7 +138,7 @@ pub fn linux_calendar_change_count() -> u64 { 0 }
 @export("hex_mac_calendar_events")
 pub fn linux_calendar_events(_from_ms: i64, _to_ms: i64, mut _out: [u8]) -> u64 { 0 }
 
-// ---- Meeting capsule, screen picker, thumbnail stack & pins ----
+// ---- Meeting capsule ----
 
 @target(os: "linux")
 @export("hex_mac_meeting_capsule_update")
@@ -181,130 +155,7 @@ pub fn linux_meeting_capsule_poll() -> u64 { 0 }
 @export("hex_mac_meeting_capsule_close")
 pub fn linux_meeting_capsule_close() -> u64 { 1 }
 
-@target(os: "linux")
-@export("hex_mac_picker_open")
-pub fn linux_picker_open(_initial_mode: u64, _rec_mic: u64, _rec_sys: u64, _freeze_screen: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_picker_close")
-pub fn linux_picker_close() -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_picker_poll")
-pub fn linux_picker_poll(mut _out_words: [u64], mut _out_rect: [f64]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_thumb_push")
-pub fn linux_thumb_push(_path: [u8], _kind: u64, _corner: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_thumb_poll")
-pub fn linux_thumb_poll(mut _out_action: [u64], mut _out_path: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_thumb_clear")
-pub fn linux_thumb_clear() -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_thumb_set_auto_close")
-pub fn linux_thumb_set_auto_close(_enabled: u64) -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_pin_open")
-pub fn linux_pin_open(_path: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_pin_close_all")
-pub fn linux_pin_close_all() -> u64 { 1 }
-
-// ---- Recording HUD & annotation overlay/media ----
-
-@target(os: "linux")
-@export("hex_mac_rec_hud_update")
-pub fn linux_rec_hud_update(
-    _kind: u64, _mode: u64, _flags: u64, _elapsed_ms: u64, _fps: u64,
-    _max_height: u64, _mic_level: f32, _sys_level: f32, _meta_tsv: [u8],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_hud_poll")
-pub fn linux_rec_hud_poll(mut _out_words: [u64]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_hud_set_rect")
-pub fn linux_rec_hud_set_rect(_x: f64, _y: f64, _w: f64, _h: f64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_hud_get_rect")
-pub fn linux_rec_hud_get_rect(mut _out_xywh: [f64]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_hud_set_display")
-pub fn linux_rec_hud_set_display(_did: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_hud_close")
-pub fn linux_rec_hud_close() -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_annot_overlay_open")
-pub fn linux_annot_overlay_open(_x: f64, _y: f64, _w: f64, _h: f64, _start_passthrough: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_overlay_update")
-pub fn linux_annot_overlay_update(_elapsed_ms: u64, _mic_level: f32) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_overlay_poll_action")
-pub fn linux_annot_overlay_poll_action() -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_overlay_drain_strokes_tsv")
-pub fn linux_annot_overlay_drain_strokes_tsv(mut _out: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_overlay_set_hold_draw")
-pub fn linux_annot_overlay_set_hold_draw(_active: u64) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_capsule_set_result")
-pub fn linux_annot_capsule_set_result(
-    _kind: u64, _title: [u8], _detail: [u8], _thumb_path: [u8], _sessions_tsv: [u8],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_overlay_close")
-pub fn linux_annot_overlay_close() -> u64 { 1 }
-
-@target(os: "linux")
-@export("hex_mac_annot_render_frame")
-pub fn linux_annot_render_frame(
-    _clean_png: [u8], _out_png: [u8],
-    _crop_x0: f64, _crop_y0: f64, _crop_x1: f64, _crop_y1: f64,
-    _strokes_tsv: [u8], _badges_tsv: [u8],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_render_contact_sheet")
-pub fn linux_annot_render_contact_sheet(
-    _width: u64, _height: u64, _cells_tsv: [u8], _title: [u8], _out_png: [u8],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_batch_submit")
-pub fn linux_annot_batch_submit(
-    _video_path: [u8], _spec_tsv: [u8], _sheet_png: [u8], _title: [u8],
-) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_annot_batch_poll")
-pub fn linux_annot_batch_poll(_token: u64, mut _out: [u8]) -> i64 { -1 }
-
-@target(os: "linux")
-@export("hex_mac_annot_batch_cancel")
-pub fn linux_annot_batch_cancel(_token: u64, _mode: u64) -> u64 { 0 }
-
-// ---- Paste picker, editors, camera PiP & file drop ----
+// ---- Paste picker & file drop ----
 
 @target(os: "linux")
 @export("hex_mac_paste_picker_open")
@@ -321,34 +172,6 @@ pub fn linux_paste_picker_is_open() -> u64 { 0 }
 @target(os: "linux")
 @export("hex_mac_paste_picker_poll")
 pub fn linux_paste_picker_poll(mut _out_words: [u64]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_shot_editor_open")
-pub fn linux_shot_editor_open(_path: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_shot_editor_is_open")
-pub fn linux_shot_editor_is_open() -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_shot_editor_close")
-pub fn linux_shot_editor_close() {}
-
-@target(os: "linux")
-@export("hex_mac_rec_editor_open")
-pub fn linux_rec_editor_open(_path: [u8]) -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_editor_is_open")
-pub fn linux_rec_editor_is_open() -> u64 { 0 }
-
-@target(os: "linux")
-@export("hex_mac_rec_editor_close")
-pub fn linux_rec_editor_close() {}
-
-@target(os: "linux")
-@export("hex_mac_cam_pip_set")
-pub fn linux_cam_pip_set(_visible: u64, _frame_shape: u64, _anchor_x: f64, _anchor_y: f64, _size_pt: f64) -> u64 { 0 }
 
 @target(os: "linux")
 @export("hex_mac_file_drop_attach")

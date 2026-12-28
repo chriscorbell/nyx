@@ -6,11 +6,7 @@
 namespace hex_host
 
 priv const LINUX_PATH_MAX: u64 = 4096
-priv const LINUX_SIGINT: i32 = 2
-priv const LINUX_SIGKILL: i32 = 9
 priv const LINUX_SIGTERM: i32 = 15
-priv const LINUX_SIGCONT: i32 = 18
-priv const LINUX_SIGSTOP: i32 = 19
 
 priv const LINUX_DL_IDLE: u64 = 0
 priv const LINUX_DL_WAIT_LOCK: u64 = 1
@@ -67,17 +63,9 @@ priv linear struct LinuxState {
     pb_change: i64
     pb_have_last: bool
     pb_last_hash: u64
-    title_tok: u64
-    title_buf: str
     jsc_err: str
     dl: LinuxDlState
     dl_thread: Option<std.sys.Thread<()>>
-    rec_box: u64
-    rec_pid: u32
-    rec_start_ns: u64
-    rec_status: u64
-    rec_out: str
-    rec_err: str
     writer: Option<LinuxAsyncWriter>
 }
 
@@ -86,8 +74,6 @@ priv fn linux_state_new() -> LinuxState {
         pb_change: 1,
         pb_have_last: false,
         pb_last_hash: 0,
-        title_tok: 0,
-        title_buf: "",
         jsc_err: "",
         dl: LinuxDlState {
             state: LINUX_DL_IDLE,
@@ -101,12 +87,6 @@ priv fn linux_state_new() -> LinuxState {
             err: "",
         },
         dl_thread: .None,
-        rec_box: 0,
-        rec_pid: 0,
-        rec_start_ns: 0,
-        rec_status: 0,
-        rec_out: "",
-        rec_err: "",
         writer: .None,
     }
 }
@@ -254,11 +234,6 @@ priv fn linux_hex_u64_padded(v: u64) -> str {
         out.push_byte(linux_hex_digit(nib))
     }
     out.to_str() ?? ""
-}
-
-priv fn linux_f64_to_i64(v: f64) -> i64 {
-    if !(v >= -100_000.0 && v <= 100_000.0) { return 0 }
-    v.to_i64()
 }
 
 priv fn linux_exit_is_zero(exit: std.sys.Exit) -> bool {

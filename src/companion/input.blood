@@ -136,7 +136,6 @@ pub struct HistoryUiState {
     priv row_titles: Vec<str> = []
     priv row_titles_w: f32 = 0.0
     priv meetings: MeetingUiState = MeetingUiState {}
-    priv captures: CapturesUiState = CapturesUiState {}
     priv modes: ModesUiState = ModesUiState {}
     priv find: FindPopoverState = FindPopoverState {}
     priv shortcuts: ShortcutsSheetState = ShortcutsSheetState {}
@@ -207,7 +206,6 @@ priv enum HistoryUiAction {
     SetRetention { retention: HistoryRetention }
     ClearHistory
     Meeting { act: MeetingUiAction }
-    Captures { act: CapturesUiAction }
     ExtraSettings { act: ExtraSettingsAction }
     VocabV2 { act: VocabV2Action }
     Modes { act: ModesUiAction }
@@ -228,7 +226,6 @@ priv fn page_content_bottom(st: HistoryUiState, snap: SettingsSnap) -> f32 {
         WindowTab.AppIcon => appearance_content_bottom(st, appearance_pill_mode(snap))
         WindowTab.Vocabulary => vocab_content_bottom(st)
         WindowTab.Meetings => meetings_page_content_bottom(st)
-        WindowTab.Captures => captures_page_content_bottom(st.captures)
         WindowTab.Modes => modes_content_bottom_for(st.modes, st.width)
         WindowTab.Labs => labs_content_bottom(st.width, snap)
         _ => 0.0
@@ -257,9 +254,8 @@ priv fn set_tab(mut st: HistoryUiState, tab: WindowTab) -> HistoryUiAction {
     }
     st.tab = tab
     if tab is .Vocabulary { st.reveal_vocab_row() }
-    // Lists load once; real changes (new meetings, captures, deletes) mark them for refresh.
+    // Lists load once; real changes (new meetings, deletes) mark them for refresh.
     if tab is .Meetings && !st.meetings.loaded_once { st.meetings.needs_refresh = true }
-    if tab is .Captures && !st.captures.loaded_once { st.captures.needs_refresh = true }
     st.status_note = ""
     st.dirty = true
     .None
@@ -268,7 +264,7 @@ priv fn set_tab(mut st: HistoryUiState, tab: WindowTab) -> HistoryUiAction {
 /// True when the open tab's list scan is due and the switch has already painted (scan next tick).
 @budget(max_heap_allocs: 0)
 priv fn companion_needs_tab_scan(st: HistoryUiState) -> bool {
-    !st.dirty && ((st.tab is .Meetings && st.meetings.needs_refresh) || (st.tab is .Captures && st.captures.needs_refresh))
+    !st.dirty && st.tab is .Meetings && st.meetings.needs_refresh
 }
 
 /// Window point `(a, b)` in 1/16 pt; negative coordinates mean the pointer left the window.
@@ -437,7 +433,6 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
             WindowTab.Vocabulary => vocab_click(mut st, x, y)
             WindowTab.History => history_click(mut st, x, y)
             WindowTab.Meetings => meetings_click(mut st, snap, x, y)
-            WindowTab.Captures => match captures_pane_click(st.width, st.height, st.page_scroll, st.captures, x, y) { .Some(act) => .Captures { act }, .None => .None }
             WindowTab.Modes => match modes_pane_click(st.width, st.height, st.page_scroll, st.modes, x, y) { .Some(act) => .Modes { act }, .None => .None }
             WindowTab.Labs => match labs_pane_click(mut st, snap, x, y) { .Some(act) => .Labs { act }, .None => .None }
         }
@@ -448,7 +443,7 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         let code = ev.a
         if snap.recording_hotkey { return general_key(mut st, snap, code) }
         if cmd_only && code == 44i32 { return set_tab(mut st, .General) } // Cmd+,
-        if cmd_only && code >= 49i32 && code <= 56i32 { return set_tab(mut st, window_tab_at((code - 49i32).to_u64())) } // Cmd+1..8
+        if cmd_only && code >= 49i32 && code < 49i32 + WINDOW_TAB_COUNT.to_i32() { return set_tab(mut st, window_tab_at((code - 49i32).to_u64())) } // Cmd+1..7
         if cmd_only && (code == 102i32 || code == 70i32) { // Cmd+F fallback opens Find (History/Meetings already handle it)
             st.blur_fields()
             st.find.open_reset()
@@ -461,20 +456,6 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         return match st.tab {
             WindowTab.AppIcon => appearance_key(code)
             WindowTab.Meetings => meetings_key(mut st, code, has_cmd)
-            WindowTab.Captures => {
-                let prev = st.captures.selected_idx
-                match captures_pane_key(mut st.captures, code, has_cmd) {
-                    .Some(act) => .Captures { act }
-                    .None => {
-                        if st.captures.selected_idx != prev {
-                            st.page_scroll = captures_scroll_for_selection(st.captures, st.page_scroll, st.height)
-                            clamp_page_scroll(mut st, snap)
-                            st.dirty = true
-                        }
-                        .None
-                    }
-                }
-            }
             WindowTab.History => history_key(mut st, code, has_cmd)
             WindowTab.Vocabulary => vocab_key(mut st, code)
             WindowTab.General => general_key(mut st, snap, code)

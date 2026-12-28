@@ -3,7 +3,6 @@
 namespace hex
 
 priv const LABS_NS_PER_MIN: u64 = 60_000_000_000
-priv const LABS_CONFIRM_DELETE_MS: u64 = 4_000
 
 priv fn load_labs_settings(mut db: bsqlite.Database) -> (LabsSettings, LabsTexts) needs { std.sys.Fs } {
     let l = LabsSettings {}
@@ -32,7 +31,6 @@ priv fn labs_sync_runtime(mut app: LiveRuntime) needs { hex_host.StatusHost } {
     sync_matcher_flags(mut app.settings)
     app.machine.cfg.toggle_stop_immediately = app.settings.labs.toggle_stop_immediately
     app.history.labs_ui.sync_from(app.settings.labs_texts)
-    host_thumb_set_auto_close(app.settings.labs.screenshot_auto_close)
     sync_live_status_visibility(mut app)
     app.menu.last_refresh_ns = 0
 }
@@ -45,7 +43,6 @@ priv fn labs_set_setting_runtime(mut app: LiveRuntime, key: str, canon: str) -> 
         || key == "cancel_any_mode"
         || key == "hide_meeting_menu_bar_timer"
         || key == "hide_menu_bar_icon"
-        || key == "screenshot_auto_close"
     {
         labs_sync_runtime(mut app)
     } else if key == "signature_text" || key == "clipboard_phrase_text" {
@@ -205,14 +202,6 @@ priv fn apply_labs_action(mut app: LiveRuntime, act: LabsAction, now_ns: u64, mu
             app.settings.labs.hide_meeting_menu_bar_timer = !app.settings.labs.hide_meeting_menu_bar_timer
             la_save_bool(mut db, "hide_meeting_menu_bar_timer", app.settings.labs.hide_meeting_menu_bar_timer)
         }
-        LabsAction.ToggleScreenshotAutoClose => {
-            app.settings.labs.screenshot_auto_close = !app.settings.labs.screenshot_auto_close
-            la_save_bool(mut db, "screenshot_auto_close", app.settings.labs.screenshot_auto_close)
-        }
-        LabsAction.ToggleConfirmQuickAccessDelete => {
-            app.settings.labs.confirm_quick_access_delete = !app.settings.labs.confirm_quick_access_delete
-            la_save_bool(mut db, "confirm_quick_access_delete", app.settings.labs.confirm_quick_access_delete)
-        }
         LabsAction.ResetDefaults => {
             let (def_l, def_t) = labs_default_state()
             if la_persist_all_tx(mut db, def_l, def_t, false, false, DEFAULT_STOP_PHRASE) {
@@ -273,8 +262,7 @@ priv fn labs_idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Databa
             std.sys.Stdio.eprintln("[nyx] model_unloaded_idle mins=${mins}")
         }
     }
-    let rec_screen = live_recording_screen(app)
-    sync_live_status_menu(app.status, now_ns, app.hud.mode, app.settings, app.models, app.audio, app.meetings, rec_screen, mut app.menu, mut db)
+    sync_live_status_menu(app.status, now_ns, app.hud.mode, app.settings, app.models, app.audio, app.meetings, mut app.menu, mut db)
 }
 /// Restarts async model loading ONLY if the model was intentionally unloaded while idle
 /// (so `--no-model` launches never trigger an unexpected load). Returns true if a reload started.
@@ -364,21 +352,3 @@ priv fn labs_check_return_to_app(mut settings: LiveSettings, fallback_bundle: st
     .CopyFallback
 }
 
-/// Gate for deleting a capture from the quick-access thumbnail card when confirmation is enabled.
-priv fn labs_confirm_thumb_delete(mut app: LiveRuntime, path: str, now_ms: u64) -> bool needs { hex_host.StatusHost } {
-    if !app.settings.labs.confirm_quick_access_delete { return true }
-    if app.capture.pending_trash_path == path && now_ms <= app.capture.pending_trash_until_ms {
-        app.capture.pending_trash_path = ""
-        app.capture.pending_trash_until_ms = 0
-        app.history.status_note = ""
-        return true
-    }
-    app.capture.pending_trash_path = path.clone()
-    app.capture.pending_trash_until_ms = now_ms + LABS_CONFIRM_DELETE_MS
-    let is_vid = path.ends_with(".mov") || path.ends_with(".mp4")
-    let kind = if is_vid { CaptureKind.Recording } else { CaptureKind.Screenshot }
-    let _ = host_thumb_push(path, kind.code(), app.capture.settings.stack_corner.code())
-    app.history.status_note = if std.os.windows() { "Click delete again within 4 s to delete capture." } else { "Click delete again within 4 s to trash capture." }
-    app.history.dirty = true
-    false
-}

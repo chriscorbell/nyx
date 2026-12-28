@@ -235,37 +235,6 @@ uint64_t hex_mac_linux_xtest_chord(uint64_t ctrl, uint64_t shift, uint64_t keysy
     return ok;
 }
 
-uint64_t hex_mac_display_rect(uint64_t did, double *out_xywh, uint64_t rect_cap) {
-    (void)did;
-    if (!out_xywh || rect_cap < 4 || hx_is_wayland() || !hx_is_x11()) return 0;
-    void *x11 = hx_x11_open_lib();
-    if (!x11) return 0;
-    void *(*xopen)(const char *) = dlsym(x11, "XOpenDisplay");
-    int (*xclose)(void *) = dlsym(x11, "XCloseDisplay");
-    int (*xscr)(void *) = dlsym(x11, "XDefaultScreen");
-    int (*xw)(void *, int) = dlsym(x11, "XDisplayWidth");
-    int (*xh)(void *, int) = dlsym(x11, "XDisplayHeight");
-    uint64_t ok = 0;
-    if (xopen && xclose && xscr && xw && xh) {
-        void *dpy = xopen(NULL);
-        if (dpy) {
-            int sc = xscr(dpy);
-            out_xywh[0] = 0.0; out_xywh[1] = 0.0;
-            out_xywh[2] = (double)xw(dpy, sc); out_xywh[3] = (double)xh(dpy, sc);
-            xclose(dpy);
-            ok = 1u;
-        }
-    }
-    dlclose(x11);
-    return ok;
-}
-
-uint64_t hex_mac_cursor_display_rect(uint64_t *out_did, uint64_t did_cap, double *out_xywh, uint64_t rect_cap) {
-    uint64_t ok = hex_mac_display_rect(1u, out_xywh, rect_cap);
-    if (out_did && did_cap >= 1) out_did[0] = ok ? 1u : 0u;
-    return ok;
-}
-
 // ---- StatusNotifierItem tray (optional libdbus-1.so.3 via dlopen; variadic append_args) ----
 
 #define ST_RING_CAP 32u
@@ -333,13 +302,12 @@ typedef struct {
 typedef struct { const char *name; const char *val; } HxSniStrProp;
 
 // Maps StatusHost.set_mode codes (src/host/mac.blood: 0=Hidden, 1=Listening, 2=Processing,
-// 3=Error, 4=MeetingRecording, 5=CallDetected, 6=ScreenRecording) to icon names: the two Nyx marks
+// 3=Error, 4=MeetingRecording, 5=CallDetected) to icon names: the two Nyx marks
 // in `resources/icons/tray`, and the desktop's own icons for an error and a call.
 const char *hx_sni_mode_icon(uint64_t mode) {
     switch (mode) {
         case 1u:
-        case 4u:
-        case 6u: return "nyx-active-symbolic";
+        case 4u: return "nyx-active-symbolic";
         case 3u: return "dialog-error-symbolic";
         case 5u: return "call-start-symbolic";
         default: return "nyx-symbolic";
@@ -372,7 +340,6 @@ const char *hx_sni_mode_title(uint64_t mode) {
         case 3u: return "Nyx (Error)";
         case 4u: return "Nyx (Recording)";
         case 5u: return "Nyx (Call Detected)";
-        case 6u: return "Nyx (Recording Screen)";
         default: return "Nyx";
     }
 }

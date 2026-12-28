@@ -3,7 +3,6 @@
 // - Bounded UTF-8 / UTF-16 helpers and resource-path lookup
 // - Process-lifetime std.hot anchor locks/slots (WinState and WinDlState)
 // - UI-thread wake (matching pkg/ui/win/shell_win.c), own-window lookup, UIPI & theme checks
-// - 1-based monitor lookup and hex_mac_{cursor_,}display_rect
 // - Lock-free SPSC float ring (HxFloatRing)
 // - Clocks, local timezone offset, and high-resolution sleep
 //
@@ -469,82 +468,6 @@ uint64_t hex_mac_system_has_backdrop(void) {
 
     return hx_win_supports_mica((uint32_t)vi.dwMajorVersion, (uint32_t)vi.dwBuildNumber,
                                 dwm_enabled, transparency_enabled, high_contrast) ? 1u : 0u;
-}
-
-// ---- 1-based monitor enumeration & display rects ----
-
-typedef struct {
-    uint64_t want_id;
-    HMONITOR want_mon;
-    uint64_t idx;
-    uint64_t found_id;
-    HMONITOR found_mon;
-    RECT     found_rc;
-} MonEnumCtx;
-
-static BOOL CALLBACK mon_enum_cb(HMONITOR mon, HDC hdc, LPRECT lprc, LPARAM lp) {
-    (void)hdc;
-    MonEnumCtx *ctx = (MonEnumCtx *)lp;
-    ctx->idx++;
-    bool hit = (ctx->want_id != 0 && ctx->idx == ctx->want_id) ||
-               (ctx->want_mon != NULL && mon == ctx->want_mon);
-    if (!hit) return TRUE;
-    MONITORINFO mi;
-    memset(&mi, 0, sizeof(mi));
-    mi.cbSize = (DWORD)sizeof(mi);
-    if (GetMonitorInfoW(mon, &mi)) {
-        ctx->found_rc = mi.rcMonitor;
-    } else if (lprc) {
-        ctx->found_rc = *lprc;
-    }
-    ctx->found_id = ctx->idx;
-    ctx->found_mon = mon;
-    return FALSE;
-}
-
-HMONITOR hx_win_monitor_by_id(uint64_t did, RECT *out_rc) {
-    if (did == 0 || did > (uint64_t)UINT32_MAX) return NULL;
-    MonEnumCtx ctx = { .want_id = did };
-    (void)EnumDisplayMonitors(NULL, NULL, mon_enum_cb, (LPARAM)&ctx);
-    if (ctx.found_mon && out_rc) *out_rc = ctx.found_rc;
-    return ctx.found_mon;
-}
-
-uint64_t hx_win_monitor_id(HMONITOR mon, RECT *out_rc) {
-    if (!mon) return 0;
-    MonEnumCtx ctx = { .want_mon = mon };
-    (void)EnumDisplayMonitors(NULL, NULL, mon_enum_cb, (LPARAM)&ctx);
-    if (ctx.found_id != 0 && out_rc) *out_rc = ctx.found_rc;
-    return ctx.found_id;
-}
-
-uint64_t hex_mac_cursor_display_rect(uint64_t *out_did, uint64_t did_cap, double *out_xywh, uint64_t rect_cap) {
-    if (!out_did || did_cap < 1u || !out_xywh || rect_cap < 4u) return 0u;
-    POINT pt = { 0, 0 };
-    if (!GetCursorPos(&pt)) { pt.x = 0; pt.y = 0; }
-    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-    if (!mon) return 0u;
-    RECT rc = { 0, 0, 0, 0 };
-    uint64_t did = hx_win_monitor_id(mon, &rc);
-    if (did == 0 || did > (uint64_t)UINT32_MAX || rc.right <= rc.left || rc.bottom <= rc.top) return 0u;
-    out_did[0] = did;
-    out_xywh[0] = (double)rc.left;
-    out_xywh[1] = (double)rc.top;
-    out_xywh[2] = (double)(rc.right - rc.left);
-    out_xywh[3] = (double)(rc.bottom - rc.top);
-    return 1u;
-}
-
-uint64_t hex_mac_display_rect(uint64_t did, double *out_xywh, uint64_t rect_cap) {
-    if (did == 0 || did > (uint64_t)UINT32_MAX || !out_xywh || rect_cap < 4u) return 0u;
-    RECT rc = { 0, 0, 0, 0 };
-    HMONITOR mon = hx_win_monitor_by_id(did, &rc);
-    if (!mon || rc.right <= rc.left || rc.bottom <= rc.top) return 0u;
-    out_xywh[0] = (double)rc.left;
-    out_xywh[1] = (double)rc.top;
-    out_xywh[2] = (double)(rc.right - rc.left);
-    out_xywh[3] = (double)(rc.bottom - rc.top);
-    return 1u;
 }
 
 // ---- Lock-free SPSC float ring ----

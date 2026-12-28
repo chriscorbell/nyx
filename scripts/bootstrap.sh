@@ -3,7 +3,7 @@
 #   1. Links pinned Blood 0.0.25 compiler into .toolchain/blood-0.0.25 (or writes .path on Windows
 #      so blood.exe stays beside its bundled ../share/blood/std-store/sysroot.k2)
 #   2. Removes any legacy ./std directory (0.0.25 ships bundled std-store beside the compiler binary)
-#   3. Syncs upstream pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion,image} (427981f4d5, v0.0.25; ui/* sub-packages live under pkg/ui)
+#   3. Syncs upstream pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion} (427981f4d5, v0.0.25; ui/* sub-packages live under pkg/ui)
 #   4. Checks libs/hex_host/vendor/transcribe is present and stamped (owned by install-toolchain.sh / build-transcribe.sh)
 #   5. On macOS, verifies a persistent code-signing identity for TCC-safe .app rebuilds
 set -euo pipefail
@@ -173,58 +173,6 @@ fi
 # 3b. The standalone auto-updater package is vendored in vendor/release; drop any stale pkg/release.
 rm -rf "$ROOT/pkg/release"
 
-# 3c. Pinned upstream pure-Blood image codec package (`pkg/image`, `anomalyco/blood` snapshot)
-WANT_IMG_SHA=""
-IMG_SRC_CHECK="${BLOOD_IMAGE_SRC:-}"
-if [ -n "$IMG_SRC_CHECK" ] && hex_is_windows; then
-  IMG_SRC_CHECK="$(cygpath -u "$IMG_SRC_CHECK")"
-fi
-if [ -n "$IMG_SRC_CHECK" ] && [ -f "$IMG_SRC_CHECK/.sha256" ]; then
-  WANT_IMG_SHA="$(tr -d '\r' < "$IMG_SRC_CHECK/.sha256")"
-elif [ -f "$LIVE_TC_DIR/pkg/image/.sha256" ]; then
-  WANT_IMG_SHA="$(tr -d '\r' < "$LIVE_TC_DIR/pkg/image/.sha256")"
-fi
-CUR_IMG_SHA=""
-if [ -f "$ROOT/pkg/image/.sha256" ]; then
-  CUR_IMG_SHA="$(tr -d '\r' < "$ROOT/pkg/image/.sha256")"
-fi
-if [ "$SYNC_PKGS" = "1" ] \
-  || [ ! -f "$ROOT/pkg/image/package.blood" ] \
-  || [ "$(cat "$ROOT/pkg/image/.pkg-revision" 2>/dev/null || true)" != "$BLOOD_PKG_REF" ] \
-  || { [ -n "$WANT_IMG_SHA" ] && [ "$CUR_IMG_SHA" != "$WANT_IMG_SHA" ]; }; then
-  (
-    stage="$(mktemp -d "$ROOT/.toolchain/image-pkg.XXXXXX")"
-    trap 'rm -rf "$stage"' EXIT
-    IMG_SRC="${BLOOD_IMAGE_SRC:-}"
-    if [ -n "$IMG_SRC" ] && hex_is_windows; then
-      IMG_SRC="$(cygpath -u "$IMG_SRC")"
-    fi
-    PKG_SRC_IMG="${BLOOD_PKG_SRC:-}"
-    if [ -n "$PKG_SRC_IMG" ] && hex_is_windows; then
-      PKG_SRC_IMG="$(cygpath -u "$PKG_SRC_IMG")"
-    fi
-    if [ -z "$IMG_SRC" ] && [ -f "$LIVE_TC_DIR/pkg/image/package.blood" ]; then
-      IMG_SRC="$LIVE_TC_DIR/pkg/image"
-    elif [ -z "$IMG_SRC" ] && [ -n "$PKG_SRC_IMG" ] && [ -f "$PKG_SRC_IMG/image/package.blood" ]; then
-      IMG_SRC="$PKG_SRC_IMG/image"
-    fi
-    if [ -n "$IMG_SRC" ]; then
-      echo "bootstrap.sh: syncing staged pkg/image from $IMG_SRC..."
-      cp -RL "$IMG_SRC" "$stage/image"
-    elif [ -e "$BLOOD_SRC/.git" ]; then
-      echo "bootstrap.sh: archiving upstream pkg/image ($BLOOD_PKG_REF) from $BLOOD_SRC..."
-      git -C "$BLOOD_SRC" archive "$BLOOD_PKG_REF" pkg/image | tar -x -C "$stage"
-      mv "$stage/pkg/image" "$stage/image"
-    else
-      echo "bootstrap.sh: missing pkg/image snapshot (run bash scripts/install-toolchain.sh or set BLOOD_REPO / BLOOD_IMAGE_SRC)." >&2
-      exit 1
-    fi
-    printf '%s\n' "$BLOOD_PKG_REF" > "$stage/image/.pkg-revision"
-    mkdir -p "$ROOT/pkg"
-    rm -rf "$ROOT/pkg/image"
-    mv "$stage/image" "$ROOT/pkg/image"
-  )
-fi
 # 4. Read-only check for transcribe.cpp static libs (never copy unstamped .toolchain/transcribe;
 #    install-toolchain.sh owns the pinned macOS arm64 and Windows x86_64 sidecars; build-transcribe.sh --install handles local and Linux builds).
 TC_VENDOR="$ROOT/libs/hex_host/vendor/transcribe"

@@ -38,18 +38,17 @@ test "compute_hotkey_wake_filter filters idle typing and wakes on active/transie
         model_label: "",
         home_dir: "",
     }
-    let cap_off = CaptureSettings { enabled: false }
-    let f_idle = compute_hotkey_wake_filter(ls, false, false, false, cap_off)
+    let f_idle = compute_hotkey_wake_filter(ls, false, false, false)
     assert !f_idle.wake_all
     assert f_idle.bare_mod_spec == (0x03u64 | 0xC0u64 | (1u64 << 25) | (1u64 << 28))
     assert (f_idle.mod_keys_lo & (1u64 << 9)) != 0
     assert (f_idle.plain_keys_lo & (1u64 << 9)) == 0
-    assert compute_hotkey_wake_filter(ls, true, false, false, cap_off).wake_all
-    assert compute_hotkey_wake_filter(ls, false, true, false, cap_off).wake_all
-    assert compute_hotkey_wake_filter(ls, false, false, true, cap_off).wake_all
+    assert compute_hotkey_wake_filter(ls, true, false, false).wake_all
+    assert compute_hotkey_wake_filter(ls, false, true, false).wake_all
+    assert compute_hotkey_wake_filter(ls, false, false, true).wake_all
     ls.binding = HotkeyBinding { key_code: .Some(96u16) }
     ls.matcher = HotkeyMatcher.new(ls.binding)
-    let f_f5 = compute_hotkey_wake_filter(ls, false, false, false, cap_off)
+    let f_f5 = compute_hotkey_wake_filter(ls, false, false, false)
     assert f_f5.bare_mod_spec == 0
     assert (f_f5.plain_keys_hi & (1u64 << 32)) != 0
 }
@@ -389,95 +388,6 @@ test "split meetings: row click selects without pushing, resets detail scroll, a
         assert meetings_click(mut st, snap, back.x + 6.0, back.y + 6.0) == HistoryUiAction.Meeting { act: .CloseDetail }
         build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
         assert fb.quads.len() > 8
-    }
-}
-
-priv fn pw_make_annot(id: str, created_at_ms: u64, title: str) -> str {
-    let a = Annotation { id: id.clone(), created_at_ms, duration_ms: 1_000 }
-    a.target.app = "Example"
-    a.target.title = title.clone()
-    annot_serialize_package_json(AnnotationPackage { annotation: a })
-}
-
-test "annot_discover deduplicates via map and sorts newest first" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("bh-pw-annot-")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let root = tmp.path()
-        let r1 = "${root}/r1"
-        let r2 = "${root}/r2"
-        let d_first = "${r1}/a-first.hexannotation"
-        let d_second = "${r1}/b-second.hexannotation"
-        let d_older = "${r1}/older.hexannotation"
-        let d_partial = "${r1}/partial.hexannotation"
-        let d_legacy = "${r2}/c-legacy.scrawl"
-        let d_newer = "${r2}/newer.hexannotation"
-        let ok: bool = try {
-            std.sys.Fs.make_dir_all(d_first)?
-            std.sys.Fs.make_dir_all(d_second)?
-            std.sys.Fs.make_dir_all(d_older)?
-            std.sys.Fs.make_dir_all(d_partial)?
-            std.sys.Fs.make_dir_all(d_legacy)?
-            std.sys.Fs.make_dir_all(d_newer)?
-            std.sys.write_text("${d_first}/annotation.json", pw_make_annot("same", 2_000, "First"))?
-            std.sys.write_text("${d_second}/annotation.json", pw_make_annot("same", 5_000, "Second"))?
-            std.sys.write_text("${d_older}/annotation.json", pw_make_annot("older", 1_000, "Older"))?
-            std.sys.write_text("${d_partial}/scrawl.json", pw_make_annot("partial", 8_000, "Partial"))?
-            std.sys.write_text("${d_legacy}/scrawl.json", pw_make_annot("same", 7_000, "Legacy"))?
-            std.sys.write_text("${d_newer}/annotation.json", pw_make_annot("newer", 9_000, "Newer"))?
-            true
-        } catch { std.sys.IoError { .. } => false }
-        assert ok
-        assert annot_read_dir(d_partial) is .Err
-        let roots: Vec<str> = [r2, r1]
-        let found = annot_discover(roots.view_of())
-        assert found.len() == 3
-        assert found[0].id == "newer"
-        assert found[1].id == "same" && !found[1].is_legacy && found[1].summary == "First"
-        assert found[2].id == "older"
-    }
-}
-
-test "CapturesDiskCache hits on matching dir mtimes and invalidates on flag or mtime change" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("bh-pw-cap-")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let root = tmp.path()
-        let shots = capture_default_dir(root, .Screenshot)
-        let recs = capture_default_dir(root, .Recording)
-        let annots = capture_default_dir(root, .Annotation)
-        let cache = CapturesDiskCache {}
-        // Missing directories must fail open (miss, valid stays false).
-        assert !capture_disk_cache_sync(mut cache, root)
-        assert !cache.valid
-        let bundle = "${annots}/one.hexannotation"
-        let ok: bool = try {
-            std.sys.Fs.make_dir_all(shots)?
-            std.sys.Fs.make_dir_all(recs)?
-            std.sys.Fs.make_dir_all(bundle)?
-            std.sys.Fs.write("${shots}/one.png", [1u8, 2u8, 3u8])?
-            std.sys.write_text("${bundle}/annotation.json", pw_make_annot("a1", 4_000, "One"))?
-            true
-        } catch { std.sys.IoError { .. } => false }
-        assert ok
-        assert !capture_disk_cache_sync(mut cache, root)
-        assert cache.valid && cache.files.len() == 1 && cache.annots.len() == 1
-        assert capture_disk_cache_sync(mut cache, root)
-        cache.shots_mtime_ns = cache.shots_mtime_ns - 1
-        assert !capture_disk_cache_sync(mut cache, root)
-        assert cache.valid
-        cache.recs_dir = "${root}/other"
-        assert !capture_disk_cache_sync(mut cache, root)
-        assert cache.valid
-        let wrote2: bool = try {
-            std.sys.Fs.write("${shots}/two.png", [4u8, 5u8])?
-            true
-        } catch { std.sys.IoError { .. } => false }
-        assert wrote2
-        cache.invalidate()
-        assert !cache.valid
-        assert !capture_disk_cache_sync(mut cache, root)
-        assert cache.valid && cache.files.len() == 2
     }
 }
 

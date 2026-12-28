@@ -36,7 +36,6 @@ enum {
 };
 
 static inline double hg_unit(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
-static inline double hg_ease(double v) { double t = hg_unit(v); return t * t * (3.0 - 2.0 * t); }
 static inline float  hg_clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static inline float  hg_inner_r(float outer_r, float inset) { return outer_r > inset ? outer_r - inset : 0.0f; }
 
@@ -287,53 +286,6 @@ static inline void hg_draw_path(HgGfx *g, const HgPt *pts, int n, bool fill, flo
     }
     hg_rel(&pg);
 }
-static inline HgCom *hg_bmp_create(HgGfx *g, const uint8_t *px, UINT32 pw, UINT32 ph) {
-    if (!g || !g->rt || !px || !pw || !ph) return NULL;
-    HgBmpProps bp = { { 87u, 1u }, 96.0f, 96.0f }; HgCom *bmp = NULL;
-    if (FAILED(HG_CALL(g->rt, 4, HRESULT, (HgCom *, HgSizeU, const void *, UINT32, const HgBmpProps *, HgCom **))(
-            g->rt, (HgSizeU){ pw, ph }, px, pw * 4u, &bp, &bmp))) return NULL;
-    return bmp;
-}
-static inline void hg_bmp_draw(HgGfx *g, HgCom *bmp, HgRect dst, float op, UINT32 interp, const HgRect *src) {
-    if (g && g->rt && bmp && dst.r > dst.l && dst.b > dst.t && op > 0.0f)
-        HG_CALL(g->rt, 26, void, (HgCom *, HgCom *, const HgRect *, float, UINT32, const HgRect *))(g->rt, bmp, &dst, op, interp, src);
-}
-static inline void hg_draw_pbgra(HgGfx *g, const uint8_t *px, UINT32 pw, UINT32 ph, HgRect box, float rad, bool cover, float op) {
-    if (box.r <= box.l || box.b <= box.t) return;
-    HgCom *bmp = hg_bmp_create(g, px, pw, ph);
-    if (!bmp) return;
-    float bw = hg_rw(box), bh = hg_rh(box);
-    float sc = cover ? fmaxf(bw / (float)pw, bh / (float)ph) : fminf(bw / (float)pw, bh / (float)ph);
-    float dw = (float)pw * sc, dh = (float)ph * sc;
-    HgRect dst = hg_rc(box.l + (bw - dw) * 0.5f, box.t + (bh - dh) * 0.5f, dw, dh);
-    bool pushed = rad > 0.1f && hg_push_rrect_layer(g, box, rad, 1.0f);
-    if (!pushed) hg_push_clip(g, box);
-    hg_bmp_draw(g, bmp, dst, op, 1u, NULL);
-    if (pushed) hg_pop_layer(g); else hg_pop_clip(g);
-    hg_rel(&bmp);
-}
-static inline void hg_fill_veil_hole(HgGfx *g, HgRect outer, HgRect hole, float rad, HgColor c) {
-    if (c.a <= 0.0f || outer.r <= outer.l || outer.b <= outer.t) return;
-    if (hole.r <= hole.l || hole.b <= hole.t) { hg_fill_rect(g, outer, c); return; }
-    if (rad > 0.1f) {
-        HgCom *rg = NULL, *rrg = NULL, *grp = NULL; HgRRect rr = hg_rr(hole, rad);
-        if (SUCCEEDED(HG_CALL(g->d2d, 5, HRESULT, (HgCom *, const HgRect *, HgCom **))(g->d2d, &outer, &rg)) &&
-            SUCCEEDED(HG_CALL(g->d2d, 6, HRESULT, (HgCom *, const HgRRect *, HgCom **))(g->d2d, &rr, &rrg))) {
-            HgCom *arr[2] = { rg, rrg };
-            if (SUCCEEDED(HG_CALL(g->d2d, 8, HRESULT, (HgCom *, UINT32, HgCom **, UINT32, HgCom **))(g->d2d, 0u, arr, 2u, &grp))) {
-                HG_CALL(g->rt, 23, void, (HgCom *, HgCom *, HgCom *, HgCom *))(g->rt, grp, hg_col(g, c), NULL);
-                hg_rel(&grp); hg_rel(&rrg); hg_rel(&rg); return;
-            }
-        }
-        hg_rel(&grp); hg_rel(&rrg); hg_rel(&rg);
-    }
-    float hl = hg_clampf(hole.l, outer.l, outer.r), hr = hg_clampf(hole.r, outer.l, outer.r);
-    float ht = hg_clampf(hole.t, outer.t, outer.b), hb = hg_clampf(hole.b, outer.t, outer.b);
-    hg_fill_rect(g, (HgRect){ outer.l, outer.t, outer.r, ht }, c);
-    hg_fill_rect(g, (HgRect){ outer.l, hb, outer.r, outer.b }, c);
-    hg_fill_rect(g, (HgRect){ outer.l, ht, hl, hb }, c);
-    hg_fill_rect(g, (HgRect){ hr, ht, outer.r, hb }, c);
-}
 
 // ---- DirectWrite text & Segoe Fluent Icons ----
 static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT32 weight,
@@ -411,28 +363,6 @@ static inline void hg_draw_glass_rim(HgGfx *g, HgRect r, float rad, bool dark, f
     HgRect ir = hg_inset(r, hair * 0.5f, hair * 0.5f); float rr = hg_inner_r(rad, hair * 0.5f);
     if (dark) hg_stroke_rrect_vgrad(g, ir, rr, hair, hg_rgba(0xF2F7FFu, 0.32f), hg_rgba(0xF2F7FFu, 0.06f));
     else      hg_stroke_rrect_vgrad(g, ir, rr, hair, hg_rgba(0xFFFFFFu, 0.90f), hg_rgba(HG_SMOKE, 0.10f));
-}
-static inline HgColor hg_mix_col(uint32_t h0, float a0, uint32_t h1, float a1, float t) {
-    float k = hg_clampf(t, 0.0f, 1.0f); HgColor c0 = hg_rgba(h0, a0), c1 = hg_rgba(h1, a1);
-    return (HgColor){ c0.r + (c1.r - c0.r) * k, c0.g + (c1.g - c0.g) * k, c0.b + (c1.b - c0.b) * k, c0.a + (c1.a - c0.a) * k };
-}
-static inline void hg_draw_plate(HgGfx *g, HgRect r, float rad, float hair) {
-    hg_draw_shadow_rrect(g, r, rad, 8.0f, 2.0f, 0.38f);
-    hg_fill_rrect(g, r, rad, hg_rgba(0x17171Bu, 0.88f));
-    float lw = fmaxf(0.5f, hair);
-    hg_stroke_rrect(g, hg_inset(r, lw * 0.5f, lw * 0.5f), hg_inner_r(rad, lw * 0.5f), lw, hg_gray(255, 0.18f));
-}
-static inline void hg_draw_puck(HgGfx *g, float cx, float cy, float side, wchar_t glyph, float pt,
-                                bool hov, bool prs, bool danger, float hair) {
-    float s = side * (prs ? 0.93f : 1.0f), hot = prs ? 1.0f : (hov ? 0.72f : 0.0f);
-    HgRect r = hg_rc(cx - s * 0.5f, cy - s * 0.5f, s, s);
-    // Keep hovered pucks rich smoked charcoal so white glyphs stay legible on both dark and white images.
-    HgColor bg = (danger && hot > 0.0f) ? hg_mix_col(HG_RED, 1.0f, prs ? 0xC4261Eu : 0xFF6A60u, 1.0f, prs ? 0.85f : 0.25f)
-                                        : (prs ? hg_rgba(0x4A4D5Au, 0.94f) : (hov ? hg_rgba(0x3B3E4Au, 0.90f) : hg_rgba(HG_SMOKE, 0.62f)));
-    hg_fill_rrect(g, r, s * 0.5f, bg);
-    float lw = fmaxf(0.5f, hair);
-    hg_stroke_rrect(g, hg_inset(r, lw * 0.5f, lw * 0.5f), s * 0.5f, lw, hg_gray(255, hot > 0.0f ? 0.42f : 0.22f));
-    hg_draw_icon(g, glyph, r, pt, hg_gray(255, 1.0f));
 }
 
 // ---- Win32 / DWM overlay window helpers ----

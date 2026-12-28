@@ -428,13 +428,6 @@ priv fn audio_ensure_open(mut ap: AudioPipeline) -> MicAuth needs { hex_host.Aud
     audio_ensure_open_at(mut ap, false, host_now_ns())
 }
 
-/// Pure mic-open demand gate: stays open when `keep_mic_open` is enabled or any active capture
-/// (dictation/release tail, meeting, annotate, or screen recording with mic) needs input.
-@budget(max_heap_allocs: 0)
-priv fn audio_wants_mic(keep_mic_open: bool, is_rec: bool, mtg_rec: bool, annot_rec: bool, cap_mic_rec: bool) -> bool {
-    keep_mic_open || is_rec || mtg_rec || annot_rec || cap_mic_rec
-}
-
 /// Releases the input handle while idle so the OS mic indicator turns off, clearing stale
 /// pre-roll and transient meter/backoff state while keeping `captured_16k` and any recorded
 /// full-band `take.pcm` intact for in-flight finalization and WAV archiving.

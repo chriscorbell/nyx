@@ -14,14 +14,10 @@ test "local_api_route handles health, capabilities, dictations, and control comm
     assert local_api_route("POST /control", "{\"command\":\"stop_dictation\"}", caps) == .Ctl { line: "stop", raw_json: false }
     assert local_api_route("POST /control", "{\"command\":\"settings.get\",\"args\":{\"key\":\"sfx_preset\"}}", caps) == .Ctl { line: "get sfx_preset", raw_json: false }
     assert local_api_route("POST /control", "{\"command\":\"settings.set\",\"args\":{\"key\":\"sfx_preset\",\"value\":\"thock\"}}", caps) == .Ctl { line: "set sfx_preset thock", raw_json: false }
-    assert local_api_route("POST /control", "{\"command\":\"screenshot\"}", caps) == .TriggerCapture { mode_slug: "screenshot" }
-    assert local_api_route("POST /control", "{\"command\":\"record\"}", caps) == .TriggerCapture { mode_slug: "record" }
-    assert local_api_route("POST /control", "{\"command\":\"annotate\"}", caps) == .TriggerCapture { mode_slug: "annotate" }
     assert local_api_route("POST /control", "{\"command\":\"restart\"}", caps) == .Restart
     assert local_api_route("POST /control", "{\"command\":\"check_for_updates\"}", caps) == .CheckUpdates
     assert local_api_route("POST /control", "{\"command\":\"settings.get\",\"args\":{\"key\":\"sfx\\r\\nquit\"}}", caps) == bad_arg
     assert local_api_route("POST /control", "{\"command\":\"settings.set\",\"args\":{\"key\":\"sfx_preset\",\"value\":\"thock\\nquit\"}}", caps) == bad_arg
-    assert local_api_route("POST /control", "{\"command\":\"screenshot\",\"args\":{\"mode\":\"screen\\rquit\"}}", caps) == bad_arg
 
     let unknown = local_api_route("GET /does-not-exist", "", caps)
     assert unknown == .Respond { status: 404, content_type: "application/json", body: "{\"ok\":false,\"error\":\"not_found\"}" }
@@ -192,7 +188,6 @@ test "local_api_route control Ctl lines all parse to expected CtlCommand variant
     lapi_assert_window_tab("vocab", WindowTab.Vocabulary, caps)
     lapi_assert_window_tab("history", WindowTab.History, caps)
     lapi_assert_window_tab("meetings", WindowTab.Meetings, caps)
-    lapi_assert_window_tab("captures", WindowTab.Captures, caps)
     lapi_assert_window_tab("modes", WindowTab.Modes, caps)
     lapi_assert_window_tab("replacements", WindowTab.Modes, caps)
     lapi_assert_window_tab("labs", WindowTab.Labs, caps)
@@ -353,7 +348,6 @@ test "ShutdownGates and delayed OfflineFinished plus PasteGate defer quit until 
     assert ShutdownGates.is_blocked(ShutdownGates { retranscribe: true })
     assert ShutdownGates.is_blocked(ShutdownGates { auto_submit: true })
     assert ShutdownGates.is_blocked(ShutdownGates { paste_restore: true })
-    assert ShutdownGates.is_blocked(ShutdownGates { router_deliver: true })
     assert ctl_quit_reply(true) == "ok quitting-after-idle\n"
     assert ctl_quit_reply(false) == "ok quit\n"
 
@@ -511,7 +505,7 @@ priv fn lapi_pump_until_done(
     mut events: Vec<Event>,
     tok: u64,
 ) -> (u64, str)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_net.LocalApi, hex_net.LoopbackHttp, hex_net.ServiceDiscovery, std.sys.Fs, std.sys.Stdio, hex_host.StatusHost }
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_net.LocalApi, hex_net.LoopbackHttp, std.sys.Fs, std.sys.Stdio, hex_host.StatusHost }
 {
     for _ in 0..1000u64 {
         // Call unconditionally so tests verify step_live_local_api itself stops once !app.running.
@@ -555,13 +549,10 @@ test "step_live_local_api defers Stop + Quit through actual paste and clipboard 
         assert app.running && app.quit_requested && app.machine.gen == 1
         assert events.len() == 1 && events[0] is Event.StopRequested
 
-        // New dictation and capture starts arriving during deferred shutdown are refused.
+        // New dictation starts arriving during deferred shutdown are refused.
         let tok_start = host_loopback_http_submit("POST", "127.0.0.1", port, "/control", auth, "{\"command\":\"start_dictation\"}", 2_000)
         let (st_start, body_start) = lapi_pump_until_done(mut app, 301 * NS_PER_MS, mut db, mut events, tok_start)
         assert st_start == 400 && body_start == "{\"ok\":false,\"error\":\"shutting down\"}"
-        let tok_rec = host_loopback_http_submit("POST", "127.0.0.1", port, "/control", auth, "{\"command\":\"record\"}", 2_000)
-        let (st_rec, body_rec) = lapi_pump_until_done(mut app, 302 * NS_PER_MS, mut db, mut events, tok_rec)
-        assert st_rec == 400 && body_rec == "{\"ok\":false,\"error\":\"shutting down\"}"
         assert events.len() == 1 && app.machine.gen == 1
         close_live_local_api(mut app.local_api)
 

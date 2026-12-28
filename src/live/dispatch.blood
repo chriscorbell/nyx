@@ -129,10 +129,6 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
                 on_drop_transcribe_asr_result(mut app, ae.job_id, ae.kind is .OfflineFinal, ae.text)
                 continue
             }
-            if app.annot.asr_job_id != 0 && ae.job_id == app.annot.asr_job_id {
-                on_annotate_asr_result(mut app, ae.job_id, ae.kind is .OfflineFinal, ae.text)
-                continue
-            }
             if ae.job_id != app.machine.gen || !app.machine.is_active() { continue }
         }
         match ae.kind {
@@ -548,7 +544,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
         _ => .None
     }
     if event is Event.PasteLastRequested { app_bundle: pl_bundle, .. } && app.machine.phase is .Idle {
-        let _ = paste_live_latest_recent(mut app, mut db, pl_bundle, now_ns, host_epoch_ms())
+        let _ = paste_live_latest(mut app, mut db, pl_bundle, now_ns)
         return
     }
     if event is Event.TargetAppChanged { refresh_dictation_target_url(mut app) }
@@ -719,7 +715,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 }
             }
             Command.PasteSaved { app_bundle, .. } => {
-                let _ = paste_live_latest_recent(mut app, mut db, app_bundle, now_ns, host_epoch_ms())
+                let _ = paste_live_latest(mut app, mut db, app_bundle, now_ns)
             }
             Command.SaveHistory { final_text, app_bundle, duration_ms, .. } => {
                 saved_history = true

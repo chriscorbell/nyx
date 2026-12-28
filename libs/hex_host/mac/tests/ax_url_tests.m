@@ -99,24 +99,7 @@ static void test_url_slot_ring_and_zero_mask(void) {
     assert(hex_mac_ax_caret_prefetch(0) == 0);
     assert(hex_mac_ax_caret_prefix(out, sizeof(out)) == 0);
     assert(hex_mac_ax_screen_context(out, sizeof(out)) == 0);
-
-    // Async window-title reads share the same token-scoped ring and fail-closed contract.
-    assert(hex_mac_ax_title_read(0, out, sizeof(out)) == 0);
-    const char *title = "Design Review";
-    pthread_mutex_lock(&g_ax_url_mu);
-    HexAxUrlSlot *ts = &g_ax_url_slots[4];
-    ts->token = 4;
-    memcpy(ts->buf, title, strlen(title));
-    ts->len = strlen(title);
-    ts->ready = true;
-    pthread_mutex_unlock(&g_ax_url_mu);
-    uint64_t tn = hex_mac_ax_title_read(4, out, sizeof(out));
-    if (secure) {
-        assert(tn == 0);
-        printf("note: secure input active (screen locked); verified fail-closed, skipped unlocked live read\n");
-    } else {
-        assert(tn == strlen(title) && memcmp(out, title, tn) == 0);
-    }
+    if (secure) printf("note: secure input active (screen locked); verified fail-closed, skipped unlocked live read\n");
 }
 
 int main(void) {

@@ -130,8 +130,6 @@ uint64_t hex_mac_ax_caret_prefix(uint8_t *out, uint64_t cap);
 uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap);
 uint64_t hex_mac_ax_url_prefetch(void);
 uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap);
-uint64_t hex_mac_ax_title_prefetch(void);
-uint64_t hex_mac_ax_title_read(uint64_t token, uint8_t *out, uint64_t cap);
 uint64_t hex_mac_ax_correction_prefetch(void);
 int64_t  hex_mac_ax_correction_poll(uint8_t *out, uint64_t cap);
 uint64_t hex_mac_ax_click_begin(void);
@@ -252,66 +250,8 @@ uint64_t hex_mac_meeting_capsule_update(uint64_t kind, uint64_t corner, uint64_t
 uint64_t hex_mac_meeting_capsule_poll(void);
 uint64_t hex_mac_meeting_capsule_close(void);
 
-// ---- Screenshots, Vision OCR, screen recording, interactive picker & thumbnail stack ----
-uint64_t hex_mac_screen_cap_auth(void);
-uint64_t hex_mac_screen_cap_request_auth(void);
-uint64_t hex_mac_screen_list_windows(uint8_t *out, uint64_t out_cap);
-uint64_t hex_mac_screen_capture_png(uint64_t mode, uint64_t display_or_wid, double x, double y, double w, double h, uint64_t format_jpeg, uint64_t jpeg_quality, uint64_t scale_1x, uint64_t copy_clip, const uint8_t *out_path, uint64_t out_len);
-uint64_t hex_mac_screen_ocr_area(uint64_t display_or_wid, double x, double y, double w, double h, uint8_t *out, uint64_t out_cap, uint64_t *status_out, uint64_t status_cap);
-uint64_t hex_mac_pb_write_file(const uint8_t *path, uint64_t len);
-uint64_t hex_mac_picker_open(uint64_t initial_mode, uint64_t rec_mic, uint64_t rec_sys, uint64_t freeze_screen);
-uint64_t hex_mac_picker_close(void);
-uint64_t hex_mac_picker_poll(uint64_t *out_words, uint64_t words_cap, double *out_rect, uint64_t rect_cap);
-uint64_t hex_mac_screen_rec_start(uint64_t mode, uint64_t display_or_wid, double x, double y, double w, double h, uint64_t fps, uint64_t codec_hevc, uint64_t max_height, uint64_t scale_1x, uint64_t cap_system_audio, uint64_t cap_mic, const uint8_t *out_path, uint64_t out_len);
-uint64_t hex_mac_screen_rec_pause(uint64_t paused);
-uint64_t hex_mac_screen_rec_set_audio_mute(uint64_t mic_muted, uint64_t sys_muted);
-uint64_t hex_mac_screen_rec_set_effects_flags(uint64_t flags);
-uint64_t hex_mac_screen_rec_stop(uint64_t cancel);
-uint64_t hex_mac_screen_rec_status(void);
-uint64_t hex_mac_screen_rec_elapsed_ms(void);
-uint64_t hex_mac_screen_rec_last_error(uint8_t *out, uint64_t cap);
-uint64_t hex_mac_screen_rec_levels(float *out, uint64_t cap);
-uint64_t hex_mac_screen_rec_set_mic_uid(const uint8_t *uid, uint64_t len);
-uint64_t hex_mac_screen_rec_video_offset_ms(void);
-uint64_t hex_mac_cursor_display_rect(uint64_t *out_did, uint64_t did_cap, double *out_xywh, uint64_t rect_cap);
-uint64_t hex_mac_display_rect(uint64_t did, double *out_xywh, uint64_t rect_cap);
-uint64_t hex_mac_thumb_push(const uint8_t *path, uint64_t path_len, uint64_t kind, uint64_t corner);
-uint64_t hex_mac_thumb_poll(uint64_t *out_action, uint64_t action_cap, uint8_t *out_path, uint64_t out_cap);
-uint64_t hex_mac_thumb_clear(void);
-uint64_t hex_mac_thumb_set_auto_close(uint64_t enabled);
-uint64_t hex_mac_pin_open(const uint8_t *path, uint64_t path_len);
-uint64_t hex_mac_pin_close_all(void);
-uint64_t hex_mac_rec_hud_update(uint64_t kind, uint64_t mode, uint64_t flags, uint64_t elapsed_ms, uint64_t fps, uint64_t max_height, float mic_level, float sys_level, const uint8_t *meta_tsv, uint64_t meta_len);
-uint64_t hex_mac_rec_hud_poll(uint64_t *out_words, uint64_t cap);
-uint64_t hex_mac_rec_hud_set_rect(double x, double y, double w, double h);
-uint64_t hex_mac_rec_hud_get_rect(double *out_xywh, uint64_t cap);
-uint64_t hex_mac_rec_hud_set_display(uint64_t did);
-uint64_t hex_mac_rec_hud_close(void);
-
-// ---- Nyx Annotation overlay & CoreGraphics/AVFoundation media renderer ----
-uint64_t hex_mac_annot_overlay_open(double x, double y, double w, double h, uint64_t start_passthrough);
-uint64_t hex_mac_annot_overlay_update(uint64_t elapsed_ms, float mic_level);
-uint64_t hex_mac_annot_overlay_poll_action(void);
-uint64_t hex_mac_annot_overlay_drain_strokes_tsv(uint8_t *out, uint64_t out_cap);
-uint64_t hex_mac_annot_overlay_set_hold_draw(uint64_t active);
-uint64_t hex_mac_annot_capsule_set_result(uint64_t kind, const uint8_t *title, uint64_t title_len, const uint8_t *detail, uint64_t detail_len, const uint8_t *thumb_path, uint64_t thumb_len, const uint8_t *sessions_tsv, uint64_t sessions_len);
-uint64_t hex_mac_annot_overlay_close(void);
-uint64_t hex_mac_annot_extract_frame(const uint8_t *video_path, uint64_t vp_len, uint64_t seek_ms, uint64_t max_width, const uint8_t *out_png, uint64_t op_len);
-uint64_t hex_mac_annot_render_frame(const uint8_t *clean_png, uint64_t cp_len, const uint8_t *out_png, uint64_t op_len, double crop_x0, double crop_y0, double crop_x1, double crop_y1, const uint8_t *strokes_tsv, uint64_t st_len, const uint8_t *badges_tsv, uint64_t bg_len);
-uint64_t hex_mac_annot_render_contact_sheet(uint64_t width, uint64_t height, const uint8_t *cells_tsv, uint64_t ct_len, const uint8_t *title, uint64_t title_len, const uint8_t *out_png, uint64_t op_len);
-// Async native-resolution batch export (extract -> crop -> scale -> draw -> PNG + in-memory sheet).
-// poll: 0 pending, >0 bytes written (out[0]=sheet_ok, out[1..n]=frame_ok, consumes slot), -1 unknown/cancelled, -2 out_cap too small.
-// cancel mode: 0 keep until poll observes exit, 1 wait and reclaim, 2 detach and auto-reclaim.
-uint64_t hex_mac_annot_batch_submit(const uint8_t *video_path, uint64_t vp_len, const uint8_t *spec_tsv, uint64_t spec_len, const uint8_t *sheet_png, uint64_t sp_len, const uint8_t *title, uint64_t title_len);
-int64_t  hex_mac_annot_batch_poll(uint64_t token, uint8_t *out, uint64_t out_cap);
-uint64_t hex_mac_annot_batch_cancel(uint64_t token, uint64_t mode);
-
 // ---- POSIX file & randomness helpers ----
-uint64_t hex_mac_file_stat_dev_ino(const uint8_t *path, uint64_t path_len, uint64_t *out_words, uint64_t cap);
-uint64_t hex_mac_chmod_private(const uint8_t *path, uint64_t path_len, uint64_t is_dir);
-uint64_t hex_mac_realpath(const uint8_t *path, uint64_t path_len, uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_random_u64(void);
-uint64_t hex_mac_write_file_private(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len);
 uint64_t hex_mac_write_file_atomic(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len, uint64_t max_bytes, uint64_t follow_parent);
 
 // ---- Floating Paste Last picker panel ----
@@ -320,14 +260,7 @@ uint64_t hex_mac_paste_picker_close(void);
 uint64_t hex_mac_paste_picker_is_open(void);
 uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap);
 
-// ---- Screenshot markup editor & system appearance ----
-uint64_t hex_mac_shot_editor_open(const uint8_t *path, uint64_t path_len);
-uint64_t hex_mac_shot_editor_is_open(void);
-void hex_mac_shot_editor_close(void);
-uint64_t hex_mac_rec_editor_open(const uint8_t *path, uint64_t path_len);
-uint64_t hex_mac_rec_editor_is_open(void);
-void hex_mac_rec_editor_close(void);
-uint64_t hex_mac_cam_pip_set(uint64_t visible, uint64_t frame_shape, double anchor_x, double anchor_y, double size_pt);
+// ---- System appearance, file pickers, file drop & audio decode ----
 uint64_t hex_mac_system_is_dark(void);
 uint64_t hex_mac_system_has_backdrop(void);
 uint64_t hex_mac_wayland_focused_output(uint8_t *out_name, uint64_t name_cap, uint64_t *out_idx, uint64_t idx_cap);
