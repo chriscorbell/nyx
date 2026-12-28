@@ -199,8 +199,19 @@ uint64_t hex_mac_sys_audio_close(uint64_t handle);
 uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_browser_call_pages(const uint8_t *bundle, uint64_t bundle_len, uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_slack_speakers_start(uint64_t teams);
-uint64_t hex_mac_slack_speakers_stop(void);
-uint64_t hex_mac_slack_speakers_poll(uint8_t *out, uint64_t out_cap);
+uint64_t hex_mac_slack_speakers_stop(uint64_t watch);
+uint64_t hex_mac_slack_speakers_poll(uint64_t watch, uint8_t *out, uint64_t out_cap);
+#ifndef __APPLE__
+// Lists what a Teams (`teams`) or Slack call window shows, one line each, for call_watch.blood:
+//   W<TAB>window<TAB>1 when it's out of sight<TAB>1 for Teams' small call window
+//   E<TAB>window<TAB>depth<TAB>kind<TAB>classes<TAB>id<TAB>name
+//   X   instead of all that when the look couldn't be finished
+// An element at depth 0 is a person's tile (kind m in Teams, c in Slack) or Teams' clock (k), and
+// what's in it follows: t for text, g for anything else. Returns the length, 0 without a window.
+// Only the thread that watches a call may use these two; the second one lets go of the app.
+uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap);
+void     hex_mac_call_look_end(void);
+#endif
 uint64_t hex_mac_trash_path(const uint8_t *path, uint64_t path_len);
 uint64_t hex_mac_reveal_path(const uint8_t *path, uint64_t path_len, uint64_t select_file);
 uint64_t hex_mac_audio_decode_to_wav16k(const uint8_t *in_path, uint64_t in_len, const uint8_t *out_path, uint64_t out_len);

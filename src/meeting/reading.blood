@@ -1,0 +1,80 @@
+/// Names in call windows on Linux: apps show them only while the desktop's accessibility service is
+/// on, so Nyx asks to switch it on. Zero hex_host imports.
+namespace hex
+
+@derive(Copy, Eq, Show)
+pub enum CallReading {
+    /// Nothing to ask: another system, or a desktop without the service.
+    None
+    Off
+    /// Nyx just switched it on. Apps that are already open take part once they start again.
+    Fresh
+    /// Nyx switched it on some time ago.
+    Ours
+    /// Something else uses it, so it isn't Nyx's to switch off.
+    Shared
+}
+
+priv const CALL_READING_ABOUT: str = "Uses your desktop's accessibility service"
+
+@budget(max_heap_allocs: 0)
+pub fn CallReading.allowed(r: CallReading) -> bool { r is .Fresh || r is .Ours || r is .Shared }
+
+/// What the row says under its title.
+@budget(max_heap_allocs: 0)
+pub fn CallReading.note(r: CallReading) -> str {
+    match r {
+        .None | .Ours | .Shared => CALL_READING_ABOUT
+        .Off => "Turns on your desktop's accessibility service"
+        .Fresh => "Restart your browser and Slack once so names show up"
+    }
+}
+
+/// The button on the Settings page, or "" for none.
+@budget(max_heap_allocs: 0)
+pub fn CallReading.button(r: CallReading) -> str {
+    match r {
+        .None | .Shared => ""
+        .Off => "Allow"
+        .Fresh | .Ours => "Turn Off"
+    }
+}
+
+/// `on` is how the service is set, if there is one. `ours` is whether Nyx switched it on.
+@budget(max_heap_allocs: 0)
+priv fn call_reading_now(on: Option<bool>, ours: bool, before: CallReading) -> CallReading {
+    match on {
+        .None => .None
+        .Some(false) => .Off
+        .Some(true) => if !ours { .Shared } else if before is .Fresh { .Fresh } else { .Ours }
+    }
+}
+
+/// The Settings page has the row while names are used.
+@budget(max_heap_allocs: 0)
+priv fn call_reading_rows(st: HistoryUiState) -> u64 {
+    if st.meetings.settings.speaker_names && !(st.meetings.reading is .None) { 1 } else { 0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn call_reading_button_rect(row: ui.Rect, label: str) -> ui.Rect {
+    let w = push_button_w("", label)
+    ui.Rect.new(row.x + row.w - DS_ROW_PX - w, row.y + (row.h - DS_BUTTON_H) * 0.5, w, DS_BUTTON_H)
+}
+
+priv fn call_reading_click(st: HistoryUiState, row: ui.Rect, x: f32, y: f32) -> HistoryUiAction {
+    let label = st.meetings.reading.button()
+    if label.len() == 0 || !rect_contains(slop(call_reading_button_rect(row, label), 4.0), x, y) { return .None }
+    wrap_m_act(.SetCallReading { on: st.meetings.reading is .Off })
+}
+
+priv fn draw_call_reading(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, row: ui.Rect, clip: ui.Rect, pal: Palette) {
+    let label = st.meetings.reading.button()
+    draw_row_text(mut fb, mut tb, row, row.w - 130.0, clip, "Read names in call windows", st.meetings.reading.note(), pal)
+    if label.len() == 0 {
+        push_text(mut fb, mut tb, text_line(row.x + row.w - DS_ROW_PX - 80.0, row.y + row.h * 0.5, 80.0, DS_FONT_SUB), clip, "Allowed", DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_secondary)
+        return
+    }
+    let br = call_reading_button_rect(row, label)
+    draw_push_button(mut fb, mut tb, br, clip, "", label, ButtonTone.OnCard, st.pointer.on(br), pal)
+}

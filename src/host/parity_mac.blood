@@ -175,19 +175,19 @@ priv fn host_browser_call_pages_tsv(bundle: str) -> str needs { hex_host.AudioHo
     }
 }
 
-/// Watches one call app at a time: Microsoft Teams, or Slack.
-priv fn host_slack_speakers_start(teams: bool) -> bool needs { hex_host.AudioHost } {
-    hex_host.AudioHost.slack_speakers_start(if teams { 1u64 } else { 0u64 }) != 0
+/// Watches one call app at a time: Microsoft Teams, or Slack. Returns the watch, or 0.
+priv fn host_slack_speakers_start(teams: bool) -> u64 needs { hex_host.AudioHost } {
+    hex_host.AudioHost.slack_speakers_start(if teams { 1u64 } else { 0u64 })
 }
 
-priv fn host_slack_speakers_stop() needs { hex_host.AudioHost } {
-    let _ = hex_host.AudioHost.slack_speakers_stop()
+priv fn host_slack_speakers_stop(watch: u64) needs { hex_host.AudioHost } {
+    let _ = hex_host.AudioHost.slack_speakers_stop(watch)
 }
 
-priv fn host_slack_speakers_poll() -> str needs { hex_host.AudioHost } {
+priv fn host_slack_speakers_poll(watch: u64) -> str needs { hex_host.AudioHost } {
     provide { Arena } {
         let buf: [u8] = std.slice.new<u8>(16384, 0u8)
-        let n = hex_host.AudioHost.slack_speakers_poll(mut buf)
+        let n = hex_host.AudioHost.slack_speakers_poll(watch, mut buf)
         hex_host.slice_to_str_exact(buf, n) ?? ""
     }
 }

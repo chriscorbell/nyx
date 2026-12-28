@@ -42,6 +42,8 @@ priv enum MeetingUiAction {
     ToggleMenuBarTimer
     ToggleDescriptiveFilenames
     ToggleSpeakerNames
+    /// Switches the desktop service on or off that names in call windows need (Linux only).
+    SetCallReading { on: bool }
     CycleProviderPolicy { key: str, label: str }
     SearchChanged
     SelectMeeting { index: u64, open_detail: bool }
@@ -70,6 +72,7 @@ pub struct MeetingUiState {
     priv active_offer: Option<MeetingCandidate> = Option<MeetingCandidate>.None
     priv sys_audio_ok: bool = false
     priv calendar_ok: bool = false
+    priv reading: CallReading = CallReading.None
     priv items: Vec<LoadedMeeting> = []
     priv search_hits: Vec<MeetingSearchHit> = []
     priv selected_idx: u64 = 0
@@ -406,27 +409,29 @@ priv fn meetings_bar_click(mut st: HistoryUiState, x: f32, y: f32) -> Option<His
 
 priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32) -> HistoryUiAction {
     if meetings_is_setup_mode(st) {
-        if rect_contains(meeting_setup_enable_rect(st.width), x, y) {
+        if rect_contains(meeting_setup_enable_rect(st), x, y) {
             return wrap_m_act(.EnableMeetings)
         }
-        if rect_contains(meeting_setup_record_now_rect(st.width), x, y) {
+        if rect_contains(meeting_setup_record_now_rect(st), x, y) {
             return wrap_m_act(.StartRecording)
         }
-        let r_mic = meeting_setup_perm_row(st.width, 0)
+        let r_mic = meeting_setup_perm_row(st, 0)
         if !snap.perms.mic_ok && rect_contains(r_mic, x, y) {
             return wrap_m_act(.RequestMicPermission)
         }
-        let r_sys = meeting_setup_perm_row(st.width, 1)
+        let r_sys = meeting_setup_perm_row(st, 1)
         if !st.meetings.sys_audio_ok && rect_contains(r_sys, x, y) {
             return wrap_m_act(.RequestSysAudioPermission)
         }
         if meeting_calendar_supported() {
-            let r_cal = meeting_setup_perm_row(st.width, 2)
+            let r_cal = meeting_setup_perm_row(st, 2)
             if !st.meetings.calendar_ok && rect_contains(r_cal, x, y) {
                 return wrap_m_act(.RequestCalendarPermission)
             }
+        } else if st.meetings.reading is .Off && rect_contains(meeting_setup_perm_row(st, 2), x, y) {
+            return wrap_m_act(.SetCallReading { on: true })
         }
-        let prow = meeting_setup_policy_row(st.width)
+        let prow = meeting_setup_policy_row(st)
         let pseg = row_segmented_rect(prow, meeting_policy_labels())
         if segment_at(slop(pseg, 3.0), meeting_policy_labels(), x, y) is .Some(pi) {
             return wrap_m_act(.SetDefaultPolicy { policy: meeting_policy_at(pi) })

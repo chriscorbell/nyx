@@ -65,6 +65,41 @@ test "speakers: Teams tiles give each person's name and who is lit" {
     assert look_text(teams_look(mut t, 8_000, "ok", "${me_lit}${sam}").view_of()) == "(Robin Vale) Okoro, Sam -> nobody"
 }
 
+/// Who was speaking in each look at a call whose clock runs until `stops_ms`. The window goes out of sight
+/// then, with Ada lit, so Teams never shows that Sam took over.
+priv fn floors_with_clock(stops_ms: u64, until_ms: u64, flag: str, kind: str) -> Vec<str> {
+    let t = TeamsSpeakers {}
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at <= until_ms {
+        let second = std.num.min(at, stops_ms) / 1_000
+        let ada = teams_tile(0, true, false, "Ada", "Ada, Context menu is available")
+        let sam = teams_tile(0, false, false, "Sam", "Sam, Context menu is available")
+        let raw = "S\t0\t21\tok\n${ada}${sam}W\t0\t${flag}\t${kind}\t${if kind == "small" { "" } else { "10:0${second}" }}\n"
+        if parse_slack_snapshot(raw) is .Some(snap) { t.push(at, snap, raw) }
+        let done = t.settled(at + 250 > until_ms)
+        for i in 0..done.len() { out.push(look_text(done[i..(i + 1)])) }
+        at += 250
+    }
+    out
+}
+
+test "speakers: the outline counts only while the call's clock runs" {
+    let ada = "Ada Sam -> Ada"
+    let seen = floors_with_clock(5_000, 9_000, "0", "main")
+    // Nothing is known until the clock has moved once.
+    assert seen[0] == "hidden" && seen[3] == "hidden"
+    for i in 4..24 { assert seen[i] == ada }
+    // Its last second began at 5 s, so nothing after 6 s counts, though that only shows 1.5 s later.
+    for i in 25..seen.len() { assert seen[i] == "hidden" }
+
+    // The small call window has no clock and always stays in sight, unless it's minimized.
+    for look in floors_with_clock(0, 3_000, "0", "small") { assert look == ada }
+    for look in floors_with_clock(0, 3_000, "1", "small") { assert look == "hidden" }
+    // No clock in a big window: there's no telling, so nobody is named.
+    for look in floors_with_clock(0, 3_000, "0", "main") { assert look == "hidden" }
+}
+
 /// When each person was lit and when the recognizer heard them, in milliseconds, from a scripted call.
 priv fn measured_lit() -> Vec<(str, u64, u64)> {
     [

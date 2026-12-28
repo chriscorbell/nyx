@@ -1,0 +1,46 @@
+/// Asking to read names in call windows: what the row says and does.
+namespace hex
+
+test "call reading: Nyx only offers to switch off what it switched on" {
+    let cases: Vec<(Option<bool>, bool, CallReading, CallReading, str)> = [
+        (.None, false, .None, .None, ""),
+        (.None, true, .Ours, .None, ""),
+        (.Some(false), false, .None, .Off, "Allow"),
+        (.Some(false), true, .Ours, .Off, "Allow"),
+        (.Some(true), true, .Fresh, .Fresh, "Turn Off"),
+        (.Some(true), true, .None, .Ours, "Turn Off"),
+        (.Some(true), false, .None, .Shared, ""),
+    ]
+    for (on, ours, before, want, button) in cases {
+        let got = call_reading_now(on, ours, before)
+        assert got == want && got.button() == button
+    }
+}
+
+test "call reading: the row asks, and hides while names are off" {
+    provide { ui.WindowHost } {
+        let st = HistoryUiState.new()
+        st.meetings.settings.enabled = true
+        st.meetings.subview = .Settings
+        st.meetings.reading = .Off
+        let rows = meeting_settings_card2_rows(st)
+        let row = group_row_rect(meeting_settings_card2_rect(st), 2, DS_ROW_H)
+        let b = call_reading_button_rect(row, "Allow")
+        assert meeting_settings_click(st, b.x + 4.0, b.y + 4.0) == HistoryUiAction.Meeting { act: .SetCallReading { on: true } }
+        assert meeting_settings_click(st, row.x + 8.0, b.y + 4.0) == .None
+        st.meetings.reading = .Ours
+        let off = call_reading_button_rect(row, "Turn Off")
+        assert meeting_settings_click(st, off.x + 4.0, off.y + 4.0) == HistoryUiAction.Meeting { act: .SetCallReading { on: false } }
+        st.meetings.settings.speaker_names = false
+        assert meeting_settings_card2_rows(st) + 1 == rows
+
+        // The first page of Meetings asks too, in place of the Mac's calendar.
+        st.meetings.settings.enabled = false
+        st.meetings.reading = .Off
+        let ask = meeting_setup_perm_row(st, 2)
+        let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
+        if meetings_is_setup_mode(st) && !std.os.macos() {
+            assert meetings_click(mut st, snap, ask.x + 8.0, ask.y + 8.0) == HistoryUiAction.Meeting { act: .SetCallReading { on: true } }
+        }
+    }
+}

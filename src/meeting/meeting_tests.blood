@@ -451,14 +451,14 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
         build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
         assert fb.quads.len() > 8 && fb.runs.len() > 8
 
-        let cal_r = meeting_setup_perm_row(st.width, 2)
+        let cal_r = meeting_setup_perm_row(st, 2)
         if std.os.macos() {
             assert meetings_click(mut st, snap, cal_r.x + 8.0, cal_r.y + 8.0) == HistoryUiAction.Meeting { act: .RequestCalendarPermission }
         } else {
-            assert meeting_setup_policy_row(st.width).y == cal_r.y
+            assert meeting_setup_policy_row(st).y == cal_r.y
             assert meetings_click(mut st, snap, cal_r.x + 8.0, cal_r.y + 8.0) == .None
         }
-        let en_r = meeting_setup_enable_rect(st.width)
+        let en_r = meeting_setup_enable_rect(st)
         assert meetings_click(mut st, snap, en_r.x + 8.0, en_r.y + 8.0) == HistoryUiAction.Meeting { act: .EnableMeetings }
         apply_pure_meeting_ui_state(mut st, .EnableMeetings)
         st.meetings.set_items(sample_meetings_library(1_765_735_200_000))

@@ -1,0 +1,42 @@
+/// Turning what a call window lists into the snapshots the app reads.
+namespace hex_host
+
+priv const TEAMS_LIST: str = "W\t0\t0\t0
+E\t0\t0\tm\tfui-Primitive vdi-dynamic-occlusion f10pi13n\t\tMyself video, Robin Vale, Muted
+E\t0\t1\tg\tfui-Flex vdi-occlusion f1euv43f\t\t
+E\t0\t2\tt\t\t\tRobin Vale
+E\t0\t0\tm\tfui-Flex\t\tAda Moss (Guest), video is on
+E\t0\t1\tg\tfui-Flex vdi-occlusion f1euv43f\t\t
+E\t0\t2\tg\t\t\t
+E\t0\t3\tt\t\t\tAda Moss (Guest)
+E\t0\t1\tt\t\t\tHand raised
+E\t0\t1\tg\tfui-Flex vdi-frame-occlusion f1euv43f\t\t
+E\t0\t0\tm\tfui-MenuItem\t\tMute participant
+E\t0\t1\tt\t\t\tMute participant
+E\t0\t0\tk\tfui-Primitive\tcall-duration-custom\tElapsed time 10:49
+E\t0\t1\tg\t\t\t
+E\t0\t2\tt\t\t\t10:55
+"
+
+test "call: a Teams window becomes a line per person, and the clock" {
+    assert call_snapshot(TEAMS_LIST, true, 5, 21) == "S\t5\t21\tok\nT\t0\t0\town\tRobin Vale\tMyself video, Robin Vale, Muted\t\nT\t0\t1\t\tAda Moss (Guest)\tAda Moss (Guest), video is on\t\nW\t0\t0\tmain\t10:55\n"
+}
+
+test "call: a Slack huddle becomes a line per person" {
+    let list = "W\t2\t1\t0
+E\t2\t0\tc\tp-huddle_peer_tile\thuddle-grid-gridcell-self_U1\tView Robin Vale's profile
+E\t2\t0\tc\tp-huddle_peer_tile active\thuddle-grid-gridcell-c_U2\t
+E\t2\t1\tg\tp-huddle_peer_tile__overlay p-huddle_peer_tile__overlay--active_speaker\t\t
+E\t2\t1\tg\tp-huddle_peer_tile__name_overlay\t\t
+E\t2\t2\tt\t\t\tAda Moss
+E\t2\t2\tt\t\t\t(away)
+E\t2\t0\tc\tc-table_cell\t\tNot a person
+E\t2\t1\tt\t\t\tNot a person
+"
+    assert call_snapshot(list, false, 5, 21) == "S\t5\t21\tok\nT\t2\t0\thuddle-grid-gridcell-self_U1\t\tView Robin Vale's profile\t\nT\t2\t1\thuddle-grid-gridcell-c_U2\tAda Moss\u{1f}(away)\t\t\nW\t2\t1\tmain\t\n"
+}
+
+test "call: no window and an unfinished look say so" {
+    assert call_snapshot("", true, 5, 2) == "S\t5\t2\tno_windows\n"
+    assert call_snapshot("X\n", true, 5, 400) == "S\t5\t400\tcut_short\n"
+}

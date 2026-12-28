@@ -12,9 +12,9 @@ churning `src/host/*.blood` while the ports stabilize).
 |---|---|---|
 | macOS `arm64` | Production / daily driver | Full feature set, Metal ASR, Liquid Glass HUD. |
 | macOS `x86_64` (Intel) | Host & build script ready | All 17 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
-| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the `.deb`. 20 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
+| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the `.deb`. 16 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.23-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
-| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 12 stubs remain in `libs/hex_host/win_stubs.blood` (3 Slack speakers, 4 calendar, and 5 for things only Linux needs). |
+| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 9 stubs remain in `libs/hex_host/win_stubs.blood` (4 calendar, and 5 for things only Linux needs). |
 
 ## Model folders
 
@@ -91,6 +91,20 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
   the ones in `packaging/linux`, and Nyx adds its own when it finds none.
 - **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
   `com.canonical.dbusmenu` (`menu_linux.c`).
+
+## Names in calls
+
+`libs/hex_host/call_watch.blood` watches a Teams or Slack call on both systems and turns what's in its window into the same
+snapshots the Mac makes, so the rules in `src/meeting/` stay the same everywhere. Reading a window takes about 20 ms, four
+times a second, on a thread of its own.
+
+- **Windows:** `libs/hex_host/windows/call_win.c` asks UI Automation for the tiles of the call, with everything in them, in one request.
+- **Linux:** `libs/hex_host/linux/call_linux.c` asks for them over AT-SPI. A browser or Electron app decides at its start whether to
+  take part, so the service has to be on before that. `libs/hex_host/linux_call.blood` also reads the address of the page, for the
+  name of the call. It drops everything after the path, which can hold a meeting's password.
+- **A call out of sight:** a page that isn't shown stops, and its outline stays on whoever spoke last. Windows says when a window
+  is minimized or on another desktop. Covered windows and Linux don't tell, so names only count while the clock in the Teams
+  window runs (`src/meeting/teams_speakers.blood`).
 
 ## Building `transcribe.cpp` static libs
 
@@ -215,10 +229,10 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/buil
 ## Building and testing on Windows
 
 The Windows host pairs pure-Blood `@target(os: "windows")` modules (`libs/hex_host/win_{util,runtime,paste,net,stubs}.blood`,
-including WinHTTP model downloads and `HKCU\...\Run` autostart) with 11 C11 shims under `libs/hex_host/windows/`
-plus `libs/hex_host/asr_shim.c` (12 `c_sources` total, compiled with `-std=c11 -O3 -Wall -Wextra -Werror`).
-The Paste Picker is native, and the Meeting Capsule is drawn in Blood as on Linux. 12 stubs remain in `libs/hex_host/win_stubs.blood`
-(3 Slack speakers, 4 calendar, and 5 for what only Linux needs).
+including WinHTTP model downloads and `HKCU\...\Run` autostart) with 12 C11 shims under `libs/hex_host/windows/`
+plus `libs/hex_host/asr_shim.c` (13 `c_sources` total, compiled with `-std=c11 -O3 -Wall -Wextra -Werror`).
+The Paste Picker is native, and the Meeting Capsule is drawn in Blood as on Linux. 9 stubs remain in `libs/hex_host/win_stubs.blood`
+(4 calendar, and 5 for what only Linux needs).
 `libs/hex_host` stays strictly `.Net`-free. The loopback HTTP client and the control channel live in
 pure-Blood `libs/hex_net/` (on Windows, `libs/hex_net/ctl_win.blood` uses `127.0.0.1:0` loopback TCP with
 a 256-bit token endpoint file instead of `AF_UNIX`, which Blood 0.0.23 does not yet support on Windows).
@@ -271,11 +285,11 @@ its answers with saved ones.
 
 ### Linux
 - **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All four custom shaders are ported to WGSL (`shaders/{hex_hud,keycap,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`), and `src/icon_fallback.blood` draws geometric vector fallbacks for SF Symbols. On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `nyx` builds and renders cleanly in fallback mode (without custom HUD optics, 3D keycap bevels, or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all four WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
-- **Remaining 20 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 8 browser calls, Slack speakers and calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
+- **Remaining 16 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 4 calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
 - **Not tried yet:** a real microphone (the desktop tests feed a virtual one), Bluetooth headsets, Sway and Hyprland, and AMD or NVIDIA cards.
 - **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super. On X11 the window has no icon of its own in its title bar.
 - **Live-window `ctl screenshot`:** upstream `pkg/ui/linux` (`f3fc22cb0b`) only allocates a readback `target_tex` for headless surfaces (`pkg/ui/linux/wgpu_linux.c:448-468`), and `ui_gpu_save_png` (`:1899-1900`) / `ui_gpu_read_pixels` (`:1879-1880`) return false/`0` when `!g->headless` (and `UI_PRESENT_OFFSCREEN` returns `ENOSYS` on windowed surfaces at `pkg/ui/linux/shell_linux.c:1636-1642`). `--headless-render` and `--headless-daemon` `ctl screenshot` work; live Wayland/X11 window screenshots need upstream `pkg/ui/linux` readback support.
-- **AT-SPI context & wake hook:** names from the window, caret prefix, URL and fixes after a paste through AT-SPI (which could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
+- **AT-SPI context & wake hook:** names from the window being typed in, caret prefix and fixes after a paste through AT-SPI, which [call windows](#names-in-calls) already use (it could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
 - **Calendar and packaging:** calendar, AppImage and automatic updates. CI builds a `.deb` and a tarball, but nothing is released yet.
 - **Optional Vulkan link (custom `BLOOD_CC`):** `scripts/build.sh` now auto-links `-lggml-vulkan -lvulkan` via `.build/wgpu-cc` whenever `libs/hex_host/vendor/transcribe/lib/libggml-vulkan.a` exists (needs `libvulkan-dev` / `vulkan-icd-loader`); callers supplying a custom `BLOOD_CC` or invoking `blood build` directly still need upstream optional `linux: Link` support in `package.blood`.
 - **Linux `arm64`:** `scripts/install-toolchain.sh` and `scripts/build-transcribe.sh linux-arm64` are wired; verify `libs/hex_host/linux/` + `pkg/ui/linux` on `aarch64`.

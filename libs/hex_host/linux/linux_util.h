@@ -64,6 +64,9 @@ uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_l
 // Puts Nyx's windows on X11 where Wayland can't place them, and returns 1 when that's where they
 // go. Call once, before any window or thread.
 uint64_t hex_mac_linux_choose_windows(void);
+// The pages an open browser shows (call_linux.c): `U<TAB>address` and `T<TAB>window title` lines.
+uint64_t hex_mac_linux_call_pages(const uint8_t *browser, uint64_t browser_len, uint8_t *out, uint64_t cap);
+uint64_t hex_mac_linux_screen_reading(uint64_t what);
 uint64_t hex_mac_linux_pill_hover(float hx, float hy, float hw, float hh, float end_w,
                                   uint64_t interactive, float *out_xy, uint64_t cap);
 float    hx_x11_scale(const char *resources);

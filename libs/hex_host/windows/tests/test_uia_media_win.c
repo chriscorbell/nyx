@@ -184,7 +184,7 @@ static void test_uia_internals(void) {
         WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, GetModuleHandleW(NULL), NULL);
     assert(hw != NULL);
     wchar_t tw[128];
-    assert(uia_read_hwnd_title_wide(hw, tw, 128) == wcslen(L"Doc - Microsoft Edge"));
+    assert(hx_win_window_title(hw, tw, 128) == wcslen(L"Doc - Microsoft Edge"));
     assert(wcscmp(tw, L"Doc - Microsoft Edge") == 0);
     DestroyWindow(hw);
 

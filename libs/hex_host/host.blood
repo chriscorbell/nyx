@@ -100,9 +100,10 @@ pub extern service AudioHost {
     fn sys_audio_close(handle: u64) -> u64 = "hex_mac_sys_audio_close"
     fn active_mic_apps(mut out: [u8]) -> u64 = "hex_mac_active_mic_apps"
     fn browser_call_pages(bundle: [u8], mut out: [u8]) -> u64 = "hex_mac_browser_call_pages"
+    /// Starts watching a call window. Returns the watch, or 0 when there can't be one.
     fn slack_speakers_start(teams: u64) -> u64 = "hex_mac_slack_speakers_start"
-    fn slack_speakers_stop() -> u64 = "hex_mac_slack_speakers_stop"
-    fn slack_speakers_poll(mut out: [u8]) -> u64 = "hex_mac_slack_speakers_poll"
+    fn slack_speakers_stop(watch: u64) -> u64 = "hex_mac_slack_speakers_stop"
+    fn slack_speakers_poll(watch: u64, mut out: [u8]) -> u64 = "hex_mac_slack_speakers_poll"
     fn audio_decode_to_wav16k(in_path: [u8], out_path: [u8]) -> u64 = "hex_mac_audio_decode_to_wav16k"
 }
 
@@ -140,6 +141,14 @@ pub const DESKTOP_KEY_REPEAT: u64 = 5
 pub const DESKTOP_PASTE_ANSWER: u64 = 6
 /// Settles how windows reach the screen. Only once, before the first window or thread.
 pub const DESKTOP_CHOOSE_WINDOWS: u64 = 7
+/// The desktop's accessibility service, through which apps show Nyx what's in their windows: asks how
+/// it's set, or switches it on or off first. Answers one of the `DESKTOP_READING_*` below.
+pub const DESKTOP_READING: u64 = 8
+pub const DESKTOP_READING_ON: u64 = 9
+pub const DESKTOP_READING_OFF: u64 = 10
+/// 0 is a desktop without one, or another system.
+pub const DESKTOP_READING_IS_OFF: u64 = 1
+pub const DESKTOP_READING_IS_ON: u64 = 2
 /// Bits of `desktop_act(DESKTOP_OFFERS)`.
 pub const DESKTOP_OFFERS_SHORTCUTS: u64 = 1
 pub const DESKTOP_OFFERS_PASTE: u64 = 2

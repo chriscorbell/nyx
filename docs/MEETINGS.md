@@ -13,7 +13,7 @@ Nyx notices a call when one of these apps starts using the microphone.
 | | Mac | Windows | Linux |
 |---|---|---|---|
 | Slack, Zoom, Teams and other call apps | Yes | Yes | Yes |
-| Calls in a browser | Named after the site, such as Google Meet | Named after the site | Named after the browser, after 20 seconds |
+| Calls in a browser | Named after the site, such as Google Meet | Named after the site | Named after the site once Nyx [may read call windows](#who-said-what). Until then named after the browser, after 20 seconds |
 | Keeps the pill out of a shared screen | Yes | Yes | No |
 
 On Linux this needs `pactl`, which comes with `pulseaudio-utils`. On a page Nyx doesn't recognize it always asks, even if browser calls are set to record.
@@ -24,7 +24,18 @@ Search in Meetings, open a result, then copy the Markdown or show the files in t
 
 When two people talk in quick turns, a line is split where the other side answered, so the transcript reads in the order things were said.
 
-In a Slack huddle or a Microsoft Teams call, on a Mac only for now, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the active-speaker outline from the call window, so it needs **Accessibility** access, and the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While both are minimized, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
+## Who said what
+
+In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the outline around whoever is speaking from the call window, so the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While the call is out of sight, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
+
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| Works in | The Slack and Teams apps | The apps, and Teams or Slack in a browser | The apps, and Teams or Slack in Chrome, Edge and other browsers built on Chromium |
+| Needs | **Accessibility** access | Nothing | Your desktop's accessibility service |
+
+On Linux, apps only show Nyx what's in their windows while the desktop's accessibility service is on. Press **Allow** next to **Read names in call windows** in the Meetings settings, then restart your browser and Slack once. Nyx can then also tell which site a browser call is on. The desktop remembers the choice, and **Turn Off** in the same place takes it back. Firefox doesn't show who is speaking, so its calls get no names.
+
+On Windows and Linux this has been tested with a copy of a Teams call window, not yet in a real call or huddle.
 
 ## Summaries
 

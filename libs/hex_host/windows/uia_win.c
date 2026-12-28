@@ -135,7 +135,7 @@ static size_t uia_sanitize_http_url(const wchar_t *raw, size_t max_bytes, char *
 done:
     free(u8); return res;
 }
-static const char *uia_find_browser_stem(const char *stem) {
+const char *hx_win_browser_stem(const char *stem) {
     static const char *const kS[] = { "arc", "brave", "chrome", "chromium", "firefox", "helium",
         "librewolf", "msedge", "opera", "opera_gx", "thorium", "vivaldi", "zen" };
     for (size_t i = 0; i < sizeof(kS) / sizeof(kS[0]); i++) if (!_stricmp(stem, kS[i])) return kS[i];
@@ -161,7 +161,7 @@ static bool uia_match_browser_bundle(const char *id, const char **s1, const char
         if (n >= sizeof(tmp)) return false;
         memcpy(tmp, id, n + 1);
         if (n > 4 && !_stricmp(tmp + n - 4, ".exe")) tmp[n - 4] = '\0';
-        const char *st = uia_find_browser_stem(tmp);
+        const char *st = hx_win_browser_stem(tmp);
         if (!st) return false;
         a = !strcmp(st, "helium") ? "chrome" : st;
         b = !strcmp(st, "helium") ? "helium" : NULL;
@@ -169,7 +169,7 @@ static bool uia_match_browser_bundle(const char *id, const char **s1, const char
     if (s1) *s1 = a; if (s2) *s2 = b; return true;
 }
 
-static bool uia_hwnd_exe_stem(HWND hwnd, char *out, size_t cap) {
+bool hx_win_exe_stem(HWND hwnd, char *out, size_t cap) {
     DWORD pid = 0, plen = 1024; wchar_t path[1024];
     if (!hwnd || !out || cap < 2) return false;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -186,7 +186,7 @@ static bool uia_hwnd_exe_stem(HWND hwnd, char *out, size_t cap) {
     out[bl] = '\0'; return true;
 }
 
-static size_t uia_read_hwnd_title_wide(HWND hwnd, wchar_t *buf, size_t cap) {
+size_t hx_win_window_title(HWND hwnd, wchar_t *buf, size_t cap) {
     DWORD_PTR copied = 0;
     if (!hwnd || !buf || cap < 2 || !IsWindow(hwnd)) return 0;
     buf[0] = L'\0';
@@ -249,18 +249,21 @@ uint64_t hx_win_uia_is_password_focused(void) {
 }
 
 // ---- UIA COM helpers (MTA worker only) ----
-static IUIAutomation *uia_ensure_client(IUIAutomation **slot) {
-    if (*slot) return *slot;
+IUIAutomation *hx_win_uia_new(uint32_t timeout_ms) {
     IUIAutomation *u = NULL; IUIAutomation2 *u2 = NULL;
     if ((FAILED(CoCreateInstance(&kUia_CLSID_UIA8, NULL, CLSCTX_INPROC_SERVER, &kUia_IID_UIA, (void **)&u)) || !u) &&
         (FAILED(CoCreateInstance(&kUia_CLSID_UIA, NULL, CLSCTX_INPROC_SERVER, &kUia_IID_UIA, (void **)&u)) || !u))
         return NULL;
     if (SUCCEEDED(IUIAutomation_QueryInterface(u, &kUia_IID_UIA2, (void **)&u2)) && u2) {
-        (void)IUIAutomation2_put_ConnectionTimeout(u2, HX_UIA_TIMEOUT_MS);
-        (void)IUIAutomation2_put_TransactionTimeout(u2, HX_UIA_TIMEOUT_MS);
+        (void)IUIAutomation2_put_ConnectionTimeout(u2, timeout_ms);
+        (void)IUIAutomation2_put_TransactionTimeout(u2, timeout_ms);
         uia_rel(u2);
     }
-    return (*slot = u);
+    return u;
+}
+static IUIAutomation *uia_ensure_client(IUIAutomation **slot) {
+    if (!*slot) *slot = hx_win_uia_new(HX_UIA_TIMEOUT_MS);
+    return *slot;
 }
 static IUIAutomationCacheRequest *uia_make_cache(IUIAutomation *u, const PROPERTYID *props, size_t n) {
     IUIAutomationCacheRequest *cr = NULL;
@@ -389,7 +392,7 @@ static void uia_query_snapshot(IUIAutomation *u, HWND fg, bool req_sel, uint8_t 
         const wchar_t *pw = (pre_out && pre_n) ? uia_pick_text(pre_b, val_b, 64u, &pl) : NULL;
         if (pw && pl) *pre_n = uia_copy_tail_wide(pw, pl, pre_out, pre_cap);
         if (ctx_out && ctx_n) {
-            wchar_t j[1200]; size_t p = (!req_sel && fg) ? uia_read_hwnd_title_wide(fg, j, 512) : 0;
+            wchar_t j[1200]; size_t p = (!req_sel && fg) ? hx_win_window_title(fg, j, 512) : 0;
             if (p) j[p++] = L'\n';
             const wchar_t *cw = uia_pick_text(ctx_b, val_b, 384u, &cl);
             if (cl > 640u) { cl = 640u; if (cw[cl - 1] >= 0xD800u && cw[cl - 1] <= 0xDBFFu) cl--; }
@@ -407,7 +410,7 @@ typedef struct { const char *s1, *s2; HWND norm[HX_UIA_BP_WINS], icon[HX_UIA_BP_
 static BOOL CALLBACK uia_bp_enum_cb(HWND hwnd, LPARAM lp) {
     HxBpEnum *e = (HxBpEnum *)lp; char stem[64];
     if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) || (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) ||
-        !uia_hwnd_exe_stem(hwnd, stem, sizeof(stem)) || (_stricmp(stem, e->s1) && !(e->s2 && !_stricmp(stem, e->s2))))
+        !hx_win_exe_stem(hwnd, stem, sizeof(stem)) || (_stricmp(stem, e->s1) && !(e->s2 && !_stricmp(stem, e->s2))))
         return TRUE;
     if (IsIconic(hwnd)) { if (e->ni < HX_UIA_BP_WINS) e->icon[e->ni++] = hwnd; }
     else if (e->nn < HX_UIA_BP_WINS) e->norm[e->nn++] = hwnd;
@@ -445,7 +448,7 @@ static void uia_run_bp(IUIAutomation **slot, const char *bid) {
         uint64_t dl = GetTickCount64() + HX_UIA_BP_MS;
         for (size_t i = 0; i < nw && GetTickCount64() < dl && !uia_is_secure_desktop(); i++) {
             wchar_t tw[512]; char buf[HX_UIA_BP_ITEM_CAP];
-            size_t tl = uia_read_hwnd_title_wide(wins[i], tw, 512);
+            size_t tl = hx_win_window_title(wins[i], tw, 512);
             if (tl && uia_clean_bp_title(tw, tl, buf, sizeof(buf))) uia_bp_add_unique(titles, &nt, buf);
             IUIAutomation *cli = uia_ensure_client(slot);
             if (cli && uia_read_doc_url(cli, wins[i], false, dl, 512u, buf, sizeof(buf)) >= 8u) uia_bp_add_unique(urls, &nu, buf);
@@ -472,7 +475,7 @@ static void uia_run_slot(IUIAutomation **slot, const HxUiaSlotJob *j) {
     uint8_t tmp[HX_UIA_SLOT_CAP]; uint64_t n = 0;
     if (GetTickCount64() < j->deadline_ms) {
         char stem[64], ub[HX_UIA_SLOT_CAP + 1u]; bool is_pw = false;
-        if (uia_hwnd_exe_stem(j->hwnd, stem, sizeof(stem)) && uia_find_browser_stem(stem)) {
+        if (hx_win_exe_stem(j->hwnd, stem, sizeof(stem)) && hx_win_browser_stem(stem)) {
             IUIAutomation *u = uia_ensure_client(slot);
             if (u && (!uia_probe_focused_meta(u, &is_pw, NULL) || !is_pw)) {
                 size_t un = uia_read_doc_url(u, j->hwnd, true, j->deadline_ms, HX_UIA_SLOT_CAP, ub, sizeof(ub));

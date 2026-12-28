@@ -14,6 +14,10 @@ priv const TEAMS_SETTLE_MS: u64 = 3_000
 /// A name must own this much of a line, in percent, and nobody else more than the second number.
 priv const TEAMS_OWN_SHARE: u64 = 60
 priv const TEAMS_OTHER_SHARE: u64 = 30
+/// The call's clock moves every second while its window is in sight. It has stopped after this long.
+/// Looks are held back at least as long, so the ones since its last second can still be dropped.
+priv const TEAMS_CLOCK_MS: u64 = 2_500
+priv const TEAMS_CLOCK_SECOND_MS: u64 = 1_000
 
 /// One look at the call, on the meeting clock.
 pub struct TeamsLook {
@@ -37,11 +41,19 @@ pub struct TeamsSample {
     blocked: Option<SpeakerObservation>
 }
 
+/// The call's clock in one window, and when it last moved.
+pub struct TeamsClock {
+    win: u64
+    text: str
+    moved_ms: Option<u64> = .None
+}
+
 pub struct TeamsSpeakers {
     /// Names Teams wrote on a tile, which its longer label starts with. Small tiles only have the label.
     names: Vec<str> = []
     own_name: str = ""
     samples: Vec<TeamsSample> = []
+    clocks: Vec<TeamsClock> = []
 }
 
 /// "Ava Reyes (Guest)" is shown as "Ava Reyes".
@@ -83,15 +95,35 @@ priv fn TeamsSpeakers.person(mut t: TeamsSpeakers, tile: SlackTileRecord) -> Opt
     .None
 }
 
-/// Window numbers to ignore: minimized ones, and the main window while the small call window shows the call.
-priv fn teams_skipped_windows(raw: str) -> (Vec<u64>, bool) {
+/// Whether the clock of window `win` is running. Out of sight, Teams leaves the outline on whoever spoke
+/// last, and its clock stops at the same moment. It's the only sign there is when another window covers
+/// the call or it's on another workspace.
+priv fn TeamsSpeakers.clock_runs(mut t: TeamsSpeakers, win: u64, text: str, at_ms: u64) -> bool {
+    for c in mut t.clocks {
+        if c.win != win { continue }
+        if c.text != text {
+            c.text = text.clone()
+            c.moved_ms = .Some(at_ms)
+        }
+        let moved = c.moved_ms ?? return false
+        return at_ms <= moved + TEAMS_CLOCK_MS
+    }
+    t.clocks.push(TeamsClock { win, text: text.clone() })
+    false
+}
+
+/// Window numbers to ignore: the ones out of sight, and the main window while the small call window shows
+/// the call. The small one has no clock but stays above everything else, and on the Mac no clock is read.
+priv fn TeamsSpeakers.skipped_windows(mut t: TeamsSpeakers, raw: str, at_ms: u64) -> (Vec<u64>, bool) {
     let hidden: Vec<u64> = []
     let shown: Vec<(u64, bool)> = []
     for line in raw.lines() {
         let cols = split_byte(line, '\t')
         if cols.len() < 4 || cols[0] != "W" { continue }
         let .Some(win) = spk_parse_u64(cols[1]) else { continue }
-        if cols[2] == "1" { hidden.push(win) } else { shown.push((win, cols[3] == "AXSystemDialog")) }
+        let small = cols[3] == "AXSystemDialog" || cols[3] == "small"
+        let stopped = cols.len() > 4 && !small && !t.clock_runs(win, cols[4], at_ms)
+        if cols[2] == "1" || stopped { hidden.push(win) } else { shown.push((win, small)) }
     }
     let small = for (_, dialog) in shown {
         if dialog { break true }
@@ -107,13 +139,26 @@ priv fn teams_skipped_windows(raw: str) -> (Vec<u64>, bool) {
     (hidden, nothing_left)
 }
 
+/// Drops the looks since the last clock stopped, when the outline was already left behind.
+priv fn TeamsSpeakers.drop_stale(mut t: TeamsSpeakers) {
+    let last: Option<u64> = .None
+    for c in t.clocks {
+        if c.moved_ms is .Some(ms) { last = .Some(std.num.max(ms, last ?? 0)) }
+    }
+    let .Some(moved) = last else { return }
+    for s in mut t.samples {
+        if s.at_ms > moved + TEAMS_CLOCK_SECOND_MS && s.blocked is .None { s.blocked = .Some(.Untrusted { reason: .WindowHidden }) }
+    }
+}
+
 pub fn TeamsSpeakers.push(mut t: TeamsSpeakers, at_ms: u64, snap: SlackSnapshot, raw: str) {
-    let (skipped, minimized) = teams_skipped_windows(raw)
+    let (skipped, minimized) = t.skipped_windows(raw, at_ms)
     let sample = TeamsSample { at_ms, took_ms: snap.took_ms, roster: [], lit: [], unknown_lit: false, blocked: .None }
     if snap.cut_short {
         sample.blocked = .Some(.Untrusted { reason: .CutShort })
     } else if minimized {
         sample.blocked = .Some(.Untrusted { reason: .WindowHidden })
+        t.drop_stale()
     }
     for tile in snap.tiles {
         if skipped.contains(tile.win_idx) { continue }
