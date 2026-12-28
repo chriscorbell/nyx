@@ -35,7 +35,7 @@ In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's na
 
 On Linux, apps only show Nyx what's in their windows while the desktop's accessibility service is on. Press **Allow** next to **Read names in call windows** in the Meetings settings, then restart your browser and Slack once. Nyx can then also tell which site a browser call is on. The desktop remembers the choice, and **Turn Off** in the same place takes it back. Firefox doesn't show who is speaking, so its calls get no names.
 
-In a real Teams call, names were right in Chrome on Linux, and Nyx followed every speaker in the Teams app on Windows. Edge has only been tested with a copy of the call page so far, and Slack huddles haven't been tested on Windows or Linux yet.
+In real Teams calls, names were right in Chrome on Linux and, apart from one line, in Edge on Windows. Nyx also followed every speaker in the Teams app on Windows. Slack huddles haven't been tested on Windows or Linux yet.
 
 ## Summaries
 

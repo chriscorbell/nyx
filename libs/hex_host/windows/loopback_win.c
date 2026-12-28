@@ -1,10 +1,9 @@
 // Thin Windows WASAPI system-audio loopback & active-mic-apps host shim (7 hex_mac_* exports).
-// Prefers per-process loopback excluding our own process tree (Win10 20348+ / Win11),
-// falls back to default eRender AUDCLNT_STREAMFLAGS_LOOPBACK, synthesizes silence when
-// WASAPI stalls on an idle render endpoint, and caches active mic apps asynchronously.
+// Records the output the call plays on, synthesizes silence when WASAPI stalls on an idle one,
+// and caches active mic apps asynchronously. Windows can also record everything but one process, on
+// all outputs at once, but that leaves out sound marked as communications, which is how Teams plays a call.
 #include "audio_win_common.h"
 #include "meeting_mac_fmt.h"
-#include <audioclientactivationparams.h>
 #include <avrt.h>
 #include <tlhelp32.h>
 #include <wchar.h>
@@ -13,221 +12,19 @@
 #define LW_SCRATCH_FRAMES   4096u
 #define LW_OPEN_TIMEOUT_MS  6000u
 #define LW_CLOSE_TIMEOUT_MS 5000u
-#define LW_PROC_BUF_HNS     200000LL   // 20 ms
-#define LW_POLL_BUF_HNS     10000000LL // 1 s
+#define LW_BUF_HNS          10000000LL // 1 s
+#define LW_OUTPUT_CHECK_MS  1000u
+#define LW_MAX_OUTPUTS      16u
+#define LW_OUTPUT_ID_CAP    128u
 #define LW_WAIT_MS          20u
 #define LW_SILENCE_GATE_MS  50u
 #define LW_SILENCE_KEEP_MS  30u
-#define LW_SILENCE_MAX_MS   200u
+#define LW_SILENCE_MAX_MS   8000u // Longer means the computer was asleep.
 #define LW_MIC_APPS_TTL_MS  800u
 #define LW_MAX_ACTIVE_PIDS  64u
 #define LW_MAX_PARENT_HOPS  8u
 
-// ---- Loopback open: process-exclude first, then default eRender fallback ----
-
-static IAudioClient *lw_activate_process_loopback(void) {
-#ifdef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
-    AUDIOCLIENT_ACTIVATION_PARAMS params;
-    memset(&params, 0, sizeof(params));
-    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-    params.ProcessLoopbackParams.TargetProcessId = GetCurrentProcessId();
-    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
-
-    // CRITICAL: pBlobData points to stack memory. NEVER call PropVariantClear(&pv),
-    // because PropVariantClear calls CoTaskMemFree on pBlobData and corrupts the heap.
-    PROPVARIANT pv;
-    memset(&pv, 0, sizeof(pv));
-    pv.vt = VT_BLOB;
-    pv.blob.cbSize = (ULONG)sizeof(params);
-    pv.blob.pBlobData = (BYTE *)&params;
-    return hx_wa_activate_async(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &pv);
-#else
-    return NULL;
-#endif
-}
-
-static bool lw_open_process_loopback(uint32_t fixed_rate, HxWaStream *out) {
-    uint32_t rates[2] = { fixed_rate ? fixed_rate : 48000u, 44100u };
-    size_t n_rates = fixed_rate ? 1u : 2u;
-    const DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK |
-                        AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
-                        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    // Process loopback does not support GetMixFormat; request plain 16-bit stereo PCM.
-    for (size_t i = 0; i < n_rates; i++) {
-        IAudioClient *client = lw_activate_process_loopback();
-        if (!client) return false;
-        WAVEFORMATEX wfx;
-        memset(&wfx, 0, sizeof(wfx));
-        wfx.wFormatTag = WAVE_FORMAT_PCM;
-        wfx.nChannels = 2;
-        wfx.nSamplesPerSec = rates[i];
-        wfx.wBitsPerSample = 16;
-        wfx.nBlockAlign = 4;
-        wfx.nAvgBytesPerSec = rates[i] * 4u;
-        HxWaFormat fmt;
-        if (hx_wa_parse_format(&wfx, &fmt) &&
-            SUCCEEDED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, LW_PROC_BUF_HNS, 0, &wfx, NULL)) &&
-            hx_wa_start_capture(client, &fmt, true, out)) {
-            return true;
-        }
-        IAudioClient_Release(client);
-    }
-    return false;
-}
-
-static bool lw_open_endpoint_loopback(uint32_t fixed_rate, HxWaStream *out) {
-    IMMDeviceEnumerator *en = hx_wa_create_enumerator();
-    if (!en) return false;
-    IMMDevice *dev = NULL;
-    HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &dev);
-    IMMDeviceEnumerator_Release(en);
-    if (FAILED(hr) || !dev) return false;
-
-    bool ok = false;
-    for (int mode = 0; mode < 2 && !ok; mode++) {
-        bool ev_driven = (mode == 0);
-        IAudioClient *client = NULL;
-        if (FAILED(IMMDevice_Activate(dev, &kHxIidIAudioClient, CLSCTX_ALL, NULL, (void **)&client)) || !client) break;
-        WAVEFORMATEX *mix = NULL;
-        WAVEFORMATEX fixed;
-        const WAVEFORMATEX *use_fmt = NULL;
-        DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | (ev_driven ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0u);
-        if (fixed_rate != 0u) {
-            memset(&fixed, 0, sizeof(fixed));
-            fixed.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
-            fixed.nChannels = 2;
-            fixed.nSamplesPerSec = fixed_rate;
-            fixed.wBitsPerSample = 32;
-            fixed.nBlockAlign = 8;
-            fixed.nAvgBytesPerSec = fixed_rate * 8u;
-            flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            use_fmt = &fixed;
-        } else if (SUCCEEDED(IAudioClient_GetMixFormat(client, &mix)) && mix) {
-            use_fmt = mix;
-        }
-        HxWaFormat fmt;
-        REFERENCE_TIME dur = ev_driven ? 0 : LW_POLL_BUF_HNS;
-        if (use_fmt && hx_wa_parse_format(use_fmt, &fmt) &&
-            SUCCEEDED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, dur, 0, use_fmt, NULL)) &&
-            hx_wa_start_capture(client, &fmt, ev_driven, out)) {
-            ok = true;
-        } else {
-            IAudioClient_Release(client);
-        }
-        if (mix) CoTaskMemFree(mix);
-    }
-    IMMDevice_Release(dev);
-    return ok;
-}
-
-static bool lw_open_stream(uint32_t fixed_rate, HxWaStream *out) {
-    memset(out, 0, sizeof(*out));
-    return lw_open_process_loopback(fixed_rate, out) || lw_open_endpoint_loopback(fixed_rate, out);
-}
-
-// ---- Loopback handle & dedicated MTA thread ----
-
-typedef struct LwTap {
-    _Atomic LONG refs;
-    _Atomic bool stop;
-    _Atomic bool open_ok;
-    uint32_t     sample_rate;
-    HANDLE       ready_ev;
-    HANDLE       stop_ev;
-    HANDLE       thread;
-    HxFloatRing  ring;
-    float        mono_tmp[LW_SCRATCH_FRAMES];
-} LwTap;
-
-static void lw_tap_release(LwTap *t) {
-    if (!t || atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) != 1) return;
-    hx_ring_free(&t->ring);
-    if (t->ready_ev) CloseHandle(t->ready_ev);
-    if (t->stop_ev) CloseHandle(t->stop_ev);
-    free(t);
-}
-
-static uint64_t lw_qpc_now(void) {
-    LARGE_INTEGER v;
-    QueryPerformanceCounter(&v);
-    return (uint64_t)v.QuadPart;
-}
-
-static DWORD WINAPI lw_tap_proc(LPVOID arg) {
-    LwTap *t = (LwTap *)arg;
-    bool uninit = false;
-    HxWaStream s;
-    memset(&s, 0, sizeof(s));
-    if (!hx_wa_com_enter(&uninit) || !lw_open_stream(0u, &s)) {
-        atomic_store_explicit(&t->open_ok, false, memory_order_release);
-        SetEvent(t->ready_ev);
-        if (uninit) CoUninitialize();
-        lw_tap_release(t);
-        return 0;
-    }
-
-    DWORD task_idx = 0;
-    HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
-    LARGE_INTEGER freq_li;
-    QueryPerformanceFrequency(&freq_li);
-    const uint64_t qpc_freq = freq_li.QuadPart > 0 ? (uint64_t)freq_li.QuadPart : 10000000ULL;
-
-    t->sample_rate = s.fmt.sample_rate;
-    atomic_store_explicit(&t->open_ok, true, memory_order_release);
-    SetEvent(t->ready_ev);
-
-    uint64_t last_qpc = lw_qpc_now();
-    DWORD backoff_ms = 250u;
-    while (!atomic_load_explicit(&t->stop, memory_order_acquire)) {
-        if (!s.client) {
-            if (WaitForSingleObject(t->stop_ev, backoff_ms) == WAIT_OBJECT_0) break;
-            if (lw_open_stream(t->sample_rate, &s)) {
-                backoff_ms = 250u;
-                last_qpc = lw_qpc_now();
-            } else if (backoff_ms < 2000u) {
-                backoff_ms *= 2u;
-            }
-            continue;
-        }
-        HANDLE waits[2] = { t->stop_ev, s.audio_ev };
-        DWORD wr = WaitForMultipleObjects(s.event_driven ? 2u : 1u, waits, FALSE, LW_WAIT_MS);
-        if (wr == WAIT_OBJECT_0 || wr == WAIT_FAILED) break;
-
-        bool got_any = false;
-        if (!hx_wa_drain_capture(&s, &t->ring, t->mono_tmp, LW_SCRATCH_FRAMES, NULL, &got_any)) {
-            hx_wa_close_stream(&s);
-            continue;
-        }
-        uint64_t now = lw_qpc_now();
-        if (got_any) {
-            last_qpc = now;
-        } else if (now > last_qpc) {
-            // WASAPI loopback emits zero packets while idle; pad silence past a jitter gate.
-            uint64_t elapsed_ms = ((now - last_qpc) * 1000ULL) / qpc_freq;
-            if (elapsed_ms >= LW_SILENCE_GATE_MS) {
-                uint64_t emit_ms = elapsed_ms - LW_SILENCE_KEEP_MS;
-                if (emit_ms > LW_SILENCE_MAX_MS) emit_ms = LW_SILENCE_MAX_MS;
-                uint32_t frames = (uint32_t)((emit_ms * (uint64_t)t->sample_rate) / 1000ULL);
-                if (frames > 0) {
-                    hx_wa_push_zeros(&t->ring, t->mono_tmp, LW_SCRATCH_FRAMES, frames);
-                    last_qpc += ((uint64_t)frames * qpc_freq) / (uint64_t)t->sample_rate;
-                    if (elapsed_ms > LW_SILENCE_MAX_MS + LW_SILENCE_KEEP_MS) {
-                        last_qpc = now - (LW_SILENCE_KEEP_MS * qpc_freq) / 1000ULL;
-                    }
-                }
-            }
-        }
-    }
-
-    hx_wa_close_stream(&s);
-    if (mmcss) (void)AvRevertMmThreadCharacteristics(mmcss);
-    if (uninit) CoUninitialize();
-    lw_tap_release(t);
-    return 0;
-}
-
-// ---- Active microphone apps (async 800 ms cache, WebView2 parent attribution) ----
+// ---- Which app a process belongs to (WebView2 parent attribution) ----
 
 typedef struct LwProcEntry {
     DWORD   pid;
@@ -335,14 +132,10 @@ static void lw_exe_to_lower_stem(const char *exe, char *exe_low, char *stem_low,
     if (i > 4u && strcmp(stem_low + i - 4u, ".exe") == 0) stem_low[i - 4u] = '\0';
 }
 
-static uint64_t lw_scan_active_mic_apps(uint8_t *out, uint64_t cap) {
-    DWORD self_pid = GetCurrentProcessId();
-    DWORD pids[LW_MAX_ACTIVE_PIDS];
-    size_t n_pids = hx_wa_collect_active_pids(eCapture, false, pids, LW_MAX_ACTIVE_PIDS, self_pid);
-    if (n_pids == 0) return 0u;
-
+// Everything that runs. The caller frees it.
+static LwProcEntry *lw_list_procs(size_t *out_len) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0u;
+    if (snap == INVALID_HANDLE_VALUE) return NULL;
     size_t p_cap = 256u, p_len = 0u;
     LwProcEntry *procs = (LwProcEntry *)malloc(p_cap * sizeof(*procs));
     PROCESSENTRY32W pe;
@@ -364,6 +157,282 @@ static uint64_t lw_scan_active_mic_apps(uint8_t *out, uint64_t cap) {
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
+    *out_len = p_len;
+    return procs;
+}
+
+// ---- The output to record ----
+
+typedef enum LwUse { LW_USE_IDLE = 0, LW_USE_PLAYS, LW_USE_HAS_MIC, LW_USE_CALL_APP } LwUse;
+
+typedef struct LwOutput {
+    wchar_t id[LW_OUTPUT_ID_CAP];
+    LwUse   use;
+} LwOutput;
+
+typedef struct LwOutputs {
+    LwOutput           list[LW_MAX_OUTPUTS];
+    size_t             count;
+    const LwProcEntry *procs;
+    size_t             proc_count;
+    DWORD              mic_pids[LW_MAX_ACTIVE_PIDS]; // The apps that use a microphone.
+    size_t             mic_count;
+} LwOutputs;
+
+static bool lw_copy_output_id(IMMDevice *dev, wchar_t *out) {
+    wchar_t *id = NULL;
+    out[0] = L'\0';
+    if (FAILED(IMMDevice_GetId(dev, &id)) || !id) return false;
+    bool fits = wcslen(id) < LW_OUTPUT_ID_CAP;
+    if (fits) wcscpy(out, id);
+    CoTaskMemFree(id);
+    return fits;
+}
+
+static LwUse lw_app_use(const LwOutputs *o, const LwProcEntry *app) {
+    if (!app || !hx_wa_has_pid(o->mic_pids, o->mic_count, app->pid)) return LW_USE_PLAYS;
+    char *exe8 = hx_wide_to_utf8(app->exe);
+    if (!exe8) return LW_USE_HAS_MIC;
+    char exe_low[256], stem_low[256];
+    lw_exe_to_lower_stem(exe8, exe_low, stem_low, sizeof(exe_low));
+    free(exe8);
+    return lw_map_stem_to_bundle(stem_low, NULL) ? LW_USE_CALL_APP : LW_USE_HAS_MIC;
+}
+
+static bool lw_add_output(void *ctx, IMMDevice *dev, DWORD pid, bool sys_sounds) {
+    LwOutputs *o = (LwOutputs *)ctx;
+    wchar_t id[LW_OUTPUT_ID_CAP];
+    if (sys_sounds || pid == GetCurrentProcessId() || !lw_copy_output_id(dev, id)) return true;
+    LwUse use = lw_app_use(o, lw_attribute_proc(o->procs, o->proc_count, pid, false));
+    for (size_t i = 0; i < o->count; i++) {
+        if (wcscmp(o->list[i].id, id) != 0) continue;
+        if (use > o->list[i].use) o->list[i].use = use;
+        return true;
+    }
+    if (o->count == LW_MAX_OUTPUTS) return false;
+    wcscpy(o->list[o->count].id, id);
+    o->list[o->count++].use = use;
+    return true;
+}
+
+// A call can play on a headset while everything else uses the default output. In silence and among equal
+// outputs the current one stays, so a pause or a second app starting to play doesn't pull the recording away.
+static const wchar_t *lw_pick_output(const LwOutput *list, size_t n, const wchar_t *current, const wchar_t *standard) {
+    LwUse best = LW_USE_IDLE;
+    const wchar_t *pick = standard;
+    for (size_t i = 0; i < n; i++) if (list[i].use > best) { best = list[i].use; pick = list[i].id; }
+    if (best == LW_USE_IDLE) return current[0] ? current : standard;
+    const wchar_t *const favored[2] = { current, standard };
+    for (size_t f = 0; f < 2; f++) {
+        for (size_t i = 0; i < n; i++) if (list[i].use == best && wcscmp(list[i].id, favored[f]) == 0) return favored[f];
+    }
+    return pick;
+}
+
+// Finds the output to record. `id` holds the current one, or nothing yet. False without any output.
+static bool lw_find_output(wchar_t *id) {
+    wchar_t standard[LW_OUTPUT_ID_CAP] = L"";
+    IMMDeviceEnumerator *en = hx_wa_create_enumerator();
+    IMMDevice *dev = NULL;
+    if (en && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &dev)) && dev) {
+        (void)lw_copy_output_id(dev, standard);
+        IMMDevice_Release(dev);
+    }
+    if (en) IMMDeviceEnumerator_Release(en);
+
+    LwOutputs *o = (LwOutputs *)calloc(1, sizeof(*o));
+    size_t proc_count = 0;
+    LwProcEntry *procs = lw_list_procs(&proc_count);
+    if (o && procs) {
+        o->procs = procs;
+        o->proc_count = proc_count;
+        DWORD pids[LW_MAX_ACTIVE_PIDS];
+        size_t n = hx_wa_collect_active_pids(eCapture, false, pids, LW_MAX_ACTIVE_PIDS, GetCurrentProcessId());
+        for (size_t i = 0; i < n; i++) {
+            const LwProcEntry *app = lw_attribute_proc(o->procs, o->proc_count, pids[i], false);
+            if (app) o->mic_pids[o->mic_count++] = app->pid;
+        }
+        hx_wa_each_active_session(eRender, lw_add_output, o);
+    }
+    const wchar_t *pick = lw_pick_output(o ? o->list : NULL, o ? o->count : 0u, id, standard);
+    if (pick != id) wcscpy(id, pick);
+    free(procs);
+    free(o);
+    return id[0] != L'\0';
+}
+
+// ---- Recording an output ----
+
+static bool lw_open_stream(const wchar_t *id, uint32_t fixed_rate, HxWaStream *out) {
+    memset(out, 0, sizeof(*out));
+    IMMDeviceEnumerator *en = hx_wa_create_enumerator();
+    if (!en) return false;
+    IMMDevice *dev = NULL;
+    HRESULT hr = IMMDeviceEnumerator_GetDevice(en, id, &dev);
+    IMMDeviceEnumerator_Release(en);
+    if (FAILED(hr) || !dev) return false;
+
+    bool ok = false;
+    for (int mode = 0; mode < 2 && !ok; mode++) {
+        bool ev_driven = (mode == 0);
+        IAudioClient *client = NULL;
+        if (FAILED(IMMDevice_Activate(dev, &kHxIidIAudioClient, CLSCTX_ALL, NULL, (void **)&client)) || !client) break;
+        WAVEFORMATEX *mix = NULL;
+        WAVEFORMATEX fixed;
+        const WAVEFORMATEX *use_fmt = NULL;
+        DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | (ev_driven ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0u);
+        if (fixed_rate != 0u) {
+            memset(&fixed, 0, sizeof(fixed));
+            fixed.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+            fixed.nChannels = 2;
+            fixed.nSamplesPerSec = fixed_rate;
+            fixed.wBitsPerSample = 32;
+            fixed.nBlockAlign = 8;
+            fixed.nAvgBytesPerSec = fixed_rate * 8u;
+            flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            use_fmt = &fixed;
+        } else if (SUCCEEDED(IAudioClient_GetMixFormat(client, &mix)) && mix) {
+            use_fmt = mix;
+        }
+        HxWaFormat fmt;
+        if (use_fmt && hx_wa_parse_format(use_fmt, &fmt) &&
+            SUCCEEDED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, LW_BUF_HNS, 0, use_fmt, NULL)) &&
+            hx_wa_start_capture(client, &fmt, ev_driven, out)) {
+            ok = true;
+        } else {
+            IAudioClient_Release(client);
+        }
+        if (mix) CoTaskMemFree(mix);
+    }
+    IMMDevice_Release(dev);
+    return ok;
+}
+
+// ---- Loopback handle & dedicated MTA thread ----
+
+typedef struct LwTap {
+    _Atomic LONG refs;
+    _Atomic bool stop;
+    _Atomic bool open_ok;
+    uint32_t     sample_rate;
+    HANDLE       ready_ev;
+    HANDLE       stop_ev;
+    HANDLE       thread;
+    HxFloatRing  ring;
+    float        mono_tmp[LW_SCRATCH_FRAMES];
+} LwTap;
+
+static void lw_tap_release(LwTap *t) {
+    if (!t || atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) != 1) return;
+    hx_ring_free(&t->ring);
+    if (t->ready_ev) CloseHandle(t->ready_ev);
+    if (t->stop_ev) CloseHandle(t->stop_ev);
+    free(t);
+}
+
+static uint64_t lw_qpc_now(void) {
+    LARGE_INTEGER v;
+    QueryPerformanceCounter(&v);
+    return (uint64_t)v.QuadPart;
+}
+
+// WASAPI sends nothing while an output is idle or gone. Silence takes its place, or the two sides of
+// the call would drift apart.
+static void lw_pad_silence(LwTap *t, uint64_t *last_qpc, uint64_t qpc_freq) {
+    uint64_t now = lw_qpc_now();
+    if (now <= *last_qpc) return;
+    uint64_t elapsed_ms = ((now - *last_qpc) * 1000ULL) / qpc_freq;
+    if (elapsed_ms < LW_SILENCE_GATE_MS) return;
+    if (elapsed_ms > LW_SILENCE_MAX_MS) {
+        *last_qpc = now;
+        return;
+    }
+    uint32_t frames = (uint32_t)(((elapsed_ms - LW_SILENCE_KEEP_MS) * (uint64_t)t->sample_rate) / 1000ULL);
+    hx_wa_push_zeros(&t->ring, t->mono_tmp, LW_SCRATCH_FRAMES, frames);
+    *last_qpc += ((uint64_t)frames * qpc_freq) / (uint64_t)t->sample_rate;
+}
+
+static DWORD WINAPI lw_tap_proc(LPVOID arg) {
+    LwTap *t = (LwTap *)arg;
+    bool uninit = false;
+    HxWaStream s;
+    memset(&s, 0, sizeof(s));
+    wchar_t output[LW_OUTPUT_ID_CAP] = L"";
+    if (!hx_wa_com_enter(&uninit) || !lw_find_output(output) || !lw_open_stream(output, 0u, &s)) {
+        atomic_store_explicit(&t->open_ok, false, memory_order_release);
+        SetEvent(t->ready_ev);
+        if (uninit) CoUninitialize();
+        lw_tap_release(t);
+        return 0;
+    }
+
+    DWORD task_idx = 0;
+    HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
+    LARGE_INTEGER freq_li;
+    QueryPerformanceFrequency(&freq_li);
+    const uint64_t qpc_freq = freq_li.QuadPart > 0 ? (uint64_t)freq_li.QuadPart : 10000000ULL;
+
+    t->sample_rate = s.fmt.sample_rate;
+    atomic_store_explicit(&t->open_ok, true, memory_order_release);
+    SetEvent(t->ready_ev);
+
+    uint64_t last_qpc = lw_qpc_now(), checked_ms = GetTickCount64();
+    DWORD backoff_ms = 250u;
+    while (!atomic_load_explicit(&t->stop, memory_order_acquire)) {
+        if (!s.client) {
+            if (WaitForSingleObject(t->stop_ev, backoff_ms) == WAIT_OBJECT_0) break;
+            output[0] = L'\0'; // It may have been unplugged.
+            if (lw_find_output(output) && lw_open_stream(output, t->sample_rate, &s)) {
+                backoff_ms = 250u;
+                checked_ms = GetTickCount64();
+            } else if (backoff_ms < 2000u) {
+                backoff_ms *= 2u;
+            }
+            lw_pad_silence(t, &last_qpc, qpc_freq);
+            continue;
+        }
+        HANDLE waits[2] = { t->stop_ev, s.audio_ev };
+        DWORD wr = WaitForMultipleObjects(s.event_driven ? 2u : 1u, waits, FALSE, LW_WAIT_MS);
+        if (wr == WAIT_OBJECT_0 || wr == WAIT_FAILED) break;
+
+        bool got_any = false;
+        if (!hx_wa_drain_capture(&s, &t->ring, t->mono_tmp, LW_SCRATCH_FRAMES, NULL, &got_any)) {
+            hx_wa_close_stream(&s);
+            continue;
+        }
+        if (got_any) last_qpc = lw_qpc_now();
+        else lw_pad_silence(t, &last_qpc, qpc_freq);
+        if (GetTickCount64() - checked_ms >= LW_OUTPUT_CHECK_MS) {
+            wchar_t now_on[LW_OUTPUT_ID_CAP];
+            wcscpy(now_on, output);
+            checked_ms = GetTickCount64();
+            HxWaStream next;
+            if (lw_find_output(now_on) && wcscmp(now_on, output) != 0 && lw_open_stream(now_on, t->sample_rate, &next)) {
+                hx_wa_close_stream(&s);
+                s = next;
+                wcscpy(output, now_on);
+                lw_pad_silence(t, &last_qpc, qpc_freq);
+            }
+        }
+    }
+
+    hx_wa_close_stream(&s);
+    if (mmcss) (void)AvRevertMmThreadCharacteristics(mmcss);
+    if (uninit) CoUninitialize();
+    lw_tap_release(t);
+    return 0;
+}
+
+// ---- Active microphone apps (async 800 ms cache) ----
+
+static uint64_t lw_scan_active_mic_apps(uint8_t *out, uint64_t cap) {
+    DWORD self_pid = GetCurrentProcessId();
+    DWORD pids[LW_MAX_ACTIVE_PIDS];
+    size_t n_pids = hx_wa_collect_active_pids(eCapture, false, pids, LW_MAX_ACTIVE_PIDS, self_pid);
+    if (n_pids == 0) return 0u;
+
+    size_t p_len = 0u;
+    LwProcEntry *procs = lw_list_procs(&p_len);
     if (!procs) return 0u;
 
     DWORD emitted[LW_MAX_ACTIVE_PIDS];

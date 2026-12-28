@@ -412,23 +412,21 @@ static inline bool hx_wa_has_pid(const DWORD *pids, size_t n, DWORD pid) {
     return false;
 }
 
-// Collects distinct PIDs with AudioSessionStateActive on active endpoints for `flow`,
-// excluding PID 0, `self_pid`, and (when `skip_sys_sounds`) the system-sounds session.
-static inline size_t hx_wa_collect_active_pids(
-    EDataFlow flow, bool skip_sys_sounds, DWORD *pids, size_t max_pids, DWORD self_pid
-) {
-    if (!pids || max_pids == 0) return 0;
+// Calls `each` for every active session on every active endpoint for `flow`. Returning false ends it.
+typedef bool (*HxWaSessionFn)(void *ctx, IMMDevice *dev, DWORD pid, bool sys_sounds);
+
+static inline void hx_wa_each_active_session(EDataFlow flow, HxWaSessionFn each, void *ctx) {
     IMMDeviceEnumerator *en = hx_wa_create_enumerator();
     IMMDeviceCollection *col = NULL;
-    if (!en) return 0;
+    if (!en) return;
     if (FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(en, flow, DEVICE_STATE_ACTIVE, &col)) || !col) {
         IMMDeviceEnumerator_Release(en);
-        return 0;
+        return;
     }
-    size_t count = 0;
+    bool more = true;
     UINT n_dev = 0;
     (void)IMMDeviceCollection_GetCount(col, &n_dev);
-    for (UINT d = 0; d < n_dev && count < max_pids; d++) {
+    for (UINT d = 0; d < n_dev && more; d++) {
         IMMDevice *dev = NULL;
         IAudioSessionManager2 *mgr = NULL;
         IAudioSessionEnumerator *se = NULL;
@@ -437,7 +435,7 @@ static inline size_t hx_wa_collect_active_pids(
             SUCCEEDED(IAudioSessionManager2_GetSessionEnumerator(mgr, &se)) && se) {
             int n_sess = 0;
             (void)IAudioSessionEnumerator_GetCount(se, &n_sess);
-            for (int s = 0; s < n_sess && count < max_pids; s++) {
+            for (int s = 0; s < n_sess && more; s++) {
                 IAudioSessionControl *ctrl = NULL;
                 if (FAILED(IAudioSessionEnumerator_GetSession(se, s, &ctrl)) || !ctrl) continue;
                 AudioSessionState st = AudioSessionStateInactive;
@@ -445,11 +443,8 @@ static inline size_t hx_wa_collect_active_pids(
                 if (SUCCEEDED(IAudioSessionControl_GetState(ctrl, &st)) && st == AudioSessionStateActive &&
                     SUCCEEDED(IAudioSessionControl_QueryInterface(ctrl, &kHxIidIAudioSessionControl2, (void **)&c2)) && c2) {
                     DWORD pid = 0;
-                    bool is_sys = skip_sys_sounds && (IAudioSessionControl2_IsSystemSoundsSession(c2) == S_OK);
-                    if (!is_sys && SUCCEEDED(IAudioSessionControl2_GetProcessId(c2, &pid)) &&
-                        pid != 0 && pid != self_pid && !hx_wa_has_pid(pids, count, pid)) {
-                        pids[count++] = pid;
-                    }
+                    bool is_sys = IAudioSessionControl2_IsSystemSoundsSession(c2) == S_OK;
+                    if (SUCCEEDED(IAudioSessionControl2_GetProcessId(c2, &pid)) && pid != 0) more = each(ctx, dev, pid, is_sys);
                     IAudioSessionControl2_Release(c2);
                 }
                 IAudioSessionControl_Release(ctrl);
@@ -461,7 +456,31 @@ static inline size_t hx_wa_collect_active_pids(
     }
     IMMDeviceCollection_Release(col);
     IMMDeviceEnumerator_Release(en);
-    return count;
+}
+
+typedef struct HxWaPidList {
+    DWORD *pids;
+    size_t max_pids, count;
+    DWORD  self_pid;
+    bool   skip_sys_sounds;
+} HxWaPidList;
+
+static inline bool hx_wa_add_active_pid(void *ctx, IMMDevice *dev, DWORD pid, bool sys_sounds) {
+    HxWaPidList *l = (HxWaPidList *)ctx;
+    (void)dev;
+    if (pid != l->self_pid && !(sys_sounds && l->skip_sys_sounds) && !hx_wa_has_pid(l->pids, l->count, pid)) l->pids[l->count++] = pid;
+    return l->count < l->max_pids;
+}
+
+// Collects distinct PIDs with an active session for `flow`, excluding `self_pid` and
+// (when `skip_sys_sounds`) the system-sounds session.
+static inline size_t hx_wa_collect_active_pids(
+    EDataFlow flow, bool skip_sys_sounds, DWORD *pids, size_t max_pids, DWORD self_pid
+) {
+    if (!pids || max_pids == 0) return 0;
+    HxWaPidList l = { pids, max_pids, 0, self_pid, skip_sys_sounds };
+    hx_wa_each_active_session(flow, hx_wa_add_active_pid, &l);
+    return l.count;
 }
 
 #endif

@@ -11,6 +11,9 @@ priv const TEAMS_LAG_MS: u64 = 300
 /// The longest it stays after the person stops.
 priv const TEAMS_LINGER_MS: u64 = 2_300
 priv const TEAMS_SETTLE_MS: u64 = 3_000
+/// After real words the outline stays for at least 1.6 seconds, unless the next person takes over. Two
+/// noises on a microphone lit it for 0.8 and 0.9.
+priv const TEAMS_SPOKEN_MS: u64 = 1_200
 /// A name must own this much of a line, in percent, and nobody else more than the second number.
 priv const TEAMS_OWN_SHARE: u64 = 60
 priv const TEAMS_OTHER_SHARE: u64 = 30
@@ -29,6 +32,8 @@ pub struct TeamsLook {
 pub struct TeamsLit {
     id: str
     since_ms: u64
+    /// Who was lit in the look before this began.
+    after: Vec<str>
 }
 
 pub struct TeamsSample {
@@ -188,16 +193,34 @@ pub fn TeamsSpeakers.push(mut t: TeamsSpeakers, at_ms: u64, snap: SlackSnapshot,
             false
         }
         if already { continue }
-        let since_ms = at_ms
+        let lit = TeamsLit { id: id.clone(), since_ms: at_ms, after: [] }
         if t.samples.len() > 0 {
             for l in t.samples[t.samples.len() - 1].lit {
-                if l.id == id { since_ms = l.since_ms }
+                if l.id == id {
+                    lit = l.clone()
+                    break
+                }
+                lit.after.push(l.id.clone())
             }
         }
-        sample.lit.push(TeamsLit { id: id.clone(), since_ms })
+        sample.lit.push(lit)
     }
     if sample.blocked.is_none() && sample.roster.len() == 0 { sample.blocked = .Some(.NoCallWindow) }
     t.samples.push(sample)
+}
+
+/// Whether an outline went out too soon for the person to have spoken, without someone new taking over.
+priv fn TeamsSpeakers.only_noise(t: TeamsSpeakers, l: TeamsLit) -> bool {
+    for s in t.samples {
+        if s.blocked is .Some || s.at_ms >= l.since_ms + TEAMS_SPOKEN_MS { return false }
+        let over = true
+        for other in s.lit {
+            if other.id == l.id { over = false }
+            if other.since_ms > l.since_ms && !l.after.contains(other.id) { return false }
+        }
+        if over { return true }
+    }
+    false
 }
 
 /// Who is speaking in the first sample, given what the later ones show.
@@ -208,6 +231,7 @@ priv fn TeamsSpeakers.first_floor(t: TeamsSpeakers) -> Option<str> {
     for l in lit { newest = std.num.max(newest, l.since_ms) }
     let speaking: Vec<str> = []
     for l in lit {
+        if l.since_ms == newest && t.only_noise(l) { return .None }
         let finishing = if l.since_ms == newest { false } else {
             for s in t.samples {
                 if s.at_ms > newest + TEAMS_LINGER_MS { break false }

@@ -92,6 +92,18 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 - **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
   `com.canonical.dbusmenu` (`menu_linux.c`).
 
+## Call sound on Windows
+
+`libs/hex_host/windows/loopback_win.c` records the output a call plays on: everything that comes out of those speakers or
+that headset. Windows can also record a single app, but that leaves out sound marked as communications, which is what the
+Teams app plays. Such a recording has the right length and nothing in it. Recording the output works for every app, also
+while the speakers are muted.
+
+- **Which output:** the one used by an app that is on the microphone, a known call app first. Without one, whichever is
+  playing. Nyx looks once a second, so a recording follows a call that moves from the speakers to a headset.
+- **Silence:** an output that plays nothing sends nothing. Nyx fills those gaps, so both tracks stay the same length.
+- **Other sound:** music or a video on the same output ends up in the recording too, as it does on Linux.
+
 ## Names in calls
 
 `libs/hex_host/call_watch.blood` watches a Teams or Slack call on both systems and turns what's in its window into the same
