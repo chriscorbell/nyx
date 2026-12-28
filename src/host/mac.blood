@@ -435,6 +435,8 @@ priv fn host_hotkey_poll_ordered(h: u64) -> Vec<PolledHotkeyEvent> needs { hex_h
                 else if code == 2u16 { out.push(.Aux { ev: AuxTriggerEvent.MiddleUp { t_ns } }) }
             } else if kind == hex_host.HK_EV_RESET {
                 out.push(.Aux { ev: AuxTriggerEvent.Reset })
+            } else if kind == hex_host.HK_EV_DESKTOP {
+                out.push(.Desktop { which: if code == 0u16 { DesktopShortcut.Dictate } else { DesktopShortcut.PasteLast }, pressed: mask != 0, t_ns })
             }
         }
     }

@@ -69,7 +69,7 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 
 All of these have to work on both.
 
-- [ ] **Dictation:** hold a key, talk, and text lands in any app, tested on real desktops and microphones.
+- [ ] **Dictation:** hold a key, talk, and text lands in any app, tested on real desktops and microphones. Works on Windows, and on Linux with [GNOME, KDE Plasma and Xfce](linux-and-windows.md#linux-desktops). Linux still needs a try with a real microphone.
 - [x] **The writing model.** The first start finds out whether the processor or the graphics card runs it better.
 - [ ] **The small cleanup model**, which only runs on Macs so far. Without it, basic cleanup gets 57% of our test dictations right instead of 75%.
 - [ ] **Meetings** with recording, transcripts and summaries.

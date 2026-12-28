@@ -34,6 +34,9 @@ test "linux host: terminal detection, hex, autostart parsing, and web links" {
     assert !linux_is_terminal_app("firefox")
     assert !linux_is_terminal_app("Slack")
     assert !linux_is_terminal_app("studio")
+    // These two only paste the selected text, with Shift+Insert.
+    assert linux_is_old_terminal("UXTerm") && linux_is_old_terminal("URxvt")
+    assert !linux_is_old_terminal("kitty") && !linux_is_old_terminal("")
 
     let sample: [u8; 3] = [0x00u8, 0xABu8, 0x0Fu8]
     assert linux_hex_lower(sample) == "00ab0f"
@@ -88,16 +91,18 @@ test "linux host: clipboard restore fails closed when transient write is tracked
     assert linux_pb_restore_allowed(false, 0u64, .None)
 
     // With no display backend reachable, linux_pb_read_text_raw returns .None and restore_impl skips cleanly.
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-        let patch = std.sys.EnvPatch.new()
-            .set("WAYLAND_DISPLAY", "")?
-            .set("XDG_SESSION_TYPE", "")?
-            .set("DISPLAY", "")?
-        provide { std.sys.Env.Overlay(move patch) } {
-            let stale = LinuxPbSnapshot { mime: "text/plain;charset=utf-8", data: std.bytes.of_str("stale snapshot") }
-            assert !linux_pb_restore_impl(true, hash, stale)
-            assert linux_pb_read_text_raw(64) is .None
-            assert linux_pb_read_snapshot(64) is .None
+    if std.os.linux() {
+        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
+            let patch = std.sys.EnvPatch.new()
+                .set("WAYLAND_DISPLAY", "")?
+                .set("XDG_SESSION_TYPE", "")?
+                .set("DISPLAY", "")?
+            provide { std.sys.Env.Overlay(move patch) } {
+                let stale = LinuxPbSnapshot { mime: "text/plain;charset=utf-8", data: std.bytes.of_str("stale snapshot") }
+                assert !linux_pb_restore_impl(true, hash, stale)
+                assert linux_pb_read_text_raw(64, .Ours) is .None
+                assert linux_pb_read_snapshot(64) is .None
+            }
         }
     }
 }
@@ -105,16 +110,14 @@ test "linux host: clipboard restore fails closed when transient write is tracked
 test "linux host: xclip write argv and clipboard MIME selection preserve non-text formats" {
     // Plain text omits -t on xclip so it defaults to UTF8_STRING (Alacritty ignores text/plain;charset=utf-8).
     let want_txt: Vec<str> = ["-selection", "clipboard", "-i"]
-    assert linux_xclip_write_args("text/plain;charset=utf-8") == want_txt
-    assert linux_xclip_write_args("text/plain;charset=UTF-8") == want_txt
-    assert linux_xclip_write_args("text/plain") == want_txt
-    assert linux_xclip_write_args("UTF8_STRING") == want_txt
-
-    // Non-text payloads keep their explicit -t <mime> target on xclip.
-    let want_png: Vec<str> = ["-selection", "clipboard", "-t", "image/png", "-i"]
-    let want_uri: Vec<str> = ["-selection", "clipboard", "-t", "text/uri-list", "-i"]
-    assert linux_xclip_write_args("image/png") == want_png
-    assert linux_xclip_write_args("text/uri-list") == want_uri
+    let plain: [str; 5] = ["text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain; charset=utf-8", "text/plain", "UTF8_STRING"]
+    for mime in plain {
+        let .Some((_, args)) = linux_pb_write_plan(.Xclip, .Clipboard, mime) else {
+            assert false
+            return
+        }
+        assert args == want_txt
+    }
 
     // PNG-only clipboard: text read refuses (never untyped fallback), snapshot keeps image/png.
     let png_only = "TARGETS\nTIMESTAMP\nimage/png\nSAVE_TARGETS\n"
@@ -133,7 +136,6 @@ test "linux host: xclip write argv and clipboard MIME selection preserve non-tex
     assert (linux_pb_select_snapshot_mime(text_html) ?? "") == "text/plain;charset=utf-8"
     assert (linux_pb_select_snapshot_mime("TARGETS\nUTF8_STRING\nSTRING\n") ?? "") == "UTF8_STRING"
     assert (linux_pb_select_snapshot_mime("text/html\ntext/plain\n") ?? "") == "text/plain"
-    assert linux_xclip_write_args("text/plain; charset=utf-8") == want_txt
     assert (linux_pb_select_text_mime("TARGETS\ntext/plain; charset=utf-8\n") ?? "") == "text/plain; charset=utf-8"
     assert (linux_pb_select_snapshot_mime("text/html\ntext/plain; charset=UTF-8\n") ?? "") == "text/plain; charset=UTF-8"
     assert (linux_pb_select_text_mime("text/plain; charset=utf-8\ntext/plain;charset=utf-8\n") ?? "") == "text/plain;charset=utf-8"
@@ -143,6 +145,8 @@ test "linux host: xclip write argv and clipboard MIME selection preserve non-tex
     assert linux_pb_select_snapshot_mime("") is .None
     assert linux_pb_select_snapshot_mime("TARGETS\nTIMESTAMP\napplication/x-unknown\n") is .None
     assert linux_pb_select_text_mime("text/plain;charset=utf-8\nx-kde-passwordManagerHint\n") is .None
+    // Nyx marks the text it pastes the same way, and still has to know it again.
+    assert (linux_pb_text_mime("text/plain;charset=utf-8\nx-kde-passwordManagerHint\n") ?? "") == "text/plain;charset=utf-8"
     assert linux_pb_select_snapshot_mime("image/png\norg.nspasteboard.ConcealedType\n") is .None
 
     // Snapshot box round-trip + restore write plan preserve exact image/png MIME and raw bytes.
@@ -159,35 +163,40 @@ test "linux host: xclip write argv and clipboard MIME selection preserve non-tex
     assert restored.mime == "image/png"
     assert restored.data == png_sig
 
-    let wl_be = LinuxPbBackend { is_wayland: true, has_wl_copy: true }
-    let .Some((wl_prog, wl_args)) = linux_pb_write_plan(wl_be, restored.mime) else {
+    let .Some((wl_prog, wl_args)) = linux_pb_write_plan(.WlCopy, .Clipboard, restored.mime) else {
         assert false
         return
     }
     let want_wl_png: Vec<str> = ["--type", "image/png"]
     assert wl_prog == "wl-copy" && wl_args == want_wl_png
-    let .Some((wl_tp, wl_ta)) = linux_pb_write_plan(wl_be, "UTF8_STRING") else {
+    let .Some((wl_tp, wl_ta)) = linux_pb_write_plan(.WlCopy, .Primary, "UTF8_STRING") else {
         assert false
         return
     }
-    let want_wl_txt: Vec<str> = ["--type", "text/plain;charset=utf-8"]
+    let want_wl_txt: Vec<str> = ["--type", "text/plain;charset=utf-8", "--primary"]
     assert wl_tp == "wl-copy" && wl_ta == want_wl_txt
 
-    let x11_be = LinuxPbBackend { is_x11: true, has_xclip: true }
-    let .Some((x_prog, x_args)) = linux_pb_write_plan(x11_be, restored.mime) else {
+    let .Some((x_prog, x_args)) = linux_pb_write_plan(.Xclip, .Clipboard, restored.mime) else {
         assert false
         return
     }
+    let want_png: Vec<str> = ["-selection", "clipboard", "-i", "-t", "image/png"]
     assert x_prog == "xclip" && x_args == want_png
 
-    let xsel_be = LinuxPbBackend { is_x11: true, has_xsel: true }
-    assert linux_pb_write_plan(xsel_be, "image/png") is .None
-    let .Some((xs_prog, xs_args)) = linux_pb_write_plan(xsel_be, "UTF8_STRING") else {
+    assert linux_pb_write_plan(.Xsel, .Clipboard, "image/png") is .None
+    let .Some((xs_prog, xs_args)) = linux_pb_write_plan(.Xsel, .Clipboard, "UTF8_STRING") else {
         assert false
         return
     }
     let want_xsel: Vec<str> = ["--clipboard", "--input"]
     assert xs_prog == "xsel" && xs_args == want_xsel
+}
+
+test "linux host: the paste keys are pressed and let go in order" {
+    let wtype: Vec<str> = ["-M", "shift", "-k", "Insert", "-m", "shift"]
+    assert linux_wtype_args(linux_paste_chord(.ShiftInsert)) == wtype
+    let ydotool: Vec<str> = ["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
+    assert linux_ydotool_args(linux_paste_chord(.CtrlShiftV)) == ydotool
 }
 
 test "linux host: streaming SHA-256, GGUF magic, and symlink refusal" {
@@ -280,6 +289,24 @@ test "linux host: XDG autostart lifecycle and user-owned protection" {
             assert linux_login_item_set_impl(true) == 0
             assert linux_login_item_set_impl(false) == 0
         }
+    }
+}
+
+test "linux host: app menu entries are refreshed, but never the user's own" {
+    if !std.os.linux() { return }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Random.Live, std.sys.SystemProcess, std.os.Libc } {
+        let td = std.r#test.TempDir.with_prefix("bh-lin-entry")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path = "${td.path()}/applications/nyx.desktop"
+        assert linux_write_entry(path, linux_entry_text("/old/nyx", "nyx", false))
+        assert linux_write_entry(path, linux_entry_text("/a b/nyx", "/a b/ruby.png", false))
+        let hidden = std.sys.Fs.read_text(path)?
+        assert hidden.contains("Exec=\"/a b/nyx\"") && hidden.contains("NoDisplay=true")
+        assert !linux_entry_text("/a/nyx", "nyx", true).contains("NoDisplay")
+
+        std.sys.write_text(path, "[Desktop Entry]\nName=Mine\n")?
+        assert linux_write_entry(path, linux_entry_text("/a/nyx", "nyx", false))
+        assert std.sys.Fs.read_text(path)?.contains("Name=Mine")
     }
 }
 

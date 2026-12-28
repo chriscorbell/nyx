@@ -5,10 +5,12 @@
 #define HEX_LINUX_PORTAL_H
 
 #include <dlfcn.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #define HX_PORTAL_BUS_NAME      "org.freedesktop.portal.Desktop"
 #define HX_PORTAL_OBJ_PATH      "/org/freedesktop/portal/desktop"
@@ -16,6 +18,11 @@
 #define HX_PORTAL_REQ_IFACE     "org.freedesktop.portal.Request"
 #define HX_PORTAL_SESS_IFACE    "org.freedesktop.portal.Session"
 #define HX_PORTAL_PROPS_IFACE   "org.freedesktop.DBus.Properties"
+#define HX_PORTAL_KEYS_IFACE    "org.freedesktop.portal.GlobalShortcuts"
+#define HX_PORTAL_HOST_IFACE    "org.freedesktop.host.portal.Registry"
+
+// Nyx's desktop entry id: GNOME and KDE only offer global shortcuts to an app they can name.
+#define HX_PORTAL_APP_ID        "com.chriscorbell.nyx"
 
 #define HX_PORTAL_DEV_KEYBOARD          1u
 #define HX_PORTAL_PERSIST_UNTIL_REVOKED 2u
@@ -28,10 +35,8 @@
 
 #define HX_PORTAL_EVDEV_LEFTCTRL  29
 #define HX_PORTAL_EVDEV_LEFTSHIFT 42
-#define HX_PORTAL_EVDEV_V         47
 #define HX_PORTAL_XK_CONTROL_L    0xffe3
 #define HX_PORTAL_XK_SHIFT_L      0xffe1
-#define HX_PORTAL_XK_V            0x0076
 
 #define HX_PORTAL_TOKEN_MAX      256u
 #define HX_PORTAL_TOKEN_FILE_MAX 512u
@@ -53,7 +58,6 @@
 #define HX_PORTAL_IDLE_NS             (15uLL * 1000000000uLL)
 #define HX_PORTAL_CALLER_WAIT_NS      (600uLL * 1000000uLL)
 #define HX_PORTAL_INFLIGHT_GRACE_NS   (50uLL * 1000000uLL)
-#define HX_PORTAL_CLIPBOARD_SETTLE_NS (150uLL * 1000000uLL)
 #define HX_PORTAL_FOCUS_SETTLE_NS     (250uLL * 1000000uLL)
 #define HX_PORTAL_DIALOG_THRESHOLD_NS (500uLL * 1000000uLL)
 
@@ -66,6 +70,7 @@
 #define HX_DBUS_TYPE_ARRAY   ((int)'a')
 #define HX_DBUS_TYPE_VARIANT ((int)'v')
 #define HX_DBUS_TYPE_DICT    ((int)'e')
+#define HX_DBUS_TYPE_STRUCT  ((int)'r')
 
 // Oversized, pointer-aligned mirrors of libdbus-1's DBusError and DBusMessageIter
 // (matching runtime_linux.c; DBusMessageIter is 72 bytes on LP64).
@@ -103,6 +108,7 @@ typedef struct {
     void       *(*msg_new_call)(const char *, const char *, const char *, const char *);
     uint32_t    (*msg_is_signal)(void *, const char *, const char *);
     const char *(*msg_get_path)(void *);
+    uint32_t    (*conn_get_fd)(void *, int *);
     void        (*msg_unref)(void *);
     uint32_t    (*iter_init)(void *, HxPortalDbusIter *);
     int         (*iter_arg_type)(HxPortalDbusIter *);
@@ -116,8 +122,20 @@ typedef struct {
     void        (*iter_abandon)(HxPortalDbusIter *, HxPortalDbusIter *);
 } HxPortalDbus;
 
+// The shortcuts Nyx asks a desktop for, and the ids they go by.
+enum { HX_KEY_DICTATE = 0, HX_KEY_PASTE_LAST = 1, HX_KEY_COUNT = 2 };
+#define HX_KEY_TRIGGER_CAP 128u
+
+static inline int hx_shortcut_index(const char *id) {
+    if (!id) return -1;
+    if (strcmp(id, "dictate") == 0) return HX_KEY_DICTATE;
+    return strcmp(id, "paste-last") == 0 ? HX_KEY_PASTE_LAST : -1;
+}
+
 typedef struct {
     uint32_t code;
+    bool     has_shortcuts;
+    char     triggers[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP];
     bool     has_session_handle;
     char     session_handle[HX_PORTAL_OBJPATH_CAP];
     bool     has_devices;
@@ -169,6 +187,7 @@ static inline bool hx_portal_dbus_bind(void *lib, HxPortalDbus *db) {
         HX_P_BIND(msg_new_call,      "dbus_message_new_method_call") &&
         HX_P_BIND(msg_is_signal,     "dbus_message_is_signal") &&
         HX_P_BIND(msg_get_path,      "dbus_message_get_path") &&
+        HX_P_BIND(conn_get_fd,       "dbus_connection_get_unix_fd") &&
         HX_P_BIND(msg_unref,         "dbus_message_unref") &&
         HX_P_BIND(iter_init,         "dbus_message_iter_init") &&
         HX_P_BIND(iter_arg_type,     "dbus_message_iter_get_arg_type") &&
@@ -229,6 +248,38 @@ static inline bool hx_portal_parse_variant_u32(const HxPortalDbus *db, void *msg
     return true;
 }
 
+// Reads the keys a desktop gave each shortcut out of `a(sa{sv})`.
+static inline void hx_portal_parse_shortcuts(const HxPortalDbus *db, HxPortalDbusIter *list,
+                                             char out[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]) {
+    HxPortalDbusIter arr;
+    for (int i = 0; i < HX_KEY_COUNT; i++) out[i][0] = '\0';
+    if (db->iter_arg_type(list) != HX_DBUS_TYPE_ARRAY) return;
+    db->iter_recurse(list, &arr);
+    for (; db->iter_arg_type(&arr) == HX_DBUS_TYPE_STRUCT; (void)db->iter_next(&arr)) {
+        HxPortalDbusIter item, dict;
+        const char *id = NULL;
+        db->iter_recurse(&arr, &item);
+        if (db->iter_arg_type(&item) != HX_DBUS_TYPE_STRING) continue;
+        db->iter_get_basic(&item, &id);
+        int which = hx_shortcut_index(id);
+        if (which < 0 || !db->iter_next(&item) || db->iter_arg_type(&item) != HX_DBUS_TYPE_ARRAY) continue;
+        db->iter_recurse(&item, &dict);
+        for (; db->iter_arg_type(&dict) == HX_DBUS_TYPE_DICT; (void)db->iter_next(&dict)) {
+            HxPortalDbusIter entry, var;
+            const char *key = NULL, *val = NULL;
+            db->iter_recurse(&dict, &entry);
+            db->iter_get_basic(&entry, &key);
+            if (!key || strcmp(key, "trigger_description") != 0 || !db->iter_next(&entry) ||
+                db->iter_arg_type(&entry) != HX_DBUS_TYPE_VARIANT) continue;
+            db->iter_recurse(&entry, &var);
+            if (db->iter_arg_type(&var) != HX_DBUS_TYPE_STRING) continue;
+            db->iter_get_basic(&var, &val);
+            size_t n = val ? strlen(val) : 0;
+            if (n > 0 && n < HX_KEY_TRIGGER_CAP) memcpy(out[which], val, n + 1u);
+        }
+    }
+}
+
 static inline bool hx_portal_parse_response(const HxPortalDbus *db, void *msg,
                                             HxPortalResponse *out) {
     if (!db || !msg || !out) return false;
@@ -257,6 +308,9 @@ static inline bool hx_portal_parse_response(const HxPortalDbus *db, void *msg,
                         memcpy(out->session_handle, s, n + 1u);
                         out->has_session_handle = true;
                     }
+                } else if (strcmp(k, "shortcuts") == 0 && vt == HX_DBUS_TYPE_ARRAY) {
+                    hx_portal_parse_shortcuts(db, &var, out->triggers);
+                    out->has_shortcuts = true;
                 } else if (strcmp(k, "devices") == 0 && vt == HX_DBUS_TYPE_UINT32) {
                     db->iter_get_basic(&var, &out->devices);
                     out->has_devices = true;
@@ -287,16 +341,15 @@ static inline void *hx_portal_open_bus(const HxPortalDbus *db) {
     return conn;
 }
 
-static inline bool hx_portal_get_u32_prop(const HxPortalDbus *db, void *conn,
-                                          const char *prop, int timeout_ms, uint32_t *out,
-                                          char *err_out, size_t err_cap) {
+static inline bool hx_portal_get_u32_prop_of(const HxPortalDbus *db, void *conn, const char *iface,
+                                             const char *prop, int timeout_ms, uint32_t *out,
+                                             char *err_out, size_t err_cap) {
     if (err_out && err_cap > 0) err_out[0] = '\0';
     void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, HX_PORTAL_OBJ_PATH,
                                  HX_PORTAL_PROPS_IFACE, "Get");
     if (!msg) return false;
     HxPortalDbusIter it;
     db->iter_init_append(msg, &it);
-    const char *iface = HX_PORTAL_RD_IFACE;
     if (!db->iter_append_basic(&it, HX_DBUS_TYPE_STRING, &iface) ||
         !db->iter_append_basic(&it, HX_DBUS_TYPE_STRING, &prop)) {
         db->msg_unref(msg);
@@ -319,6 +372,34 @@ static inline bool hx_portal_get_u32_prop(const HxPortalDbus *db, void *conn,
     return ok;
 }
 
+static inline bool hx_portal_get_u32_prop(const HxPortalDbus *db, void *conn,
+                                          const char *prop, int timeout_ms, uint32_t *out,
+                                          char *err_out, size_t err_cap) {
+    return hx_portal_get_u32_prop_of(db, conn, HX_PORTAL_RD_IFACE, prop, timeout_ms, out, err_out, err_cap);
+}
+
+// Tells the portal which app this connection is, so its dialogs say Nyx and its answers are kept.
+// False when the desktop has no entry by that id (or its portal is older than this call).
+static inline bool hx_portal_register(const HxPortalDbus *db, void *conn, const char *app_id, int timeout_ms) {
+    void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, HX_PORTAL_OBJ_PATH, HX_PORTAL_HOST_IFACE, "Register");
+    if (!msg) return false;
+    HxPortalDbusIter root, dict;
+    db->iter_init_append(msg, &root);
+    if (!db->iter_append_basic(&root, HX_DBUS_TYPE_STRING, &app_id) ||
+        !db->iter_open(&root, HX_DBUS_TYPE_ARRAY, "{sv}", &dict) || !db->iter_close(&root, &dict)) {
+        db->msg_unref(msg);
+        return false;
+    }
+    HxPortalDbusErr err;
+    db->err_init(&err);
+    void *reply = db->conn_send_block(conn, msg, timeout_ms, &err);
+    db->msg_unref(msg);
+    db->err_free(&err);
+    if (!reply) return false;
+    db->msg_unref(reply);
+    return true;
+}
+
 typedef struct {
     const char *key;
     const char *s;
@@ -326,36 +407,68 @@ typedef struct {
     bool        is_u32;
 } HxPortalOpt;
 
-static inline void *hx_portal_build_rd_call(const HxPortalDbus *db, const char *method,
-                                     const char *sess, const char *parent_win,
-                                     const HxPortalOpt *opts, size_t nopts) {
-    void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, HX_PORTAL_OBJ_PATH,
-                                 HX_PORTAL_RD_IFACE, method);
-    if (!msg) return NULL;
-    HxPortalDbusIter root, dict;
-    db->iter_init_append(msg, &root);
-    if ((sess && !db->iter_append_basic(&root, HX_DBUS_TYPE_OBJPATH, &sess)) ||
-        (parent_win && !db->iter_append_basic(&root, HX_DBUS_TYPE_STRING, &parent_win)) ||
-        !db->iter_open(&root, HX_DBUS_TYPE_ARRAY, "{sv}", &dict)) {
-        db->msg_unref(msg);
-        return NULL;
-    }
+static inline bool hx_portal_put_opts(const HxPortalDbus *db, HxPortalDbusIter *root,
+                                      const HxPortalOpt *opts, size_t nopts) {
+    HxPortalDbusIter dict;
+    if (!db->iter_open(root, HX_DBUS_TYPE_ARRAY, "{sv}", &dict)) return false;
     for (size_t i = 0; i < nopts; i++) {
         bool ok = opts[i].is_u32
                       ? hx_portal_dict_put_u32(db, &dict, opts[i].key, opts[i].u)
                       : hx_portal_dict_put_str(db, &dict, opts[i].key, opts[i].s);
         if (!ok) {
-            db->iter_abandon(&root, &dict);
-            db->msg_unref(msg);
-            return NULL;
+            db->iter_abandon(root, &dict);
+            return false;
         }
     }
-    if (!db->iter_close(&root, &dict)) {
+    return db->iter_close(root, &dict) != 0;
+}
+
+static inline void *hx_portal_build_call(const HxPortalDbus *db, const char *iface, const char *method,
+                                         const char *sess, const char *parent_win,
+                                         const HxPortalOpt *opts, size_t nopts) {
+    void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, HX_PORTAL_OBJ_PATH, iface, method);
+    if (!msg) return NULL;
+    HxPortalDbusIter root;
+    db->iter_init_append(msg, &root);
+    if ((sess && !db->iter_append_basic(&root, HX_DBUS_TYPE_OBJPATH, &sess)) ||
+        (parent_win && !db->iter_append_basic(&root, HX_DBUS_TYPE_STRING, &parent_win)) ||
+        !hx_portal_put_opts(db, &root, opts, nopts)) {
         db->msg_unref(msg);
         return NULL;
     }
     return msg;
 }
+
+static inline void *hx_portal_build_rd_call(const HxPortalDbus *db, const char *method,
+                                     const char *sess, const char *parent_win,
+                                     const HxPortalOpt *opts, size_t nopts) {
+    return hx_portal_build_call(db, HX_PORTAL_RD_IFACE, method, sess, parent_win, opts, nopts);
+}
+
+// A connection to the portal and the session open on it.
+typedef struct {
+    const HxPortalDbus *db;
+    void               *conn;
+    char                sender[HX_PORTAL_SENDER_CAP];
+    char                handle[HX_PORTAL_OBJPATH_CAP];
+    uint32_t            next_tok;
+    bool                open;
+    bool                keep_open;
+    bool                prompted;
+    uint64_t            last_used_ns;
+    uint64_t            focus_ready_ns;
+    const atomic_bool  *stop; // ends a wait early; NULL for the paste worker's own flag
+} HxPortalSession;
+
+const HxPortalDbus *hx_portal_dbus(void);
+uint64_t hx_portal_mono_ns(void);
+struct timespec hx_portal_ns_to_ts(uint64_t ns);
+bool hx_portal_match_rule(const char *path, char *out, size_t cap);
+void hx_portal_next_token(HxPortalSession *s, char *out, size_t cap);
+void hx_portal_close_handle(const HxPortalDbus *db, void *conn, const char *handle);
+// Sends `msg` (taking ownership) and waits for its Request::Response signal, or for `*stop`.
+bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
+                       const char *handle_tok, int timeout_ms, HxPortalResponse *resp);
 
 // Pure and file-I/O helpers exposed for unit tests.
 bool   hx_portal_has_session_bus(const char *addr, const char *xdg_runtime_dir);
@@ -376,6 +489,28 @@ size_t   hx_portal_build_chord(bool ctrl, bool shift, bool use_keycode,
                                HxPortalKeyEvent out[HX_PORTAL_MAX_KEY_EVENTS]);
 uint64_t hx_portal_run_keys(const HxPortalKeyEvent *events, size_t count,
                             HxPortalNotifyFn notify, void *ud);
+
+// What the user said to Nyx pasting through the portal.
+typedef enum { HX_PASTE_UNASKED = 0, HX_PASTE_ASKING, HX_PASTE_ALLOWED, HX_PASTE_REFUSED } HxPasteState;
+
+// ---- Global shortcuts (shortcuts_linux.c) ----
+
+typedef enum {
+    HX_KEYS_OFF = 0,  // not asked yet
+    HX_KEYS_ASKING,   // the desktop's dialog may be up
+    HX_KEYS_BOUND,
+    HX_KEYS_REFUSED,  // the user said no
+    HX_KEYS_NO_ENTRY, // the desktop finds no entry for Nyx
+    HX_KEYS_FAILED,
+} HxKeysState;
+
+typedef void (*HxKeysFn)(void *ud, uint64_t which, bool down);
+typedef void (*HxKeysReadyFn)(void *ud, bool ready);
+
+// Holds the session and reports its shortcuts until `stop` is set and `stop_fd` is readable, or
+// until the desktop turns Nyx away. Returns at once unless hex_mac_linux_shortcuts_ask was called.
+void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyFn ready, void *ud);
+void hx_keys_test_reset(void);
 
 // Stops the lazy worker thread (if started) and clears cached probe/cooldown state (for tests).
 void   hx_portal_test_shutdown(void);

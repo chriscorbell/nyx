@@ -2,6 +2,9 @@
 # Build, persistently sign, and install Nyx.app into /Applications.
 # Release state lives in ~/.nyx; Nyx Dev.app keeps ~/.nyx-dev and daily-driver
 # Hex keeps ~/Library/Application Support/hex, so the three never share history or a control socket.
+#
+# On Linux it installs the built files under PREFIX (~/.local by default). The app menu entry and the icon go
+# under DATA_DIR ($PREFIX/share by default, empty for none) and start ENTRY_EXEC ($PREFIX/bin/nyx by default).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -42,6 +45,17 @@ if [ "$(uname -s)" = "Linux" ]; then
     install -d -m 0755 "$LIB_DIR/nyx/polish"
     install -m 0755 "$ROOT/.build/polish/engine/"{llama-server,*.so*} "$LIB_DIR/nyx/polish/"
     install -m 0644 "$ROOT/.build/polish/engine/LICENSE" "$LIB_DIR/nyx/polish/"
+  fi
+
+  DATA_DIR="${DATA_DIR-$PREFIX/share}"
+  if [ -n "$DATA_DIR" ]; then
+    install -d -m 0755 "$DATA_DIR/applications" "$DATA_DIR/icons/hicolor/512x512/apps"
+    install -m 0644 "$ROOT/resources/icons/ruby.png" "$DATA_DIR/icons/hicolor/512x512/apps/nyx.png"
+    for entry in com.chriscorbell.nyx.desktop nyx.desktop; do
+      # The full path, because a desktop ignores an entry whose program isn't in its own PATH.
+      sed "s|^Exec=nyx$|Exec=\"${ENTRY_EXEC:-$BIN_DIR/nyx}\"|" "$ROOT/packaging/linux/$entry" > "$DATA_DIR/applications/$entry"
+      chmod 0644 "$DATA_DIR/applications/$entry"
+    done
   fi
 
   echo "install.sh: installed $BIN_DIR/nyx (resources: $SHARE_DIR)"

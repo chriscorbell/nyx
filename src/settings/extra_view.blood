@@ -72,10 +72,15 @@ priv fn extra_settings_output_card(anchor: ui.Rect) -> ui.Rect {
     ui.Rect.new(anchor.x, anchor.y + anchor.h + DS_SECTION_GAP, anchor.w, (extra_settings_output_switch_count() + 1).to_f32() * DS_DESC_ROW_H)
 }
 
+/// A desktop that watches the shortcuts for Nyx only knows the ones it was asked for, so Escape,
+/// Caps Lock and the middle mouse button aren't offered then.
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_shortcuts_card(anchor: ui.Rect) -> ui.Rect {
+priv fn extra_shortcut_rows(snap: SettingsSnap) -> u64 { if snap.perms.desktop.owns_keys() { 1 } else { 4 } }
+
+@budget(max_heap_allocs: 0)
+priv fn extra_settings_shortcuts_card(anchor: ui.Rect, rows: u64) -> ui.Rect {
     let out = extra_settings_output_card(anchor)
-    ui.Rect.new(anchor.x, out.y + out.h + DS_SECTION_GAP, anchor.w, 4.0 * DS_DESC_ROW_H)
+    ui.Rect.new(anchor.x, out.y + out.h + DS_SECTION_GAP, anchor.w, rows.to_f32() * DS_DESC_ROW_H)
 }
 
 @budget(max_heap_allocs: 0)
@@ -84,28 +89,28 @@ priv fn extra_settings_setup_row_count(has_import: bool) -> u64 {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_setup_card(anchor: ui.Rect, has_import: bool) -> ui.Rect {
-    let sc = extra_settings_shortcuts_card(anchor)
+priv fn extra_settings_setup_card(anchor: ui.Rect, rows: u64, has_import: bool) -> ui.Rect {
+    let sc = extra_settings_shortcuts_card(anchor, rows)
     ui.Rect.new(anchor.x, sc.y + sc.h + DS_SECTION_GAP, anchor.w, extra_settings_setup_row_count(has_import).to_f32() * DS_DESC_ROW_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_setup_button(anchor: ui.Rect) -> ui.Rect {
-    let row = group_row_rect(extra_settings_setup_card(anchor, false), 0, DS_DESC_ROW_H)
+priv fn extra_settings_setup_button(anchor: ui.Rect, rows: u64) -> ui.Rect {
+    let row = group_row_rect(extra_settings_setup_card(anchor, rows, false), 0, DS_DESC_ROW_H)
     let bw = push_button_w("", "Run setup")
     ui.Rect.new(row.x + row.w - DS_ROW_PX - bw, row.y + (row.h - DS_SEG_H) * 0.5, bw, DS_SEG_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_agent_prompt_button(anchor: ui.Rect) -> ui.Rect {
-    let row = group_row_rect(extra_settings_setup_card(anchor, false), 1, DS_DESC_ROW_H)
+priv fn extra_settings_agent_prompt_button(anchor: ui.Rect, rows: u64) -> ui.Rect {
+    let row = group_row_rect(extra_settings_setup_card(anchor, rows, false), 1, DS_DESC_ROW_H)
     let bw = push_button_w("", "Copy prompt")
     ui.Rect.new(row.x + row.w - DS_ROW_PX - bw, row.y + (row.h - DS_SEG_H) * 0.5, bw, DS_SEG_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_import_button(anchor: ui.Rect) -> ui.Rect {
-    let row = group_row_rect(extra_settings_setup_card(anchor, true), 2, DS_DESC_ROW_H)
+priv fn extra_settings_import_button(anchor: ui.Rect, rows: u64) -> ui.Rect {
+    let row = group_row_rect(extra_settings_setup_card(anchor, rows, true), 2, DS_DESC_ROW_H)
     let bw = push_button_w("", "Import")
     ui.Rect.new(row.x + row.w - DS_ROW_PX - bw, row.y + (row.h - DS_SEG_H) * 0.5, bw, DS_SEG_H)
 }
@@ -142,8 +147,8 @@ priv fn agent_setup_prompt() -> str {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn extra_settings_bottom(anchor: ui.Rect, has_import: bool) -> f32 {
-    let setup = extra_settings_setup_card(anchor, has_import)
+priv fn extra_settings_bottom(anchor: ui.Rect, snap: SettingsSnap) -> f32 {
+    let setup = extra_settings_setup_card(anchor, extra_shortcut_rows(snap), snap.hex_import_available)
     setup.y + setup.h + DS_SPACE_2
 }
 
@@ -167,7 +172,7 @@ priv fn sex_record_label(snap: SettingsSnap, slot: ShortcutSlot) -> str {
 
 priv fn sex_shortcut_icon_symbol(snap: SettingsSnap, slot: ShortcutSlot) -> str {
     match slot {
-        ShortcutSlot.PasteLast => if snap.paste_last_hotkey is .Some { "xmark" } else { "arrow.counterclockwise" }
+        ShortcutSlot.PasteLast => if snap.perms.desktop.owns_keys() { "" } else if snap.paste_last_hotkey is .Some { "xmark" } else { "arrow.counterclockwise" }
         ShortcutSlot.Cancel => if snap.cancel_hotkey is .Some || snap.cancel_uses_escape { "xmark" } else { "arrow.counterclockwise" }
         _ => ""
     }
@@ -205,8 +210,9 @@ priv fn extra_settings_click(
         }
     }
 
-    let sc = extra_settings_shortcuts_card(anchor)
-    for i in 0..2u64 {
+    let rows = extra_shortcut_rows(snap)
+    let sc = extra_settings_shortcuts_card(anchor, rows)
+    for i in 0..(if rows < 2 { rows } else { 2u64 }) {
         let slot = if i == 0u64 { ShortcutSlot.PasteLast } else { ShortcutSlot.Cancel }
         let row = group_row_rect(sc, i, DS_DESC_ROW_H)
         let sym = sex_shortcut_icon_symbol(snap, slot)
@@ -225,11 +231,11 @@ priv fn extra_settings_click(
             return .Some(.BeginRecordSlot { slot })
         }
     }
-    if sex_switch_hit(group_row_rect(sc, 2, DS_DESC_ROW_H), x, y) { return .Some(.ToggleCapsLockDictation) }
-    if sex_switch_hit(group_row_rect(sc, 3, DS_DESC_ROW_H), x, y) { return .Some(.ToggleMiddleMouseDictation) }
-    if rect_contains(slop(extra_settings_setup_button(anchor), 2.0), x, y) { return .Some(.RunOnboarding) }
-    if rect_contains(slop(extra_settings_agent_prompt_button(anchor), 2.0), x, y) { return .Some(.CopyAgentPrompt) }
-    if snap.hex_import_available && rect_contains(slop(extra_settings_import_button(anchor), 2.0), x, y) { return .Some(.ImportFromHex) }
+    if rows > 2 && sex_switch_hit(group_row_rect(sc, 2, DS_DESC_ROW_H), x, y) { return .Some(.ToggleCapsLockDictation) }
+    if rows > 3 && sex_switch_hit(group_row_rect(sc, 3, DS_DESC_ROW_H), x, y) { return .Some(.ToggleMiddleMouseDictation) }
+    if rect_contains(slop(extra_settings_setup_button(anchor, rows), 2.0), x, y) { return .Some(.RunOnboarding) }
+    if rect_contains(slop(extra_settings_agent_prompt_button(anchor, rows), 2.0), x, y) { return .Some(.CopyAgentPrompt) }
+    if snap.hex_import_available && rect_contains(slop(extra_settings_import_button(anchor, rows), 2.0), x, y) { return .Some(.ImportFromHex) }
     .None
 }
 
@@ -292,7 +298,8 @@ priv fn draw_extra_settings(
     pal: Palette,
 ) {
     let out = extra_settings_output_card(anchor)
-    let sc = extra_settings_shortcuts_card(anchor)
+    let rows = extra_shortcut_rows(snap)
+    let sc = extra_settings_shortcuts_card(anchor, rows)
 
     draw_section_label(mut fb, mut tb, out, clip, "Output", pal)
     draw_group(mut fb, out, clip, pal)
@@ -320,30 +327,32 @@ priv fn draw_extra_settings(
 
     draw_section_label(mut fb, mut tb, sc, clip, "More Shortcuts", pal)
     draw_group(mut fb, sc, clip, pal)
-    draw_group_separators(mut fb, sc, 4u64, DS_DESC_ROW_H, clip, pal)
+    draw_group_separators(mut fb, sc, rows, DS_DESC_ROW_H, clip, pal)
     sex_draw_shortcut_row(mut fb, mut tb, sc, 0, ShortcutSlot.PasteLast, "doc.on.clipboard", "Paste last", "Paste your most recent transcript again", snap, ptr, clip, pal)
-    sex_draw_shortcut_row(mut fb, mut tb, sc, 1, ShortcutSlot.Cancel, "xmark.circle", "Cancel dictation", "Stop recording and discard what was said", snap, ptr, clip, pal)
-    sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 2, DS_DESC_ROW_H), clip, "capslock", "Caps Lock dictation", "Use Caps Lock as a shortcut to dictate", anim.caps_lock, ptr, pal)
-    sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 3, DS_DESC_ROW_H), clip, "computermouse", "Middle-click dictation", "Hold the middle mouse button to dictate", anim.middle_mouse, ptr, pal)
+    if rows > 1 {
+        sex_draw_shortcut_row(mut fb, mut tb, sc, 1, ShortcutSlot.Cancel, "xmark.circle", "Cancel dictation", "Stop recording and discard what was said", snap, ptr, clip, pal)
+        sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 2, DS_DESC_ROW_H), clip, "capslock", "Caps Lock dictation", "Use Caps Lock as a shortcut to dictate", anim.caps_lock, ptr, pal)
+        sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 3, DS_DESC_ROW_H), clip, "computermouse", "Middle-click dictation", "Hold the middle mouse button to dictate", anim.middle_mouse, ptr, pal)
+    }
 
-    let setup = extra_settings_setup_card(anchor, snap.hex_import_available)
+    let setup = extra_settings_setup_card(anchor, rows, snap.hex_import_available)
     let setup_n = extra_settings_setup_row_count(snap.hex_import_available)
     draw_section_label(mut fb, mut tb, setup, clip, "Setup", pal)
     draw_group(mut fb, setup, clip, pal)
     draw_group_separators(mut fb, setup, setup_n, DS_DESC_ROW_H, clip, pal)
     let srow = group_row_rect(setup, 0, DS_DESC_ROW_H)
-    let sbtn = extra_settings_setup_button(anchor)
+    let sbtn = extra_settings_setup_button(anchor, rows)
     let stw = hex_dsp.f32_max(sbtn.x - DS_SPACE_2 - srow.x - DS_ROW_PX, 40.0)
     draw_row_icon_text(mut fb, mut tb, srow, stw, clip, "arrow.counterclockwise", "Run setup again", "Replay the first-run guide and permission checks", pal)
     draw_push_button(mut fb, mut tb, sbtn, clip, "", "Run setup", ButtonTone.Plain, ptr.on(sbtn), pal)
     let arow = group_row_rect(setup, 1, DS_DESC_ROW_H)
-    let abtn = extra_settings_agent_prompt_button(anchor)
+    let abtn = extra_settings_agent_prompt_button(anchor, rows)
     let atw = hex_dsp.f32_max(abtn.x - DS_SPACE_2 - arow.x - DS_ROW_PX, 40.0)
     draw_row_icon_text(mut fb, mut tb, arow, atw, clip, "terminal", "Agent setup", "Copy a prompt for CLI and MCP access", pal)
     draw_push_button(mut fb, mut tb, abtn, clip, "", "Copy prompt", ButtonTone.Plain, ptr.on(abtn), pal)
     if snap.hex_import_available {
         let irow = group_row_rect(setup, 2, DS_DESC_ROW_H)
-        let ibtn = extra_settings_import_button(anchor)
+        let ibtn = extra_settings_import_button(anchor, rows)
         let itw = hex_dsp.f32_max(ibtn.x - DS_SPACE_2 - irow.x - DS_ROW_PX, 40.0)
         draw_row_icon_text(mut fb, mut tb, irow, itw, clip, "square.and.arrow.down", "Import from Hex 3", "Copy history, settings, vocabulary, and routing (read-only)", pal)
         draw_push_button(mut fb, mut tb, ibtn, clip, "", "Import", ButtonTone.Plain, ptr.on(ibtn), pal)

@@ -280,6 +280,7 @@ priv fn hotkey_default_like(b: HotkeyBinding) -> HotkeyBinding {
 /// Reset shows while recording (it cancels) or once the chord differs from `⌥`.
 @budget(max_heap_allocs: 0)
 priv fn hotkey_reset_visible(snap: SettingsSnap) -> bool {
+    if snap.perms.desktop.owns_keys() { return false }
     (snap.recording_hotkey && snap.recording_slot is .Primary) || snap.hotkey != hotkey_default_like(snap.hotkey)
 }
 

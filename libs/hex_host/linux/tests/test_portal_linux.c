@@ -506,7 +506,7 @@ static void assert_invalid_addr_child(const char *addr) {
         assert(setenv("DBUS_SESSION_BUS_ADDRESS", addr, 1) == 0);
         uint64_t t0 = test_mono_ms();
         assert(hex_mac_linux_portal_paste_available() == 0);
-        assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+        assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
         assert(test_mono_ms() - t0 < 500uLL);
         hx_portal_test_shutdown();
         exit(0);
@@ -572,24 +572,24 @@ static void test_fail_closed_env(bool test_invalid_in_parent) {
     assert(setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bh-portal", 1) == 0);
     uint64_t t0 = test_mono_ms();
     assert(hex_mac_linux_portal_paste_available() == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     assert(unsetenv("XDG_SESSION_TYPE") == 0);
     assert(hex_mac_linux_portal_paste_available() == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
 
     // Unset and empty DBUS_SESSION_BUS_ADDRESS.
     assert(setenv("WAYLAND_DISPLAY", "wayland-test-0", 1) == 0);
     assert(unsetenv("DBUS_SESSION_BUS_ADDRESS") == 0);
     assert(hex_mac_linux_portal_paste_available() == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     assert(setenv("DBUS_SESSION_BUS_ADDRESS", "", 1) == 0);
     assert(hex_mac_linux_portal_paste_available() == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
 
     // Invalid chord parameters fail closed before touching D-Bus.
-    assert(hex_mac_linux_portal_chord(1, 0, 0, 0) == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, (uint64_t)INT32_MAX + 1u, 0x0076) == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, (uint64_t)INT32_MAX + 1u) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 0, 0, 0) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, (uint64_t)INT32_MAX + 1u, 0x0076, 0) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, (uint64_t)INT32_MAX + 1u, 0) == 0);
     assert(test_mono_ms() - t0 < 200uLL);
 
     // Invalid DBUS_SESSION_BUS_ADDRESS values.
@@ -599,7 +599,7 @@ static void test_fail_closed_env(bool test_invalid_in_parent) {
                       "unix:path=/nonexistent/nyx-portal-99999", 1) == 0);
         t0 = test_mono_ms();
         assert(hex_mac_linux_portal_paste_available() == 0);
-        assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+        assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
         assert(test_mono_ms() - t0 < 500uLL);
         hx_portal_test_shutdown();
     } else {
@@ -613,6 +613,7 @@ static void test_fail_closed_env(bool test_invalid_in_parent) {
 }
 
 #include "test_portal_mock_dbus.h"
+#include "test_shortcuts_mock_dbus.h"
 
 int main(void) {
     const char *run_dbus = getenv("NYX_TEST_PORTAL_DBUS");
@@ -626,6 +627,7 @@ int main(void) {
     test_has_session_bus();
     test_fail_closed_env(!live);
     if (live) test_portal_mock_live_dbus();
+    if (live) test_shortcuts_mock_live_dbus();
 
     printf("ok: all Linux RemoteDesktop portal unit tests passed\n");
     return 0;

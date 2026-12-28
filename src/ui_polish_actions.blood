@@ -101,7 +101,11 @@ priv fn cancel_hidden_hotkey_recording(mut app: LiveRuntime) {
     }
 }
 
-priv fn upa_begin_slot_record(mut app: LiveRuntime, slot: ShortcutSlot) {
+priv fn upa_begin_slot_record(mut app: LiveRuntime, slot: ShortcutSlot) needs { hex_host.HotkeyHost } {
+    if app.settings.desktop.grant.owns_keys() {
+        desktop_open_settings(mut app)
+        return
+    }
     if app.settings.recorder.active && app.settings.recording_slot == slot {
         cancel_hotkey_recording(mut app)
         return
@@ -189,7 +193,7 @@ priv fn apply_slot_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut 
 }
 
 priv fn apply_extra_settings_action(mut app: LiveRuntime, act: ExtraSettingsAction, now_ns: u64, mut db: bsqlite.Database, mut events: Vec<Event>)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
     match act {
         ExtraSettingsAction.SetPasteMode { mode } => {

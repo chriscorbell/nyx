@@ -196,34 +196,17 @@ jobs:
           rm -rf "$work"
           mkdir -p "$stage" "$out_dir"
 
-          PREFIX="$stage/$pkg_dir" bash scripts/install.sh
+          DATA_DIR="" PREFIX="$stage/$pkg_dir" bash scripts/install.sh
           tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
             -cf - -C "$stage" "$pkg_dir" | gzip -n -9 > "$out_dir/$tar_name"
 
-          PREFIX="$deb_root/opt/nyx" bash scripts/install.sh
+          DATA_DIR="$deb_root/usr/share" ENTRY_EXEC=/usr/bin/nyx PREFIX="$deb_root/opt/nyx" bash scripts/install.sh
           install -d -m 0755 \
             "$deb_root/usr/bin" \
-            "$deb_root/usr/share/applications" \
-            "$deb_root/usr/share/icons/hicolor/512x512/apps" \
             "$deb_root/usr/share/doc/nyx" \
             "$deb_root/DEBIAN"
           ln -s /opt/nyx/bin/nyx "$deb_root/usr/bin/nyx"
-          install -m 0644 resources/icons/ruby.png "$deb_root/usr/share/icons/hicolor/512x512/apps/nyx.png"
           install -m 0644 LICENSE "$deb_root/usr/share/doc/nyx/copyright"
-          cat > "$deb_root/usr/share/applications/nyx.desktop" <<'DESKTOP'
-          [Desktop Entry]
-          Type=Application
-          Version=1.0
-          Name=Nyx
-          Comment=Local voice dictation and transcription
-          Exec=/usr/bin/nyx
-          Icon=nyx
-          Terminal=false
-          Categories=Utility;Accessibility;
-          StartupNotify=true
-          StartupWMClass=nyx
-          DESKTOP
-          chmod 0644 "$deb_root/usr/share/applications/nyx.desktop"
 
           installed_kb="$(/usr/bin/du -sk "$deb_root/opt" "$deb_root/usr" | awk '{ s += $1 } END { print s }')"
           cat > "$deb_root/DEBIAN/control" <<CONTROL
@@ -235,8 +218,8 @@ jobs:
           Installed-Size: ${installed_kb}
           Maintainer: Nyx contributors <chriscorbell@users.noreply.github.com>
           Homepage: https://github.com/chriscorbell/nyx
-          Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libssl3t64 | libssl3, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1, curl
-          Recommends: mesa-vulkan-drivers, libasound2t64 | libasound2, libpulse0, libdbus-1-3, wl-clipboard, wtype, xdg-utils
+          Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libssl3t64 | libssl3, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1, libdbus-1-3, curl, ca-certificates
+          Recommends: mesa-vulkan-drivers, libasound2t64 | libasound2, libpulse0, wl-clipboard, xclip, wtype, libxtst6, xdg-utils
           Description: Nyx voice dictation (beta)
            Local voice dictation and transcription written in Blood.
            Installs under /opt/nyx with a /usr/bin/nyx symlink so it can
@@ -282,6 +265,7 @@ jobs:
           dpkg-deb --info "$out_dir/$deb_name"
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$out_dir/$deb_name"
           test "$(readlink /usr/bin/nyx)" = "/opt/nyx/bin/nyx"
+          test -f /usr/share/applications/com.chriscorbell.nyx.desktop
           test -f /usr/share/applications/nyx.desktop
           test -f /usr/share/icons/hicolor/512x512/apps/nyx.png
           test -f /opt/nyx/share/nyx/icons/ruby.png

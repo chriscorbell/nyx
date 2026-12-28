@@ -16,6 +16,13 @@ void     hx_strlcpy(char *dst, const char *src, size_t cap);
 // Session & PATH helpers (used by audio_linux.c, hotkey_linux.c, and runtime_linux.c).
 bool hx_is_wayland(void);
 bool hx_is_x11(void);
+// Holds the Wayland display's name while Nyx's windows go through X11 (windows_linux.c).
+#define HX_WAYLAND_BEHIND_X11 "NYX_WAYLAND_DISPLAY"
+// The Wayland display's name, or NULL outside a Wayland session.
+const char *hx_wayland_display(void);
+enum { HX_LAYER_SHELL_UNKNOWN = 0, HX_LAYER_SHELL_MISSING = 1, HX_LAYER_SHELL_PRESENT = 2 };
+int  hx_wl_layer_shell(void);
+int  hx_x11_local_display(const char *display);
 bool hx_has_cmd(const char *name);
 
 // Safe subprocess helpers (posix_spawnp, never /bin/sh -c; used by audio_linux.c and media_linux.c).
@@ -37,9 +44,25 @@ uint64_t hex_mac_linux_x11_active_window(uint8_t *app_out, uint64_t app_cap,
                                          int64_t *meta_out, uint64_t meta_cap);
 uint64_t hex_mac_linux_xtest_chord(uint64_t ctrl, uint64_t shift, uint64_t keysym);
 uint64_t hex_mac_linux_portal_paste_available(void);
+uint64_t hex_mac_linux_portal_paste_ask(void);
+uint64_t hex_mac_linux_portal_paste_state(void);
 // Returns 0 = not sent (safe to fall back), 1 = sent, 2 = ambiguous (may have been sent).
-uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift, uint64_t evdev_code, uint64_t keysym);
+uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift, uint64_t evdev_code, uint64_t keysym,
+                                    uint64_t settle_ms);
+uint64_t hex_mac_linux_shortcuts_offered(void);
+uint64_t hex_mac_linux_shortcuts_ask(const uint8_t *dictate, uint64_t dictate_len,
+                                     const uint8_t *paste, uint64_t paste_len);
+uint64_t hex_mac_linux_shortcuts_state(void);
+uint64_t hex_mac_linux_shortcuts_changes(void);
+uint64_t hex_mac_linux_shortcuts_keys(uint64_t which, uint8_t *out, uint64_t cap);
+uint64_t hex_mac_linux_shortcuts_configure(void);
 uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_len);
+// Puts Nyx's windows on X11 where Wayland can't place them, and returns 1 when that's where they
+// go. Call once, before any window or thread.
+uint64_t hex_mac_linux_choose_windows(void);
+uint64_t hex_mac_linux_pill_hover(float hx, float hy, float hw, float hh, float end_w,
+                                  uint64_t interactive, float *out_xy, uint64_t cap);
+float    hx_x11_scale(const char *resources);
 
 // Pure hotkey helpers exposed for unit tests.
 // Matches mac/hotkey_mac.m: emit MiddleDrag (1) once when dx^2 + dy^2 >= 16 while held.
@@ -62,6 +85,21 @@ int      hx_evdev_middle_mouse_event(HxMiddlePress *st, bool enabled, uint16_t t
 int      hx_x11_middle_mouse_event(HxMiddlePress *st, bool enabled, const uint8_t *data, size_t data_bytes);
 bool     hx_evdev_should_warn_perm(size_t opened, size_t seen, size_t perm_denied);
 uint64_t hx_hotkey_start_with_fd(int fd);
+
+// keymap_linux.c: a key that means nothing, tapped while a lone Alt or Super is held to dictate, so letting go
+// of it doesn't open a menu and take the focus from the text box (X11 only).
+typedef struct {
+    void   *dpy;
+    int   (*key)(void *dpy, unsigned code, int down, unsigned long delay);
+    int   (*flush)(void *dpy);
+    uint8_t code; // 0 = no key without a meaning
+} HxMaskTap;
+
+bool      hx_mask_wanted(uint64_t mods);
+// The highest key code with no symbol in an X keyboard map of `count` codes from `first`, `per` symbols each.
+uint8_t   hx_spare_keycode(const unsigned long *syms, int first, int count, int per);
+HxMaskTap hx_mask_open(void *x11, void *xtst, void *dpy);
+void      hx_mask_tap(const HxMaskTap *m);
 
 // Compile-time evdev directory override; pass -DHX_EVDEV_DIR='""' in headless
 // unit tests so hotkey probes never open or watch /dev/input/event*.

@@ -1,0 +1,203 @@
+/// Shortcuts a Wayland desktop watches for Nyx: the key names both ways, and the releases GNOME
+/// leaves out.
+namespace hex
+
+priv const TD_MS: u64 = 1_000_000
+
+test "desktop: suggestions are written the way the shortcuts portal reads them" {
+    let cases: Vec<(str, Option<str>)> = [
+        ("custom:auto:cmd+X", .Some("LOGO+x")),
+        ("custom:ctrl+opt+Space", .Some("CTRL+ALT+space")),
+        ("custom:tap:opt+shift+V", .Some("ALT+SHIFT+v")),
+        ("custom:F9", .Some("F9")),
+        ("custom:ctrl+/", .Some("CTRL+slash")),
+        // A desktop watches neither a lone modifier nor the Fn key, and a plain letter would be
+        // gone from every other app.
+        ("option-auto", .None),
+        ("fn", .None),
+    ]
+    for (slug, want) in cases {
+        let b = HotkeyBinding.from_preset(slug) ?? HotkeyBinding {}
+        assert b.slug() == slug
+        assert desktop_trigger(b) == want
+    }
+    assert desktop_trigger(HotkeyBinding { key_code: .Some(7) }) == .None
+    assert desktop_trigger(HotkeyBinding { cmd: .Any, key_code: .Some(KEY_DESKTOP) }) == .None
+    assert desktop_trigger(HotkeyBinding.paste_last_default()) == .Some(DESKTOP_PASTE_LAST)
+}
+
+test "desktop: the keys it names become a shortcut again" {
+    let cases: Vec<(str, str)> = [
+        ("Press <Super>x", "custom:auto:cmd+X"),
+        ("Press <Control><Alt>space", "custom:auto:ctrl+opt+Space"),
+        ("Press <Shift><Alt>v", "custom:auto:opt+shift+V"),
+        ("Press F9", "custom:auto:F9"),
+        ("Meta+X", "custom:auto:cmd+X"),
+        ("Ctrl+Alt+V", "custom:auto:ctrl+opt+V"),
+        ("Ctrl+Alt+V, Meta+D", "custom:auto:ctrl+opt+V"),
+        ("Meta+/", "custom:auto:cmd+/"),
+        ("Press <Super>slash", "custom:auto:cmd+/"),
+        // Known to the desktop only: it still says when they go down.
+        ("Press <Super>XF86Tools", "custom:auto:Key240"),
+        ("Hyper+X", "custom:auto:Key240"),
+        ("Ctrl++", "custom:auto:Key240"),
+    ]
+    for (raw, want) in cases {
+        let b = desktop_binding(raw, .HoldOrDoubleTap, KEY_DESKTOP)
+        assert b is .Some
+        assert (b ?? HotkeyBinding {}).slug() == want
+    }
+    assert desktop_binding("  ", .Hold, KEY_DESKTOP) is .None
+}
+
+/// Runs what a desktop said through a key and the matcher behind it. `true` is pressed, `false`
+/// released; between them the clock ticks every 10 ms. Returns what dictation did, with times.
+priv fn td_run(said: Vec<(u64, bool)>, rep: DesktopRepeat, mode: HotkeyMode, until_ms: u64) -> str {
+    let b = HotkeyBinding { cmd: .Any, key_code: .Some(7), mode }
+    let hm = HotkeyMatcher.new(b)
+    let key = DesktopKey {}
+    let active = false
+    let out = ""
+    let next: u64 = 0
+    for tick in 0..=(until_ms / 10) {
+        let now = tick * 10
+        let evs: Vec<PolledHotkeyEvent> = []
+        while next < said.len() && said[next].0 <= now {
+            let edge = key.hear(said[next].1, said[next].0 * TD_MS, rep)
+            key.tell(edge, b, false, mut evs)
+            next += 1
+        }
+        let up = key.settle(now * TD_MS, rep)
+        if !(up is .None) { key.tell(up, b, false, mut evs) }
+        for ev in evs {
+            let PolledHotkeyEvent.Key { ev: raw } = ev else { continue }
+            match hm.step(raw, active) {
+                .Start => {
+                    active = true
+                    out.push("start@${now} ")
+                }
+                .Stop => {
+                    active = false
+                    out.push("stop@${now} ")
+                }
+                .Cancel => {
+                    active = false
+                    out.push("cancel@${now} ")
+                }
+                .None => ()
+            }
+        }
+    }
+    out.trim()
+}
+
+/// GNOME: pressed at `from`, repeated every 30 ms from 500 ms on until `to`.
+priv fn td_gnome(from: u64, to: u64, says_up: bool) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = [(from, true)]
+    let at = from + 500
+    while at < to {
+        out.push((at, true))
+        at += 30
+    }
+    if says_up { out.push((to, false)) }
+    out
+}
+
+test "desktop: holding, tapping and double-tapping on a desktop that repeats" {
+    let gnome = DesktopRepeat { delay_ns: 500 * TD_MS, gap_ns: 30 * TD_MS }
+    // Held for two seconds: the repeats are neither presses nor releases.
+    assert td_run(td_gnome(100, 2100, true), gnome, .Hold, 4000) == "start@100 stop@2100"
+    // A modifier went up first, so nothing says it ended. The repeats stopping does.
+    assert td_run(td_gnome(100, 2100, false), gnome, .Hold, 4000) == "start@100 stop@2320"
+    // A late repeat isn't the end.
+    let late = td_gnome(100, 1000, false)
+    late.push((1200, true))
+    late.push((1230, true))
+    late.push((1260, false))
+    assert td_run(late, gnome, .Hold, 4000) == "start@100 stop@1260"
+    // Let go before the first repeat, but nobody knows when: whatever was said is kept.
+    assert td_run([(100, true)], gnome, .HoldOrDoubleTap, 4000) == "start@100 stop@850"
+    // Tapped twice with the first release lost: hands-free, until the next press.
+    assert td_run([(100, true), (320, true), (400, false), (3000, true), (3100, false)], gnome, .HoldOrDoubleTap, 5000)
+        == "start@100 cancel@320 start@320 stop@3000"
+    // Tap mode: one tap starts, one stops, however long the key is held.
+    let taps = td_gnome(100, 900, true)
+    for ev in td_gnome(2000, 2100, false) { taps.push(ev) }
+    assert td_run(taps, gnome, .Tap, 4000) == "start@100 stop@2000"
+}
+
+test "desktop: a desktop that never repeats always says when the keys go up" {
+    let kde = DesktopRepeat {}
+    assert td_run([(100, true), (2100, false)], kde, .Hold, 4000) == "start@100 stop@2100"
+    assert td_run([(100, true), (180, false), (300, true), (380, false), (3000, true), (3050, false)], kde, .HoldOrDoubleTap, 4000)
+        == "start@100 cancel@180 start@300 stop@3000"
+    // However long it's quiet, the key stays down.
+    assert td_run([(100, true)], kde, .Hold, 60_000) == "start@100"
+}
+
+/// What Paste Last sees of `said`, as "down@press-time" and "up@release-time".
+priv fn td_paste(said: Vec<(u64, bool)>, rep: DesktopRepeat) -> str {
+    let b = HotkeyBinding.paste_last_default()
+    let key = DesktopKey {}
+    let evs: Vec<PolledHotkeyEvent> = []
+    for (at, pressed) in said {
+        let edge = key.hear(pressed, at * TD_MS, rep)
+        key.tell(edge, b, rep.delay_ns != 0, mut evs)
+    }
+    let up = key.settle(9000 * TD_MS, rep)
+    if !(up is .None) { key.tell(up, b, rep.delay_ns != 0, mut evs) }
+    let out = ""
+    for ev in evs {
+        let PolledHotkeyEvent.Key { ev: raw } = ev else { continue }
+        assert matches_paste_last_binding(.Some(b), raw) == (raw is .KeyDown)
+        out.push(if raw is .KeyDown { "down@" } else { "up@" })
+        out.push("${raw_event_ts(raw) / TD_MS} ")
+    }
+    out.trim()
+}
+
+test "desktop: Paste Last waits to know whether it was tapped or held" {
+    let gnome = DesktopRepeat { delay_ns: 500 * TD_MS, gap_ns: 30 * TD_MS }
+    assert td_paste([(100, true)], gnome) == "down@100 up@100"
+    assert td_paste([(100, true), (160, false)], gnome) == "down@100 up@160"
+    assert td_paste([(100, true), (600, true), (630, true), (650, false)], gnome) == "down@100 up@650"
+    assert td_paste([(100, true), (600, true)], gnome) == "down@100 up@630"
+    // Nothing is known before the first repeat, so nothing is passed on.
+    let key = DesktopKey {}
+    let evs: Vec<PolledHotkeyEvent> = []
+    let edge = key.hear(true, 100 * TD_MS, gnome)
+    key.tell(edge, HotkeyBinding.paste_last_default(), true, mut evs)
+    assert evs.is_empty()
+    assert key.due(gnome) == .Some(850 * TD_MS)
+    assert td_paste([(100, true), (160, false)], DesktopRepeat {}) == "down@100 up@160"
+}
+
+test "desktop: only a dictation soon after the last one carries on from it" {
+    let key = DesktopKey {}
+    let _ = key.hear(true, 100_000 * TD_MS, DesktopRepeat {})
+    assert key.carries_on(200_000 * TD_MS)
+    let _ = key.hear(false, 160_000 * TD_MS, DesktopRepeat {})
+    assert key.carries_on(170_000 * TD_MS) && !key.carries_on(190_000 * TD_MS)
+}
+
+test "desktop: what each missing permission says, and its button" {
+    let p = PermissionsSnap { ax_ok: false, input_ok: false }
+    let cases: Vec<(PrivacyPane, DesktopGrant, str, str)> = [
+        (.InputMonitoring, DesktopGrant {}, "input group", ""),
+        (.InputMonitoring, DesktopGrant { watches: true }, "Your desktop asks first", "Allow"),
+        (.InputMonitoring, DesktopGrant { watches: true, keys: .Asking }, "window your desktop opened", "Ask Again"),
+        (.InputMonitoring, DesktopGrant { watches: true, keys: .Refused }, "turned the shortcut down", "Ask Again"),
+        (.InputMonitoring, DesktopGrant { watches: true, keys: .Allowed, no_keys: true }, "No keys are set", "Open Settings"),
+        (.Accessibility, DesktopGrant {}, "wtype or ydotool", ""),
+        (.Accessibility, DesktopGrant { pastes: true }, "paste for you", "Allow"),
+        (.Accessibility, DesktopGrant { pastes: true, gnome: true }, "Remote Desktop", "Allow"),
+        (.Accessibility, DesktopGrant { pastes: true, gnome: true, paste: .Asking }, "Allow Remote Interaction", "Ask Again"),
+        (.Accessibility, DesktopGrant { pastes: true, paste: .Refused }, "goes to the clipboard", "Ask Again"),
+    ]
+    for (pane, grant, says, want) in cases {
+        p.desktop = grant
+        let ask = privacy_pane_ask(pane, p, "Nyx", .Linux)
+        assert ask.why.contains(says)
+        assert ask.button == want
+    }
+}

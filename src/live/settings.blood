@@ -51,6 +51,7 @@ priv struct LiveSettings {
     perms: PermissionsSnap = PermissionsSnap {}
     perms_checked_ns: u64 = 0
     next_hotkey_retry_ns: u64 = 0
+    desktop: LiveDesktop = LiveDesktop {}
     /// Smoothed input peak for the Microphone row meter, and the bar count last drawn.
     mic_level: f32 = 0.0
     mic_bars_drawn: u64 = 0
@@ -308,6 +309,7 @@ priv fn load_live_startup_settings(
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto
             .None => ComputeDevice.Auto
         },
+        desktop: LiveDesktop { on: load_bool_setting(mut db, DESKTOP_SETTING, false) },
         caps_lock_dictation: load_bool_setting(mut db, "caps_lock_dictation", false),
         middle_mouse_dictation: load_bool_setting(mut db, "middle_mouse_dictation", false),
         ax_continuation_enabled: load_bool_setting(mut db, "ax_continuation_enabled", true),

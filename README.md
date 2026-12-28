@@ -26,7 +26,7 @@ downloaded until you click Update. A build you make yourself never checks.
   that suits your hardware. Every rewrite is checked against what you said. When a number, name or meaning
   seems to have changed, the model tries once more, and if that fails too, Nyx pastes your own words with
   basic cleanup. The check catches most changes, not all, so reread what matters.
-  English only for now, on Apple silicon and Linux.
+  English only for now, and not on Intel Macs.
 - **Names and tech words.** Spells them the way your vocabulary does. On macOS it also reads the names in
   the window you're typing in, and when you correct a word after a paste, it asks whether to remember it.
   It doesn't save the text it reads, and it adds no word without your yes.
@@ -40,8 +40,8 @@ What comes next is in the [roadmap](docs/ROADMAP.md).
 | Platform | State |
 |---|---|
 | macOS 15+, Apple silicon | Main platform. Builds, and passes the full test suite |
-| Linux x86_64 | Builds, and passes the full test suite. Live desktop use is untested |
-| Windows x86_64 | Inherited from upstream, untested here |
+| Windows x86_64 | Dictation and rewriting work, tested on a Windows 11 laptop. Meetings are untested |
+| Linux x86_64 | Dictation and rewriting work, tested on GNOME, KDE Plasma and Xfce. Meetings are untested |
 
 ## Build from source
 

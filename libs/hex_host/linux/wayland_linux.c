@@ -1,6 +1,6 @@
-// Optional libwayland-client dlopen bridge for mapping a compositor connector name
-// (e.g. "DP-1") to its 0-based wl_registry wl_output index (matching pkg/ui's
-// wayland_linux.c global order for wl_output version >= 2).
+// Optional libwayland-client dlopen bridge: tells whether the compositor has a layer shell, and
+// maps a connector name (e.g. "DP-1") to its 0-based wl_registry wl_output index (matching
+// pkg/ui's wayland_linux.c global order for wl_output version >= 2).
 // Zero hard link dependency and zero compile-time wayland-client.h requirement.
 #include "linux_util.h"
 #include <dlfcn.h>
@@ -63,6 +63,7 @@ typedef struct {
 typedef struct {
     HxWlApi     api;
     uint32_t    count;
+    bool        layer_shell;
     HxWlOutSlot slots[HX_WL_MAX_OUTPUTS];
 } HxWlScan;
 
@@ -105,7 +106,9 @@ static const HxWlOutputListener k_hx_wl_out_listener = {
 static void hx_wl_reg_global(void *d, void *reg, uint32_t name,
                              const char *iface, uint32_t ver) {
     HxWlScan *st = (HxWlScan *)d;
-    if (!st || !iface || strcmp(iface, "wl_output") != 0 || ver < 2u) return;
+    if (!st || !iface) return;
+    if (strcmp(iface, "zwlr_layer_shell_v1") == 0) st->layer_shell = true;
+    if (strcmp(iface, "wl_output") != 0 || ver < 2u) return;
     if (st->count >= HX_WL_MAX_OUTPUTS) return;
     uint32_t idx = st->count++;
     HxWlOutSlot *slot = &st->slots[idx];
@@ -145,51 +148,32 @@ static bool hx_wl_load_api(void *lib, HxWlApi *api) {
         && api->registry_iface && api->output_iface;
 }
 
-uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_len) {
-    if (!name || name_len == 0) return (uint64_t)UINT32_MAX;
-    char want[HX_WL_NAME_CAP];
-    if (!hx_copy_cstr(name, name_len, want, sizeof(want)) || want[0] == '\0') {
-        return (uint64_t)UINT32_MAX;
-    }
+// Walks the compositor's globals once. `want` may be NULL; `found` stays as it is without a match.
+static bool hx_wl_scan(const char *want, uint32_t *found, bool *layer_shell) {
     const char *wd = getenv("WAYLAND_DISPLAY");
-    if (!wd || wd[0] == '\0') return (uint64_t)UINT32_MAX;
-
+    if (!wd || wd[0] == '\0') return false;
     void *lib = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_LOCAL);
-    if (!lib) return (uint64_t)UINT32_MAX;
-
+    if (!lib) return false;
     HxWlScan st;
     memset(&st, 0, sizeof(st));
-    uint32_t found = UINT32_MAX;
-    if (!hx_wl_load_api(lib, &st.api)) {
-        dlclose(lib);
-        return (uint64_t)UINT32_MAX;
-    }
-
-    void *dpy = st.api.connect(NULL);
+    void *dpy = hx_wl_load_api(lib, &st.api) ? st.api.connect(NULL) : NULL;
     if (!dpy) {
         dlclose(lib);
-        return (uint64_t)UINT32_MAX;
+        return false;
     }
 
     void *reg = st.api.marshal_flags(dpy, HX_WL_DISPLAY_GET_REGISTRY, st.api.registry_iface,
                                      st.api.get_version(dpy), 0u, NULL);
-    bool ok = false;
-    if (reg && st.api.add_listener(reg, (void (**)(void))(uintptr_t)&k_hx_wl_reg_listener, &st) == 0) {
-        if (st.api.roundtrip(dpy) >= 0) {
-            ok = true;
-            if (st.count > 0u) {
-                ok = st.api.roundtrip(dpy) >= 0;
-            }
+    bool ok = reg && st.api.add_listener(reg, (void (**)(void))(uintptr_t)&k_hx_wl_reg_listener, &st) == 0
+        && st.api.roundtrip(dpy) >= 0
+        && (st.count == 0u || st.api.roundtrip(dpy) >= 0);
+    for (uint32_t i = 0u; ok && want && i < st.count; i++) {
+        if (st.slots[i].name[0] != '\0' && strcmp(st.slots[i].name, want) == 0) {
+            *found = i;
+            break;
         }
     }
-    if (ok) {
-        for (uint32_t i = 0u; i < st.count; i++) {
-            if (st.slots[i].name[0] != '\0' && strcmp(st.slots[i].name, want) == 0) {
-                found = i;
-                break;
-            }
-        }
-    }
+    *layer_shell = st.layer_shell;
     for (uint32_t i = 0u; i < st.count; i++) {
         void *out = st.slots[i].proxy;
         if (!out) continue;
@@ -203,5 +187,22 @@ uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_l
     if (reg) st.api.proxy_destroy(reg);
     st.api.disconnect(dpy);
     dlclose(lib);
-    return (uint64_t)found;
+    return ok;
+}
+
+uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_len) {
+    char want[HX_WL_NAME_CAP];
+    if (!name || name_len == 0 || !hx_copy_cstr(name, name_len, want, sizeof(want)) || !want[0]) {
+        return (uint64_t)UINT32_MAX;
+    }
+    uint32_t found = UINT32_MAX;
+    bool layer_shell = false;
+    return hx_wl_scan(want, &found, &layer_shell) ? (uint64_t)found : (uint64_t)UINT32_MAX;
+}
+
+int hx_wl_layer_shell(void) {
+    uint32_t found = UINT32_MAX;
+    bool layer_shell = false;
+    if (!hx_wl_scan(NULL, &found, &layer_shell)) return HX_LAYER_SHELL_UNKNOWN;
+    return layer_shell ? HX_LAYER_SHELL_PRESENT : HX_LAYER_SHELL_MISSING;
 }

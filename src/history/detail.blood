@@ -322,11 +322,12 @@ priv fn hd_format_bytes(bytes: i64) -> str {
 
 priv fn hd_meta_rows(entry: TranscriptEntry) -> Vec<(str, str)> {
     let rows: Vec<(str, str)> = []
-    rows.push(("Application", app_display_name(entry.app_bundle)))
+    let app = app_display_name(entry.app_bundle)
+    if !app.is_empty() { rows.push(("Application", app)) }
     let proc = if entry.cleanup_ms > 0 {
-        "Cleanup v3 · ${entry.cleanup_ms} ms"
+        "Cleaned up · ${entry.cleanup_ms} ms"
     } else if hd_has_raw_diff(entry) {
-        "Cleaned"
+        "Cleaned up"
     } else {
         "Direct"
     }

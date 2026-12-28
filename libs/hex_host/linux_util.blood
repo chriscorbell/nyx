@@ -31,8 +31,18 @@ priv shareable extern service LinuxShim {
     fn x11_active_window(mut app_out: [u8], mut title_out: [u8], mut meta_out: [i64]) -> u64 = "hex_mac_linux_x11_active_window"
     fn xtest_chord(ctrl: u64, shift: u64, keysym: u64) -> u64 = "hex_mac_linux_xtest_chord"
     fn portal_paste_available() -> u64 = "hex_mac_linux_portal_paste_available"
-    fn portal_chord(ctrl: u64, shift: u64, evdev_code: u64, keysym: u64) -> u64 = "hex_mac_linux_portal_chord"
+    fn portal_chord(ctrl: u64, shift: u64, evdev_code: u64, keysym: u64, settle_ms: u64) -> u64 = "hex_mac_linux_portal_chord"
+    fn portal_paste_ask() -> u64 = "hex_mac_linux_portal_paste_ask"
+    fn portal_paste_state() -> u64 = "hex_mac_linux_portal_paste_state"
+    fn shortcuts_offered() -> u64 = "hex_mac_linux_shortcuts_offered"
+    fn shortcuts_ask(dictate: [u8], paste: [u8]) -> u64 = "hex_mac_linux_shortcuts_ask"
+    fn shortcuts_state() -> u64 = "hex_mac_linux_shortcuts_state"
+    fn shortcuts_changes() -> u64 = "hex_mac_linux_shortcuts_changes"
+    fn shortcuts_keys(which: u64, mut out: [u8]) -> u64 = "hex_mac_linux_shortcuts_keys"
+    fn shortcuts_configure() -> u64 = "hex_mac_linux_shortcuts_configure"
     fn wayland_output_index(name: [u8]) -> u64 = "hex_mac_linux_wayland_output_index"
+    fn choose_windows() -> u64 = "hex_mac_linux_choose_windows"
+    fn pill_hover(hx: f32, hy: f32, hw: f32, hh: f32, end_width: f32, interactive: u64, mut out_xy: [f32]) -> u64 = "hex_mac_linux_pill_hover"
     fn now_ns() -> u64 = "hex_mac_now_ns"
     fn wake_ui() = "hex_mac_wake_ui"
 }
@@ -67,6 +77,8 @@ priv linear struct LinuxState {
     pb_change: i64
     pb_have_last: bool
     pb_last_hash: u64
+    /// Whether `wl-copy` knows `--sensitive`, once asked.
+    wl_copy_hides: Option<bool>
     dl: LinuxDlState
     dl_thread: Option<std.sys.Thread<()>>
     writer: Option<LinuxAsyncWriter>
@@ -77,6 +89,7 @@ priv fn linux_state_new() -> LinuxState {
         pb_change: 1,
         pb_have_last: false,
         pb_last_hash: 0,
+        wl_copy_hides: .None,
         dl: LinuxDlState {
             state: LINUX_DL_IDLE,
             job: 0,
@@ -258,11 +271,16 @@ priv fn linux_random_u64_impl() -> u64 needs { std.sys.Random } {
 // ---- Session, PATH, XDG, and filesystem helpers ----
 
 priv fn linux_is_wayland() -> bool needs { std.sys.Env } {
-    if std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some { return true }
+    if std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some || linux_windows_on_x11() { return true }
     match std.sys.Env.var("XDG_SESSION_TYPE") {
         .Some(st) => st == "wayland"
         .None => false
     }
+}
+
+/// Nyx's windows go through X11 in this Wayland session (`linux/windows_linux.c`).
+priv fn linux_windows_on_x11() -> bool needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("NYX_WAYLAND_DISPLAY") is .Some
 }
 
 priv fn linux_is_x11() -> bool needs { std.sys.Env } {
@@ -460,8 +478,15 @@ priv fn linux_spawn_detached(prog: str, args: [str]) -> bool
 {
     if prog.is_empty() { return false }
     if linux_has_cmd("setsid") {
-        let sargs: Vec<str> = Vec.with_capacity<str>(args.len() + 2)
+        let sargs: Vec<str> = Vec.with_capacity<str>(args.len() + 6)
         sargs.push("-f")
+        // Nyx's own windows may go through X11; the app it opens should use Wayland as usual.
+        if std.sys.Env.var_non_empty("NYX_WAYLAND_DISPLAY") is .Some(wd) {
+            sargs.push("env")
+            sargs.push("-u")
+            sargs.push("NYX_WAYLAND_DISPLAY")
+            sargs.push("WAYLAND_DISPLAY=${wd}")
+        }
         sargs.push(prog.clone())
         for a in args {
             sargs.push(a.clone())

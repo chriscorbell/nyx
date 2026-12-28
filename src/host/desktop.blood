@@ -1,0 +1,52 @@
+/// Asking a Wayland desktop to watch Nyx's shortcuts and press the paste keys (Linux only).
+namespace hex
+
+/// Settles how Nyx's windows reach the screen, and says whether the pill can be clicked there.
+/// Call it once, before the first window.
+priv fn host_choose_windows() -> bool needs { hex_host.HotkeyHost } {
+    hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_CHOOSE_WINDOWS) != 0 || !std.os.linux()
+}
+
+/// The answer so far, and a count that goes up when the keys change.
+priv fn host_desktop_state() -> u64 needs { hex_host.HotkeyHost } { hex_host.HotkeyHost.desktop_state() }
+
+/// Fills in what the desktop can be asked for.
+priv fn host_desktop_offers(mut g: DesktopGrant) needs { hex_host.HotkeyHost } {
+    let bits = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_OFFERS)
+    g.watches = (bits & hex_host.DESKTOP_OFFERS_SHORTCUTS) != 0
+    g.pastes = (bits & hex_host.DESKTOP_OFFERS_PASTE) != 0
+    g.gnome = (bits & hex_host.DESKTOP_OFFERS_GNOME) != 0
+}
+
+/// Lets the next listener ask, suggesting these keys.
+priv fn host_desktop_ask_keys(dictate: str, paste_last: str) needs { hex_host.HotkeyHost } {
+    let _ = hex_host.HotkeyHost.desktop_ask(dictate, paste_last)
+}
+
+/// The keys the user settled on, in the desktop's words.
+priv fn host_desktop_keys(which: DesktopShortcut) -> str needs { hex_host.HotkeyHost } {
+    hex_host.desktop_shortcut_keys(match which { .Dictate => 0, .PasteLast => 1 })
+}
+
+priv fn host_desktop_ask_paste() -> bool needs { hex_host.HotkeyHost } {
+    hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_ASK_PASTE) != 0
+}
+
+priv fn host_desktop_paste_answer() -> DesktopAnswer needs { hex_host.HotkeyHost } {
+    desktop_answer(hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_PASTE_ANSWER))
+}
+
+/// Opens the desktop's own page for Nyx's shortcuts.
+priv fn host_desktop_open_settings() -> bool needs { hex_host.HotkeyHost } {
+    hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_OPEN_SETTINGS) != 0
+}
+
+/// Puts Nyx in the app menu if it isn't there: the desktop only helps an app it knows.
+priv fn host_desktop_add_entry() -> bool needs { hex_host.HotkeyHost } {
+    hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_ADD_ENTRY) != 0
+}
+
+priv fn host_desktop_key_repeat() -> DesktopRepeat needs { hex_host.HotkeyHost } {
+    let packed = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_KEY_REPEAT)
+    DesktopRepeat { delay_ns: (packed >> 32) * NS_PER_MS, gap_ns: (packed & 0xFFFF_FFFF) * NS_PER_MS }
+}

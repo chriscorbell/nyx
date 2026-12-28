@@ -162,7 +162,12 @@ static void mock_handle_msg(MockPortal *mp, const MockDbus *m, void *conn, void 
     }
 
     char sender[HX_PORTAL_SENDER_CAP], htok[64], req_path[HX_PORTAL_OBJPATH_CAP];
-    if (m->msg_is_call(msg, HX_PORTAL_RD_IFACE, "CreateSession")) {
+    if (m->msg_is_call(msg, HX_PORTAL_HOST_IFACE, "Register")) {
+        void *ret = m->msg_new_ret(msg);
+        assert(m->conn_send(conn, ret, NULL));
+        db->msg_unref(ret);
+        db->conn_flush(conn);
+    } else if (m->msg_is_call(msg, HX_PORTAL_RD_IFACE, "CreateSession")) {
         HxPortalDbusIter it;
         assert(db->iter_init(msg, &it) && db->iter_arg_type(&it) == HX_DBUS_TYPE_ARRAY);
         mock_read_opts(db, &it, htok, sizeof(htok), NULL, NULL, NULL, NULL, 0, NULL);
@@ -260,27 +265,37 @@ static void mock_handle_msg(MockPortal *mp, const MockDbus *m, void *conn, void 
     }
 }
 
-static void *mock_portal_thread(void *arg) {
-    MockPortal *mp = (MockPortal *)arg;
+static void *mock_dbus_load(MockDbus *m) {
     void *lib = dlopen("libdbus-1.so.3", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
     assert(lib != NULL);
-    MockDbus m;
-    assert(hx_portal_dbus_bind(lib, &m.db));
-    assert(hx_portal_load_sym(lib, "dbus_bus_request_name", &m.req_name, sizeof(m.req_name)));
-    assert(hx_portal_load_sym(lib, "dbus_message_is_method_call", &m.msg_is_call, sizeof(m.msg_is_call)));
-    assert(hx_portal_load_sym(lib, "dbus_message_get_sender", &m.msg_get_sender, sizeof(m.msg_get_sender)));
-    assert(hx_portal_load_sym(lib, "dbus_message_new_method_return", &m.msg_new_ret, sizeof(m.msg_new_ret)));
-    assert(hx_portal_load_sym(lib, "dbus_message_new_error", &m.msg_new_err, sizeof(m.msg_new_err)));
-    assert(hx_portal_load_sym(lib, "dbus_message_new_signal", &m.msg_new_sig, sizeof(m.msg_new_sig)));
-    assert(hx_portal_load_sym(lib, "dbus_connection_send", &m.conn_send, sizeof(m.conn_send)));
+    assert(hx_portal_dbus_bind(lib, &m->db));
+    assert(hx_portal_load_sym(lib, "dbus_bus_request_name", &m->req_name, sizeof(m->req_name)));
+    assert(hx_portal_load_sym(lib, "dbus_message_is_method_call", &m->msg_is_call, sizeof(m->msg_is_call)));
+    assert(hx_portal_load_sym(lib, "dbus_message_get_sender", &m->msg_get_sender, sizeof(m->msg_get_sender)));
+    assert(hx_portal_load_sym(lib, "dbus_message_new_method_return", &m->msg_new_ret, sizeof(m->msg_new_ret)));
+    assert(hx_portal_load_sym(lib, "dbus_message_new_error", &m->msg_new_err, sizeof(m->msg_new_err)));
+    assert(hx_portal_load_sym(lib, "dbus_message_new_signal", &m->msg_new_sig, sizeof(m->msg_new_sig)));
+    assert(hx_portal_load_sym(lib, "dbus_connection_send", &m->conn_send, sizeof(m->conn_send)));
+    return lib;
+}
 
+// Takes the portal's name on the private bus.
+static void *mock_portal_conn(const MockDbus *m) {
     HxPortalDbusErr err;
-    m.db.err_init(&err);
-    void *conn = m.db.bus_get_private(HX_DBUS_BUS_SESSION, &err);
-    assert(conn && !m.db.err_is_set(&err));
-    m.db.conn_set_exit(conn, 0u);
-    assert(m.req_name(conn, HX_PORTAL_BUS_NAME, 0u, &err) == 1);
-    m.db.err_free(&err);
+    m->db.err_init(&err);
+    void *conn = m->db.bus_get_private(HX_DBUS_BUS_SESSION, &err);
+    assert(conn && !m->db.err_is_set(&err));
+    m->db.conn_set_exit(conn, 0u);
+    assert(m->req_name(conn, HX_PORTAL_BUS_NAME, 0u, &err) == 1);
+    m->db.err_free(&err);
+    return conn;
+}
+
+static void *mock_portal_thread(void *arg) {
+    MockPortal *mp = (MockPortal *)arg;
+    MockDbus m;
+    void *lib = mock_dbus_load(&m);
+    void *conn = mock_portal_conn(&m);
     atomic_store(&mp->ready, true);
 
     int seq = 0;
@@ -328,6 +343,11 @@ static void mock_reset_cfg(MockPortal *mp) {
     pthread_mutex_unlock(&mp->mu);
 }
 
+static void wait_for_paste(uint64_t want) {
+    for (int i = 0; i < 400 && hex_mac_linux_portal_paste_state() != want; i++) mock_sleep_ms(5);
+    assert(hex_mac_linux_portal_paste_state() == want);
+}
+
 static void test_portal_mock_live_dbus(void) {
     assert(getenv("DBUS_SESSION_BUS_ADDRESS") != NULL);
     char home[] = "/tmp/bh-portal-dbus-XXXXXX";
@@ -354,7 +374,7 @@ static void test_portal_mock_live_dbus(void) {
     // 1. Pointer-only backend (AvailableDeviceTypes = 2) -> unavailable.
     mp.avail_devices = 2u;
     assert(hex_mac_linux_portal_paste_available() == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     assert(mp.prop_avail_calls == 1 && mp.create_calls == 0);
     hx_portal_test_shutdown();
 
@@ -367,7 +387,7 @@ static void test_portal_mock_live_dbus(void) {
     assert(mp.prop_avail_calls == 1);
 
     uint64_t t0 = test_mono_ms();
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     uint64_t dt = test_mono_ms() - t0;
     assert(dt >= 550uLL && dt < 800uLL);
     for (int i = 0; i < 100 && !hx_portal_token_load(tok_path, tok, sizeof(tok)); i++) {
@@ -379,7 +399,7 @@ static void test_portal_mock_live_dbus(void) {
 
     // Reuse open session for Ctrl+Shift+V (GNOME -> NotifyKeyboardKeysym).
     mp.start_delay_ms = 0;
-    assert(hex_mac_linux_portal_chord(1, 1, 47, 0x0076) == 1);
+    assert(hex_mac_linux_portal_chord(1, 1, 47, 0x0076, 0) == 1);
     assert(mp.create_calls == 1 && mp.nkeys == 6);
     const int32_t want_ks[6] = { 0xffe3, 0xffe1, 0x0076, 0x0076, 0xffe1, 0xffe3 };
     const uint32_t want_st[6] = { 1, 1, 1, 0, 0, 0 };
@@ -394,7 +414,7 @@ static void test_portal_mock_live_dbus(void) {
     pthread_mutex_unlock(&mp.mu);
     atomic_store(&mp.emit_closed, true);
     mock_sleep_ms(40);
-    assert(hex_mac_linux_portal_chord(0, 0, 28, 0xff0d) == 1);
+    assert(hex_mac_linux_portal_chord(0, 0, 28, 0xff0d, 0) == 1);
     assert(mp.create_calls == 2 && mp.last_saw_persist && mp.last_persist_mode == 2u);
     assert(mp.last_saw_restore && strcmp(mp.last_restore, "tok-first-123") == 0);
     assert(mp.nkeys == 2 && mp.keys[0].key == 0xff0d && mp.keys[1].state == 0);
@@ -406,7 +426,7 @@ static void test_portal_mock_live_dbus(void) {
     mp.fail_notify_index = 2;
     int closes_before = mp.close_calls;
     pthread_mutex_unlock(&mp.mu);
-    assert(hex_mac_linux_portal_chord(1, 1, 47, 0x0076) == HX_PORTAL_CHORD_NOT_SENT);
+    assert(hex_mac_linux_portal_chord(1, 1, 47, 0x0076, 0) == HX_PORTAL_CHORD_NOT_SENT);
     assert(mp.nkeys == 6 && mp.close_calls == closes_before + 1);
     for (int i = 0; i < 6; i++) {
         assert(mp.keys[i].key == want_ks[i] && mp.keys[i].state == want_st[i]);
@@ -418,7 +438,7 @@ static void test_portal_mock_live_dbus(void) {
     mp.fail_notify_index = 4;
     closes_before = mp.close_calls;
     pthread_mutex_unlock(&mp.mu);
-    assert(hex_mac_linux_portal_chord(1, 1, 47, 0x0076) == HX_PORTAL_CHORD_AMBIGUOUS);
+    assert(hex_mac_linux_portal_chord(1, 1, 47, 0x0076, 0) == HX_PORTAL_CHORD_AMBIGUOUS);
     assert(mp.nkeys == 7 && mp.close_calls == closes_before + 1);
     hx_portal_test_shutdown();
 
@@ -428,7 +448,7 @@ static void test_portal_mock_live_dbus(void) {
     mp.alt_create_req_path = true;
     mp.sess_handle_as_objpath = true;
     hx_strlcpy(mp.next_restore_token, "tok-kde-1", sizeof(mp.next_restore_token));
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 1);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 1);
     assert(mp.nkeys == 4 && mp.keys[0].is_keycode && mp.keys[0].key == 29 &&
            mp.keys[1].key == 47 && mp.keys[2].key == 47 && mp.keys[3].key == 29);
     hx_portal_test_shutdown();
@@ -437,7 +457,7 @@ static void test_portal_mock_live_dbus(void) {
     mock_reset_cfg(&mp);
     mp.start_fail_if_token = true;
     hx_strlcpy(mp.next_restore_token, "tok-fresh-789", sizeof(mp.next_restore_token));
-    assert(hex_mac_linux_portal_chord(1, 0, 44, 0x007a) == 1);
+    assert(hex_mac_linux_portal_chord(1, 0, 44, 0x007a, 0) == 1);
     assert(mp.start_calls == 2 && strcmp(mp.first_restore, "tok-kde-1") == 0);
     assert(!mp.last_saw_restore);
     assert(hx_portal_token_load(tok_path, tok, sizeof(tok)) && strcmp(tok, "tok-fresh-789") == 0);
@@ -446,11 +466,11 @@ static void test_portal_mock_live_dbus(void) {
     // 5. User cancel (code 1): no retry, clears token, 60 s cooldown blocks probe & chord.
     mock_reset_cfg(&mp);
     mp.start_code = 1u;
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     assert(mp.start_calls == 1 && mp.close_calls == 1);
     assert(!hx_portal_token_load(tok_path, tok, sizeof(tok)));
     assert(hex_mac_linux_portal_paste_available() == 0);
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     assert(mp.create_calls == 1);
     hx_portal_test_shutdown();
 
@@ -458,23 +478,39 @@ static void test_portal_mock_live_dbus(void) {
     assert(hx_portal_token_save(tok_path, "tok-ignored-v1"));
     mock_reset_cfg(&mp);
     mp.version = 1u;
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 1);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 1);
     assert(!mp.last_saw_persist && !mp.last_saw_restore);
     hx_portal_test_shutdown();
 
     // 7. Start succeeds with devices=2 (no keyboard): denied + cooldown + session closed.
     mock_reset_cfg(&mp);
     mp.start_devices = 2u;
-    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
+    assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076, 0) == 0);
     assert(mp.close_calls == 1 && hex_mac_linux_portal_paste_available() == 0);
     hx_portal_test_shutdown();
+
+    // 8. Asked during setup: a no is known at once and can be asked again, and a yes is kept.
+    mock_reset_cfg(&mp);
+    (void)unlink(tok_path);
+    mp.start_code = 1u;
+    assert(hex_mac_linux_portal_paste_state() == HX_PASTE_UNASKED);
+    assert(hex_mac_linux_portal_paste_ask() == 1);
+    wait_for_paste(HX_PASTE_REFUSED);
+    hx_portal_test_shutdown();
+    mock_reset_cfg(&mp);
+    hx_strlcpy(mp.next_restore_token, "tok-asked", sizeof(mp.next_restore_token));
+    assert(hex_mac_linux_portal_paste_ask() == 1);
+    wait_for_paste(HX_PASTE_ALLOWED);
+    assert(mp.nkeys == 0);
+    hx_portal_test_shutdown();
+    assert(hex_mac_linux_portal_paste_state() == HX_PASTE_ALLOWED);
 
     atomic_store(&mp.stop, true);
     assert(pthread_join(th, NULL) == 0);
     pthread_mutex_destroy(&mp.mu);
     (void)unlink(tok_path);
     assert(rmdir(home) == 0);
-    printf("ok: live dbus-daemon mock RemoteDesktop portal suite passed (7 scenarios)\n");
+    printf("ok: live dbus-daemon mock RemoteDesktop portal suite passed (8 scenarios)\n");
 }
 
 #endif

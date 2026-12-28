@@ -53,9 +53,14 @@ uint64_t hx_write_utf8(const char *s, uint8_t *out, uint64_t cap) {
 
 // ---- Session & subprocess helpers ----
 
-bool hx_is_wayland(void) {
+const char *hx_wayland_display(void) {
     const char *wd = getenv("WAYLAND_DISPLAY");
-    if (wd && wd[0] != '\0') return true;
+    if (!wd || !wd[0]) wd = getenv(HX_WAYLAND_BEHIND_X11);
+    return wd && wd[0] ? wd : NULL;
+}
+
+bool hx_is_wayland(void) {
+    if (hx_wayland_display()) return true;
     const char *st = getenv("XDG_SESSION_TYPE");
     return st && strcmp(st, "wayland") == 0;
 }

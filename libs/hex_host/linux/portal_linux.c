@@ -19,44 +19,8 @@
 #include <time.h>
 #include <unistd.h>
 
-static uint64_t hx_portal_mono_ns(void) {
-    struct timespec ts = { 0, 0 };
-    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000uLL + (uint64_t)ts.tv_nsec;
-}
-
-static struct timespec hx_portal_ns_to_ts(uint64_t ns) {
-    return (struct timespec){
-        .tv_sec = (time_t)(ns / 1000000000uLL),
-        .tv_nsec = (long)(ns % 1000000000uLL),
-    };
-}
-
-// ---- Lazy libdbus-1.so.3 loader (kept resident via RTLD_NODELETE) ----
-
-static pthread_once_t g_dbus_once = PTHREAD_ONCE_INIT;
-static HxPortalDbus   g_dbus;
-static bool           g_dbus_ok = false;
-
-static void hx_portal_dbus_init_once(void) {
-    void *lib = dlopen("libdbus-1.so.3", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
-    if (!lib) return;
-    if (hx_portal_dbus_bind(lib, &g_dbus)) {
-        g_dbus_ok = true;
-    } else {
-        dlclose(lib);
-    }
-}
-
-static const HxPortalDbus *hx_portal_dbus(void) {
-    (void)pthread_once(&g_dbus_once, hx_portal_dbus_init_once);
-    return g_dbus_ok ? &g_dbus : NULL;
-}
-
 static bool hx_portal_env_ready(void) {
-    if (!hx_is_wayland()) return false;
-    const char *wd = getenv("WAYLAND_DISPLAY");
-    if (!wd || !wd[0]) return false;
+    if (!hx_wayland_display()) return false;
     return hx_portal_has_session_bus(getenv("DBUS_SESSION_BUS_ADDRESS"),
                                      getenv("XDG_RUNTIME_DIR"));
 }
@@ -77,6 +41,8 @@ static uint64_t             g_probe_expires_ns = 0;
 static atomic_uint_fast64_t g_cooldown_until_ns = 0;
 static atomic_bool          g_session_open_flag = false;
 static atomic_bool          g_stop_flag = false;
+static atomic_bool          g_ask_flag = false;   // open a session now, so the user is asked during setup
+static atomic_uint          g_ask_state = HX_PASTE_UNASKED;
 
 static void hx_portal_set_cooldown(uint64_t dur_ns) {
     atomic_store_explicit(&g_cooldown_until_ns, hx_portal_mono_ns() + dur_ns,
@@ -89,36 +55,6 @@ static bool hx_portal_in_cooldown(uint64_t now_ns) {
 }
 
 // ---- RemoteDesktop session (owned exclusively by the worker thread) ----
-
-typedef struct {
-    const HxPortalDbus *db;
-    void               *conn;
-    char                sender[HX_PORTAL_SENDER_CAP];
-    char                handle[HX_PORTAL_OBJPATH_CAP];
-    uint32_t            next_tok;
-    bool                open;
-    bool                keep_open;
-    bool                prompted;
-    uint64_t            last_used_ns;
-    uint64_t            focus_ready_ns;
-} HxPortalSession;
-
-static void hx_portal_next_token(HxPortalSession *s, char *out, size_t cap) {
-    s->next_tok++;
-    (void)snprintf(out, cap, "hex%ld_%u", (long)getpid(), s->next_tok);
-}
-
-static void hx_portal_close_handle(const HxPortalDbus *db, void *conn, const char *handle) {
-    if (!db || !conn || !handle[0] || !db->conn_is_connected(conn)) return;
-    void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, handle, HX_PORTAL_SESS_IFACE, "Close");
-    if (!msg) return;
-    HxPortalDbusErr err;
-    db->err_init(&err);
-    void *reply = db->conn_send_block(conn, msg, HX_PORTAL_CLOSE_TIMEOUT_MS, &err);
-    db->msg_unref(msg);
-    db->err_free(&err);
-    if (reply) db->msg_unref(reply);
-}
 
 static void hx_portal_session_teardown(HxPortalSession *s, bool send_close) {
     if (s->db && s->conn) {
@@ -136,6 +72,10 @@ static void hx_portal_session_teardown(HxPortalSession *s, bool send_close) {
     s->prompted = false;
     s->focus_ready_ns = 0;
     atomic_store_explicit(&g_session_open_flag, false, memory_order_release);
+}
+
+static bool hx_portal_stopped(const HxPortalSession *s) {
+    return atomic_load_explicit(s->stop ? s->stop : &g_stop_flag, memory_order_acquire);
 }
 
 static void hx_portal_check_closed_sig(HxPortalSession *s, void *msg) {
@@ -165,17 +105,8 @@ static void hx_portal_session_drain(HxPortalSession *s) {
     }
 }
 
-static bool hx_portal_match_rule(const char *path, char *out, size_t cap) {
-    if (!hx_portal_objpath_valid(path)) return false;
-    int n = snprintf(out, cap,
-                     "type='signal',sender='%s',interface='%s',member='Response',path='%s'",
-                     HX_PORTAL_BUS_NAME, HX_PORTAL_REQ_IFACE, path);
-    return n > 0 && (size_t)n < cap;
-}
-
-// Sends `msg` (taking ownership) and waits for its Request::Response signal.
-static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
-                              const char *handle_tok, int timeout_ms, HxPortalResponse *resp) {
+bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
+                       const char *handle_tok, int timeout_ms, HxPortalResponse *resp) {
     if (!msg) {
         fprintf(stderr, "nyx: portal: step=%s err=build_failed\n", method);
         return false;
@@ -244,7 +175,7 @@ static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
     }
 
     bool got = false;
-    while (ok && !got && !atomic_load_explicit(&g_stop_flag, memory_order_acquire)) {
+    while (ok && !got && !hx_portal_stopped(s)) {
         // Drain queued messages first: send_with_reply_and_block queues incoming signals.
         void *m;
         while ((m = db->conn_pop(s->conn)) != NULL) {
@@ -277,7 +208,7 @@ static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
         if (has_rule2) db->bus_remove_match(s->conn, rule2, NULL);
         db->conn_flush(s->conn);
     }
-    if (!got && !atomic_load_explicit(&g_stop_flag, memory_order_acquire)) {
+    if (!got && !hx_portal_stopped(s)) {
         fprintf(stderr, "nyx: portal: step=%s err=%s\n", method,
                 fail_err[0] ? fail_err : "failed");
     }
@@ -423,6 +354,8 @@ static bool hx_portal_session_open(HxPortalSession *s) {
         hx_portal_set_cooldown(HX_PORTAL_ERR_COOLDOWN_NS);
         return false;
     }
+    // Its dialog then says Nyx, and the answer is kept for Nyx.
+    (void)hx_portal_register(db, s->conn, HX_PORTAL_APP_ID, HX_PORTAL_CALL_TIMEOUT_MS);
     HxPortalDbusErr err;
     db->err_init(&err);
     db->bus_add_match(s->conn,
@@ -508,7 +441,7 @@ typedef struct {
     bool     shift;
     uint32_t evdev_code;
     uint32_t keysym;
-    bool     is_paste;
+    uint64_t settle_ns;
     bool     in_flight;
     bool     done;
     uint64_t result;
@@ -548,6 +481,15 @@ static void *hx_portal_worker(void *arg) {
     pthread_mutex_lock(&g_mu);
     for (;;) {
         if (atomic_load_explicit(&g_stop_flag, memory_order_acquire)) break;
+        if (atomic_exchange_explicit(&g_ask_flag, false, memory_order_acq_rel)) {
+            pthread_mutex_unlock(&g_mu);
+            atomic_store_explicit(&g_cooldown_until_ns, 0, memory_order_release);
+            bool yes = sess.open || hx_portal_session_open(&sess);
+            atomic_store_explicit(&g_ask_state, yes ? HX_PASTE_ALLOWED : HX_PASTE_REFUSED, memory_order_release);
+            hex_mac_wake_ui();
+            pthread_mutex_lock(&g_mu);
+            continue;
+        }
         if (g_req.id == 0 || g_req.done) {
             if (sess.open && !sess.keep_open) {
                 uint64_t idle_at = sess.last_used_ns + HX_PORTAL_IDLE_NS;
@@ -570,7 +512,7 @@ static void *hx_portal_worker(void *arg) {
         pthread_mutex_unlock(&g_mu);
 
         if (sess.open) hx_portal_session_drain(&sess);
-        uint64_t settle_ns = req.is_paste ? HX_PORTAL_CLIPBOARD_SETTLE_NS : 0;
+        uint64_t settle_ns = req.settle_ns;
         if (!sess.open) {
             uint64_t began_ns = hx_portal_mono_ns();
             if (!hx_portal_session_open(&sess)) {
@@ -581,11 +523,8 @@ static void *hx_portal_worker(void *arg) {
             uint64_t elapsed = hx_portal_mono_ns() - began_ns;
             if (sess.prompted) {
                 settle_ns = HX_PORTAL_FOCUS_SETTLE_NS;
-            } else if (req.is_paste) {
-                settle_ns = elapsed < HX_PORTAL_CLIPBOARD_SETTLE_NS
-                                ? (HX_PORTAL_CLIPBOARD_SETTLE_NS - elapsed) : 0;
             } else {
-                settle_ns = 0;
+                settle_ns = elapsed < settle_ns ? settle_ns - elapsed : 0;
             }
         } else if (sess.focus_ready_ns != 0) {
             uint64_t now = hx_portal_mono_ns();
@@ -642,6 +581,42 @@ static void *hx_portal_worker(void *arg) {
     return NULL;
 }
 
+static bool hx_portal_start_worker_locked(void) {
+    if (g_worker_started) return true;
+    atomic_store_explicit(&g_stop_flag, false, memory_order_release);
+    g_worker_started = pthread_create(&g_worker_th, NULL, hx_portal_worker, NULL) == 0;
+    return g_worker_started;
+}
+
+// Asks the user now whether Nyx may paste, rather than in the middle of the first dictation.
+uint64_t hex_mac_linux_portal_paste_ask(void) {
+    if (hex_mac_linux_portal_paste_available() == 0) return 0;
+    (void)pthread_once(&g_sync_once, hx_portal_sync_init_once);
+    pthread_mutex_lock(&g_mu);
+    bool ok = hx_portal_start_worker_locked();
+    if (ok) {
+        atomic_store_explicit(&g_ask_state, HX_PASTE_ASKING, memory_order_release);
+        atomic_store_explicit(&g_ask_flag, true, memory_order_release);
+        (void)pthread_cond_broadcast(&g_cond);
+    }
+    pthread_mutex_unlock(&g_mu);
+    return ok ? 1u : 0u;
+}
+
+// How far the user's answer has come (HxPasteState); a kept answer counts across launches.
+uint64_t hex_mac_linux_portal_paste_state(void) {
+    char path[PATH_MAX], tok[HX_PORTAL_TOKEN_MAX + 1u];
+    bool kept = atomic_load_explicit(&g_session_open_flag, memory_order_acquire);
+    if (!kept && hx_portal_token_path_from_env(getenv("NYX_HOME"), getenv("XDG_STATE_HOME"),
+                                               getenv("HOME"), path, sizeof(path))) {
+        kept = hx_portal_token_load(path, tok, sizeof(tok));
+        explicit_bzero(tok, sizeof(tok));
+    }
+    if (kept) return HX_PASTE_ALLOWED;
+    unsigned st = atomic_load_explicit(&g_ask_state, memory_order_acquire);
+    return st == HX_PASTE_ALLOWED ? HX_PASTE_UNASKED : st;
+}
+
 uint64_t hex_mac_linux_portal_paste_available(void) {
     if (!hx_portal_env_ready()) return 0;
     uint64_t now = hx_portal_mono_ns();
@@ -693,7 +668,7 @@ uint64_t hex_mac_linux_portal_paste_available(void) {
 }
 
 uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
-                                    uint64_t evdev_code, uint64_t keysym) {
+                                    uint64_t evdev_code, uint64_t keysym, uint64_t settle_ms) {
     if ((evdev_code == 0 && keysym == 0) ||
         evdev_code > (uint64_t)INT32_MAX || keysym > (uint64_t)INT32_MAX) {
         return 0;
@@ -704,13 +679,9 @@ uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
 
     (void)pthread_once(&g_sync_once, hx_portal_sync_init_once);
     pthread_mutex_lock(&g_mu);
-    if (!g_worker_started) {
-        atomic_store_explicit(&g_stop_flag, false, memory_order_release);
-        if (pthread_create(&g_worker_th, NULL, hx_portal_worker, NULL) != 0) {
-            pthread_mutex_unlock(&g_mu);
-            return 0;
-        }
-        g_worker_started = true;
+    if (!hx_portal_start_worker_locked()) {
+        pthread_mutex_unlock(&g_mu);
+        return 0;
     }
 
     struct timespec abs_dl = hx_portal_ns_to_ts(deadline_ns);
@@ -730,8 +701,8 @@ uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
         .shift = shift != 0,
         .evdev_code = (uint32_t)evdev_code,
         .keysym = (uint32_t)keysym,
-        .is_paste = (ctrl != 0) &&
-                    (evdev_code == HX_PORTAL_EVDEV_V || keysym == HX_PORTAL_XK_V),
+        // The text is on the clipboard already; the desktop may still be passing it on.
+        .settle_ns = (settle_ms < 1000 ? settle_ms : 1000) * 1000000uLL,
         .deadline_ns = deadline_ns,
     };
     (void)pthread_cond_broadcast(&g_cond);
@@ -795,4 +766,6 @@ void hx_portal_test_shutdown(void) {
     pthread_mutex_unlock(&g_probe_mu);
     atomic_store_explicit(&g_cooldown_until_ns, 0, memory_order_release);
     atomic_store_explicit(&g_session_open_flag, false, memory_order_release);
+    atomic_store_explicit(&g_ask_flag, false, memory_order_release);
+    atomic_store_explicit(&g_ask_state, HX_PASTE_UNASKED, memory_order_release);
 }

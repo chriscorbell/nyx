@@ -1,0 +1,164 @@
+/// Shortcuts and pasting through a Wayland desktop: asking once, keeping up with the answer, and
+/// passing on what it hears. `src/hotkey/desktop.blood` has the rules, this has the wiring.
+namespace hex
+
+/// Saved once the user said yes, so later launches only pick the shortcuts up again.
+priv const DESKTOP_SETTING: str = "desktop_shortcuts"
+/// A desktop that was only just told about Nyx may need a moment to notice.
+priv const DESKTOP_ENTRY_TRIES: u64 = 4
+priv const DESKTOP_ENTRY_WAIT_NS: u64 = 700_000_000
+/// How often to look for a desktop that can help, when none answered so far.
+priv const DESKTOP_PROBES: u64 = 5
+
+pub struct LiveDesktop {
+    /// The user said yes once.
+    on: bool = false
+    grant: DesktopGrant = DesktopGrant {}
+    /// Start a new listener from this time on, which is what asks.
+    ask_at_ns: Option<u64> = .None
+    entry_tries: u64 = 0
+    probes: u64 = 0
+    /// A shortcut was pressed, so it has keys even if the desktop named none.
+    heard: bool = false
+    seen: u64 = 0
+    rep: DesktopRepeat = DesktopRepeat {}
+    dictate: DesktopKey = DesktopKey {}
+    paste_last: DesktopKey = DesktopKey {}
+}
+
+/// The desktop's listener looks after itself while it asks and once it's bound.
+@budget(max_heap_allocs: 0)
+pub fn LiveDesktop.listens(d: LiveDesktop) -> bool { d.grant.keys is .Asking || d.grant.keys is .Allowed }
+
+/// When a key counts as let go if the desktop stays quiet.
+pub fn LiveDesktop.next_deadline_ns(d: LiveDesktop) -> Option<u64> {
+    let a = d.dictate.due(d.rep)
+    let b = d.paste_last.due(d.rep)
+    if a is .Some(x) && b is .Some(y) { return .Some(if x < y { x } else { y }) }
+    if a is .Some { a } else { b }
+}
+
+/// Suggests the shortcuts in use, or ones a desktop can watch.
+priv fn desktop_suggest(ls: LiveSettings) needs { hex_host.HotkeyHost } {
+    let paste = match ls.paste_last_binding {
+        .Some(b) => desktop_trigger(b) ?? DESKTOP_PASTE_LAST
+        .None => ""
+    }
+    host_desktop_ask_keys(desktop_trigger(ls.binding) ?? DESKTOP_DICTATE, paste)
+}
+
+/// The user pressed "Allow": asks for whatever is missing, the shortcuts first.
+priv fn desktop_allow(mut ls: LiveSettings, now_ns: u64) needs { hex_host.HotkeyHost } {
+    let g = ls.perms.desktop
+    ls.perms_checked_ns = 0
+    if !ls.perms.input_ok && g.watches {
+        if g.no_keys {
+            let _ = host_desktop_open_settings()
+            return
+        }
+        let _ = host_desktop_add_entry()
+        desktop_suggest(ls)
+        ls.desktop.entry_tries = 1
+        ls.desktop.ask_at_ns = .Some(now_ns)
+        ls.desktop.grant.keys = .Asking
+        return
+    }
+    if !ls.perms.ax_ok && g.pastes {
+        let _ = host_desktop_add_entry()
+        let _ = host_desktop_ask_paste()
+    }
+}
+
+/// Looks at what the desktop can do and what it was allowed so far.
+priv fn desktop_refresh(mut d: LiveDesktop, ax_ok: bool) -> DesktopGrant needs { hex_host.HotkeyHost } {
+    if !(d.grant.watches && d.grant.pastes) && d.probes < DESKTOP_PROBES {
+        d.probes += 1
+        host_desktop_offers(mut d.grant)
+    }
+    if d.grant.pastes { d.grant.paste = if ax_ok { .Allowed } else { host_desktop_paste_answer() } }
+    d.grant
+}
+
+/// Follows the desktop's answer. Runs on every pass of the loop, so it only reads one number
+/// while nothing changes.
+priv fn desktop_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
+    needs { hex_host.HotkeyHost, std.sys.Fs }
+{
+    let raw = host_desktop_state()
+    if raw == app.settings.desktop.seen { return }
+    app.settings.desktop.seen = raw
+    let answer = desktop_answer(raw & 0xFF)
+    if answer is .NoEntry && app.settings.desktop.entry_tries < DESKTOP_ENTRY_TRIES {
+        app.settings.desktop.entry_tries += 1
+        desktop_suggest(app.settings)
+        app.settings.desktop.ask_at_ns = .Some(now_ns + DESKTOP_ENTRY_WAIT_NS)
+        return
+    }
+    app.settings.desktop.grant.keys = answer
+    if answer is .Allowed {
+        desktop_take_keys(mut app.settings, app.machine.is_active())
+        desktop_remember(mut app.settings, true, mut db)
+    } else if answer is .Refused {
+        // Asking again at the next start would be nagging.
+        desktop_remember(mut app.settings, false, mut db)
+    }
+    app.settings.perms_checked_ns = 0
+    app.history.dirty = true
+}
+
+priv fn desktop_remember(mut ls: LiveSettings, yes: bool, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    if ls.desktop.on == yes { return }
+    ls.desktop.on = yes
+    save_bool_setting(mut db, DESKTOP_SETTING, yes)
+}
+
+/// Shows and matches the keys the user settled on. They aren't saved: the desktop keeps them.
+priv fn desktop_take_keys(mut ls: LiveSettings, active: bool) needs { hex_host.HotkeyHost } {
+    let keys = host_desktop_keys(.Dictate)
+    let named = desktop_binding(keys, ls.binding.mode, KEY_DESKTOP)
+    ls.desktop.grant.no_keys = named is .None && !ls.desktop.heard
+    ls.binding = named ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP), mode: ls.binding.mode }
+    ls.matcher = HotkeyMatcher.synced(ls.binding, active)
+    sync_matcher_flags(mut ls)
+    ls.paste_last_binding = desktop_binding(host_desktop_keys(.PasteLast), .Tap, KEY_DESKTOP_PASTE)
+    ls.desktop.rep = host_desktop_key_repeat()
+}
+
+/// Puts plain key presses in the place of what the desktop reported, and adds the releases it
+/// never mentioned.
+priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>, now_ns: u64) -> Vec<PolledHotkeyEvent> {
+    let out: Vec<PolledHotkeyEvent> = []
+    let rep = ls.desktop.rep
+    let unsure = rep.delay_ns != 0
+    let pb = ls.paste_last_binding ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP_PASTE), mode: .Tap }
+    for pev in polled {
+        let PolledHotkeyEvent.Desktop { which, pressed, t_ns } = pev else {
+            out.push(pev)
+            continue
+        }
+        if !ls.desktop.heard {
+            ls.desktop.heard = true
+            if ls.desktop.grant.no_keys { ls.perms_checked_ns = 0 }
+            ls.desktop.grant.no_keys = false
+        }
+        if which is .Dictate {
+            if pressed && !ls.desktop.dictate.carries_on(t_ns) { out.push(.Key { ev: .PointerDown { t_ns } }) }
+            let edge = ls.desktop.dictate.hear(pressed, t_ns, rep)
+            ls.desktop.dictate.tell(edge, ls.binding, false, mut out)
+        } else {
+            let edge = ls.desktop.paste_last.hear(pressed, t_ns, rep)
+            ls.desktop.paste_last.tell(edge, pb, unsure, mut out)
+        }
+    }
+    let up = ls.desktop.dictate.settle(now_ns, rep)
+    if !(up is .None) { ls.desktop.dictate.tell(up, ls.binding, false, mut out) }
+    let paste_up = ls.desktop.paste_last.settle(now_ns, rep)
+    if !(paste_up is .None) { ls.desktop.paste_last.tell(paste_up, pb, unsure, mut out) }
+    out
+}
+
+/// The keys are changed where they're kept.
+priv fn desktop_open_settings(mut app: LiveRuntime) needs { hex_host.HotkeyHost } {
+    app.history.status_note = if host_desktop_open_settings() { "" } else { "Change it in your desktop's keyboard settings" }
+    app.history.dirty = true
+}

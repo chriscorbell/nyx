@@ -14,9 +14,14 @@ pub fn OnbLogin.of(snap: SettingsSnap) -> OnbLogin {
     if !snap.login_available { .Hidden } else if snap.login_enabled { .On } else { .Off }
 }
 
-priv fn onb_tray_name() -> str { if std.os.macos() { "menu bar" } else { "system tray" } }
+/// Where the app is while no window is open. Plain GNOME has no tray to point at.
+priv fn onb_home() -> str {
+    if std.os.macos() { "in your menu bar" } else if std.os.linux() { "in the background" } else { "in your system tray" }
+}
 
-priv fn onb_home_label() -> str { "Lives quietly in your ${onb_tray_name()}" }
+priv fn onb_home_label() -> str {
+    if std.os.linux() { "Open Nyx again to get to Settings" } else { "Lives quietly ${onb_home()}" }
+}
 
 priv fn OnbLogin.question(l: OnbLogin, brand: str) -> str {
     let when = if std.os.macos() { "when your Mac starts" } else { "when you sign in" }
@@ -27,7 +32,7 @@ priv fn OnbLogin.button(l: OnbLogin) -> str { if l is .On { "Launches at login" 
 
 priv fn OnbLogin.aside(l: OnbLogin, verb: str) -> str {
     if l is .On { return "It'll be there before your coffee is." }
-    "It's tiny. It naps in your ${onb_tray_name()} until you ${std.text.lower(verb)} the key."
+    "It's tiny. It naps ${onb_home()} until you ${std.text.lower(verb)} the key."
 }
 
 /// The top of each part of the page, and its buttons.

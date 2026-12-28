@@ -79,7 +79,7 @@ pub fn OnboardingState.captures_practice(s: OnboardingState) -> bool {
 /// Whether Accessibility (or Linux shortcuts and paste) is granted, or skipped on Linux.
 @budget(max_heap_allocs: 0)
 pub fn OnboardingState.ax_satisfied(s: OnboardingState, env: OnboardingEnv) -> bool {
-    env.perms.ax_ok || (std.os.linux() && s.ax_skipped)
+    if std.os.linux() { s.ax_skipped || (env.perms.ax_ok && env.perms.input_ok) } else { env.perms.ax_ok }
 }
 
 /// Whether every required permission is granted, or skipped on Linux.

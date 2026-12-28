@@ -440,10 +440,10 @@ test "onboarding: skipping Accessibility is Linux-only and does not bounce back"
         s.wait(ready_env, 2.0, mut now)
         assert s.step == .TryIt
 
-        // When auto-paste is ready, missing input_ok alone does not gate onboarding.
+        // Pasting alone isn't enough: without a shortcut there's nothing to practice.
         let no_input = OnboardingEnv { perms: PermissionsSnap { mic_ok: true, ax_ok: true, input_ok: false }, ..ready_env }
         s.begin(.Accessibility, no_input, models, models[0].path, false)
-        assert s.step == .TryIt
+        assert s.step == .Accessibility
     } else {
         assert !s.ax_skipped && !s.ax_satisfied(env) && !s.perms_satisfied(env)
         assert s.step == .Accessibility

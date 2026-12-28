@@ -112,7 +112,7 @@ test "guide: every page says what it is for" {
         "Switch on Nyx in ${settings_name}|Open"
     }
     let chat_label = if std.os.macos() { "iMessage" } else { "Messages" }
-    let tray = if std.os.macos() { "menu bar" } else { "system tray" }
+    let home = onb_home_label()
     let start_when = if std.os.macos() { "when your Mac starts" } else { "when you sign in" }
     let pages: [(str, f32, str); 21] = [
         ("onboarding", SETTLED, "Setting up Nyx|Downloading|English|speech model|8%|43 of 541 MB|Nyx hears you on this computer. Your voice never leaves it."),
@@ -134,7 +134,7 @@ test "guide: every page says what it is for" {
         ("onboarding-try", 0.5, "With Nyx|Hold|${opt_key}|and answer the one that's lit.|Done|Skip|The mic is on only while you hold ${opt_key}."),
         ("onboarding-try", SETTLED, "Sam next door|are you near the store? could you grab some milk|${chat_label}|Not recording"),
         ("onboarding-try-tap", SETTLED, "Rather not hold it? Tap to start, tap again to stop.|Use tap to start"),
-        ("onboarding-ready", SETTLED, "Nyx is ready|Hold|${opt_key}|anywhere, then talk.|Lives quietly in your ${tray}|Open Nyx ${start_when}?|Launch at login|Try again|Start using Nyx|Qwen3.5 4B is still downloading. Nyx uses basic cleanup until it's here."),
+        ("onboarding-ready", SETTLED, "Nyx is ready|Hold|${opt_key}|anywhere, then talk.|${home}|Open Nyx ${start_when}?|Launch at login|Try again|Start using Nyx|Qwen3.5 4B is still downloading. Nyx uses basic cleanup until it's here."),
         ("onboarding-ready-login", SETTLED, "Nyx opens ${start_when}.|Launches at login|It'll be there before your coffee is."),
     ]
     let missing = ""
@@ -269,15 +269,20 @@ test "guide: every button does what it says" {
         let joined = ""
         for seen in onb_test_draw(mut fb, ax_st, ax_snap) { joined.push("${seen.text} ") }
         assert !joined.contains("Switch on Nyx in Settings")
-        assert joined.contains("Auto-paste uses the RemoteDesktop portal, wtype, or ydotool. Without one, text is copied to the clipboard.")
+        assert joined.contains("Needs wtype or ydotool.")
+        assert ax_st.press(ax_snap, mut fb, "Skip for now", false) == .Onboarding { act: .Skip }
+        ax_snap.perms.desktop = DesktopGrant { watches: true, pastes: true }
+        assert ax_st.press(ax_snap, mut fb, "Allow", false) == .Onboarding { act: .Grant { pane: .Accessibility } }
         ax_snap.perms.input_ok = false
-        let both = ""
-        for seen in onb_test_draw(mut fb, ax_st, ax_snap) { both.push("${seen.text} ") }
-        assert both.contains("Add your user to the input group and log back in for Wayland shortcuts. Auto-paste uses the RemoteDesktop portal, wtype, or ydotool.")
+        ax_snap.perms.desktop.keys = .Asking
+        assert ax_st.press(ax_snap, mut fb, "Ask Again", false) == .Onboarding { act: .Grant { pane: .Accessibility } }
+        ax_snap.perms.desktop = DesktopGrant {}
         ax_snap.perms.ax_ok = true
         let input_only = ""
         for seen in onb_test_draw(mut fb, ax_st, ax_snap) { input_only.push("${seen.text} ") }
-        assert input_only.contains("Add your user to the input group and log back in for global shortcuts on Wayland.")
+        assert input_only.contains("Add your user to the input group")
+        assert ax_st.press(ax_snap, mut fb, "Skip for now", false) == .Onboarding { act: .Skip }
+        ax_snap.perms.input_ok = true
         assert ax_st.lacks(ax_snap, mut fb, "Skip for now") != ""
         assert ax_st.press(ax_snap, mut fb, "Skip for now", false) == .None
     } else {

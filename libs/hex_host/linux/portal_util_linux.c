@@ -1,14 +1,79 @@
-// Pure validation, path, chord-building, and atomic 0600 restore-token storage
+// The libdbus loader, plus pure validation, path, chord-building, and atomic 0600 restore-token storage
 // helpers for libs/hex_host/linux/portal_linux.c. Never logs token contents.
 #include "linux_util.h"
 #include "portal_linux.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+// ---- Lazy libdbus-1.so.3 loader (kept resident via RTLD_NODELETE) ----
+
+static pthread_once_t g_dbus_once = PTHREAD_ONCE_INIT;
+static HxPortalDbus   g_dbus;
+static bool           g_dbus_ok = false;
+
+static void hx_portal_dbus_init_once(void) {
+    void *lib = dlopen("libdbus-1.so.3", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
+    if (!lib) return;
+    if (hx_portal_dbus_bind(lib, &g_dbus)) {
+        g_dbus_ok = true;
+    } else {
+        dlclose(lib);
+    }
+}
+
+const HxPortalDbus *hx_portal_dbus(void) {
+    (void)pthread_once(&g_dbus_once, hx_portal_dbus_init_once);
+    return g_dbus_ok ? &g_dbus : NULL;
+}
+
+// ---- Small shared pieces ----
+
+uint64_t hx_portal_mono_ns(void) {
+    struct timespec ts = { 0, 0 };
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000uLL + (uint64_t)ts.tv_nsec;
+}
+
+struct timespec hx_portal_ns_to_ts(uint64_t ns) {
+    return (struct timespec){
+        .tv_sec = (time_t)(ns / 1000000000uLL),
+        .tv_nsec = (long)(ns % 1000000000uLL),
+    };
+}
+
+void hx_portal_next_token(HxPortalSession *s, char *out, size_t cap) {
+    s->next_tok++;
+    (void)snprintf(out, cap, "hex%ld_%u", (long)getpid(), s->next_tok);
+}
+
+void hx_portal_close_handle(const HxPortalDbus *db, void *conn, const char *handle) {
+    if (!db || !conn || !handle[0] || !db->conn_is_connected(conn)) return;
+    void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, handle, HX_PORTAL_SESS_IFACE, "Close");
+    if (!msg) return;
+    HxPortalDbusErr err;
+    db->err_init(&err);
+    void *reply = db->conn_send_block(conn, msg, HX_PORTAL_CLOSE_TIMEOUT_MS, &err);
+    db->msg_unref(msg);
+    db->err_free(&err);
+    if (reply) db->msg_unref(reply);
+}
+
+bool hx_portal_match_rule(const char *path, char *out, size_t cap) {
+    if (!hx_portal_objpath_valid(path)) return false;
+    int n = snprintf(out, cap,
+                     "type='signal',sender='%s',interface='%s',member='Response',path='%s'",
+                     HX_PORTAL_BUS_NAME, HX_PORTAL_REQ_IFACE, path);
+    return n > 0 && (size_t)n < cap;
+}
+
+// ---- Paths and names ----
 
 static bool hx_portal_is_ident_char(unsigned char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||

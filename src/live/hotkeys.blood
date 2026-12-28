@@ -150,10 +150,17 @@ priv fn ensure_hotkey_running(
     dictation_active: bool,
 ) -> HotkeyTapState needs { hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Stdio } {
     if dictation_active { return state }
-    if ls.next_hotkey_retry_ns != 0 && now_ns < ls.next_hotkey_retry_ns { return state }
-    if state.handle == 0 {
+    let handle = state.handle
+    if ls.desktop.ask_at_ns is .Some(at) && now_ns >= at {
+        ls.desktop.ask_at_ns = .None
+        host_hotkey_stop(handle)
+        handle = 0
+    } else if ls.next_hotkey_retry_ns != 0 && now_ns < ls.next_hotkey_retry_ns || ls.desktop.listens() {
+        return state
+    }
+    if handle == 0 {
         ls.next_hotkey_retry_ns = now_ns + 1_500_000_000
-        if !host_hotkey_trusted() { return HotkeyTapState { handle: 0, swallow_active: false } }
+        if !ls.desktop.listens() && !host_hotkey_trusted() { return HotkeyTapState { handle: 0, swallow_active: false } }
         let next = host_hotkey_start()
         if next != 0 {
             ls.held_keys.clear()
@@ -388,6 +395,7 @@ priv fn drain_hotkeys_with(
         for ev in more { polled.push(ev) }
         extra_batches += 1
     }
+    if ls.desktop.listens() { polled = desktop_events(mut ls, move polled, now_ns) }
     for pev in polled {
         if pev is PolledHotkeyEvent.Aux { ev: aev } {
             if aev is AuxTriggerEvent.Reset {
