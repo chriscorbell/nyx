@@ -28,7 +28,7 @@ fi
 SOCK="${NYX_SOCKET:-$HOME/.nyx-dev/ctl.sock}"
 SHADERS=("${HEX_WATCHED_SHADERS[@]}")
 # Keep in exact sync with `watched_roots()` in tools/hot_dev/main.blood (checked by test).
-WATCH_ROOTS=(cmd/hex src libs/hex_dsp libs/hex_asr libs/hex_net libs/hex_host)
+WATCH_ROOTS=(cmd/hex src libs/hex_dsp libs/hex_asr libs/hex_net libs/hex_tagger libs/hex_host)
 
 if [ "$(uname -s)" = "Darwin" ]; then
   STAT_MTIME_ARGS=(-f '%Fm')

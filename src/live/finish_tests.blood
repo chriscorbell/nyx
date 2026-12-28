@@ -2,7 +2,7 @@
 namespace hex
 
 test "a canceled dictation leaves nothing behind" {
-    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
         for finalizing in [false, true] {
             let tmp = std.r#test.TempDir.with_prefix("bh-cancel-")?
             defer std.r#test.TempDir.close_quiet(move tmp)
@@ -31,7 +31,7 @@ test "a canceled dictation leaves nothing behind" {
 }
 
 test "finished text is pasted, pasted with a copy, or only copied" {
-    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-paste-mode-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         for (mode, pastes, restored) in [(PasteMode.Paste, 1u64, true), (PasteMode.PasteAndCopy, 1u64, false), (PasteMode.CopyOnly, 0u64, false)] {
@@ -89,7 +89,7 @@ test "the menu bar icon can be hidden on a Mac" {
     let hidden = parse_hex_settings_json(r#"{"labs":{"hide_menu_bar_icon":true}}"#)
     assert hidden.hide_menu_bar_icon == .Some(true)
     assert parse_hex_settings_json(r#"{"labs":{"hide_menu_bar_icon":"yes"}}"#).hide_menu_bar_icon is .None
-    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost } {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupNone } {
         let tmp = std.r#test.TempDir.with_prefix("bh-menubar-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?

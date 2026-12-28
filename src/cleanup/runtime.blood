@@ -1,7 +1,7 @@
 /// Pure-Blood Cleanup v3 runtime coordinator: loads `runtime.json` + `tokenizer.json` (with atomic
-/// `$HOME/.nyx-cache/cleanup-v3.btok` binary cache) and runs the compiled CoreML
-/// `CleanupTaggerV3` model through `host_cleanup_*` over overlapping 512-token windows,
-/// stitching center-margin atom logits into a single global CRF decode.
+/// `$HOME/.nyx-cache/cleanup-v3.btok` binary cache) and runs the `CleanupTaggerV3` model
+/// (`libs/hex_tagger`) through `host_cleanup_*` over overlapping 512-token windows, stitching
+/// center-margin atom logits into a single global CRF decode.
 namespace hex
 
 pub struct CleanupRuntime {
@@ -178,7 +178,7 @@ priv fn cleanup_budget_ns(windows: u64) -> u64 {
     (350 + 250 * (windows - 1)) * NS_PER_MS
 }
 
-/// Cleans one utterance end-to-end using pure-Blood BPE + CoreML 5-head scoring + pure-Blood
+/// Cleans one utterance end-to-end using pure-Blood BPE + 5-head scoring + pure-Blood
 /// 15-state CRF + permanent safety vetoes + surviving-pair 9x131 punctuation & casing renderer.
 priv struct CleanupPrepared {
     atoms: CleanupAtoms
@@ -223,7 +223,7 @@ priv fn cleanup_prepare(
 
 priv fn cleanup_merge_window(
     win: BpeWindow,
-    a_buf: [f32], l_buf: [f32], r_buf: [f32], c_buf: [f32], s_buf: [f32],
+    scores: hex_tagger.Scores,
     mut margins: Vec<u64>,
     mut act_all: Vec<f32>, mut left_all: Vec<f32>, mut right_all: Vec<f32>,
     mut case_all: Vec<f32>, mut span_all: Vec<f32>,
@@ -238,24 +238,24 @@ priv fn cleanup_merge_window(
             margins[atom_i] = margin
             let da = atom_i * 15
             let sa = tok_at * 15
-            for k in 0..15 { act_all[da + k] = a_buf[sa + k] }
+            for k in 0..15 { act_all[da + k] = scores.action[sa + k] }
             let dl = atom_i * 64
             let sl = tok_at * 64
             for k in 0..64 {
-                left_all[dl + k] = l_buf[sl + k]
-                right_all[dl + k] = r_buf[sl + k]
+                left_all[dl + k] = scores.left[sl + k]
+                right_all[dl + k] = scores.right[sl + k]
             }
             let dc = atom_i * 4
             let sc = tok_at * 4
-            for k in 0..4 { case_all[dc + k] = c_buf[sc + k] }
+            for k in 0..4 { case_all[dc + k] = scores.casing[sc + k] }
             let ds = atom_i * 11
             let ss = tok_at * 11
-            for k in 0..11 { span_all[ds + k] = s_buf[ss + k] }
+            for k in 0..11 { span_all[ds + k] = scores.span[ss + k] }
         }
     }
 }
 
-/// Non-blocking off-main-thread Cleanup v3 job stepping one CoreML window at a time.
+/// Non-blocking off-main-thread Cleanup v3 job stepping one window at a time.
 pub struct PendingCleanup {
     priv gen: u64
     priv is_stream: bool
@@ -316,10 +316,8 @@ priv fn pending_cleanup_from_prepared(
 }
 
 pub fn PendingCleanup.cancel(mut pc: PendingCleanup) needs { hex_host.CleanupHost } {
-    if pc.job != 0 {
-        host_cleanup_cancel_v3(pc.job)
-        pc.job = 0
-    }
+    host_cleanup_cancel(pc.job)
+    pc.job = 0
 }
 
 priv fn pending_cleanup_submit_next(mut pc: PendingCleanup, model_h: u64) -> Result<bool, str> needs { hex_host.CleanupHost } {
@@ -327,11 +325,8 @@ priv fn pending_cleanup_submit_next(mut pc: PendingCleanup, model_h: u64) -> Res
         pc.win_idx += 1
     }
     if pc.win_idx >= pc.windows.len() { return .Ok(false) }
-    let j = host_cleanup_submit_v3(model_h, pc.deadline_ns, pc.windows[pc.win_idx].input_ids.view_of())
-    if j == 0 {
-        return .Err(std.text.concat("cleanup v3 submit failed: ", host_cleanup_last_error()))
-    }
-    pc.job = j
+    pc.job = host_cleanup_submit(model_h, pc.deadline_ns, pc.windows[pc.win_idx].input_ids.view_of())
+    if pc.job == 0 { return .Err("cleanup v3 could not start") }
     .Ok(true)
 }
 
@@ -407,28 +402,20 @@ pub fn PendingCleanup.poll(
         return .Done { text: pc.raw.clone(), ms: 0 }
     }
     if pc.job == 0 { return .Done { text: pc.raw.clone(), ms: 0 } }
-    if host_cleanup_job_state_v3(pc.job) == 0 { return .Running }
-    let t_len = pc.windows[pc.win_idx].input_ids.len()
-    let st: u64 = 0
-    provide { Arena } {
-        let a_buf: [f32] = std.slice.new<f32>(t_len * 15, 0.0f32)
-        let l_buf: [f32] = std.slice.new<f32>(t_len * 64, 0.0f32)
-        let r_buf: [f32] = std.slice.new<f32>(t_len * 64, 0.0f32)
-        let c_buf: [f32] = std.slice.new<f32>(t_len * 4, 0.0f32)
-        let s_buf: [f32] = std.slice.new<f32>(t_len * 11, 0.0f32)
-        st = host_cleanup_poll_v3(pc.job, mut a_buf, mut l_buf, mut r_buf, mut c_buf, mut s_buf)
-        if st == 1 {
+    match host_cleanup_take(pc.job) {
+        .None => return .Running
+        .Some(.Err(why)) => {
+            pc.job = 0
+            std.sys.Stdio.eprintln("warning: cleanup v3 skipped: ${why}")
+            return .Done { text: pc.raw.clone(), ms: 0 }
+        }
+        .Some(.Ok(scores)) => {
+            pc.job = 0
             cleanup_merge_window(
-                pc.windows[pc.win_idx], a_buf, l_buf, r_buf, c_buf, s_buf,
+                pc.windows[pc.win_idx], scores,
                 mut pc.margins, mut pc.act_all, mut pc.left_all, mut pc.right_all, mut pc.case_all, mut pc.span_all,
             )
         }
-    }
-    if st == 0 { return .Running }
-    pc.job = 0
-    if st != 1 {
-        std.sys.Stdio.eprintln("warning: cleanup v3 skipped: cleanup v3 inference failed: ${host_cleanup_last_error()}")
-        return .Done { text: pc.raw.clone(), ms: 0 }
     }
     pc.win_idx += 1
     match pending_cleanup_submit_next(mut pc, rt.handle) {
@@ -463,27 +450,15 @@ pub fn CleanupRuntime.clean(
     let pc = pending_cleanup_from_prepared(0, false, "", asr, move prep)
     for wi in 0..pc.windows.len() {
         if host_now_ns() >= pc.deadline_ns { return .Err("cleanup v3 deadline exceeded") }
-        let t_len = pc.windows[wi].input_ids.len()
-        if t_len == 0 { continue }
-        provide { Arena } {
-            let a_buf: [f32] = std.slice.new<f32>(t_len * 15, 0.0f32)
-            let l_buf: [f32] = std.slice.new<f32>(t_len * 64, 0.0f32)
-            let r_buf: [f32] = std.slice.new<f32>(t_len * 64, 0.0f32)
-            let c_buf: [f32] = std.slice.new<f32>(t_len * 4, 0.0f32)
-            let s_buf: [f32] = std.slice.new<f32>(t_len * 11, 0.0f32)
-            let ok = host_cleanup_run_v3(
-                rt.handle, pc.deadline_ns,
-                pc.windows[wi].input_ids.view_of(),
-                mut a_buf, mut l_buf, mut r_buf, mut c_buf, mut s_buf,
-            )
-            if !ok {
-                return .Err(std.text.concat("cleanup v3 inference failed: ", host_cleanup_last_error()))
-            }
-            cleanup_merge_window(
-                pc.windows[wi], a_buf, l_buf, r_buf, c_buf, s_buf,
-                mut pc.margins, mut pc.act_all, mut pc.left_all, mut pc.right_all, mut pc.case_all, mut pc.span_all,
-            )
+        if pc.windows[wi].input_ids.is_empty() { continue }
+        let scores = match host_cleanup_run(rt.handle, pc.deadline_ns, pc.windows[wi].input_ids.view_of()) {
+            .Ok(got) => got
+            .Err(why) => return .Err(why)
         }
+        cleanup_merge_window(
+            pc.windows[wi], scores,
+            mut pc.margins, mut pc.act_all, mut pc.left_all, mut pc.right_all, mut pc.case_all, mut pc.span_all,
+        )
     }
     match pending_cleanup_decode(mut pc, rt.cfg) {
         .Ok((cleaned, _)) => .Ok(cleaned)
@@ -491,7 +466,7 @@ pub fn CleanupRuntime.clean(
     }
 }
 
-/// Handle for non-blocking startup load + CoreML warm-up of `CleanupTaggerV3`.
+/// A model that is still loading.
 pub struct CleanupLoader {
     priv handle: u64 = 0
     priv folder: str = ""
@@ -503,72 +478,62 @@ pub fn CleanupLoader.is_active(l: CleanupLoader) -> bool {
 }
 
 pub fn CleanupLoader.close(mut l: CleanupLoader) needs { hex_host.CleanupHost } {
-    if l.handle != 0 {
-        host_cleanup_loader_close(l.handle)
-        l.handle = 0
-    }
+    host_cleanup_close(l.handle)
+    l.handle = 0
 }
 
-/// Starts loading and warming up the first `cleanup-v3` model in `model_dirs`, if there is one.
-/// Keeps startup off the main thread; until `cleanup_poll_loader` succeeds, live takes bypass cleanup.
+/// Starts loading the first `cleanup-v3` model in `model_dirs`, if there is one, away from the main
+/// thread. Until `cleanup_poll_loader` succeeds, live takes bypass cleanup.
 priv fn cleanup_start(model_dirs: [str]) -> CleanupLoader needs { std.sys.Fs, hex_host.CleanupHost, std.sys.Stdio } {
-    if !cleanup_model_download_supported() { return CleanupLoader {} }
     let dir = find_cleanup_dir(model_dirs)
     if dir.len() == 0 { return CleanupLoader {} }
-    let h = host_cleanup_open_async(dir)
-    if h == 0 {
-        std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${host_cleanup_last_error()})")
-        return CleanupLoader {}
-    }
+    let h = host_cleanup_open(dir)
+    if h == 0 { cleanup_unavailable("no thread to load it on") }
     CleanupLoader { handle: h, folder: dir }
 }
 
-/// Polls an in-flight `CleanupLoader`. Once CoreML finishes warming, loads `runtime.json` and the
-/// cached `.btok` tokenizer, runs one end-to-end self-check, closes the loader, and returns `Some`.
+priv fn cleanup_unavailable(why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${why})")
+}
+
+/// Asks how a load is going. Once the model is in, reads `runtime.json` and the cached `.btok`
+/// tokenizer, runs one end-to-end self-check, and returns `Some`.
 priv fn cleanup_poll_loader(mut l: CleanupLoader) -> Option<CleanupRuntime> needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, std.sys.Stdio } {
     if l.handle == 0 { return .None }
-    let (st, model_h) = host_cleanup_poll(l.handle)
-    if st == 0 { return .None }
-    let folder = l.folder.clone()
-    l.close()
-    if st != 1 || model_h == 0 {
-        std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${host_cleanup_last_error()})")
-        return .None
+    let model_h = match host_cleanup_state(l.handle) {
+        .Ok(false) => return .None
+        .Ok(true) => l.handle
+        .Err(why) => {
+            l.close()
+            cleanup_unavailable(why)
+            return .None
+        }
     }
+    l.handle = 0
+    match cleanup_runtime(model_h, l.folder) {
+        .Ok(rt) => {
+            std.sys.Stdio.eprintln("[nyx] cleanup_v3=ready dir=${rt.folder}")
+            .Some(rt)
+        }
+        .Err(why) => {
+            host_cleanup_close(model_h)
+            cleanup_unavailable(why)
+            .None
+        }
+    }
+}
+
+/// Everything around a loaded model: its settings, its tokenizer, and one sentence to prove it works.
+priv fn cleanup_runtime(model_h: u64, folder: str) -> Result<CleanupRuntime, str> needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost } {
     let rt_json = try { std.sys.Fs.read_text(std.text.concat(folder, "/runtime.json"))? } catch {
-        std.sys.IoError => {
-            host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (cannot read cleanup runtime.json)")
-            return .None
-        }
-        std.Malformed => {
-            host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (invalid utf-8 in cleanup runtime.json)")
-            return .None
-        }
+        std.sys.IoError { .. } => return .Err("cannot read cleanup runtime.json")
+        std.Malformed => return .Err("invalid utf-8 in cleanup runtime.json")
     }
-    let cfg = match CleanupConfig.from_json(rt_json) {
-        .Ok(c) => c
-        .Err(e) => {
-            host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${e})")
-            return .None
-        }
-    }
-    let bpe = match cleanup_load_bpe_cached(folder, std.text.concat(folder, "/tokenizer.json"), cleanup_default_cache_dir()) {
-        .Ok(b) => b
-        .Err(e) => {
-            host_cleanup_close(model_h)
-            std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${e})")
-            return .None
-        }
-    }
+    let cfg = CleanupConfig.from_json(rt_json)?
+    let bpe = cleanup_load_bpe_cached(folder, std.text.concat(folder, "/tokenizer.json"), cleanup_default_cache_dir())?
     let rt = CleanupRuntime { handle: model_h, bpe, cfg, folder: folder.clone() }
     if rt.clean("We can, uh, ship today.", CleanupAsr.Parakeet, false) is .Err(e) {
-        rt.close()
-        std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (cleanup v3 warm-up failed: ${e})")
-        return .None
+        return .Err("cleanup v3 warm-up failed: ${e}")
     }
-    std.sys.Stdio.eprintln("[nyx] cleanup_v3=ready dir=${folder}")
-    .Some(rt)
+    .Ok(rt)
 }

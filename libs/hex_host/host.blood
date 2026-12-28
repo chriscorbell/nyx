@@ -231,30 +231,6 @@ pub extern service StatusHost {
     fn download_poll(mut out_words: [u64], mut err_out: [u8]) -> u64 = "hex_mac_download_poll"
 }
 
-pub extern service CleanupHost {
-    fn open(folder: [u8]) -> u64 = "hex_mac_cleanup_open"
-    fn open_async(folder: [u8]) -> u64 = "hex_mac_cleanup_open_async"
-    fn poll(loader: u64, mut out_handle: [u64]) -> u64 = "hex_mac_cleanup_poll"
-    fn loader_close(loader: u64) -> u64 = "hex_mac_cleanup_loader_close"
-    fn run_v3(
-        handle: u64,
-        deadline_ns: u64,
-        ids: [i32],
-        mut action: [f32],
-        mut left: [f32],
-        mut right: [f32],
-        mut casing: [f32],
-        mut span: [f32],
-    ) -> u64 = "hex_mac_cleanup_run_v3_until"
-    fn submit_v3(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 = "hex_mac_cleanup_submit_v3"
-    fn job_state_v3(job_handle: u64) -> u64 = "hex_mac_cleanup_job_state_v3"
-    fn poll_v3(job_handle: u64, mut action: [f32], mut left: [f32], mut right: [f32], mut casing: [f32], mut span: [f32]) -> u64 = "hex_mac_cleanup_poll_v3"
-    fn cancel_v3(job_handle: u64) -> u64 = "hex_mac_cleanup_cancel_v3"
-    fn warm_v3() -> u64 = "hex_mac_cleanup_warm_v3"
-    fn close(handle: u64) -> u64 = "hex_mac_cleanup_close"
-    fn last_error(mut out: [u8]) -> u64 = "hex_mac_cleanup_last_error"
-}
-
 /// Stateless, thread-safe UI run-loop wake hook shared with `hex_net.Wake`.
 pub shareable extern service WakeHost {
     fn wake_ui() = "hex_mac_wake_ui"
@@ -416,70 +392,3 @@ pub fn audio_list_inputs() -> str needs { hex_host.AudioHost } {
     }
 }
 
-priv fn cleanup_open(folder: str) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.CleanupHost.open(folder)
-}
-
-pub fn cleanup_open_async(folder: str) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.CleanupHost.open_async(folder)
-}
-
-/// Returns (state, model_handle) where state is 0 loading, 1 ready, 2 failed.
-pub fn cleanup_poll(loader: u64) -> (u64, u64) needs { hex_host.CleanupHost } {
-    if loader == 0 { return (2u64, 0u64) }
-    provide { Arena } {
-        let out: [u64] = std.slice.new<u64>(1, 0u64)
-        let st = hex_host.CleanupHost.poll(loader, mut out)
-        (st, out[0])
-    }
-}
-
-pub fn cleanup_loader_close(loader: u64) needs { hex_host.CleanupHost } {
-    if loader != 0 { let _ = hex_host.CleanupHost.loader_close(loader) }
-}
-
-pub fn cleanup_run_v3(
-    handle: u64,
-    deadline_ns: u64,
-    ids: [i32],
-    mut action: [f32],
-    mut left: [f32],
-    mut right: [f32],
-    mut casing: [f32],
-    mut span: [f32],
-) -> bool needs { hex_host.CleanupHost } {
-    if handle == 0 || ids.len() == 0 { return false }
-    hex_host.CleanupHost.run_v3(handle, deadline_ns, ids, mut action, mut left, mut right, mut casing, mut span) == 1
-}
-
-pub fn cleanup_submit_v3(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.CleanupHost.submit_v3(handle, deadline_ns, ids)
-}
-
-pub fn cleanup_job_state_v3(job_handle: u64) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.CleanupHost.job_state_v3(job_handle)
-}
-
-pub fn cleanup_poll_v3(job_handle: u64, mut action: [f32], mut left: [f32], mut right: [f32], mut casing: [f32], mut span: [f32]) -> u64 needs { hex_host.CleanupHost } {
-    hex_host.CleanupHost.poll_v3(job_handle, mut action, mut left, mut right, mut casing, mut span)
-}
-
-pub fn cleanup_cancel_v3(job_handle: u64) needs { hex_host.CleanupHost } {
-    if job_handle != 0 { let _ = hex_host.CleanupHost.cancel_v3(job_handle) }
-}
-
-pub fn cleanup_warm_v3() -> u64 needs { hex_host.CleanupHost } {
-    hex_host.CleanupHost.warm_v3()
-}
-
-pub fn cleanup_close(handle: u64) needs { hex_host.CleanupHost } {
-    if handle != 0 { let _ = hex_host.CleanupHost.close(handle) }
-}
-
-pub fn cleanup_last_error() -> str needs { hex_host.CleanupHost } {
-    provide { Arena } {
-        let buf: [u8] = std.slice.new<u8>(512, 0u8)
-        let n = hex_host.CleanupHost.last_error(mut buf)
-        slice_to_str(buf, n)
-    }
-}

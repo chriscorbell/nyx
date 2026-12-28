@@ -153,23 +153,6 @@ test "extra settings shortcut card exposes caps lock and middle mouse toggles" {
     assert sex_test_click_switch(stage, sc, snap, 3) == .Some(.ToggleMiddleMouseDictation)
 }
 
-test "the cleanup row says what is left without the cleanup model" {
-    let st = HistoryUiState.new()
-    st.width = DS_WINDOW_W
-    st.height = 1800.0
-    let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())
-    snap.cleanup_available = false
-    let anim = CompanionAnim.at_rest(snap, .Closed)
-    let lay = general_layout(st.width, snap, general_open_anim(st, anim))
-    let fb = ui.engine.FrameBuffers.new()
-    let tb: Vec<u8> = []
-    let full = ui.Rect.new(0.0, 0.0, st.width, st.height)
-    draw_pref_rows(mut fb, mut tb, lay, snap, anim, Pointer {}, full, Palette.dark())
-    let pref_txt = std.text.from_utf8(tb) ?? ""
-    assert pref_txt.contains("Clean up speech")
-    assert pref_txt.contains("Paired spoken quotes only") == !cleanup_model_download_supported()
-}
-
 test "keep_mic_open defaults false, round-trips, gates idle close, and opens on StartRequested" {
     assert !(SettingsSnap {}).keep_mic_open
     assert !AudioPipeline.new().keep_mic_open
@@ -272,7 +255,7 @@ test "hud_visible defaults true, Off collapses Appearance and preserves live_pre
     assert appearance_scope_visible(st, true, true)
     assert theme_row(st, off).y == appearance_controls_rect(st.width, appearance_scope_top(st), off).y + DS_ROW_H + DS_SECTION_GAP
 
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-hudvis-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?
@@ -481,7 +464,7 @@ test "show_dock_icon defaults true, validates, gates row to macOS cap, persists,
     assert p_bad.show_dock_icon is .None
 
     // ctl get/set, settings JSON, SQLite persistence, UI toggle action, and live Hex 3 import.
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupHost, hex_host.StatusHost } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-dock-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?

@@ -1,0 +1,236 @@
+/// Checks the fast kernels against the plain formulas in twice the precision, and that the reader
+/// refuses a file it doesn't know. `tools/tagger_bench` compares the whole model with saved answers.
+namespace hex_tagger
+
+/// Repeatable numbers between -1 and 1.
+@derive(Copy)
+priv struct TestNumbers { seed: u32 = 1 }
+
+priv fn TestNumbers.next(mut t: TestNumbers) -> f32 {
+    t.seed = t.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+    (t.seed >> 8).to_f32() / 8_388_608.0f32 - 1.0f32
+}
+
+priv fn TestNumbers.many(mut t: TestNumbers, n: u64, size: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(t.next() * size) }
+    out
+}
+
+priv fn test_near(got: f32, want: f64, by: f64) -> bool {
+    std.f64.abs(got.to_f64() - want) <= by
+}
+
+test "a packed matrix product matches the plain sum" {
+    let numbers = TestNumbers {}
+    let rows: u64 = 37
+    let cols: u64 = 24
+    let plain = numbers.many(rows * cols, 1.0f32)
+    let m = packed_empty(rows, cols)
+    assert m.panels == 3
+    for r in 0..rows {
+        for c in 0..cols { m.data[((r / PANEL) * cols + c) * PANEL + r % PANEL] = plain[r * cols + c] }
+    }
+    // Rows further apart than they are wide, starting partway in, as the model stores them.
+    let tokens = GROUP * 2
+    let x = numbers.many(5 + tokens * 30, 1.0f32)
+    let wide = m.panels * PANEL
+    let out: Vec<f32> = Vec.filled(tokens * (wide + 3), 9.0f32)
+    m.apply(x.view_of(), Rows { at: 5, stride: 30 }, tokens, mut out[0..tokens * (wide + 3)], Rows { at: 0, stride: wide + 3 })
+    for t in 0..tokens {
+        for r in 0..rows {
+            let want: f64 = 0.0
+            for c in 0..cols { want += plain[r * cols + c].to_f64() * x[5 + t * 30 + c].to_f64() }
+            assert test_near(out[t * (wide + 3) + r], want, 0.00001)
+        }
+        for r in rows..wide { assert out[t * (wide + 3) + r] == 0.0f32 }
+        // Nothing outside the row was touched.
+        for r in wide..wide + 3 { assert out[t * (wide + 3) + r] == 9.0f32 }
+    }
+}
+
+test "softmax gives shares that add up to one, however long the row is" {
+    let numbers = TestNumbers {}
+    for n in [1u64, 7, 8, 21, 64] {
+        let s = numbers.many(n, 200.0f32)
+        let top: f64 = -1000.0
+        for v in s { top = std.f64.max(top, v.to_f64()) }
+        let sum: f64 = 0.0
+        for v in s { sum += std.f64.exp((v.to_f64() - top) * 0.125) }
+        let want: Vec<f64> = Vec.new()
+        for v in s { want.push(std.f64.exp((v.to_f64() - top) * 0.125) / sum) }
+        softmax(mut s[0..n], 0.125f32)
+        let total: f64 = 0.0
+        for i in 0..n {
+            assert test_near(s[i], want[i], 0.000002)
+            total += s[i].to_f64()
+        }
+        assert std.f64.abs(total - 1.0) < 0.00001
+    }
+    // A score far below the best gets nothing instead of an error.
+    let far: Vec<f32> = [5000.0f32, -5000.0f32]
+    softmax(mut far[0..2], 1.0f32)
+    assert far[0] == 1.0f32 && far[1] >= 0.0f32 && far[1] < 0.000001f32
+}
+
+/// erf by its series, which is exact enough up to 4.
+priv fn test_erf(x: f64) -> f64 {
+    let term = x
+    let sum = x
+    for n in 1..80u64 {
+        let k = n.to_f64()
+        term = 0.0 - term * x * x / k
+        sum += term / (2.0 * k + 1.0)
+    }
+    sum * 1.1283791670955126
+}
+
+test "the gate is the exact GELU times the other half" {
+    let n: u64 = 64
+    let h: Vec<f32> = Vec.filled(n * 2 + 8, 7.0f32)
+    for i in 0..n {
+        h[8 + i] = (i.to_f32() - 32.0f32) * 0.17f32
+        h[8 + n + i] = 1.0f32 + i.to_f32() * 0.01f32
+    }
+    let before = h.clone()
+    gated_gelu(mut h[0..n * 2 + 8], 8, n)
+    for i in 0..n {
+        let x = before[8 + i].to_f64()
+        let want = x * 0.5 * (1.0 + test_erf(x * 0.7071067811865476)) * before[8 + n + i].to_f64()
+        assert test_near(h[8 + i], want, 0.000005)
+    }
+    assert h[7] == 7.0f32 && h[8 + n] == before[8 + n]
+}
+
+test "layer norm evens out a row and scales each number" {
+    let numbers = TestNumbers {}
+    let x = numbers.many(DIM, 3.0f32)
+    let gamma = numbers.many(DIM, 2.0f32)
+    let mean: f64 = 0.0
+    for v in x { mean += v.to_f64() / DIM.to_f64() }
+    let spread: f64 = 0.0
+    for v in x { spread += (v.to_f64() - mean) * (v.to_f64() - mean) / DIM.to_f64() }
+    let out: Vec<f32> = Vec.filled(DIM, 0.0f32)
+    layer_norm(x.view_of(), gamma.view_of(), mut out[0..DIM])
+    for i in 0..DIM {
+        let want = (x[i].to_f64() - mean) / std.f64.sqrt(spread + 0.00001) * gamma[i].to_f64()
+        assert test_near(out[i], want, 0.00001)
+    }
+    // A row of equal numbers has no spread to divide by.
+    let flat: Vec<f32> = Vec.filled(DIM, 4.0f32)
+    layer_norm(flat.view_of(), gamma.view_of(), mut out[0..DIM])
+    for v in out { assert test_near(v, 0.0, 0.001) }
+}
+
+/// What token `t` takes from all tokens for head `h`, by the plain formula.
+priv fn test_mix(now: [f32], tokens: u64, near: bool, t: u64, h: u64) -> Vec<f64> {
+    let q = t * TOKEN + AT_QUERY + h * HEAD_DIM
+    let out: Vec<f64> = Vec.filled(HEAD_DIM, 0.0f64)
+    let scores: Vec<f64> = Vec.new()
+    let top: f64 = -1000000.0
+    for s in 0..tokens {
+        let k = s * TOKEN + AT_KEY + h * HEAD_DIM
+        let dot: f64 = 0.0
+        for j in 0..HEAD_DIM { dot += now[q + j].to_f64() * now[k + j].to_f64() }
+        scores.push(dot / 8.0)
+        if !near || (s <= t + NEARBY && t <= s + NEARBY) { top = std.f64.max(top, dot / 8.0) }
+    }
+    let sum: f64 = 0.0
+    for s in 0..tokens {
+        if near && (s > t + NEARBY || t > s + NEARBY) { continue }
+        let share = std.f64.exp(scores[s] - top)
+        sum += share
+        for j in 0..HEAD_DIM { out[j] += share * now[s * TOKEN + AT_VALUE + h * HEAD_DIM + j].to_f64() }
+    }
+    for j in 0..HEAD_DIM { out[j] = out[j] / sum }
+    out
+}
+
+test "attention looks 64 tokens to each side or at everything, whichever piece a token is in" {
+    let numbers = TestNumbers {}
+    let tokens: u64 = 150
+    let now = numbers.many(tokens * TOKEN, 1.0f32)
+    provide { Arena } {
+        for near in [true, false] {
+            // The first piece, one in the middle, and the last.
+            for first in [0u64, 72, 138] {
+                let rows: u64 = 12
+                let out: [f32] = std.slice.new<f32>(rows * DIM, 0.0f32)
+                attend(now.view_of(), tokens, near, first, rows, mut out)
+                for r in [0u64, 5, 11] {
+                    for h in [0u64, 5] {
+                        let want = test_mix(now.view_of(), tokens, near, first + r, h)
+                        for j in 0..HEAD_DIM { assert test_near(out[r * DIM + h * HEAD_DIM + j], want[j], 0.00001) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "turning two tokens by their positions keeps only the distance between them" {
+    let numbers = TestNumbers {}
+    let a = numbers.many(DIM, 1.0f32)
+    let b = numbers.many(DIM, 1.0f32)
+    let half = HEAD_DIM / 2
+    let dots: Vec<f64> = Vec.new()
+    for start in [0u64, 40] {
+        let row_a = a.clone()
+        let row_b = b.clone()
+        for (at, row) in [(start, 0u64), (start + 9, 1u64)] {
+            let cos: Vec<f32> = Vec.new()
+            let sin: Vec<f32> = Vec.new()
+            for j in 0..half {
+                let by = at.to_f64() / (1.0 + j.to_f64())
+                cos.push(std.f64.cos(by).to_f32())
+                sin.push(std.f64.sin(by).to_f32())
+            }
+            if row == 0 {
+                turn(mut row_a[0..DIM], cos.view_of(), sin.view_of())
+            } else {
+                turn(mut row_b[0..DIM], cos.view_of(), sin.view_of())
+            }
+        }
+        let dot: f64 = 0.0
+        for i in 0..DIM { dot += row_a[i].to_f64() * row_b[i].to_f64() }
+        dots.push(dot)
+    }
+    assert std.f64.abs(dots[0] - dots[1]) < 0.0001
+}
+
+priv fn test_load_error(file: [u8]) -> str {
+    match Tagger.load(file) {
+        .Ok(_) => "loaded"
+        .Err(why) => why
+    }
+}
+
+test "a file that isn't the known model is refused" {
+    let short: Vec<u8> = Vec.filled(1000, 0u8)
+    assert test_load_error(short.view_of()) == "cleanup weights are 1000 bytes, not 32366848"
+    // The right size, but no tables in it.
+    let empty: Vec<u8> = Vec.filled(WEIGHT_FILE_BYTES, 0u8)
+    assert test_load_error(empty.view_of()).starts_with("cleanup weights are damaged at byte ")
+}
+
+test "a table must say what it is, how long it is, and end inside the file" {
+    let file: Vec<u8> = Vec.filled(200, 0u8)
+    let head: [u8; 24] = [0xef, 0xbe, 0xad, 0xde, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..24u64 { file[64 + i] = head[i] }
+    file[131] = 0x40
+    file[135] = 0xc0
+    let got = match try floats(file.view_of(), 64, 2) {
+        .Ok(v) => v
+        .Err(_) => Vec.new()
+    }
+    assert got.len() == 2 && got[0] == 2.0f32 && got[1] == -2.0f32
+    assert (try floats(file.view_of(), 64, 3)) is .Err
+    assert (try floats(file.view_of(), 60, 2)) is .Err
+    assert (try floats(file.view_of(), 190, 2)) is .Err
+    file[80] = 196
+    assert (try floats(file.view_of(), 64, 2)) is .Err
+}
+
+test "stored bytes are signed" {
+    assert signed(0) == 0.0f32 && signed(127) == 127.0f32 && signed(129) == -127.0f32 && signed(255) == -1.0f32
+}

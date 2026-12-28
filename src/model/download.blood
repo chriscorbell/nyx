@@ -420,11 +420,6 @@ priv fn draw_model_picker_list(
     }
 }
 
-/// The downloadable Cleanup v3 tagger archive is a macOS-only CoreML bundle.
-priv fn cleanup_model_download_supported() -> bool {
-    std.os.macos()
-}
-
 priv fn cleanup_button_label(snap: SettingsSnap) -> str {
     if snap.download.is_active_slot(MODEL_SLOT_CLEANUP) { "Cancel" }
     else if snap.download.failed_slot == MODEL_SLOT_CLEANUP + 1 { "Retry" }
@@ -437,7 +432,7 @@ priv fn cleanup_button_rect(row: ui.Rect, snap: SettingsSnap) -> ui.Rect {
 }
 
 priv fn cleanup_pref_click(row: ui.Rect, snap: SettingsSnap, x: f32, y: f32) -> HistoryUiAction {
-    if snap.cleanup_available || !cleanup_model_download_supported() {
+    if snap.cleanup_available {
         return if rect_contains(slop(row_switch_rect(row), 6.0), x, y) { .ToggleCleanup } else { .None }
     }
     if snap.download.cleanup_warming && !snap.download.is_active_slot(MODEL_SLOT_CLEANUP) {
@@ -462,7 +457,7 @@ priv fn draw_cleanup_pref_row(
     clip: ui.Rect,
     pal: Palette,
 ) {
-    if snap.cleanup_available || !cleanup_model_download_supported() {
+    if snap.cleanup_available {
         let sw = row_switch_rect(row)
         let tw = row.w - DS_ROW_PX * 3.0 - DS_SWITCH_W
         draw_row_icon_text(mut fb, mut tb, row, tw, clip, "text.badge.checkmark", "Clean up speech", "", pal)

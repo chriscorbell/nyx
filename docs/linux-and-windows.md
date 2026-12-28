@@ -1,6 +1,6 @@
 # Intel Mac, Linux, and Windows
 
-Nyx is macOS-first, with a pure cross-platform Blood core (`src/`, `libs/hex_dsp/`, `libs/hex_asr/`, `libs/hex_net/`, binary root `cmd/hex/`),
+Nyx is macOS-first, with a pure cross-platform Blood core (`src/`, `libs/hex_dsp/`, `libs/hex_asr/`, `libs/hex_tagger/`, `libs/hex_net/`, binary root `cmd/hex/`),
 upstream `pkg/ui` windowing, and thin per-OS host bridges under `libs/hex_host/` (pure-Blood `@target`-gated `@export` modules alongside small C/ObjC shims).
 All platforms share the same C ABI declared in `libs/hex_host/mac/hex_host.h` and bound in
 `libs/hex_host/host.blood` (the `hex_mac_*` and `hex_asr_*` symbol names are kept to avoid
@@ -10,11 +10,11 @@ churning `src/host/*.blood` while the ports stabilize).
 
 | Platform | Status | Notes |
 |---|---|---|
-| macOS `arm64` | Production / daily driver | Full feature set, Metal ASR, CoreML cleanup v3, Liquid Glass HUD. |
-| macOS `x86_64` (Intel) | Host & build script ready | All 39 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
-| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the `.deb`. 33 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
+| macOS `arm64` | Production / daily driver | Full feature set, Metal ASR, Liquid Glass HUD. |
+| macOS `x86_64` (Intel) | Host & build script ready | All 17 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
+| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the `.deb`. 20 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.23-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
-| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 25 stubs remain in `libs/hex_host/win_stubs.blood` (13 cleanup v3, 3 Slack speakers, 4 calendar, and 5 for things only Linux needs). |
+| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 12 stubs remain in `libs/hex_host/win_stubs.blood` (3 Slack speakers, 4 calendar, and 5 for things only Linux needs). |
 
 ## Model folders
 
@@ -217,8 +217,8 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/buil
 The Windows host pairs pure-Blood `@target(os: "windows")` modules (`libs/hex_host/win_{util,runtime,paste,net,stubs}.blood`,
 including WinHTTP model downloads and `HKCU\...\Run` autostart) with 11 C11 shims under `libs/hex_host/windows/`
 plus `libs/hex_host/asr_shim.c` (12 `c_sources` total, compiled with `-std=c11 -O3 -Wall -Wextra -Werror`).
-The Paste Picker is native, and the Meeting Capsule is drawn in Blood as on Linux. 25 stubs remain in `libs/hex_host/win_stubs.blood`
-(13 cleanup v3, 3 Slack speakers, 4 calendar, and 5 for what only Linux needs).
+The Paste Picker is native, and the Meeting Capsule is drawn in Blood as on Linux. 12 stubs remain in `libs/hex_host/win_stubs.blood`
+(3 Slack speakers, 4 calendar, and 5 for what only Linux needs).
 `libs/hex_host` stays strictly `.Net`-free. The loopback HTTP client and the control channel live in
 pure-Blood `libs/hex_net/` (on Windows, `libs/hex_net/ctl_win.blood` uses `127.0.0.1:0` loopback TCP with
 a 256-bit token endpoint file instead of `AF_UNIX`, which Blood 0.0.23 does not yet support on Windows).
@@ -260,21 +260,28 @@ Notes on the Windows build:
 - **Staged directory:** contains `nyx.exe`, `nyx.com`, `hex_dsp.dll`, `resources/{icons,sounds,windows/*.ico,shaders/*.hlsl,LICENSE,THIRD_PARTY_NOTICES.md}`, and on `--release` copies app-local `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` from `VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/` when present (matching Blood 0.0.23's `/MD` runtime).
 - **Reproducible C-probe cache:** `build.sh`, `test.sh`, and `verify-dsp.sh` default `SOURCE_DATE_EPOCH=1700000000` on Windows to avoid Blood 0.0.23's `corecrt.h`/`wincrypt.h` C-probe cache poisoning.
 
+## The small cleanup model
+
+"Clean up speech" uses a small model (Cleanup v3, a 29 MB download) that every system runs the same way: on the processor,
+in pure Blood (`libs/hex_tagger/`). A sentence takes about 3 ms on an Apple silicon Mac and 8 ms on a Windows laptop. The
+download is a CoreML package, and Nyx reads only the weights inside it. `tools/tagger_bench` times the model and compares
+its answers with saved ones.
+
 ## Remaining parity work
 
 ### Linux
 - **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All four custom shaders are ported to WGSL (`shaders/{hex_hud,keycap,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`), and `src/icon_fallback.blood` draws geometric vector fallbacks for SF Symbols. On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `nyx` builds and renders cleanly in fallback mode (without custom HUD optics, 3D keycap bevels, or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all four WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
-- **Remaining 33 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 13 cleanup v3, 8 browser calls, Slack speakers and calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
+- **Remaining 20 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 8 browser calls, Slack speakers and calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
 - **Not tried yet:** a real microphone (the desktop tests feed a virtual one), Bluetooth headsets, Sway and Hyprland, and AMD or NVIDIA cards.
 - **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super. On X11 the window has no icon of its own in its title bar.
 - **Live-window `ctl screenshot`:** upstream `pkg/ui/linux` (`f3fc22cb0b`) only allocates a readback `target_tex` for headless surfaces (`pkg/ui/linux/wgpu_linux.c:448-468`), and `ui_gpu_save_png` (`:1899-1900`) / `ui_gpu_read_pixels` (`:1879-1880`) return false/`0` when `!g->headless` (and `UI_PRESENT_OFFSCREEN` returns `ENOSYS` on windowed surfaces at `pkg/ui/linux/shell_linux.c:1636-1642`). `--headless-render` and `--headless-daemon` `ctl screenshot` work; live Wayland/X11 window screenshots need upstream `pkg/ui/linux` readback support.
 - **AT-SPI context & wake hook:** names from the window, caret prefix, URL and fixes after a paste through AT-SPI (which could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
-- **Cleanup v3, calendar, packaging:** a CPU backend for the small cleanup model, calendar, AppImage and automatic updates. CI builds a `.deb` and a tarball, but nothing is released yet.
+- **Calendar and packaging:** calendar, AppImage and automatic updates. CI builds a `.deb` and a tarball, but nothing is released yet.
 - **Optional Vulkan link (custom `BLOOD_CC`):** `scripts/build.sh` now auto-links `-lggml-vulkan -lvulkan` via `.build/wgpu-cc` whenever `libs/hex_host/vendor/transcribe/lib/libggml-vulkan.a` exists (needs `libvulkan-dev` / `vulkan-icd-loader`); callers supplying a custom `BLOOD_CC` or invoking `blood build` directly still need upstream optional `linux: Link` support in `package.blood`.
 - **Linux `arm64`:** `scripts/install-toolchain.sh` and `scripts/build-transcribe.sh linux-arm64` are wired; verify `libs/hex_host/linux/` + `pkg/ui/linux` on `aarch64`.
 
 ### Windows (`libs/hex_host/windows/`)
 - **Upstream `pkg/ui/win` snapshot bump:** pinned `f3fc22cb0b` renders unmapped icons as `•` placeholders and leaves `CAP_SHADER_RELOAD` off (so staged `resources/shaders/*.hlsl` and `guide.hlsl` are not yet compiled at runtime). Bumping `pkg/` brings Fluent icons, HLSL shader reload, and DirectComposition fixes.
 - **Upstream Blood & `pkg/bsqlite` items:** allowlist `-Wl,/DELAYLOAD:<name>.dll` (and custom `.rc`/`.res` resources) in `windows: Link` so `_LINK_` and post-link `stamp_res.exe` can retire; raise or bypass the 16 MiB test verdict cache limit triggered by `ggml-vulkan.lib` (56 MB) and `transcribe.lib` (47 MB); support concurrent non-exclusive WAL readers on Windows (`pkg/bsqlite/storage/snapshot_guard.blood:544` currently returns `Error.Busy` while a writer holds `-shm`, so `nyx.com router` falls back to the default router dir while the live app holds `history.sqlite` open).
-- **Windows UI & feature parity:** the native Paste Picker is wired into `nyx.exe`, leaving the 25 stubs above. The Blood Paste Picker (`NYX_BLOOD_PASTE_PICKER=1`) opens on Windows but gets no keyboard focus yet. Remaining work: non-CoreML cleanup v3, Slack speaker detection, calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
+- **Windows UI & feature parity:** the native Paste Picker is wired into `nyx.exe`, leaving the 12 stubs above. The Blood Paste Picker (`NYX_BLOOD_PASTE_PICKER=1`) opens on Windows but gets no keyboard focus yet. Remaining work: Slack speaker detection, calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
 - **Packaging, signing, and CI:** installer/auto-updater, Authenticode signing, and a Windows CI workflow (separate `.github/` PR).

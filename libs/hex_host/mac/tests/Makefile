@@ -25,7 +25,7 @@ test: $(cache)/host_mac_tests $(cache)/parity_host_tests $(cache)/ax_url_tests $
 	$(cache)/playback_media_tests
 
 $(cache)/host_mac_tests: $(objects) $(archives)
-	clang $(san) $^ -lc++ -framework Accelerate -framework Foundation -framework Metal -framework CoreML -o $@
+	clang $(san) $^ -lc++ -framework Accelerate -framework Foundation -framework Metal -o $@
 
 $(cache)/parity_host_tests: $(parity_objects)
 	clang $(san) $^ -framework AppKit -framework CoreGraphics -framework Foundation -framework QuartzCore -o $@
@@ -51,8 +51,8 @@ $(cache)/download_host_tests: $(mac)/tests/download_host_tests.m $(mac)/download
 $(cache)/updater_host_tests: $(mac)/tests/updater_host_tests.m $(mac)/runtime_mac.m $(mac)/hex_host.h | $(cache)
 	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/updater_host_tests.m $(mac)/runtime_mac.m -framework AppKit -framework Foundation -framework ServiceManagement -o $@
 
-$(cache)/perf_host_tests: $(mac)/tests/perf_host_tests.m $(mac)/hotkey_mac.m $(mac)/cleanup_mac.m $(mac)/audio_mac.m $(mac)/hex_host.h | $(cache)
-	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/perf_host_tests.m -framework AVFoundation -framework ApplicationServices -framework AudioToolbox -framework Carbon -framework CoreAudio -framework CoreML -framework Foundation -framework IOKit -o $@
+$(cache)/perf_host_tests: $(mac)/tests/perf_host_tests.m $(mac)/hotkey_mac.m $(mac)/audio_mac.m $(mac)/hex_host.h | $(cache)
+	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/perf_host_tests.m -framework AVFoundation -framework ApplicationServices -framework AudioToolbox -framework Carbon -framework CoreAudio -framework Foundation -framework IOKit -o $@
 
 $(objects) $(parity_objects): $(mac)/tests/Makefile | $(cache)
 $(cache)/parity_host_tests.o: $(mac)/tests/parity_host_tests.m

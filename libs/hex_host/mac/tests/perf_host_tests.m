@@ -17,7 +17,6 @@ uint64_t hex_mac_now_ns(void) {
 }
 
 #import "../hotkey_mac.m"
-#import "../cleanup_mac.m"
 #import "../audio_mac.m"
 #import "../transcribe_parakeet_hooks.m"
 
@@ -546,75 +545,6 @@ int main(void) {
         atomic_store(&h.w, (HK_RING_CAP / 2u) - 1u);
         push_hk_event(&h, 1u, 0u, 0u);
         assert(take_wakes() == 1u);
-
-        // Async cleanup v3 validation edge cases (no MLModel required).
-        int32_t ids[2] = { 1, 2 };
-        assert(hex_mac_cleanup_submit_v3(0u, 0u, ids, 2u) == 0u);
-        assert(hex_mac_cleanup_submit_v3(1u, 0u, NULL, 2u) == 0u);
-        assert(hex_mac_cleanup_submit_v3(1u, 0u, ids, 0u) == 0u);
-        assert(hex_mac_cleanup_submit_v3(1u, 0u, ids, 513u) == 0u);
-        assert(hex_mac_cleanup_submit_v3(1u, 1000000000uLL, ids, 2u) == 0u);
-        assert(hex_mac_cleanup_job_state_v3(0u) == 2u);
-        CleanupJob dummy_job;
-        memset(&dummy_job, 0, sizeof(dummy_job));
-        atomic_init(&dummy_job.state, 0u);
-        atomic_init(&dummy_job.refcount, 1);
-        uint64_t dummy_h = (uint64_t)(uintptr_t)&dummy_job;
-        assert(hex_mac_cleanup_job_state_v3(dummy_h) == 0u);
-        atomic_store_explicit(&dummy_job.state, 1u, memory_order_release);
-        assert(hex_mac_cleanup_job_state_v3(dummy_h) == 1u);
-        assert(atomic_load_explicit(&dummy_job.refcount, memory_order_acquire) == 1);
-
-        // Idle-wake warm_v3: unloaded, missing path, fresh, idle dispatch, and 30s rate limit.
-        assert(hex_mac_cleanup_warm_v3() == 0u);
-        atomic_store_explicit(&g_cleanup_last_used_ns, 1000000000uLL, memory_order_release);
-        atomic_store_explicit(&g_test_now_ns, 40000000000uLL, memory_order_release);
-        assert(hex_mac_cleanup_warm_v3() == 0u); // no weight path cached
-        pthread_mutex_lock(&g_cleanup_weight_mu);
-        snprintf(g_cleanup_weight_path, sizeof(g_cleanup_weight_path), "/nonexistent/nyx/weight.bin");
-        pthread_mutex_unlock(&g_cleanup_weight_mu);
-        atomic_store_explicit(&g_test_now_ns, 20000000000uLL, memory_order_release);
-        assert(hex_mac_cleanup_warm_v3() == 0u); // fresh (< 30s idle)
-        atomic_store_explicit(&g_test_now_ns, 40000000000uLL, memory_order_release);
-        assert(hex_mac_cleanup_warm_v3() == 1u); // idle (>= 30s) -> dispatched
-        assert(hex_mac_cleanup_warm_v3() == 0u); // rate-limited immediately
-        atomic_store_explicit(&g_test_now_ns, 69000000000uLL, memory_order_release);
-        assert(hex_mac_cleanup_warm_v3() == 0u); // still within 30s cooldown
-        atomic_store_explicit(&g_test_now_ns, 70000000000uLL, memory_order_release);
-        assert(hex_mac_cleanup_warm_v3() == 1u); // cooldown expired
-        pthread_mutex_lock(&g_cleanup_weight_mu);
-        g_cleanup_weight_path[0] = '\0';
-        pthread_mutex_unlock(&g_cleanup_weight_mu);
-        atomic_store_explicit(&g_cleanup_last_used_ns, 0u, memory_order_release);
-        atomic_store_explicit(&g_cleanup_last_warm_ns, 0u, memory_order_release);
-        atomic_store_explicit(&g_test_now_ns, 1000000000uLL, memory_order_release);
-
-        assert(hex_mac_cleanup_poll_v3(0u, NULL, 0u, NULL, 0u, NULL, 0u, NULL, 0u, NULL, 0u) == 2u);
-        assert(hex_mac_cleanup_cancel_v3(0u) == 0u);
-        assert(cleanup_bucket_index(16u) == 0 && cleanup_bucket_index(32u) == 1 && cleanup_bucket_index(512u) == 5 && cleanup_bucket_index(40u) == -1);
-
-        // hex_mac_cleanup_poll validates out_handle/out_cap before clearing loader.model.
-        {
-            HexCleanupLoader *loader = [[HexCleanupLoader alloc] init];
-            id sentinel = [[NSObject alloc] init];
-            loader.model = sentinel;
-            atomic_init(&loader->state, 1);
-            uint64_t lh = (uint64_t)(uintptr_t)loader;
-            uint64_t out_h = 0xdeadbeefuLL;
-            assert(hex_mac_cleanup_poll(lh, NULL, 1u) == 2u);
-            assert(loader.model == sentinel);
-            assert(hex_mac_cleanup_poll(lh, &out_h, 0u) == 2u);
-            assert(out_h == 0xdeadbeefuLL);
-            assert(loader.model == sentinel);
-            assert(hex_mac_cleanup_poll(0u, &out_h, 1u) == 2u);
-            assert(out_h == 0u);
-            assert(hex_mac_cleanup_poll(lh, &out_h, 1u) == 1u);
-            assert(out_h == (uint64_t)(uintptr_t)sentinel);
-            assert(loader.model == nil);
-            (void)CFBridgingRelease((CFTypeRef)(uintptr_t)out_h);
-            assert(hex_mac_cleanup_poll(lh, &out_h, 1u) == 2u);
-            assert(out_h == 0u);
-        }
 
         // hex_dsp ABI gate rejects missing/mismatched versions and missing symbols.
         {

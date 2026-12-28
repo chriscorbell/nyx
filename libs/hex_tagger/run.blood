@@ -1,0 +1,229 @@
+/// Runs the cleanup model: ten layers of attention over a row of tokens, then five answers per
+/// token. Every layer reads one buffer and writes the other, so threads never share a row that
+/// is being written.
+namespace hex_tagger
+
+// What each token carries from layer to layer: its state, then its query, key and value for the
+// next layer's attention.
+priv const AT_QUERY: u64 = DIM
+priv const AT_KEY: u64 = DIM * 2
+priv const AT_VALUE: u64 = DIM * 3
+priv const TOKEN: u64 = DIM * 4
+/// How far a token looks to each side in the layers that only look nearby.
+priv const NEARBY: u64 = 64
+
+/// The five answers, one row per token.
+pub struct Scores {
+    pub action: Vec<f32>
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+    pub casing: Vec<f32>
+    pub span: Vec<f32>
+}
+
+/// A run in progress. Call `layer` for 0 to `LAYERS - 1`, then `scores`. Doing it a layer at a
+/// time lets the caller stop as soon as the answer isn't wanted anymore.
+pub struct Run {
+    pub tokens: u64
+    /// Tokens in whole groups. The rows past the last token are worked out too, but nothing looks
+    /// at them.
+    priv rows: u64
+    priv now: Vec<f32>
+    priv next: Vec<f32>
+}
+
+/// Tokens each piece of work covers: enough pieces to keep the threads busy, each in whole groups.
+priv fn piece_tokens(tokens: u64) -> u64 {
+    round_up(tokens / 12 + 1, GROUP)
+}
+
+/// Turns queries and keys by their position, so attention can tell how far apart two tokens are.
+@budget(max_heap_allocs: 0)
+priv fn turn(mut row: [f32], cos: [f32], sin: [f32]) requires cos.len() == HEAD_DIM / 2 && sin.len() == HEAD_DIM / 2 {
+    let half = HEAD_DIM / 2
+    for h in 0..HEADS {
+        let at = h * HEAD_DIM
+        for j in 0..half {
+            let a = row[at + j]
+            let b = row[at + half + j]
+            row[at + j] = a * cos[j] - b * sin[j]
+            row[at + half + j] = b * cos[j] + a * sin[j]
+        }
+    }
+}
+
+/// Fills `rows` tokens' query, key and value for layer `l` from their state.
+priv fn prepare(m: Tagger, l: u64, first: u64, rows: u64, mut dst: [f32], mut normed: [f32]) {
+    let lay = m.layers[l]
+    for r in 0..rows {
+        let at = r * TOKEN
+        if l == 0 {
+            copy_row(dst[at..at + DIM], mut normed[r * DIM..(r + 1) * DIM])
+        } else {
+            layer_norm(dst[at..at + DIM], lay.attn_norm.view_of(), mut normed[r * DIM..(r + 1) * DIM])
+        }
+    }
+    lay.qkv.apply(normed, Rows { at: 0, stride: DIM }, rows, mut dst, Rows { at: AT_QUERY, stride: TOKEN })
+    let half = HEAD_DIM / 2
+    for r in 0..rows {
+        let t = (first + r) * half
+        let cos = m.turn_cos.view_of()[t..t + half]
+        let sin = m.turn_sin.view_of()[t..t + half]
+        let at = r * TOKEN
+        turn(mut dst[at + AT_QUERY..at + AT_QUERY + DIM], cos, sin)
+        turn(mut dst[at + AT_KEY..at + AT_KEY + DIM], cos, sin)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn copy_row(x: [f32], mut out: [f32]) requires x.len() == out.len() {
+    for i in 0..x.len() { out[i] = x[i] }
+}
+
+/// Attention for one piece of work: for each head, how much each token takes from every other,
+/// then that mix of their values. `out` gets `DIM` numbers per token.
+priv fn attend(now: [f32], tokens: u64, near: bool, first: u64, rows: u64, mut out: [f32]) needs { Arena } {
+    // Keys this piece can see, in whole panels of 16 tokens.
+    let from = if near && first > NEARBY { (first - NEARBY) / PANEL * PANEL } else { 0 }
+    let to = if near && first + rows + NEARBY < tokens { first + rows + NEARBY } else { tokens }
+    let wide = round_up(to - from, PANEL)
+    let keys: [f32] = std.slice.new<f32>(wide * HEAD_DIM, 0.0f32)
+    let share: [f32] = std.slice.new<f32>(rows * wide, 0.0f32)
+    for h in 0..HEADS {
+        for s in from..to {
+            let k = s * TOKEN + AT_KEY + h * HEAD_DIM
+            let key = now[k..k + HEAD_DIM]
+            let i = s - from
+            let at = (i / PANEL) * HEAD_DIM * PANEL + i % PANEL
+            for j in 0..HEAD_DIM { keys[at + j * PANEL] = key[j] }
+        }
+        let query = Rows { at: first * TOKEN + AT_QUERY + h * HEAD_DIM, stride: TOKEN }
+        for p in 0..wide / PANEL {
+            panel_rows(
+                keys, Lanes { at: p * HEAD_DIM * PANEL, stride: PANEL }, HEAD_DIM,
+                now, query, rows,
+                mut share, Rows { at: p * PANEL, stride: wide },
+            )
+        }
+        for r in 0..rows {
+            let t = first + r
+            let lo = if near && t > from + NEARBY { t - NEARBY - from } else { 0 }
+            let hi = if near && t + NEARBY + 1 < to { t + NEARBY + 1 - from } else { to - from }
+            let row = r * wide
+            softmax(mut share[row + lo..row + hi], 0.125f32)
+            for i in 0..lo { share[row + i] = 0.0f32 }
+            for i in hi..wide { share[row + i] = 0.0f32 }
+        }
+        for p in 0..HEAD_DIM / PANEL {
+            panel_rows(
+                now, Lanes { at: from * TOKEN + AT_VALUE + h * HEAD_DIM + p * PANEL, stride: TOKEN }, to - from,
+                share, Rows { at: 0, stride: wide }, rows,
+                mut out, Rows { at: h * HEAD_DIM + p * PANEL, stride: DIM },
+            )
+        }
+    }
+}
+
+/// Layer `l` for one piece of work, and the next layer's queries, keys and values.
+priv fn layer_piece(m: Tagger, l: u64, now: [f32], tokens: u64, first: u64, mut dst: [f32]) {
+    let rows = dst.len() / TOKEN
+    let lay = m.layers[l]
+    provide { Arena } {
+        let mix: [f32] = std.slice.new<f32>(rows * DIM, 0.0f32)
+        let back: [f32] = std.slice.new<f32>(rows * DIM, 0.0f32)
+        let wide: [f32] = std.slice.new<f32>(rows * MLP * 2, 0.0f32)
+        // Every third layer looks at the whole text, the others only nearby.
+        attend(now, tokens, l % 3 != 0, first, rows, mut mix)
+        lay.attn_out.apply(mix, Rows { at: 0, stride: DIM }, rows, mut back, Rows { at: 0, stride: DIM })
+        for r in 0..rows {
+            let from = (first + r) * TOKEN
+            let at = r * TOKEN
+            copy_row(now[from..from + DIM], mut dst[at..at + DIM])
+            add_row(back, r * DIM, mut dst, at, DIM)
+            layer_norm(dst[at..at + DIM], lay.mlp_norm.view_of(), mut mix[r * DIM..(r + 1) * DIM])
+        }
+        lay.mlp_in.apply(mix, Rows { at: 0, stride: DIM }, rows, mut wide, Rows { at: 0, stride: MLP * 2 })
+        for r in 0..rows { gated_gelu(mut wide, r * MLP * 2, MLP) }
+        lay.mlp_out.apply(wide, Rows { at: 0, stride: MLP * 2 }, rows, mut back, Rows { at: 0, stride: DIM })
+        for r in 0..rows { add_row(back, r * DIM, mut dst, r * TOKEN, DIM) }
+        if l + 1 < LAYERS { prepare(m, l + 1, first, rows, mut dst, mut mix) }
+    }
+}
+
+/// Starts a run over `ids`. `.None` when there are no tokens, too many, or one the model
+/// doesn't know.
+pub fn Tagger.start(m: Tagger, ids: [i32]) -> Option<Run> needs { std.tasks.Tasks } {
+    let n = ids.len()
+    if n == 0 || n > MAX_TOKENS { return .None }
+    for id in ids {
+        if id < 0 || id.to_u64() >= VOCAB { return .None }
+    }
+    let all = round_up(n, GROUP)
+    let now: Vec<f32> = Vec.filled(all * TOKEN, 0.0f32)
+    let next: Vec<f32> = Vec.filled(all * TOKEN, 0.0f32)
+    let piece = piece_tokens(n)
+    std.tasks.par_for_chunks_mut<f32>(mut now[0..all * TOKEN], piece * TOKEN, |c: u64, mut dst: [f32]| -> () {
+        let first = c * piece
+        let rows = dst.len() / TOKEN
+        provide { Arena } {
+            let raw: [f32] = std.slice.new<f32>(rows * DIM, 0.0f32)
+            for r in 0..rows {
+                if first + r >= n { break }
+                let id = ids[first + r].to_u64()
+                let word = m.embed.view_of()[id * DIM..(id + 1) * DIM]
+                let s = m.embed_scale[id]
+                for i in 0..DIM { raw[i] = signed(word[i]) * s }
+                layer_norm(raw[0..DIM], m.embed_norm.view_of(), mut dst[r * TOKEN..r * TOKEN + DIM])
+            }
+            prepare(m, 0, first, rows, mut dst, mut raw)
+        }
+    })
+    .Some(Run { tokens: n, rows: all, now, next })
+}
+
+pub fn Run.layer(mut run: Run, m: Tagger, l: u64) needs { std.tasks.Tasks } requires l < LAYERS {
+    let n = run.tokens
+    let piece = piece_tokens(n)
+    let now = run.now.view_of()
+    std.tasks.par_for_chunks_mut<f32>(mut run.next[0..run.rows * TOKEN], piece * TOKEN, |c: u64, mut dst: [f32]| -> () {
+        layer_piece(m, l, now, n, c * piece, mut dst)
+    })
+    std.mem.swap(mut run.now, mut run.next)
+}
+
+priv fn head_scores(h: Head, x: [f32], n: u64, width: u64) -> Vec<f32> {
+    let wide = h.weights.panels * PANEL
+    let rows = x.len() / DIM
+    let full: Vec<f32> = Vec.filled(rows * wide, 0.0f32)
+    h.weights.apply(x, Rows { at: 0, stride: DIM }, rows, mut full[0..rows * wide], Rows { at: 0, stride: wide })
+    let out: Vec<f32> = Vec.with_capacity(n * width)
+    for t in 0..n {
+        for i in 0..width { out.push(full[t * wide + i] + h.bias[i]) }
+    }
+    out
+}
+
+/// The five answers, after the last layer.
+pub fn Run.scores(run: Run, m: Tagger) -> Scores {
+    let n = run.tokens
+    let x: Vec<f32> = Vec.filled(run.rows * DIM, 0.0f32)
+    let now = run.now.view_of()
+    for t in 0..n {
+        layer_norm(now[t * TOKEN..t * TOKEN + DIM], m.final_norm.view_of(), mut x[t * DIM..(t + 1) * DIM])
+    }
+    let v = x.view_of()
+    Scores {
+        action: head_scores(m.action, v, n, ACTIONS),
+        left: head_scores(m.left, v, n, PUNCT),
+        right: head_scores(m.right, v, n, PUNCT),
+        casing: head_scores(m.casing, v, n, CASINGS),
+        span: head_scores(m.span, v, n, SPANS),
+    }
+}
+
+/// The whole model in one go.
+pub fn Tagger.run(m: Tagger, ids: [i32]) -> Option<Scores> needs { std.tasks.Tasks } {
+    let .Some(run) = m.start(ids) else { return .None }
+    for l in 0..LAYERS { run.layer(m, l) }
+    .Some(run.scores(m))
+}

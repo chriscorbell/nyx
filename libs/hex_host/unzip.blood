@@ -1,0 +1,138 @@
+/// Unpacks the small cleanup model's download on Linux and Windows. Its checksum is checked before
+/// this runs; the rules here keep a wrong archive from writing outside its own folder.
+namespace hex_host
+
+/// The one folder the archive holds.
+priv const CLEANUP_DIR: str = "cleanup-v3"
+/// More than the archive needs, far less than would fill a disk.
+priv const UNZIP_MAX_FILES: u64 = 64
+priv const UNZIP_MAX_BYTES: u64 = 268_435_456
+
+priv struct ZipFile {
+    name: str
+    bytes: Vec<u8>
+}
+
+priv fn zip_u16(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+
+priv fn zip_u32(b: [u8], at: u64) -> u64 { zip_u16(b, at) | (zip_u16(b, at + 2) << 16) }
+
+/// True for a plain path below the archive's one folder.
+priv fn zip_name_ok(name: str) -> bool {
+    if !name.starts_with("${CLEANUP_DIR}/") || name.contains("\\") || name.contains(":") || name.contains("//") { return false }
+    for part in name.split("/") {
+        if part == "." || part == ".." { return false }
+    }
+    true
+}
+
+/// Where the list of files starts and how many there are, from the record at the archive's end.
+priv fn zip_directory(b: [u8]) -> Option<(u64, u64)> {
+    if b.len() < 22 { return .None }
+    let at = b.len() - 22
+    let lowest = if at > 65_535 { at - 65_535 } else { 0 }
+    loop {
+        if zip_u32(b, at) == 0x0605_4b50 { return .Some((zip_u32(b, at + 16), zip_u16(b, at + 10))) }
+        if at == lowest { return .None }
+        at -= 1
+    }
+}
+
+/// Every file in the archive, unpacked and checked against its own checksum.
+priv fn unzip(b: [u8]) -> Result<Vec<ZipFile>, str> {
+    let .Some((at, count)) = zip_directory(b) else { return .Err("not a zip archive") }
+    if count > UNZIP_MAX_FILES { return .Err("too many files in the archive") }
+    let files: Vec<ZipFile> = Vec.new()
+    let total: u64 = 0
+    for _ in 0..count {
+        if at + 46 > b.len() || zip_u32(b, at) != 0x0201_4b50 { return .Err("damaged archive") }
+        let method = zip_u16(b, at + 10)
+        let crc = zip_u32(b, at + 16)
+        let packed = zip_u32(b, at + 20)
+        let size = zip_u32(b, at + 24)
+        let name_len = zip_u16(b, at + 28)
+        let head = zip_u32(b, at + 42)
+        let next = at + 46 + name_len + zip_u16(b, at + 30) + zip_u16(b, at + 32)
+        if next > b.len() || head + 30 > b.len() { return .Err("damaged archive") }
+        let .Some(name) = slice_to_str_exact(b[at + 46..at + 46 + name_len], name_len) else { return .Err("damaged archive") }
+        at = next
+        if !zip_name_ok(name) { return .Err("unexpected file in the archive") }
+        if name.ends_with("/") { continue }
+        total += size
+        if total > UNZIP_MAX_BYTES { return .Err("archive is too large") }
+        let from = head + 30 + zip_u16(b, head + 26) + zip_u16(b, head + 28)
+        if zip_u32(b, head) != 0x0403_4b50 || from > b.len() || b.len() - from < packed { return .Err("damaged archive") }
+        let raw = b[from..from + packed]
+        let bytes = match method {
+            0 => raw.to_vec()
+            8 => match try std.compress.deflate.inflate_raw(raw, size) {
+                .Ok(v) => v
+                .Err(_) => return .Err("damaged archive")
+            }
+            _ => return .Err("unknown compression in the archive")
+        }
+        if bytes.len() != size || std.hash.crc32(bytes.view_of()).to_u64() != crc { return .Err("damaged archive") }
+        files.push(ZipFile { name, bytes })
+    }
+    .Ok(files)
+}
+
+/// The folder a file is in.
+priv fn zip_parent(name: str) -> str {
+    let end = name.len()
+    while end > 0 && name.byte(end - 1) != '/' { end -= 1 }
+    if end == 0 { "" } else { name[0..end - 1].clone() }
+}
+
+/// Unpacks the archive next to where it belongs, notes its checksum in `.pin`, and puts it in place
+/// of any older copy.
+priv fn install_cleanup_zip(zip_path: str, models_dir: str, sha: str) -> Result<(), str> needs { std.sys.Fs } {
+    let staging = "${models_dir}/.cleanup-v3.unpacking"
+    let got = unpack_cleanup(zip_path, staging, sha)
+    if got is .Ok {
+        let target = "${models_dir}/${CLEANUP_DIR}"
+        got = try {
+            std.sys.Fs.remove_tree(target)?
+            std.sys.Fs.rename("${staging}/${CLEANUP_DIR}", target)?
+            .Ok(())
+        } catch { std.sys.IoError { .. } => .Err("could not put the cleanup model in place") }
+    }
+    let _ = try {
+        std.sys.Fs.remove_tree(staging)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    got
+}
+
+priv fn unpack_cleanup(zip_path: str, staging: str, sha: str) -> Result<(), str> needs { std.sys.Fs } {
+    try {
+        let archive = std.sys.Fs.read(zip_path)?
+        let files = match unzip(archive.view_of()) {
+            .Ok(f) => f
+            .Err(why) => return .Err(why)
+        }
+        for want in ["runtime.json", "tokenizer.json", TAGGER_WEIGHTS] {
+            let there = false
+            for f in files {
+                if f.name == "${CLEANUP_DIR}/${want}" { there = true }
+            }
+            if !there { return .Err("the archive is missing ${want}") }
+        }
+        std.sys.Fs.remove_tree(staging)?
+        for f in files {
+            std.sys.Fs.make_dir_all("${staging}/${zip_parent(f.name)}")?
+            std.sys.Fs.write("${staging}/${f.name}", f.bytes)?
+        }
+        std.sys.write_text("${staging}/${CLEANUP_DIR}/.pin", sha)?
+        .Ok(())
+    } catch { std.sys.IoError { .. } => .Err("could not write the cleanup model") }
+}
+
+/// True when the archive with this checksum is already unpacked in `models_dir`.
+priv fn cleanup_installed(models_dir: str, sha: str) -> bool needs { std.sys.Fs } {
+    let dir = "${models_dir}/${CLEANUP_DIR}"
+    try {
+        let pinned = std.sys.Fs.read_text("${dir}/.pin")? == sha
+        pinned && std.sys.Fs.stat("${dir}/${TAGGER_WEIGHTS}")?.kind is .File
+    } catch { std.sys.IoError { .. } | std.Malformed => false }
+}

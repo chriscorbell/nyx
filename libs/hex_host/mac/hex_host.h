@@ -189,45 +189,6 @@ uint64_t hex_mac_hud_set_glass_slot(
     uint64_t slot, float x, float y, float w, float h, float r, float a,
     uint64_t style_val, float tint_alpha, float border_w, float border_a, float inset_pt, float inset_a, uint64_t border_rgb);
 
-// ---- CoreML CPU-only Cleanup v3 neural tagger (5-head ModernBERT int8) ----
-uint64_t hex_mac_cleanup_open(const uint8_t *folder, uint64_t folder_len);
-uint64_t hex_mac_cleanup_open_async(const uint8_t *folder, uint64_t folder_len);
-uint64_t hex_mac_cleanup_poll(uint64_t loader, uint64_t *out_handle, uint64_t out_cap);
-uint64_t hex_mac_cleanup_loader_close(uint64_t loader);
-uint64_t hex_mac_cleanup_run_v3(
-    uint64_t handle,
-    const int32_t *ids, uint64_t len,
-    float *action, uint64_t action_cap,
-    float *left, uint64_t left_cap,
-    float *right, uint64_t right_cap,
-    float *casing, uint64_t casing_cap,
-    float *span, uint64_t span_cap
-);
-uint64_t hex_mac_cleanup_run_v3_until(
-    uint64_t handle,
-    uint64_t deadline_ns,
-    const int32_t *ids, uint64_t len,
-    float *action, uint64_t action_cap,
-    float *left, uint64_t left_cap,
-    float *right, uint64_t right_cap,
-    float *casing, uint64_t casing_cap,
-    float *span, uint64_t span_cap
-);
-uint64_t hex_mac_cleanup_submit_v3(uint64_t handle, uint64_t deadline_ns, const int32_t *ids, uint64_t len);
-uint64_t hex_mac_cleanup_job_state_v3(uint64_t job_handle);
-uint64_t hex_mac_cleanup_poll_v3(
-    uint64_t job_handle,
-    float *action, uint64_t action_cap,
-    float *left, uint64_t left_cap,
-    float *right, uint64_t right_cap,
-    float *casing, uint64_t casing_cap,
-    float *span, uint64_t span_cap
-);
-uint64_t hex_mac_cleanup_cancel_v3(uint64_t job_handle);
-uint64_t hex_mac_cleanup_warm_v3(void);
-uint64_t hex_mac_cleanup_close(uint64_t handle);
-uint64_t hex_mac_cleanup_last_error(uint8_t *out, uint64_t cap);
-
 // ---- Meetings: passive CoreAudio Process Tap, active mic process query, Trash & Finder reveal ----
 uint64_t hex_mac_sys_audio_auth(void);
 uint64_t hex_mac_sys_audio_open(void);

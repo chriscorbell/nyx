@@ -39,10 +39,8 @@ priv fn mdv_test_toggle_click(card: ui.Rect, which: u64) -> (f32, f32) {
     let right = card.x + card.w - DS_ROW_PX
     let w_cjk = push_button_w("", "CJK")
     let w_clean = push_button_w("", "Clean")
-    let has_clean = cleanup_model_download_supported()
     let clean = ui.Rect.new(right - w_clean, y, w_clean, DS_BUTTON_H)
-    let cjk_right = if has_clean { clean.x - DS_SPACE_1 } else { right }
-    let cjk = ui.Rect.new(cjk_right - w_cjk, y, w_cjk, DS_BUTTON_H)
+    let cjk = ui.Rect.new(clean.x - DS_SPACE_1 - w_cjk, y, w_cjk, DS_BUTTON_H)
     let picked = if which == 0u64 { cjk } else { clean }
     mdv_test_center(picked)
 }
@@ -122,21 +120,15 @@ test "modes card clicks set style, toggle options, delete custom modes, and guar
     assert modes_pane_click(w, h, 0.0, ms, cjk_x, cjk_y) == .Some(ModesUiAction.ToggleModeCjk { index: 1 })
     let (g_sx, g_sy) = mdv_test_style_click(card0, 1)
     assert modes_pane_click(w, h, 0.0, ms, g_sx, g_sy) == .Some(ModesUiAction.SetModeStyle { index: 0, style: DictationStyle.Polished })
-    if cleanup_model_download_supported() {
-        let (clean_x, clean_y) = mdv_test_toggle_click(card1, 1)
-        assert modes_pane_click(w, h, 0.0, ms, clean_x, clean_y) == .Some(ModesUiAction.ToggleModeCleanup { index: 1 })
-        let (g_cx, g_cy) = mdv_test_toggle_click(card0, 1)
-        assert modes_pane_click(w, h, 0.0, ms, g_cx, g_cy) == .Some(ModesUiAction.ToggleModeCleanup { index: 0 })
-    } else {
-        let (cjk_r, clean_r) = mdv_toggle_rects(card1)
-        assert clean_r.w == 0.0
-        assert modes_pane_click(w, h, 0.0, ms, cjk_r.x - 10.0, cjk_y) is .None
-    }
+    let (clean_x, clean_y) = mdv_test_toggle_click(card1, 1)
+    assert modes_pane_click(w, h, 0.0, ms, clean_x, clean_y) == .Some(ModesUiAction.ToggleModeCleanup { index: 1 })
+    let (g_cx, g_cy) = mdv_test_toggle_click(card0, 1)
+    assert modes_pane_click(w, h, 0.0, ms, g_cx, g_cy) == .Some(ModesUiAction.ToggleModeCleanup { index: 0 })
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
     draw_modes_pane(mut fb, mut tb, w, h, 0.0, true, ui.FieldBlink {}, Pointer {}, "", ms, ui.Rect.new(0.0, 0.0, w, h), Palette.dark())
     let drawn = std.text.from_utf8(tb) ?? ""
-    assert drawn.contains("Clean") == cleanup_model_download_supported()
+    assert drawn.contains("Clean")
 }
 
 test "modes scopes distinguish web subdomains from bundle IDs and support explicit prefixes" {

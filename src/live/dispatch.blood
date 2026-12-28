@@ -233,13 +233,13 @@ priv fn emit_cleanup_finished(is_stream: bool, gen: u64, text: str, now_ns: u64,
 
 priv fn cancel_pending_cleanup(mut app: LiveRuntime) needs { hex_host.CleanupHost } {
     if app.pending_cleanup is .Some(pc) {
-        host_cleanup_cancel_v3(pc.job)
+        host_cleanup_cancel(pc.job)
         app.pending_cleanup = .None
     }
 }
 
 /// Shared Cleanup v3 stage gate for stream final, joined chunks, and single offline final.
-/// Dispatches CoreML windows asynchronously off the main thread and emits the finish event on completion.
+/// Dispatches cleanup windows asynchronously off the main thread and emits the finish event on completion.
 priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>)
     needs { hex_host.AsrHost, hex_host.PasteHost, hex_host.CleanupHost, std.sys.Stdio }
 {
@@ -489,7 +489,6 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 app.hud.handoff = ResultHandoff {}
                 let ax_m = (if app.settings.ax_continuation_enabled { 1u32 } else { 0u32 }) | (if app.settings.screen_vocab_enabled { 2u32 } else { 0u32 })
                 if ax_m != 0 { host_ax_caret_prefetch(ax_m) }
-                if app.settings.cleanup_enabled && cleanup_model_download_supported() { let _ = host_cleanup_warm_v3() }
                 app.polish.wake(now_ns)
                 refresh_dictation_target_url(mut app)
                 if app.settings.hud_visible {

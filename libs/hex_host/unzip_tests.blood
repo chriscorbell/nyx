@@ -1,0 +1,141 @@
+/// The cleanup model's archive: what is unpacked, and what is refused.
+namespace hex_host
+
+priv struct TestZipEntry {
+    name: str
+    text: str
+    squeeze: bool = false
+    /// Added to the real checksum, to damage it.
+    crc_off: u32 = 0
+}
+
+priv fn test_put(mut out: Vec<u8>, v: u64, bytes: u64) {
+    let rest = v
+    for _ in 0..bytes {
+        out.push((rest & 255).to_u8())
+        rest = rest >> 8
+    }
+}
+
+priv fn test_put_text(mut out: Vec<u8>, s: str) {
+    for i in 0..s.len() { out.push(s.byte(i)) }
+}
+
+priv fn test_zip(entries: Vec<TestZipEntry>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let list: Vec<u8> = Vec.new()
+    for e in entries {
+        let plain: Vec<u8> = Vec.new()
+        test_put_text(mut plain, e.text)
+        let crc = std.hash.crc32(plain.view_of()).wrapping_add(e.crc_off).to_u64()
+        let body = if e.squeeze { std.compress.deflate.deflate(plain.view_of()) } else { plain.clone() }
+        let method: u64 = if e.squeeze { 8 } else { 0 }
+        let at = out.len()
+        test_put(mut out, 0x0403_4b50, 4)
+        test_put(mut out, 20, 2)
+        test_put(mut out, 0, 2)
+        for h in 0..2u64 {
+            // The same fields in the file's own header and in the list at the end.
+            if h == 1 {
+                test_put(mut list, 0x0201_4b50, 4)
+                test_put(mut list, 20, 2)
+                test_put(mut list, 20, 2)
+                test_put(mut list, 0, 2)
+            }
+            let fields: Vec<u8> = Vec.new()
+            test_put(mut fields, method, 2)
+            test_put(mut fields, 0, 4)
+            test_put(mut fields, crc, 4)
+            test_put(mut fields, body.len(), 4)
+            test_put(mut fields, plain.len(), 4)
+            test_put(mut fields, e.name.len(), 2)
+            test_put(mut fields, 0, 2)
+            for b in fields {
+                if h == 0 { out.push(b) } else { list.push(b) }
+            }
+        }
+        test_put_text(mut out, e.name)
+        for b in body { out.push(b) }
+        test_put(mut list, 0, 10)
+        test_put(mut list, at, 4)
+        test_put_text(mut list, e.name)
+    }
+    let start = out.len()
+    for b in list { out.push(b) }
+    test_put(mut out, 0x0605_4b50, 4)
+    test_put(mut out, 0, 4)
+    test_put(mut out, entries.len(), 2)
+    test_put(mut out, entries.len(), 2)
+    test_put(mut out, list.len(), 4)
+    test_put(mut out, start, 4)
+    test_put(mut out, 0, 2)
+    out
+}
+
+priv fn test_unzip_error(bytes: [u8]) -> str {
+    match unzip(bytes) {
+        .Ok(_) => ""
+        .Err(why) => why
+    }
+}
+
+test "unzip reads stored and compressed files" {
+    let long = "say it better ".repeat(400)
+    let zip = test_zip([
+        TestZipEntry { name: "cleanup-v3/", text: "" },
+        TestZipEntry { name: "cleanup-v3/a.txt", text: "hello" },
+        TestZipEntry { name: "cleanup-v3/sub/b.txt", text: long.clone(), squeeze: true },
+        TestZipEntry { name: "cleanup-v3/empty", text: "" },
+    ])
+    assert zip.len() < 1000
+    let files = match unzip(zip.view_of()) {
+        .Ok(f) => f
+        .Err(_) => Vec.new()
+    }
+    assert files.len() == 3
+    assert files[0].name == "cleanup-v3/a.txt" && (std.text.from_utf8(files[0].bytes) ?? "") == "hello"
+    assert files[1].name == "cleanup-v3/sub/b.txt" && (std.text.from_utf8(files[1].bytes) ?? "") == long
+    assert files[2].bytes.is_empty()
+}
+
+test "unzip refuses files outside its folder and damaged archives" {
+    for bad in ["other/a.txt", "cleanup-v3/../a.txt", "/cleanup-v3/a.txt", "cleanup-v3//a.txt", "cleanup-v3/a\\b.txt", "cleanup-v3/c:x", "cleanup-v3"] {
+        let zip = test_zip([TestZipEntry { name: bad.clone(), text: "x" }])
+        assert test_unzip_error(zip.view_of()) == "unexpected file in the archive"
+    }
+    let wrong = test_zip([TestZipEntry { name: "cleanup-v3/a.txt", text: "hello", crc_off: 1 }])
+    assert test_unzip_error(wrong.view_of()) == "damaged archive"
+    let good = test_zip([TestZipEntry { name: "cleanup-v3/a.txt", text: "hello hello hello", squeeze: true }])
+    assert test_unzip_error(good.view_of()) == ""
+    // Cut short anywhere, it is refused instead of read past its end.
+    for n in 0..good.len() { assert test_unzip_error(good.view_of()[0..n]) != "" }
+    assert test_unzip_error(good.view_of()[1..good.len()]) != ""
+}
+
+test "the cleanup model is put in place whole, and only once it is" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let td = std.r#test.TempDir.with_prefix("nyx-unzip")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        let path = "${dir}/model.zip"
+        let part = test_zip([TestZipEntry { name: "cleanup-v3/runtime.json", text: "{}" }])
+        std.sys.Fs.write(path, part)?
+        assert install_cleanup_zip(path, dir, "abc") == .Err("the archive is missing tokenizer.json")
+        assert !cleanup_installed(dir, "abc")
+        assert !std.sys.Fs.exists("${dir}/cleanup-v3")? && !std.sys.Fs.exists("${dir}/.cleanup-v3.unpacking")?
+
+        // An older copy makes way for the new one.
+        std.sys.Fs.make_dir_all("${dir}/cleanup-v3")?
+        std.sys.write_text("${dir}/cleanup-v3/old.txt", "old")?
+        let whole = test_zip([
+            TestZipEntry { name: "cleanup-v3/runtime.json", text: "{}" },
+            TestZipEntry { name: "cleanup-v3/tokenizer.json", text: "[]" },
+            TestZipEntry { name: "cleanup-v3/${TAGGER_WEIGHTS}", text: "weights", squeeze: true },
+        ])
+        std.sys.Fs.write(path, whole)?
+        assert install_cleanup_zip(path, dir, "abc") is .Ok
+        assert cleanup_installed(dir, "abc") && !cleanup_installed(dir, "abd")
+        assert std.sys.Fs.read_text("${dir}/cleanup-v3/${TAGGER_WEIGHTS}")? == "weights"
+        assert !std.sys.Fs.exists("${dir}/cleanup-v3/old.txt")? && !std.sys.Fs.exists("${dir}/.cleanup-v3.unpacking")?
+    }
+}

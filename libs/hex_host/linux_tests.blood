@@ -1,7 +1,7 @@
 /// Unit and export-level tests for the pure-Blood Linux host bridges (`linux_*.blood`).
 ///
 /// Pure-helper tests run on every OS; export-level tests route through the cross-platform
-/// `PasteHost` / `StatusHost` / `CleanupHost` services behind `if !std.os.linux() { return }`
+/// `PasteHost` / `StatusHost` services behind `if !std.os.linux() { return }`
 /// (matching `src/host/objc_pilot_tests.blood`) so macOS never references `LinuxShim`.
 namespace hex_host
 
@@ -376,9 +376,9 @@ test "linux host: XDG Trash fallback percent-encodes Path and rolls back on info
     }
 }
 
-test "linux host: exported file, runtime, download, cleanup, and paste hooks" {
+test "linux host: exported file, runtime, download, and paste hooks" {
     if !std.os.linux() { return }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, PasteHost, StatusHost, CleanupHost } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, PasteHost, StatusHost } {
         let td = std.r#test.TempDir.with_prefix("bh-lin-exp")?
         defer std.r#test.TempDir.close_quiet(move td)
         let dir = td.path()
@@ -431,7 +431,7 @@ test "linux host: exported file, runtime, download, cleanup, and paste hooks" {
             assert StatusHost.download_start(1, 0, 0, "https://example.com/m.gguf", dir, "..", 3, sha, "") == 0
             assert StatusHost.download_start(1, 0, 0, "https://example.com/m.gguf", dir, ".", 3, sha, "") == 0
             assert StatusHost.download_start(1, 0, 0, "https://example.com/m.gguf", dir, ".download.lock", 3, sha, "") == 0
-            assert StatusHost.download_start(1, 0, 1, "https://example.com/m.gguf", dir, "m.gguf", 3, sha, "") == 0
+            assert StatusHost.download_start(1, 0, 3, "https://example.com/m.gguf", dir, "m.gguf", 3, sha, "") == 0
             assert StatusHost.download_start(1, 0, 2, "https://example.com/m.gguf", dir, "m.gguf", 3, sha, "") == 0
             assert StatusHost.download_start(1, 0, 0, "https://example.com/m.gguf", dir, "m.gguf", 3, "deadbeef", "") == 0
             assert PasteHost.open_settings_pane(6) == 0
@@ -439,11 +439,7 @@ test "linux host: exported file, runtime, download, cleanup, and paste hooks" {
             assert StatusHost.download_poll(mut words, mut buf) == 0
             assert words[0] == 0
 
-            // Cleanup & pasteboard/AX boundary checks.
-            let ch: [u64] = std.slice.new<u64>(1, 99)
-            assert CleanupHost.poll(0, mut ch) == 2 && ch[0] == 0
-            let cn = CleanupHost.last_error(mut buf)
-            assert slice_to_str(buf, cn).contains("macOS-only")
+            // Pasteboard/AX boundary checks.
             assert PasteHost.change_count() >= 1
             assert PasteHost.drop_snap(0) == 0
             assert PasteHost.restore(0) == 0
