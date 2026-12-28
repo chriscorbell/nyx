@@ -139,6 +139,8 @@ pub struct DictationMachine {
     priv speculative_text: str = ""
     /// The finished text came from Polish: its line breaks stay and its wording is final.
     priv formatted: bool = false
+    /// Words in it that were meant as they are, so the user's replacements leave them alone.
+    priv declined: Vec<str> = []
     /// Confirmed voiced samples while a speculative finalize is ready (rejects single 20 ms clicks).
     priv spec_resume_samples: u64 = 0
     priv heard_signal: bool = false
@@ -261,6 +263,7 @@ priv fn clear_session_fields(mut m: DictationMachine) {
     m.speculative_ready = false
     m.speculative_text = ""
     m.formatted = false
+    m.declined = []
     m.spec_resume_samples = 0
     m.heard_signal = false
     m.finalize_deadline_ns = 0
@@ -313,7 +316,7 @@ priv fn prepare_transcript(m: DictationMachine, raw: str, now_ns: u64, emit_stop
     let end_ns = if m.released_ns > m.started_ns { m.released_ns } else { now_ns }
     let dur_ms = if end_ns > m.started_ns { ((end_ns - m.started_ns) / NS_PER_MS).to_u32() } else { 0 }
     let text = if m.formatted {
-        process_formatted_transcript(raw, m.replacements.view_of(), m.continuation, m.activity_rev, m.target_app)
+        process_formatted_transcript(raw, choose_rules(m.replacements.view_of(), m.declined.view_of()).view_of(), m.continuation, m.activity_rev, m.target_app)
     } else {
         process_transcript(raw, m.replacements.view_of(), m.continuation, m.activity_rev, m.target_app)
     }

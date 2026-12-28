@@ -33,11 +33,12 @@ The first release covers all three platforms and should come as soon as these st
 
 ### 1. Names and tech words
 
-Nyx already has a first version of this from Hex: it reads nearby text to correct close misses, and suggests a word in History after a fix. It isn't enough yet.
+Nyx fixes words from the vocabulary, the text around the cursor and its own list of tech words. It suggests a word in History after a fix.
 
-- [ ] Build a private test set from the maintainer's own recordings, dictation history and project names. It stays on their computers and never goes into this repo.
-- [ ] Measure what goes wrong and where: in the speech model, the correction from nearby text, or the rewrite.
-- [ ] Get names and tech words from the current window right, all the way to the pasted text.
+- [x] Build a private test set from the maintainer's own recordings, dictation history and project names. It stays on their computers and never goes into this repo.
+- [x] Measure what goes wrong and where: in the speech model, the correction from nearby text, or the rewrite.
+- [x] Fix names and tech words Nyx knows, all the way to the pasted text, and leave ordinary words that sound alike as they are. [`evals/words`](../evals/words/README.md) measures it.
+- [ ] Read more of the current window than the text around the cursor, such as the conversation above it.
 - [ ] When someone fixes a word after a paste, ask right then whether to remember it.
 - [ ] Compare speech models on these words.
 

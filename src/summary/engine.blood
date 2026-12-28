@@ -103,12 +103,12 @@ priv struct SummaryServer {
 }
 
 /// Starts the model and waits until it answers.
-priv fn summary_start_server(server_path: str, model_path: str) -> Option<SummaryServer>
+priv fn summary_start_server(server_path: str, model_path: str, slots: u64) -> Option<SummaryServer>
     needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Process, std.sys.Env, std.sys.Random }
 {
     for _ in 0..3 {
         let (port, key) = polish_address()?
-        let child = host_spawn_polish_server(server_path, model_path, port, key, SUMMARY_CONTEXT)?
+        let child = host_spawn_polish_server(server_path, model_path, port, key, PolishServerSize { context: SUMMARY_CONTEXT, slots })?
         let auth = "Bearer ${key}"
         if polish_wait_up(mut child, port, auth, SUMMARY_LOAD_LIMIT_NS) { return .Some(SummaryServer { child, port, auth }) }
         child.abort()
@@ -126,7 +126,7 @@ priv fn cmd_summary_engine(server_path: str, model_path: str, dir: str, names: b
             return 1u8
         }
     }
-    let .Some(server) = summary_start_server(server_path, model_path) else {
+    let .Some(server) = summary_start_server(server_path, model_path, 1) else {
         let _ = summary_say(SummarySaid { finished: true, error: "the writing model did not start" })
         return 1u8
     }
@@ -151,7 +151,7 @@ priv fn cmd_summary_engine(server_path: str, model_path: str, dir: str, names: b
 priv fn summary_write_all(server_path: str, model_path: str, jobs: [Vec<SummaryLine>], loud: bool) -> Result<Vec<(MeetingSummary, u64)>, str>
     needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Stdio }
 {
-    let .Some(server) = summary_start_server(server_path, model_path) else { return .Err("the writing model did not start") }
+    let .Some(server) = summary_start_server(server_path, model_path, 1) else { return .Err("the writing model did not start") }
     let out: Vec<(MeetingSummary, u64)> = []
     let failed = ""
     provide { SummaryQuiet(server.port, server.auth.clone(), loud) } {

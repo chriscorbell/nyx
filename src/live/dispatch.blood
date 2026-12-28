@@ -509,14 +509,15 @@ priv fn flush_start_feedback(mut app: LiveRuntime, voice: bool, now_ns: u64) nee
     if app.hud.haptics_enabled { let _ = app.panel.haptic(ui.HAPTIC_ALIGNMENT) }
 }
 
-priv fn live_voice_action(text: str, app_bundle: str, settings: LiveSettings) -> VoiceAction needs { hex_host.PasteHost } {
+/// `settled` text already has its known words right.
+priv fn live_voice_action(text: str, app_bundle: str, settings: LiveSettings, settled: bool) -> VoiceAction needs { hex_host.PasteHost } {
     let action = apply_voice_commands_and_snippets(text, settings.snippets.view_of(), settings.commands_enabled)
     let VoiceAction.Dictate { text: expanded } = action else { return .ScratchLast }
     let shaped = if !settings.commands_enabled && settings.cleanup_enabled && expanded.len() > 0 { apply_spoken_paired_quotes(expanded) } else { expanded.clone() }
     if settings.spoken_symbols_enabled && shaped.len() > 0 {
         shaped = apply_spoken_symbols(shaped)
     }
-    if settings.screen_vocab_enabled && shaped.len() > 0 {
+    if settings.screen_vocab_enabled && !settled && shaped.len() > 0 {
         if host_ax_screen_context() is .Some(sc_ctx) && sc_ctx.len() > 0 {
             let terms = extract_screen_terms(sc_ctx)
             if terms.len() > 0 { shaped = apply_screen_vocab(shaped, terms.view_of()) }
@@ -585,7 +586,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             .None
         }
         let clean_text = stop_phrase_strip_finished(p.text, stop_used)
-        let action = live_voice_action(clean_text, app.machine.target_app, app.settings)
+        let action = live_voice_action(clean_text, app.machine.target_app, app.settings, app.machine.formatted)
         if action is .ScratchLast {
             app.auto_submit.cancel()
             if !host_paste_send_undo() {
@@ -643,7 +644,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             }
             Command.BeginStream { gen } => {
                 if stream_asr != 0 {
-                    let vocabulary = asr_vocabulary(app.machine.replacements.view_of(), app.settings.screen_vocab_enabled)
+                    let vocabulary = asr_vocabulary(app.machine.replacements.view_of(), live_vocabulary_use(app))
                     let _ = host_asr_set_vocabulary(stream_asr, vocabulary)
                     if !host_asr_submit_stream_begin(stream_asr, gen) {
                         followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
@@ -656,6 +657,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 }
             }
             Command.FinishStream { gen } => {
+                polish_note_screen(mut app)
                 app.hud.finish_ns = host_now_ns()
                 live_media_blank(mut app, now_ns, true)
                 let fed = stream_asr != 0 && feed_unsent_audio(stream_asr, gen, mut app.audio)
@@ -679,7 +681,8 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             Command.RunOffline { gen } => {
                 app.hud.finish_ns = host_now_ns()
                 live_media_blank(mut app, now_ns, true)
-                sync_asr_vocabulary(asr, app.machine.replacements.view_of(), app.settings.screen_vocab_enabled)
+                sync_asr_vocabulary(asr, app.machine.replacements.view_of(), live_vocabulary_use(app))
+                polish_note_screen(mut app)
                 live_run_offline(mut app, gen, now_ns, mut followups)
             }
             Command.Paste { text: out_text, app_bundle, remember_last, .. } => {

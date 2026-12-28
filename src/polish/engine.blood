@@ -5,6 +5,8 @@ namespace hex
 priv const POLISH_BUDGET_MS: u64 = 1_200
 priv const POLISH_BUDGET_PER_WORD_MS: u64 = 20
 priv const POLISH_BUDGET_MAX_MS: u64 = 8_000
+/// For settling doubtful words first.
+priv const POLISH_BUDGET_CHOOSE_MS: u64 = 400
 /// The engine unloads its model after 15 minutes without work. A key press after this long wakes it.
 priv const POLISH_WAKE_AFTER_NS: u64 = 600_000_000_000
 priv const POLISH_RETRY_NS: u64 = 5_000_000_000
@@ -25,8 +27,8 @@ pub struct PolishJob {
     priv id: u64
     priv gen: u64
     priv is_stream: bool
-    /// What the speech model heard, which the rewrite is made from and checked against.
-    priv raw: str
+    /// What the speech model heard, with known words fixed. The rewrite is made from it and checked against it.
+    priv heard: KnownText
     /// What gets pasted if the rewrite is late or doesn't pass.
     priv simpler: str
     priv asked_ns: u64
@@ -52,19 +54,22 @@ pub struct PolishRuntime {
     /// The writing style of the app being dictated into, and whether its mode lets text be cleaned up.
     priv style: DictationStyle = DictationStyle.Polished
     priv allowed: bool = true
+    /// Names and identifiers on the screen when this dictation was made.
+    priv screen: Vec<str> = []
 }
 
 /// How a rewrite ended.
 @derive(Eq, Show)
 priv enum PolishOutcome {
-    Pasted { text: str, ms: u64 }
+    /// `declined` are words the model says were meant as they are, though they sound like one of the user's.
+    Pasted { text: str, ms: u64, declined: Vec<str> }
     /// The simpler text was used, and why.
     Simpler { text: str, why: str }
 }
 
 @budget(max_heap_allocs: 0)
-priv fn polish_budget_ms(words: u64) -> u64 {
-    let ms = POLISH_BUDGET_MS + words * POLISH_BUDGET_PER_WORD_MS
+priv fn polish_budget_ms(words: u64, doubts: u64) -> u64 {
+    let ms = POLISH_BUDGET_MS + words * POLISH_BUDGET_PER_WORD_MS + if doubts > 0 { POLISH_BUDGET_CHOOSE_MS } else { 0 }
     if ms > POLISH_BUDGET_MAX_MS { POLISH_BUDGET_MAX_MS } else { ms }
 }
 
@@ -76,13 +81,13 @@ priv fn polish_wants(raw: str) -> bool {
 }
 
 /// Puts a dictation in the outbox. Its deadline counts from now.
-pub fn PolishRuntime.ask(mut p: PolishRuntime, gen: u64, is_stream: bool, raw: str, simpler: str, now_ns: u64) {
-    let limit_ms = polish_budget_ms(polish_word_count(raw))
+pub fn PolishRuntime.ask(mut p: PolishRuntime, gen: u64, is_stream: bool, move heard: KnownText, simpler: str, now_ns: u64) {
+    let limit_ms = polish_budget_ms(polish_word_count(heard.text), heard.doubts.len())
     let id = p.next_id
     p.next_id += 1
-    p.outbox.push("${std.json.encode(PolishAsk { id, text: raw.clone(), limit_ms })}\n")
+    p.outbox.push("${std.json.encode(PolishAsk { id, text: heard.text.clone(), limit_ms, doubts: heard.doubts.clone() })}\n")
     p.last_used_ns = now_ns
-    p.job = .Some(PolishJob { id, gen, is_stream, raw: raw.clone(), simpler: simpler.clone(), asked_ns: now_ns, deadline_ns: now_ns + limit_ms * NS_PER_MS })
+    p.job = .Some(PolishJob { id, gen, is_stream, heard, simpler: simpler.clone(), asked_ns: now_ns, deadline_ns: now_ns + limit_ms * NS_PER_MS })
 }
 
 /// Loads the model again while the user is still talking, if it has been idle long enough to go.
@@ -116,10 +121,15 @@ pub fn PolishRuntime.receive(mut p: PolishRuntime, chunk: str) -> Option<PolishS
 
 /// Decides what to paste for a finished job.
 priv fn polish_settle(job: PolishJob, said: PolishSaid) -> PolishOutcome {
-    if said.error.len() > 0 { return .Simpler { text: job.simpler.clone(), why: said.error.clone() } }
-    let why = polish_check(job.raw, said.text, job.raw)
-    if why.len() > 0 { return .Simpler { text: job.simpler.clone(), why: "meaning check: ${polish_kinds(why)}" } }
-    .Pasted { text: said.text.clone(), ms: said.ms }
+    let simpler = choose_apply(job.simpler, job.heard.doubts.view_of(), said.chosen.view_of())
+    if said.error.len() > 0 { return .Simpler { text: simpler, why: said.error.clone() } }
+    let before = choose_apply(job.heard.text, job.heard.doubts.view_of(), said.chosen.view_of())
+    let used = job.heard.used.clone()
+    for i in 0..said.chosen.len() { if said.chosen[i] { known_note(mut used, known_without_s(job.heard.doubts[i].term)) } }
+    let after = known_respell(said.text, used.view_of())
+    let why = polish_check(before, after, before)
+    if why.len() > 0 { return .Simpler { text: simpler, why: "meaning check: ${polish_kinds(why)}" } }
+    .Pasted { text: after, ms: said.ms, declined: choose_declined(job.heard.doubts.view_of(), said.chosen.view_of()) }
 }
 
 /// The reasons without the words they quote, which are the user's and don't belong in a log.

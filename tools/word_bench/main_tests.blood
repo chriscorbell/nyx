@@ -1,0 +1,12 @@
+namespace word_bench
+
+test "word bench: counts exact spellings, and only whole words" {
+    let c = Case { id: "tune-01", screen: "dev", say: "", want: ["pnpm", "Kaelen"], avoid: ["Pax"] }
+    assert grade(c, "Ask Kaelen's team to use pnpm.").right()
+    let g = grade(c, "Ask Kaelens to use PNPM, Pax.")
+    assert g.missing == ["pnpm", "Kaelen"] && g.unwanted == ["Pax"]
+    let s = Score {}
+    s.add(g, 2)
+    s.add(grade(c, "pnpm Kaelen"), 2)
+    assert s.line() == "2 of 4 words, 1 of 2 sentences"
+}

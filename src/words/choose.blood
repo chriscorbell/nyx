@@ -1,0 +1,107 @@
+/// Asks the writing model whether ordinary words were meant as they are or as a name that sounds the same:
+/// "fold the packs" or "ask Pax". It only chooses between two versions, so it can't write anything of its own.
+namespace hex
+
+priv const CHOOSE_PROMPT: str = r#"Someone dictated a sentence, and a speech recognizer wrote it down. The recognizer writes names and tech words it doesn't know as something that sounds alike. For each number, choose which version the speaker meant. In version B, a part is swapped for a word the speaker often uses: the name of a person, company, product, project, computer or tool. Choose A when the ordinary words make sense there, and B when the sentence needs a name or a tech word in that place. Reply with one letter for each number, separated by spaces."#
+
+/// The slot of llama-server these questions use. Rewrites use slot 0.
+priv const CHOOSE_SLOT: u64 = 1
+
+/// Sentences with what was heard, what it may be, and the right answer.
+priv fn choose_examples() -> Vec<(str, Vec<WordDoubt>, str)> {
+    [
+        ("Ask bolt to look at the invoice before noon.", [doubt("bolt", "Bolt")], "B"),
+        ("Tighten the bolt on the left side.", [doubt("bolt", "Bolt")], "A"),
+        ("Wash the pans and leave them on the rack.", [doubt("pans", "Panz")], "A"),
+        ("We set up a base camp near the lake.", [doubt("base camp", "Basecamp")], "A"),
+        ("Put the meeting notes in base camp and tell Jon.", [doubt("base camp", "Basecamp"), doubt("Jon", "John")], "B B"),
+        ("The grow fauna chart on Mercury is empty.", [doubt("grow fauna", "Grafana"), doubt("Mercury", "mercury")], "B B"),
+        ("The wind chimes are too loud at night.", [doubt("wind chimes", "Windchime")], "A"),
+        ("Is there an open table by the window?", [doubt("open table", "OpenTable")], "A"),
+        ("Start click house in the other tab.", [doubt("click house", "ClickHouse")], "B"),
+        ("Make a dock file for the server.", [doubt("dock file", "Dockfile")], "B"),
+        ("So can you, um, bin the old papers and mop the floor", [doubt("bin", "Ben")], "A"),
+        ("Can hugo join us at ten?", [doubt("hugo", "Hugo")], "B"),
+        ("Is wind chime down again?", [doubt("wind chime", "Windchime")], "B"),
+    ]
+}
+
+priv fn doubt(said: str, term: str) -> WordDoubt { WordDoubt { said: said.clone(), term: term.clone() } }
+
+/// The sentence around the first `said`, which is all the model needs. Short ones bring the one before along.
+priv fn choose_sentence(text: str, said: str) -> str {
+    let at: u64 = 0
+    while at + said.len() < text.len() && !(text[at..].starts_with(said) && known_whole(text, at, said.len())) { at += std.text.scalar_len(text.byte(at)) }
+    let start: u64 = 0
+    let before: u64 = 0
+    let end = text.len()
+    for i in 0..text.len() {
+        let stop = text.byte(i) == '\n' || ((text.byte(i) == '.' || text.byte(i) == '!' || text.byte(i) == '?') && i + 1 < text.len() && text.byte(i + 1) == ' ')
+        if !stop { continue }
+        if i < at {
+            before = start
+            start = i + 1
+        } else if i >= at + said.len() {
+            end = i + 1
+            break
+        }
+    }
+    let from = if polish_word_count(text[start..end]) < 5 { before } else { start }
+    text[from..end].trim().clone()
+}
+
+/// The question for one transcript.
+priv fn choose_question(text: str, doubts: [WordDoubt]) -> str {
+    let out = ""
+    for i in 0..doubts.len() {
+        let heard = choose_sentence(text, doubts[i].said)
+        if i > 0 { out.push("\n") }
+        out.push("${i + 1}. A: ${heard}\n   B: ${known_swap(heard, doubts[i])}")
+    }
+    out
+}
+
+priv fn choose_request_body(text: str, doubts: [WordDoubt]) -> str {
+    let messages: Vec<PolishMessage> = [PolishMessage { role: "system", content: CHOOSE_PROMPT.clone() }]
+    for (said, about, answer) in choose_examples() {
+        messages.push(PolishMessage { role: "user", content: choose_question(said, about.view_of()) })
+        messages.push(PolishMessage { role: "assistant", content: answer.clone() })
+    }
+    messages.push(PolishMessage { role: "user", content: choose_question(text, doubts) })
+    std.json.encode(PolishRequest { messages, max_tokens: 4 * KNOWN_MAX_DOUBTS, id_slot: CHOOSE_SLOT })
+}
+
+/// Which doubts were names, one answer for each. Empty when the reply is anything else.
+priv fn choose_read(reply: str, count: u64) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for word in std.text.split_whitespace(reply) {
+        if word != "A" && word != "B" { return [] }
+        out.push(word == "B")
+    }
+    if out.len() == count { out } else { [] }
+}
+
+/// The transcript with the chosen names in place.
+priv fn choose_apply(text: str, doubts: [WordDoubt], chosen: [bool]) -> str {
+    let out = text.clone()
+    for i in 0..doubts.len() { if i < chosen.len() && chosen[i] { out = known_swap(out, doubts[i]) } }
+    out
+}
+
+/// The words the model says were meant as they are. Nothing when it wasn't asked or didn't answer.
+priv fn choose_declined(doubts: [WordDoubt], chosen: [bool]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..doubts.len() { if i < chosen.len() && !chosen[i] { out.push(doubts[i].said.clone()) } }
+    out
+}
+
+/// The user's replacements without the ones for `declined` words, which would undo the model's choice.
+priv fn choose_rules(rules: [Replacement], declined: [str]) -> Vec<Replacement> {
+    let out: Vec<Replacement> = []
+    for r in rules {
+        let against = false
+        for d in declined { if std.text.eq_fold(d, r.find) { against = true } }
+        if !against { out.push(r.clone()) }
+    }
+    out
+}

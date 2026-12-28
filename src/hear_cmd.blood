@@ -1,0 +1,168 @@
+/// `--hear JOBS`: takes recordings through the same steps as a live dictation and prints what each step
+/// made of them, as one JSON record per recording. `tools/word_bench` uses it to see where names and tech
+/// words go wrong.
+namespace hex
+
+/// One line of the jobs file.
+@derive(std.Json)
+priv struct HearJob {
+    wav: str = ""
+    /// What the speech model heard, to skip that step.
+    heard: str = ""
+    /// What Nyx could read on the screen at the time.
+    screen: str = ""
+}
+
+@derive(std.Json)
+pub struct HeardRecord {
+    pub wav: str
+    /// What the speech model heard, with the vocabulary and the screen to help it.
+    pub heard: str = ""
+    /// The writing model's version, empty when it didn't answer.
+    pub rewrite: str = ""
+    /// Why the simpler text was used instead.
+    pub why: str = ""
+    /// Words that could have been meant either way, and what the writing model chose.
+    pub asked: Vec<str> = []
+    /// What would have been pasted.
+    pub pasted: str = ""
+    pub hear_ms: u64 = 0
+    pub rewrite_ms: u64 = 0
+}
+
+/// What the steps run on.
+priv struct HearTools {
+    asr: u64
+    rules: Vec<Replacement>
+    cleanup: Option<CleanupRuntime>
+    port: u64
+    auth: str
+}
+
+priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
+    needs { std.sys.Fs, hex_host.AsrHost, hex_host.CleanupHost, hex_net.LoopbackHttp }
+{
+    let terms = extract_screen_terms(job.screen)
+    let rules = t.rules.view_of()
+    let r = HeardRecord { wav: job.wav.clone(), heard: job.heard.clone() }
+    if r.heard.len() == 0 {
+        let (pcm, _, _) = read_wav_16k(job.wav)?
+        let vocabulary = if t.port > 0 {
+            build_asr_vocab_tsv(known_clear_rules(rules).view_of(), known_clear_terms(terms.view_of()).view_of())
+        } else {
+            build_asr_vocab_tsv(rules, terms.view_of())
+        }
+        let _ = host_asr_set_vocabulary(t.asr, vocabulary)
+        let start = host_now_ns()
+        r.heard = host_asr_offline(t.asr, pcm.view_of())?
+        r.hear_ms = polish_since_ms(start)
+    }
+    let cont = ContinuationState.new()
+    let simple = known_words(clean_text_record(t.cleanup, r.heard).cleaned, rules, terms.view_of()).text
+    if t.port > 0 && polish_wants(r.heard) {
+        let known = known_words(r.heard, rules, terms.view_of())
+        let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: 10_000, doubts: known.doubts.clone() }
+        let sent = PolishJob { id: 1, gen: 0, is_stream: false, heard: known, simpler: simple.clone(), asked_ns: 0, deadline_ns: 0 }
+        let said = polish_rewrite(t.port, t.auth, ask)
+        r.rewrite = said.text.clone()
+        r.rewrite_ms = said.ms
+        for i in 0..sent.heard.doubts.len() {
+            let d = sent.heard.doubts[i]
+            r.asked.push("${d.said} or ${d.term}: ${if i < said.chosen.len() && said.chosen[i] { d.term } else { d.said }}")
+        }
+        match polish_settle(sent, said) {
+            .Pasted { text, declined, .. } => {
+                r.pasted = process_formatted_transcript(text, choose_rules(rules, declined.view_of()).view_of(), cont, 0, "cli")
+                return .Ok(r)
+            }
+            .Simpler { text, why } => {
+                simple = text.clone()
+                r.why = why.clone()
+            }
+        }
+    }
+    r.pasted = process_transcript(apply_screen_vocab(simple, terms.view_of()), rules, cont, 0, "cli")
+    .Ok(r)
+}
+
+/// The user's words from a history file, or none without one.
+priv fn hear_rules(db_path: str) -> Vec<Replacement> needs { std.sys.Fs, std.sys.Stdio } {
+    if db_path.len() == 0 { return [] }
+    try {
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        history_load_replacements(mut db)
+    } catch {
+        why => {
+            eprintln("error: could not read the vocabulary in ${db_path}: ${why}")
+            []
+        }
+    }
+}
+
+/// The files a replay uses.
+priv struct HearWith {
+    asr_model: str
+    /// Empty to leave the writing model out.
+    writing_model: str
+    /// The history whose vocabulary counts, or empty.
+    db_path: str
+}
+
+priv fn cmd_hear(jobs_path: str, with: HearWith, use_gpu: bool) -> u8
+    needs { hex_net.LoopbackHttp, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs, std.sys.Stdio }
+{
+    let text = (try std.sys.Fs.read_text(jobs_path)).ok() ?? {
+        eprintln("error: cannot read ${jobs_path}")
+        return 1u8
+    }
+    let jobs: Vec<HearJob> = []
+    let listens = false
+    for line in text.lines() {
+        if line.trim().len() == 0 { continue }
+        let job = std.json.decode<HearJob>(line) ?? {
+            eprintln("error: not a JSON record: ${line}")
+            return 1u8
+        }
+        if job.heard.len() == 0 { listens = true }
+        jobs.push(job)
+    }
+    let asr = if listens { host_asr_load(with.asr_model, use_gpu, 0) } else { 0u64 }
+    if listens && asr == 0 {
+        eprintln("error: model load failed: ${host_asr_last_error()}")
+        return 1u8
+    }
+    defer { if asr != 0 { host_asr_free(asr) } }
+    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load(), port: 0, auth: "" }
+    let code = if with.writing_model.len() == 0 {
+        hear_all(t, jobs.view_of())
+    } else if summary_start_server(host_polish_server_path(host_self_path()), with.writing_model, 2) is .Some(server) {
+        t.port = server.port
+        t.auth = server.auth.clone()
+        let done = hear_all(t, jobs.view_of())
+        let SummaryServer { child, .. } = server
+        child.abort()
+        done
+    } else {
+        eprintln("error: the writing model did not start")
+        1u8
+    }
+    if t.cleanup is .Some(c) { c.close() }
+    code
+}
+
+priv fn hear_all(t: HearTools, jobs: [HearJob]) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, hex_host.AsrHost, hex_host.CleanupHost, hex_net.LoopbackHttp }
+{
+    let code: u8 = 0
+    for job in jobs {
+        match hear_one(t, job) {
+            .Ok(r) => println(std.json.encode(r))
+            .Err(why) => {
+                eprintln("error: ${job.wav}: ${why}")
+                code = 1
+            }
+        }
+    }
+    code
+}

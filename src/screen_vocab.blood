@@ -39,66 +39,62 @@ priv fn sv_is_stopword(low: str) -> bool {
         || low == "untitled" || low == "document" || low == "search" || low == "default"
 }
 
-/// True when `tok` looks like a distinctive code identifier, versioned name, or proper noun.
-priv fn is_distinctive_term(tok: str) -> bool {
-    if tok.len() < 4 || tok.len() > 48 { return false }
-    let has_upper = false
-    let has_inner_upper = false
-    let has_lower = false
-    let has_sep = false
-    let has_digit = false
+/// Whether `tok` has a capital, digit or dash inside, as code and product names do.
+priv fn sv_is_identifier(tok: str) -> bool {
+    let letters = false
+    let inner = false
     for i in 0..tok.len() {
         let b = tok.byte(i)
-        if sv_is_upper(b) {
-            has_upper = true
-            if i > 0 && (sv_is_lower(tok.byte(i - 1)) || sv_is_digit(tok.byte(i - 1))) {
-                has_inner_upper = true
-            }
-        } else if sv_is_lower(b) {
-            has_lower = true
-        } else if sv_is_digit(b) {
-            has_digit = true
-        } else if (b == '_' || b == '-') && i > 0 && i + 1 < tok.len() {
-            has_sep = true
-        }
+        if sv_is_alpha(b) { letters = true }
+        let after_small = i > 0 && (sv_is_lower(tok.byte(i - 1)) || sv_is_digit(tok.byte(i - 1)))
+        if (sv_is_upper(b) && after_small) || sv_is_digit(b) || ((b == '_' || b == '-') && i > 0 && i + 1 < tok.len()) { inner = true }
     }
-    if !(has_upper || has_lower) { return false }
-    // Code identifiers: CamelCase, snake_case, kebab-case, or alpha+digit (`hex-v4`, `f32x4`).
-    if has_inner_upper || has_sep || (has_digit && (has_lower || has_upper)) {
-        return true
-    }
-    // Capitalized proper noun (not ALLCAPS noise unless short acronym, and not a stopword).
-    if sv_is_upper(tok.byte(0)) && has_lower {
-        let low = std.text.lower(tok)
-        return !sv_is_stopword(low)
-    }
-    false
+    letters && inner
 }
 
-/// Extracts up to 48 unique distinctive identifiers and proper nouns from an AX screen context.
+/// Whether `tok` is worth knowing: an identifier, or a word that isn't ordinary English, such as a name.
+priv fn is_distinctive_term(tok: str) -> bool {
+    if tok.len() < 3 || tok.len() > 48 { return false }
+    if sv_is_identifier(tok) { return tok.len() > 3 }
+    !known_is_plain(tok)
+}
+
+/// How many names from the screen are kept. The ones nearest the end, where the cursor is, come first.
+priv const SCREEN_TERM_LIMIT: u64 = 120
+
+/// The names and identifiers in text from the screen, and pairs of names such as "Lena Brandt".
 priv fn extract_screen_terms(context: str) -> Vec<str> {
-    let out: Vec<str> = []
-    if context.len() == 0 { return out }
+    let found: Vec<str> = []
+    let last_end: u64 = 0
     let i: u64 = 0
-    while i < context.len() && out.len() < 48 {
+    while i < context.len() {
         while i < context.len() && !sv_is_ident_char(context.byte(i)) { i += 1 }
-        let start = i
+        let s = i
         while i < context.len() && sv_is_ident_char(context.byte(i)) { i += 1 }
-        if i <= start { continue }
-        // Trim leading/trailing hyphens or underscores.
-        let s = start
         let e = i
         while s < e && (context.byte(s) == '-' || context.byte(s) == '_') { s += 1 }
         while e > s && (context.byte(e - 1) == '-' || context.byte(e - 1) == '_') { e -= 1 }
         if e <= s { continue }
         let tok: str = context[s..e].clone()
-        if !is_distinctive_term(tok) { continue }
-        let dup = for ex in out {
-            if ex == tok { break true }
+        if is_distinctive_term(tok) {
+            let pair = last_end > 0 && s == last_end + 1 && context.byte(last_end) == ' ' && sv_is_upper(tok.byte(0)) && found.len() > 0
+            if pair && sv_is_upper(found[found.len() - 1].byte(0)) && !found[found.len() - 1].contains(" ") {
+                let both = "${found[found.len() - 1]} ${tok}"
+                found.push(tok)
+                found.push(both)
+            } else {
+                found.push(tok)
+            }
+            last_end = e
         } else {
-            false
+            last_end = 0
         }
-        if !dup { out.push(tok) }
+    }
+    let out: Vec<str> = []
+    let k = found.len()
+    while k > 0 && out.len() < SCREEN_TERM_LIMIT {
+        k -= 1
+        if !polish_has(out.view_of(), found[k]) { out.push(found[k].clone()) }
     }
     out
 }

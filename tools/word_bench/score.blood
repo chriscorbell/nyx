@@ -1,0 +1,57 @@
+/// Whether the words a sentence needs are in what Nyx pasted, spelled exactly right.
+namespace word_bench
+
+pub struct Grade {
+    pub missing: Vec<str>
+    pub unwanted: Vec<str>
+}
+
+pub fn Grade.right(g: Grade) -> bool { g.missing.len() == 0 && g.unwanted.len() == 0 }
+
+@derive(Copy)
+pub struct Score {
+    pub words: u64 = 0
+    pub right_words: u64 = 0
+    pub sentences: u64 = 0
+    pub right_sentences: u64 = 0
+}
+
+pub fn Score.add(mut s: Score, g: Grade, wanted: u64) {
+    s.words += wanted
+    s.right_words += wanted - g.missing.len()
+    s.sentences += 1
+    if g.right() { s.right_sentences += 1 }
+}
+
+pub fn Score.line(s: Score) -> str { "${s.right_words} of ${s.words} words, ${s.right_sentences} of ${s.sentences} sentences" }
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 0x80u8 }
+
+/// Whether `text` has `word`, in this exact spelling and not inside a longer word.
+priv fn has_word(text: str, word: str) -> bool {
+    let i: u64 = 0
+    while i + word.len() <= text.len() {
+        let end = i + word.len()
+        if std.text.is_char_boundary(text, i) && std.text.is_char_boundary(text, end) && text[i..end] == word
+            && (i == 0 || !letter(text.byte(i - 1))) && (end == text.len() || !letter(text.byte(end))) { return true }
+        i += 1
+    }
+    false
+}
+
+pub fn grade(c: Case, pasted: str) -> Grade {
+    let g = Grade { missing: [], unwanted: [] }
+    for w in c.want { if !has_word(pasted, w) { g.missing.push(w.clone()) } }
+    for w in c.avoid { if has_word(pasted, w) { g.unwanted.push(w.clone()) } }
+    g
+}
+
+pub fn join(words: [str]) -> str {
+    if words.len() == 0 { return "-" }
+    let out = ""
+    for w in words {
+        if out.len() > 0 { out.push(", ") }
+        out.push(w)
+    }
+    out
+}
