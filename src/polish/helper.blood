@@ -5,9 +5,6 @@
 /// Each line in is a `PolishAsk` and each line out a `PolishSaid`.
 namespace hex
 
-/// How long a model may take to load before it counts as failed.
-priv const POLISH_LOAD_LIMIT_NS: u64 = 90_000_000_000
-priv const POLISH_WARM_LIMIT_MS: u64 = 30_000
 priv const POLISH_CONTEXT: u64 = 4_096
 
 @derive(std.Json)
@@ -34,6 +31,9 @@ pub struct PolishSaid {
     priv chosen: Vec<bool> = []
     /// 2 when the first try didn't pass the meaning check and this is another one.
     priv tries: u64 = 1
+    /// With `ready`: what a short dictation takes here in milliseconds, or 0 if it wasn't timed, and the best graphics card.
+    priv pace_ms: u64 = 0
+    priv card: PolishCard = PolishCard {}
 }
 
 priv fn polish_say(said: PolishSaid) -> bool needs { std.sys.Stdio } {
@@ -95,72 +95,33 @@ priv fn polish_rewrite(port: u64, auth: str, ask: PolishAsk) -> PolishSaid needs
     PolishSaid { id: ask.id, text: first, ms: polish_since_ms(start), chosen }
 }
 
-/// A first request of each kind, so the instructions are already read when a dictation comes.
-priv fn polish_warm(port: u64, auth: str) -> bool needs { hex_net.LoopbackHttp } {
-    let doubt = WordDoubt { said: "warm up", term: "Warmup" }
-    polish_ask_server(port, auth, choose_request_body("So this is a warm up sentence.", [doubt]), POLISH_WARM_LIMIT_MS) is .Ok
-        && polish_ask_server(port, auth, polish_request_body("So this is a, um, warm up sentence."), POLISH_WARM_LIMIT_MS) is .Ok
-}
-
-/// A port from the private range and a key, both random.
-priv fn polish_address() -> Option<(u64, str)> needs { std.sys.Random } {
-    let raw = std.sys.Random.bytes(26) ?? return .None
-    if raw.len() < 26 { return .None }
-    let port = 49_152 + (raw[0].to_u64() * 256 + raw[1].to_u64()) % 16_000
-    let hex_digits = "0123456789abcdef"
-    let key = ""
-    for i in 2..26 {
-        let b = raw[i].to_u64()
-        key.push(hex_digits[(b / 16)..(b / 16 + 1)])
-        key.push(hex_digits[(b % 16)..(b % 16 + 1)])
-    }
-    .Some((port, key))
-}
-
-/// Waits until the server has its model loaded. False when it ended or took too long.
-priv fn polish_wait_up(mut server: std.sys.IoChild, port: u64, auth: str, limit_ns: u64) -> bool
-    needs { hex_net.LoopbackHttp, hex_host.AsrHost }
-{
-    let start = host_now_ns()
-    loop {
-        // A server that ended also frees its port for a stranger, so look at the process first.
-        let gone = try { server.wait_within(40_000_000)? is .Some } catch { std.sys.IoError { .. } => true }
-        if gone || host_now_ns() - start > limit_ns { return false }
-        if host_loopback_http("GET", "127.0.0.1", port, "/health", auth, "", 1_000) is .Some((status, _)) && status == 200 { return true }
-    }
-}
-
-/// Waits for the model to load and answers its first requests.
-priv fn polish_wait_ready(mut server: std.sys.IoChild, port: u64, auth: str) -> bool
-    needs { hex_net.LoopbackHttp, hex_host.AsrHost }
-{
-    polish_wait_up(mut server, port, auth, POLISH_LOAD_LIMIT_NS)
-        && polish_warm(port, auth)
+/// How the model is started for dictations: one place for rewrites and one for choosing words. A Mac reads the instructions
+/// in about a second, which isn't worth the hundreds of megabytes they take on disk.
+priv fn polish_engine_launch(server_path: str, model_path: str) -> PolishLaunch needs { std.sys.Fs } {
+    let keep_dir = if std.os.macos() { "" } else { polish_keep_dir(model_path) }
+    PolishLaunch { server_path: server_path.clone(), model_path: model_path.clone(), context: POLISH_CONTEXT, slots: 2, keep_dir }
 }
 
 priv fn cmd_polish_engine(server_path: str, model_path: str) -> u8
-    needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Stdio }
+    needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs, std.sys.Stdio }
 {
     let start = host_now_ns()
-    for _ in 0..3 {
-        let .Some((port, key)) = polish_address() else { break }
-        let .Some(server) = host_spawn_polish_server(server_path, model_path, port, key, PolishServerSize { context: POLISH_CONTEXT, slots: 2 }) else { break }
-        let auth = "Bearer ${key}"
-        if polish_wait_ready(mut server, port, auth) {
-            let _ = polish_say(PolishSaid { id: 0, text: "ready", ms: polish_since_ms(start) })
-            let code = polish_serve(port, auth)
-            server.abort()
-            return code
+    let l = polish_engine_launch(server_path, model_path)
+    if move polish_start_best(l) is .Some((server, t)) {
+        let PolishServer { child, port, auth } = server
+        defer { child.abort() }
+        if polish_warm(port, auth, l) {
+            let card = if std.os.macos() { PolishCard {} } else { polish_best_card(host_polish_cards(server_path).view_of()) }
+            let _ = polish_say(PolishSaid { id: 0, text: "ready", ms: polish_since_ms(start), pace_ms: t.pace_ms, card })
+            return polish_serve(port, auth, l)
         }
-        server.abort()
-        // Most often the port was taken. A model that can't load fails the same way again, quickly.
     }
     let _ = polish_say(PolishSaid { id: 0, error: "the model did not start" })
     1u8
 }
 
 /// Answers asks until the app closes the pipe.
-priv fn polish_serve(port: u64, auth: str) -> u8 needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Stdio } {
+priv fn polish_serve(port: u64, auth: str, l: PolishLaunch) -> u8 needs { hex_net.LoopbackHttp, hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
     let buf = std.bytes.Bytes.new()
     loop {
         let got = try { std.sys.Stdio.read_in(mut buf)? } catch { std.sys.IoError { .. } => 0u64 }
@@ -171,7 +132,7 @@ priv fn polish_serve(port: u64, auth: str) -> u8 needs { hex_net.LoopbackHttp, h
             if line.trim().len() == 0 { continue }
             let ask = std.json.decode<PolishAsk>(line) ?? continue
             if ask.id == 0 {
-                let _ = polish_warm(port, auth)
+                let _ = polish_warm(port, auth, l)
             } else if !polish_say(polish_rewrite(port, auth, ask)) {
                 return 0u8
             }

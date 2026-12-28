@@ -105,14 +105,18 @@ priv fn polish_model_path(nyx_home: str, slot: u64) -> str {
 pub struct PolishHardware {
     /// 0 when it couldn't be found out.
     priv memory_gb: u64 = 0
+    /// What the processor can do at once. 0 when it couldn't be found out.
+    priv threads: u64 = 0
     /// Such as "Apple M4 Pro". Empty off the Mac.
     priv chip: str = ""
+    /// The best graphics card. Empty on a Mac.
+    priv card: PolishCard = PolishCard {}
 }
 
 /// Pro, Max and Ultra chips have about twice the memory speed of the plain ones, and that is what a
-/// language model waits for.
+/// language model waits for. Elsewhere it takes a graphics card of its own.
 pub fn PolishHardware.is_fast(h: PolishHardware) -> bool {
-    h.chip.starts_with("Apple") && (h.chip.contains(" Pro") || h.chip.contains(" Max") || h.chip.contains(" Ultra"))
+    h.card.is_fast() || (h.chip.starts_with("Apple") && (h.chip.contains(" Pro") || h.chip.contains(" Max") || h.chip.contains(" Ultra")))
 }
 
 /// Whether the model fits next to everything else that is open: it may take a quarter of the memory.
@@ -120,10 +124,10 @@ pub fn PolishHardware.fits(h: PolishHardware, m: PolishModel) -> bool {
     h.memory_gb == 0 || h.memory_gb * 1024 >= m.memory_mb * 4
 }
 
-/// The model to suggest, or `.None` to suggest basic cleanup. Measured on an M5 Pro only so far, so
-/// plain Apple chips get the quicker model, and computers Nyx knows nothing about get no suggestion.
+/// The model to suggest, or `.None` to suggest basic cleanup. The bigger one is for fast computers: on a laptop with an
+/// Intel Core Ultra 9 it takes twice the time of the smaller one, which rewrites a short dictation in about 0.7 seconds there.
 priv fn polish_recommended(h: PolishHardware) -> Option<u64> {
-    if !h.chip.starts_with("Apple") { return .None }
+    if !h.chip.starts_with("Apple") && !h.card.is_fast() && (h.memory_gb == 0 || h.threads < 8) { return .None }
     let slots: Vec<u64> = [MODEL_SLOT_POLISH_2B]
     if h.is_fast() { slots = [MODEL_SLOT_POLISH_4B, MODEL_SLOT_POLISH_2B] }
     for slot in slots {
@@ -132,22 +136,6 @@ priv fn polish_recommended(h: PolishHardware) -> Option<u64> {
     .None
 }
 
-/// Reads `sysctl -n hw.memsize machdep.cpu.brand_string`: bytes on one line, the chip on the next.
-priv fn polish_hardware_from_sysctl(said: str) -> PolishHardware {
-    let lines = said.lines()
-    if lines.len() < 2 { return PolishHardware {} }
-    let bytes = (try std.num.parse_u64(lines[0].trim())).ok() ?? 0
-    PolishHardware { memory_gb: bytes / 1_073_741_824, chip: lines[1].trim().clone() }
-}
-
-/// Reads `/proc/meminfo`, which leaves out what the firmware keeps, so the size is rounded up.
-priv fn polish_hardware_from_meminfo(said: str) -> PolishHardware {
-    for line in said.lines() {
-        if !line.starts_with("MemTotal:") { continue }
-        let digits = ""
-        for i in 0..line.len() { if line.byte(i) >= '0' && line.byte(i) <= '9' { digits.push(line[i..(i + 1)]) } }
-        let kb = (try std.num.parse_u64(digits)).ok() ?? 0
-        return PolishHardware { memory_gb: (kb + 1_048_575) / 1_048_576 }
-    }
-    PolishHardware {}
-}
+/// Memory in the size it was sold in. A computer reports less than that, because its firmware keeps some.
+@budget(max_heap_allocs: 0)
+priv fn polish_whole_gb(bytes: u64) -> u64 { (bytes + 1_073_741_823) / 1_073_741_824 }

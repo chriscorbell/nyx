@@ -492,6 +492,7 @@ if [[ "$FORCE" -eq 0 && -x "$COMPILER_DIR/$COMPILER_BIN_REL" \
   install_pkg_bundle
   install_transcribe_pkg
   install_wgpu_native
+  bash "$ROOT/scripts/fetch-polish-engine.sh" >&2
   exit 0
 fi
 

@@ -85,10 +85,13 @@ test "polish: request and reply" {
 }
 
 test "polish: what is worth sending, and for how long" {
-    assert polish_wants("so um hello there") && polish_wants("one two buckle my shoe")
-    assert !polish_wants("") && !polish_wants("thank you") && !polish_wants("four one five")
-    assert !polish_wants(repeat_words("word", POLISH_MAX_WORDS + 1)) && polish_wants(repeat_words("word", POLISH_MAX_WORDS))
-    assert polish_budget_ms(10, 0) == 1_400 && polish_budget_ms(10, 2) == 1_800 && polish_budget_ms(10_000, 1) == POLISH_BUDGET_MAX_MS
+    assert polish_wants("so um hello there", 0) && polish_wants("one two buckle my shoe", 0)
+    assert !polish_wants("", 0) && !polish_wants("thank you", 0) && !polish_wants("four one five", 0)
+    assert !polish_wants(repeat_words("word", POLISH_MAX_WORDS + 1), 0) && polish_wants(repeat_words("word", POLISH_MAX_WORDS), 0)
+    assert polish_budget_ms(10, 0, 0) == 1_400 && polish_budget_ms(10, 2, 0) == 1_800 && polish_budget_ms(10_000, 1, 0) == POLISH_BUDGET_MAX_MS
+    // A slow computer gets more time for each word, and none for what it can't finish.
+    assert polish_budget_ms(40, 0, 213) == 2_000 && polish_budget_ms(40, 0, 700) == 3_280
+    assert polish_wants(repeat_words("word", 200), 700) && !polish_wants(repeat_words("word", 240), 700)
 }
 
 priv fn repeat_words(w: str, n: u64) -> str {

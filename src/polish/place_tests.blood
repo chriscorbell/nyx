@@ -1,0 +1,81 @@
+/// Where the writing model runs, what is remembered about it, and what is suggested for a computer.
+namespace hex
+
+priv const LAPTOP_CARDS: str = "Available devices:\n  Vulkan0: Intel(R) Arc(TM) Graphics (8067 MiB, 7299 MiB free)\n"
+priv const GAMING_CARDS: str = "Available devices:\n  Vulkan0: AMD Radeon(TM) Graphics (15871 MiB, 15000 MiB free)\n  Vulkan1: NVIDIA GeForce RTX 4070 (12282 MiB, 11500 MiB free)\n"
+
+test "polish place: reads the cards an engine lists" {
+    let laptop = polish_cards(LAPTOP_CARDS)
+    assert laptop.len() == 1 && laptop[0] == PolishCard { name: "Intel(R) Arc(TM) Graphics", memory_mb: 8_067 }
+    let gaming = polish_cards(GAMING_CARDS)
+    assert gaming.len() == 2 && polish_best_card(gaming.view_of()).name == "NVIDIA GeForce RTX 4070"
+    assert polish_cards("Available devices:\n").len() == 0 && polish_cards("").len() == 0
+    assert polish_cards("  a line: with something (else)\n").len() == 0
+    assert polish_best_card([]) == PolishCard {}
+}
+
+test "polish place: which cards are fast" {
+    let fast: Vec<(str, u64)> = [("NVIDIA GeForce RTX 3060", 12_288), ("AMD Radeon RX 7800 XT (RADV NAVI32)", 16_368), ("Intel(R) Arc(TM) B580 Graphics", 12_216)]
+    for (name, memory_mb) in fast { assert PolishCard { name: name.clone(), memory_mb }.is_fast() }
+    // Built into the processor, or too small for the bigger model.
+    let slow: Vec<(str, u64)> = [("Intel(R) Arc(TM) Graphics", 8_067), ("AMD Radeon(TM) Graphics", 15_871), ("Intel(R) Arc(tm) A310 Graphics (DG2)", 4_096), ("NVIDIA GeForce GTX 1650", 4_096)]
+    for (name, memory_mb) in slow { assert !PolishCard { name: name.clone(), memory_mb }.is_fast() }
+}
+
+test "polish place: the card has to be clearly quicker" {
+    assert polish_better_place(900, 300) == .Graphics && polish_better_place(900, 600) == .Graphics
+    assert polish_better_place(900, 700) == .Processor && polish_better_place(685, 547) == .Processor
+    // 0 is a place where it didn't start.
+    assert polish_better_place(900, 0) == .Processor && polish_better_place(0, 900) == .Graphics
+}
+
+test "polish place: a timing counts for its model, engine and cards" {
+    let cards = polish_cards(GAMING_CARDS)
+    let with = polish_timed_with(cards.view_of())
+    let small = PolishTiming { model: "small.gguf", with: with.clone(), graphics: true, pace_ms: 210 }
+    let text = polish_timing_put("not json", small.clone())
+    text = polish_timing_put(text, PolishTiming { model: "big.gguf", with: with.clone(), graphics: true, pace_ms: 380 })
+    assert polish_timing_in(text, "small.gguf", with) == .Some(small)
+    // Timed again with another card, the old answer is gone.
+    let other = polish_timed_with(polish_cards(LAPTOP_CARDS).view_of())
+    assert other != with && polish_timing_in(text, "small.gguf", other) is .None
+    text = polish_timing_put(text, PolishTiming { model: "small.gguf", with: other.clone(), graphics: false, pace_ms: 690 })
+    assert polish_timing_in(text, "small.gguf", with) is .None
+    let .Some(now) = polish_timing_in(text, "small.gguf", other) else { return }
+    assert !now.graphics && now.pace_ms == 690 && polish_timing_in(text, "big.gguf", with) is .Some
+}
+
+test "polish place: what is suggested for a computer" {
+    let big: Option<u64> = .Some(MODEL_SLOT_POLISH_4B)
+    let small: Option<u64> = .Some(MODEL_SLOT_POLISH_2B)
+    assert polish_recommended(PolishHardware { memory_gb: 24, threads: 15, chip: "Apple M5 Pro" }) == big
+    assert polish_recommended(PolishHardware { memory_gb: 16, threads: 10, chip: "Apple M4" }) == small
+    let laptop = PolishHardware { memory_gb: 16, threads: 22, card: polish_best_card(polish_cards(LAPTOP_CARDS).view_of()) }
+    assert polish_recommended(laptop) == small
+    let gaming = PolishHardware { memory_gb: 32, threads: 16, card: polish_best_card(polish_cards(GAMING_CARDS).view_of()) }
+    assert polish_recommended(gaming) == big
+    // Little memory, few cores, or nothing known.
+    assert polish_recommended(PolishHardware { memory_gb: 4, threads: 8 }) is .None && polish_recommended(PolishHardware { memory_gb: 16, threads: 4 }) is .None
+    assert polish_recommended(PolishHardware {}) is .None
+}
+
+test "polish place: what setup says about it" {
+    let card = PolishCard { name: "NVIDIA GeForce RTX 4070", memory_mb: 12_282 }
+    assert onb_writing_note(PolishSnap { hardware: PolishHardware { memory_gb: 32, threads: 16, card } }) == "Recommended for your NVIDIA GeForce RTX 4070."
+    assert onb_writing_note(PolishSnap { hardware: PolishHardware { memory_gb: 16, threads: 4 } }) == "This computer has little to spare, so basic cleanup suits it best."
+    assert onb_writing_note(PolishSnap { hardware: PolishHardware {} }) == "You can try a model here and switch back any time."
+}
+
+test "polish start: what every request of a kind begins with" {
+    let system = "<|im_start|>system\nRules<|im_end|>\n"
+    let shot = "<|im_start|>user\nExample<|im_end|>\n<|im_start|>assistant\nAnswer<|im_end|>\n"
+    assert polish_shared_start("${system}${shot}<|im_start|>user\nSaid today<|im_end|>\n<|im_start|>assistant\n") == "${system}${shot}<|im_start|>user\n"
+    assert polish_shared_start("another template") == ""
+}
+
+test "polish start: the engine's version is the pinned one" {
+    provide { std.sys.SystemFs } {
+        let script = std.sys.Fs.read_text("scripts/fetch-polish-engine.sh")?
+        assert script.contains(POLISH_ENGINE_VERSION)
+    }
+}

@@ -61,6 +61,19 @@ again after it.
 the rewrites were done within 1.4 seconds. About one dictation in six got a second try, and one in 32 ended up as the
 simpler text.
 
+### On Windows and Linux
+
+The engine and the models are the same, so the answers are about as good. What differs is the time.
+
+| | Runs on | Short | Rambling | Median | 95% within |
+|---|---|---:|---:|---:|---:|
+| Windows PC, RTX 3080, 4B | Graphics card | 110 of 112 | 22 of 28 | 162 ms | 0.8 s |
+| Linux PC, Threadripper, 2B | Processor | 104 | 22 | 415 ms | 1.7 s |
+| Windows laptop, Core Ultra 9 185H, 2B | Processor | 104 | 21 | 813 ms | 3.1 s |
+
+A computer where the model is slow gets more time for each word. Before that, the laptop used the simpler text for 31 of
+the 140 dictations. Now it does for 9.
+
 ### The meaning check
 
 `--check` gives the check the wanted texts, and the same texts damaged on purpose. On the tuning dictations it stops 13

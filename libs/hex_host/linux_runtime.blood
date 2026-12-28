@@ -448,6 +448,35 @@ pub fn linux_open_settings_pane(kind: u64) -> u64 {
     }
 }
 
+/// Reads `MemTotal` in `/proc/meminfo`, which leaves out what the firmware keeps.
+priv fn linux_memory_from(meminfo: str) -> u64 {
+    for line in meminfo.lines() {
+        if !line.starts_with("MemTotal:") { continue }
+        let kb: u64 = 0
+        for i in 0..line.len() {
+            let b = line.byte(i)
+            if b >= '0' && b <= '9' { kb = kb * 10 + (b - '0').to_u64() }
+        }
+        return kb * 1024
+    }
+    0
+}
+
+@target(os: "linux")
+@export("hex_mac_memory_bytes")
+pub fn linux_memory_bytes() -> u64 {
+    provide { std.sys.SystemFs } { linux_memory_from((try std.sys.Fs.read_text("/proc/meminfo")).ok() ?? "") }
+}
+
+@target(os: "linux")
+@export("hex_mac_freeze_process")
+pub fn linux_freeze_process(pid: u64, frozen: u64) -> u64 {
+    if pid < 2 { return 0 }
+    provide { std.sys.SystemProcess } {
+        if (try std.sys.Process.kill(pid, if frozen != 0 { LINUX_SIGSTOP } else { LINUX_SIGCONT })) is .Ok { 1 } else { 0 }
+    }
+}
+
 @target(os: "linux")
 @export("hex_mac_system_is_dark")
 pub fn linux_system_is_dark() -> u64 {

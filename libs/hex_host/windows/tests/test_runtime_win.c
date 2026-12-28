@@ -761,6 +761,23 @@ static void test_files_locks_acl_and_reparse(void) {
     RemoveDirectoryW(dir);
 }
 
+static void test_memory_and_freeze(void) {
+    assert(hex_mac_freeze_process(0, 1) == 0);
+    // Started asleep, it needs one wake for that and one more for the freeze.
+    wchar_t line[] = L"cmd.exe /c exit 0";
+    STARTUPINFOW si = {.cb = sizeof(si)};
+    PROCESS_INFORMATION pi = {0};
+    assert(CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL, &si, &pi));
+    assert(hex_mac_freeze_process(pi.dwProcessId, 1) == 1);
+    assert(ResumeThread(pi.hThread) == 2);
+    assert(WaitForSingleObject(pi.hProcess, 100) == WAIT_TIMEOUT);
+    assert(hex_mac_freeze_process(pi.dwProcessId, 0) == 1);
+    assert(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    printf("ok: a process freezes and goes on\n");
+}
+
 int main(int argc, char **argv) {
     bool vk_disabled = (argc > 1 && strcmp(argv[1], "--vk-disabled") == 0);
     if (vk_disabled) {
@@ -777,6 +794,7 @@ int main(int argc, char **argv) {
     test_wake_and_windows();
     test_displays_theme_and_self();
     test_files_locks_acl_and_reparse();
+    test_memory_and_freeze();
     printf("ok: all Windows runtime C11 unit tests passed\n");
     return 0;
 }

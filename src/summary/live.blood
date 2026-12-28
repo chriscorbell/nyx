@@ -123,7 +123,7 @@ priv fn apply_summary_act(mut app: LiveRuntime, act: SummaryAct, mut db: bsqlite
 
 /// Runs the engine: starts it, pauses it, and saves what it wrote. Never blocks.
 priv fn step_summary(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>) -> Option<std.sys.IoChild>
-    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, hex_host.AsrHost }
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, hex_host.AsrHost, hex_host.StatusHost }
 {
     let busy = app.machine.is_active()
     let running: Option<std.sys.IoChild> = if move child_in is .Some(old) { .Some(old) } else { summary_start(mut app, busy) }
@@ -161,7 +161,7 @@ priv fn summary_start(mut app: LiveRuntime, busy: bool) -> Option<std.sys.IoChil
 }
 
 /// Freezes the model while a dictation is going on, and lets it go on afterwards.
-priv fn summary_pause(mut s: SummaryRuntime, busy: bool) needs { std.sys.Process } {
+priv fn summary_pause(mut s: SummaryRuntime, busy: bool) needs { hex_host.StatusHost } {
     if s.server == 0 || s.paused == busy { return }
     s.paused = busy
     host_freeze_process(s.server, busy)

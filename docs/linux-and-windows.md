@@ -38,9 +38,18 @@ build, checks its SHA-256 and keeps `llama-server` with its libraries in `.build
 | Platform | Engine | Notes |
 |---|---|---|
 | macOS `arm64` | Metal | Bundled in `Contents/Helpers/polish`. |
-| Linux `x86_64` | Vulkan, or CPU without a GPU | Installed in `lib/nyx/polish`. Needs OpenSSL 3 (`libssl3`). |
-| Linux `arm64` | Vulkan, or CPU without a GPU | Not yet run. |
-| macOS `x86_64`, Windows | None yet | Setup and Settings offer basic cleanup only. |
+| Linux `x86_64` | Vulkan or CPU | Installed in `lib/nyx/polish`. Needs OpenSSL 3 (`libssl3`). |
+| Linux `arm64` | Vulkan or CPU | Not yet run. |
+| Windows `x86_64` | Vulkan or CPU | In `polish\engine` beside `nyx.exe`, with its own copy of the Visual C++ runtime. |
+| macOS `x86_64` | None | Setup and Settings offer basic cleanup only. |
+
+On Windows and Linux the first start of a model times it on the processor and on the graphics card, which takes half a
+minute to a minute and a half. The card is used when it is at least 1.5 times as quick; the graphics built into most laptops
+aren't, and take longer to start. A fast card of its own is used without the comparison.
+The answer is kept in `speed.json` next to the models, until the engine or the cards change. To time a model again, delete that file.
+
+The `start` folder there holds what the engine made of Nyx's own instructions, so it doesn't read them again at every
+start. Nothing that was dictated is in it.
 
 ## Building `transcribe.cpp` static libs
 

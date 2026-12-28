@@ -680,6 +680,15 @@ if hex_is_windows; then
   cp -f "$ROOT/shaders/hex_hud.hlsl" "$ROOT/shaders/keycap.hlsl" "$ROOT/shaders/app_icon.hlsl" "$STAGE_DIR/resources/shaders/"
   cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE_DIR/resources/"
 
+  POLISH_ENGINE="$ROOT/.build/polish/engine"
+  STAGED_POLISH="$STAGE_DIR/polish/engine"
+  if [ -f "$POLISH_ENGINE/llama-server.exe" ]; then
+    mkdir -p "$STAGED_POLISH"
+    cp "$POLISH_ENGINE/"*.exe "$POLISH_ENGINE/"*.dll "$POLISH_ENGINE/"LICENSE* "$STAGED_POLISH/"
+  else
+    echo "build.sh: no engine for writing models here (scripts/fetch-polish-engine.sh); $APP_NAME will only offer basic cleanup" >&2
+  fi
+
   if [ "$RELEASE_MODE" = "1" ]; then
     REDIST_DIR="$(find_windows_vc_redist_dir || true)"
     if [ -n "$REDIST_DIR" ]; then
@@ -687,6 +696,8 @@ if hex_is_windows; then
       for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
         if [ -f "$REDIST_DIR/$dll" ]; then
           cp -f "$REDIST_DIR/$dll" "$STAGE_DIR/$dll"
+          # A program loads its libraries from its own folder, not from the one above.
+          if [ -d "$STAGED_POLISH" ]; then cp -f "$REDIST_DIR/$dll" "$STAGED_POLISH/$dll"; fi
           COPIED_CRT+=("$dll")
         fi
       done
