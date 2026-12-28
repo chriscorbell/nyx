@@ -567,10 +567,11 @@ static inline CGImageRef re_make_hex_logo_image(void) CF_RETURNS_RETAINED {
     CGGradientRelease(gr); CGColorSpaceRelease(cs); CGContextRestoreGState(ctx);
     CGContextAddPath(ctx, bg); CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 0.24); CGContextSetLineWidth(ctx, 2.0); CGContextStrokePath(ctx);
     CGPathRelease(bg);
-    // The doorway mark, on the app icon's proportions.
-    CGContextMoveToPoint(ctx, 42.1, 29.7); CGContextAddLineToPoint(ctx, 42.1, 69.1);
-    CGContextAddArc(ctx, 64, 69.1, 21.9, M_PI, 0, 1); CGContextAddLineToPoint(ctx, 85.9, 29.7);
-    CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 1); CGContextSetLineWidth(ctx, 14.6); CGContextStrokePath(ctx);
+    // The crystal ball on its stand, on the app icon's proportions.
+    CGContextSetRGBFillColor(ctx, 0.4, 0.28, 0.67, 1); CGContextFillEllipseInRect(ctx, CGRectMake(31.9, 37.7, 64.2, 64.2));
+    CGContextMoveToPoint(ctx, 47.1, 43.3); CGContextAddLineToPoint(ctx, 80.9, 43.3);
+    CGContextAddLineToPoint(ctx, 88.6, 27.7); CGContextAddLineToPoint(ctx, 39.4, 27.7);
+    CGContextSetRGBFillColor(ctx, 0.24, 0.24, 0.26, 1); CGContextFillPath(ctx);
     CGImageRef img = CGBitmapContextCreateImage(ctx); CGContextRelease(ctx); return img;
 }
 

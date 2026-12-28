@@ -5,6 +5,7 @@
 #include "linux_util.h"
 #include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -332,17 +333,36 @@ typedef struct {
 typedef struct { const char *name; const char *val; } HxSniStrProp;
 
 // Maps StatusHost.set_mode codes (src/host/mac.blood: 0=Hidden, 1=Listening, 2=Processing,
-// 3=Error, 4=MeetingRecording, 5=CallDetected, 6=ScreenRecording) to freedesktop icon names.
+// 3=Error, 4=MeetingRecording, 5=CallDetected, 6=ScreenRecording) to icon names: the two Nyx marks
+// in `resources/icons/tray`, and the desktop's own icons for an error and a call.
 const char *hx_sni_mode_icon(uint64_t mode) {
     switch (mode) {
         case 1u:
         case 4u:
-        case 6u: return "media-record";
-        case 2u: return "emblem-synchronizing";
-        case 3u: return "dialog-error";
-        case 5u: return "call-start";
-        default: return "audio-input-microphone";
+        case 6u: return "nyx-active-symbolic";
+        case 3u: return "dialog-error-symbolic";
+        case 5u: return "call-start-symbolic";
+        default: return "nyx-symbolic";
     }
+}
+
+// Where the tray finds the Nyx marks: next to the program, or where the packages install them.
+static char g_sni_icon_dir[PATH_MAX];
+
+static void sni_find_icon_dir(void) {
+    static const char *const rel[] = { "resources", "../resources", "../share/nyx" };
+    char exe[PATH_MAX], probe[PATH_MAX + 64];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n <= 0) return;
+    exe[n] = '\0';
+    char *leaf = strrchr(exe, '/');
+    if (!leaf) return;
+    *leaf = '\0';
+    for (size_t i = 0; i < sizeof(rel) / sizeof(rel[0]); i++) {
+        int len = snprintf(probe, sizeof(probe), "%s/%s/icons/tray", exe, rel[i]);
+        if (len > 0 && (size_t)len < sizeof(probe) && realpath(probe, g_sni_icon_dir)) return;
+    }
+    g_sni_icon_dir[0] = '\0';
 }
 
 const char *hx_sni_mode_title(uint64_t mode) {
@@ -357,7 +377,7 @@ const char *hx_sni_mode_title(uint64_t mode) {
     }
 }
 
-#define HX_SNI_STR_PROP_COUNT 5u
+#define HX_SNI_STR_PROP_COUNT 6u
 
 static void sni_fill_str_props(uint64_t mode, HxSniStrProp out[HX_SNI_STR_PROP_COUNT]) {
     out[0] = (HxSniStrProp){ "Category", "ApplicationStatus" };
@@ -365,6 +385,7 @@ static void sni_fill_str_props(uint64_t mode, HxSniStrProp out[HX_SNI_STR_PROP_C
     out[2] = (HxSniStrProp){ "Title",    hx_sni_mode_title(mode) };
     out[3] = (HxSniStrProp){ "Status",   "Active" };
     out[4] = (HxSniStrProp){ "IconName", hx_sni_mode_icon(mode) };
+    out[5] = (HxSniStrProp){ "IconThemePath", g_sni_icon_dir };
 }
 
 static const char k_sni_root_xml[] =
@@ -382,6 +403,7 @@ static const char k_sni_introspect_xml[] =
     "<property name=\"Title\" type=\"s\" access=\"read\"/>"
     "<property name=\"Status\" type=\"s\" access=\"read\"/>"
     "<property name=\"IconName\" type=\"s\" access=\"read\"/>"
+    "<property name=\"IconThemePath\" type=\"s\" access=\"read\"/>"
     "<property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/>"
     "<method name=\"ContextMenu\"><arg name=\"x\" type=\"i\" direction=\"in\"/>"
     "<arg name=\"y\" type=\"i\" direction=\"in\"/></method>"
@@ -638,6 +660,7 @@ static void *sni_thread(void *arg) {
     (void)db.req_name(conn, bus_name, 0, &err);
     if (db.err_free) db.err_free(&err);
 
+    sni_find_icon_dir();
     uint64_t last_mode = atomic_load_explicit(&s->mode, memory_order_acquire);
     void *reg = db.msg_call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
                             "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem");

@@ -163,8 +163,10 @@ static void test_icon_rgba(void) {
         }
     }
     CHECK(opaque > 1000 && semi > 50);
-    CHECK(sum_r == sum_g && sum_r == sum_b); // the mark is monochrome (the synthetic PNG below checks R/B order)
-    CHECK(buf[(38 * 64 + 22) * 4] > 240 && buf[(38 * 64 + 32) * 4] < 40); // white side, dark doorway
+    CHECK(sum_b > sum_r && sum_r > sum_g); // purple overall, which also checks R/B order
+    const uint8_t *glare = buf + (23 * 64 + 26) * 4, *light = buf + (34 * 64 + 39) * 4;
+    CHECK(glare[0] > 200 && glare[1] > 200 && glare[2] > 200); // the white glare
+    CHECK(light[2] > light[0] + 30 && light[0] > light[1]); // the light on the ball's far side
 
     // Also verify unscaled 512x512 decode and straight (non-premultiplied) alpha on synthetic PNG.
     uint8_t *big = (uint8_t *)malloc(512u * 512u * 4u);
