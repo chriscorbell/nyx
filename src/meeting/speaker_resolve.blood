@@ -491,7 +491,8 @@ priv struct LiveMeetingSpeakers {
     waiting_for_app: bool = false
     watching_teams: bool = false
     teams: TeamsSpeakers = TeamsSpeakers {}
-    watcher_running: bool = false
+    /// The watch on the call window, or 0.
+    watch: u64 = 0
     file_checked: bool = false
     next_probe_ns: u64 = 0
     poll_state: SpeakerPollState = SpeakerPollState.new()
@@ -522,12 +523,12 @@ priv fn meeting_speakers_start(mut rt: LiveMeetingRuntime, provider_key: str) ne
 
 priv fn meeting_speakers_watch(mut rt: LiveMeetingRuntime, teams: bool) needs { hex_host.AudioHost } {
     rt.speakers.watching_teams = teams
-    rt.speakers.watcher_running = host_slack_speakers_start(teams)
+    rt.speakers.watch = host_slack_speakers_start(teams)
 }
 
 priv fn meeting_speakers_drain(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, hex_host.AudioHost } {
     for _ in 0..16u64 {
-        let raw = host_slack_speakers_poll()
+        let raw = host_slack_speakers_poll(rt.speakers.watch)
         if raw.len() == 0 { break }
         let .Some(snap) = parse_slack_snapshot(raw) else { continue }
         let at_ms = if snap.sample_ns > rt.started_ns { (snap.sample_ns - rt.started_ns) / 1_000_000 } else { 0 }
@@ -564,14 +565,14 @@ priv fn meeting_speakers_keep(mut rt: LiveMeetingRuntime, at_ms: u64, took_ms: u
 }
 
 priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, hex_host.AudioHost } {
-    if rt.speakers.watcher_running {
+    if rt.speakers.watch != 0 {
         if rt.settings.speaker_names && rt.active_dir.len() > 0 {
             meeting_speakers_drain(mut rt)
             let rest = rt.speakers.teams.settled(true)
             meeting_speakers_keep_looks(mut rt, rest.view_of())
         }
-        host_slack_speakers_stop()
-        rt.speakers.watcher_running = false
+        host_slack_speakers_stop(rt.speakers.watch)
+        rt.speakers.watch = 0
     }
     rt.speakers.waiting_for_app = false
     rt.speakers.eligible = false
@@ -579,7 +580,7 @@ priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, he
 
 priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { std.sys.Fs, hex_host.AudioHost } {
     if !(rt.menu_state is .Recording) || !rt.settings.speaker_names {
-        if rt.speakers.watcher_running { meeting_speakers_stop(mut rt) }
+        if rt.speakers.watch != 0 { meeting_speakers_stop(mut rt) }
         return
     }
     if !rt.speakers.eligible { return }
@@ -598,7 +599,7 @@ priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { s
         rt.speakers.waiting_for_app = false
         meeting_speakers_watch(mut rt, is_teams)
     }
-    if rt.speakers.watcher_running { meeting_speakers_drain(mut rt) }
+    if rt.speakers.watch != 0 { meeting_speakers_drain(mut rt) }
 }
 
 priv fn meeting_speakers_apply_live(mut rt: LiveMeetingRuntime) needs { std.sys.Fs } {

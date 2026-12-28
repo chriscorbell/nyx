@@ -179,4 +179,13 @@ bool     hx_win_swallow_chord_matches(uint64_t slot, int kvk, uint64_t mods);
 // Returns 1 when UIA last observed a focused password/protected field, 0 otherwise.
 uint64_t hx_win_uia_is_password_focused(void);
 
+// ---- Reading other apps' windows (uia_win.c, also used by call_win.c) ----
+// The window's program without its path and ".exe", in lowercase.
+bool   hx_win_exe_stem(HWND hwnd, char *out, size_t cap);
+// `stem` when it's a browser's, else NULL.
+const char *hx_win_browser_stem(const char *stem);
+size_t hx_win_window_title(HWND hwnd, wchar_t *buf, size_t cap);
+// A UI Automation client that gives up on an app after `timeout_ms`. The caller releases it.
+struct IUIAutomation *hx_win_uia_new(uint32_t timeout_ms);
+
 #endif

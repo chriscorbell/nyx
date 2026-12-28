@@ -1,0 +1,126 @@
+/// The page a browser shows during a call on Linux, which tells the service the call is on. It comes
+/// through the desktop's accessibility service (`linux/call_linux.c`), so there is none while that's off.
+namespace hex_host
+
+priv const LINUX_PAGES_MAX: u64 = 4096
+priv const LINUX_PAGES_EVERY_NS: u64 = 2_000_000_000
+priv const LINUX_PAGES_KEEP_NS: u64 = 60_000_000_000
+
+/// What was last seen, and the thread that looks again.
+priv linear struct LinuxPages {
+    browser: str
+    found: str
+    at_ns: u64
+    busy: bool
+    thread: Option<std.sys.Thread<()>>
+}
+
+priv fn linux_pages_new() -> LinuxPages {
+    LinuxPages { browser: "", found: "", at_ns: 0, busy: false, thread: .None }
+}
+
+/// A word in the name the browser goes by, given the app's own key for it.
+priv fn linux_browser_word(key: str) -> str {
+    match key {
+        "com.google.Chrome" => "chrom"
+        "com.brave.Browser" => "brave"
+        "org.mozilla.firefox" => "firefox"
+        "com.microsoft.edgemac" => "edge"
+        "com.vivaldi.Vivaldi" => "vivaldi"
+        "com.operasoftware.Opera" => "opera"
+        "app.zen-browser.zen" => "zen"
+        _ => ""
+    }
+}
+
+/// A web address without what follows the path, which can hold a meeting's password.
+priv fn linux_page_address(raw: str) -> str {
+    if !raw.starts_with("https://") && !raw.starts_with("http://") { return "" }
+    let end = raw.len()
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c <= ' ' || c == '@' { return "" }
+        if c == '?' || c == '#' {
+            end = i
+            break
+        }
+    }
+    raw[0..end].clone()
+}
+
+priv fn linux_clean_pages(list: str) -> str {
+    let out = ""
+    for line in list.lines() {
+        if line.starts_with("U\t") {
+            let url = linux_page_address(line[2..line.len()])
+            if url.len() > 0 { out.push("U\t${url}\n") }
+        } else if line.starts_with("T\t") {
+            out.push("${line}\n")
+        }
+    }
+    out
+}
+
+priv fn linux_pages_thread(browser: str) needs { LinuxShim } {
+    provide { Arena } {
+        let buf: [u8] = std.slice.new<u8>(LINUX_PAGES_MAX, 0u8)
+        let n = LinuxShim.call_pages(browser, mut buf)
+        let found = linux_clean_pages(slice_to_str_exact(buf, n) ?? "")
+        if linux_state_take() is .Some((box_id, st)) {
+            st.pages.busy = false
+            st.pages.at_ns = LinuxShim.now_ns()
+            if st.pages.browser == browser && found.len() > 0 { st.pages.found = found.clone() }
+            linux_state_put(box_id, move st)
+        }
+    }
+}
+
+/// Answers with what's known and looks again on another thread when that's old.
+@target(os: "linux")
+@export("hex_mac_browser_call_pages")
+pub fn linux_browser_call_pages(bundle: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Threads.Live, LinuxShim } {
+        let browser = linux_browser_word(slice_to_str_exact(bundle, bundle.len()) ?? "")
+        if browser.len() == 0 { return 0 }
+        let .Some((box_id, st)) = linux_state_take() else { return 0 }
+        let now = LinuxShim.now_ns()
+        let age = if now > st.pages.at_ns { now - st.pages.at_ns } else { 0 }
+        let same = st.pages.browser == browser
+        if !same {
+            st.pages.browser = browser.clone()
+            st.pages.found = ""
+        }
+        let n = if age < LINUX_PAGES_KEEP_NS { linux_write_utf8(st.pages.found, mut out) } else { 0 }
+        let look = !st.pages.busy && (!same || age >= LINUX_PAGES_EVERY_NS)
+        let before: Option<std.sys.Thread<()>> = if look { std.mem.replace(mut st.pages.thread, .None) } else { .None }
+        if look { st.pages.busy = true }
+        linux_state_put(box_id, move st)
+        // It has left its answer, so this doesn't wait.
+        if move before is .Some(th) { std.sys.Thread.join(move th) }
+        if look { linux_pages_look(browser) }
+        n
+    }
+}
+
+priv fn linux_pages_look(browser: str) needs { std.sys.Threads, LinuxShim } {
+    let th: Option<std.sys.Thread<()>> = match std.sys.Thread.spawn(browser.clone(), std.sys.Thread.Options { name: .Some("nyx-pages") }, { move b => linux_pages_thread(b) }) {
+        .Ok(t) => .Some(move t)
+        .Err(_) => .None
+    }
+    let .Some((box_id, st)) = linux_state_take() else {
+        if move th is .Some(t) { std.sys.Thread.join(move t) }
+        return
+    }
+    if th is .None { st.pages.busy = false }
+    let old = std.mem.replace(mut st.pages.thread, move th)
+    linux_state_put(box_id, move st)
+    if move old is .Some(t) { std.sys.Thread.join(move t) }
+}
+
+test "a page's address leaves out what could be a password" {
+    assert linux_page_address("https://teams.live.com/meet/123?p=secret") == "https://teams.live.com/meet/123"
+    assert linux_page_address("https://app.slack.com/client/T1#x") == "https://app.slack.com/client/T1"
+    assert linux_page_address("https://user@example.com/") == ""
+    assert linux_page_address("file:///home/me/page.html") == ""
+    assert linux_clean_pages("U\thttps://a.example/x?y=1\nT\tWeekly plan | Microsoft Teams\nU\tabout:blank\n") == "U\thttps://a.example/x\nT\tWeekly plan | Microsoft Teams\n"
+}

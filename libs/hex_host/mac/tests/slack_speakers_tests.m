@@ -61,7 +61,7 @@ static void test_ring_fifo_overflow_and_gen(void) {
     const char *stale = "S\t1\t0\tok\n";
     ss_ring_push(gen - 1u, (const uint8_t *)stale, strlen(stale));
     uint8_t buf[256];
-    assert(hex_mac_slack_speakers_poll(buf, sizeof(buf)) == 0u);
+    assert(hex_mac_slack_speakers_poll(1u, buf, sizeof(buf)) == 0u);
 
     // Push more than SLACK_RING_CAP; oldest entries are dropped in FIFO order.
     for (uint32_t i = 0; i < SLACK_RING_CAP + 3u; i++) {
@@ -72,24 +72,24 @@ static void test_ring_fifo_overflow_and_gen(void) {
     for (uint32_t i = 3u; i < SLACK_RING_CAP + 3u; i++) {
         char expected[64];
         int elen = snprintf(expected, sizeof(expected), "S\t%u\t1\tok\n", i);
-        uint64_t got = hex_mac_slack_speakers_poll(buf, sizeof(buf));
+        uint64_t got = hex_mac_slack_speakers_poll(1u, buf, sizeof(buf));
         assert(got == (uint64_t)elen);
         assert(memcmp(buf, expected, (size_t)elen) == 0);
     }
-    assert(hex_mac_slack_speakers_poll(buf, sizeof(buf)) == 0u);
+    assert(hex_mac_slack_speakers_poll(1u, buf, sizeof(buf)) == 0u);
 
     // Oversized snapshot degrades to cut_short instead of truncating a tile line.
     NSMutableString *huge = [NSMutableString string];
     for (int i = 0; i < 2000; i++) [huge appendString:@"0123456789"];
     ss_publish_snapshot(gen, 5000ULL, 12ULL, @"ok", huge);
-    uint64_t got = hex_mac_slack_speakers_poll(buf, sizeof(buf));
+    uint64_t got = hex_mac_slack_speakers_poll(1u, buf, sizeof(buf));
     const char *cut = "S\t5000\t12\tcut_short\n";
     assert(got == strlen(cut) && memcmp(buf, cut, strlen(cut)) == 0);
 
     // Stop clears buffered snapshots and bumps generation.
     ss_publish_snapshot(gen, 6000ULL, 1ULL, @"no_windows", @"");
-    (void)hex_mac_slack_speakers_stop();
-    assert(hex_mac_slack_speakers_poll(buf, sizeof(buf)) == 0u);
+    (void)hex_mac_slack_speakers_stop(1u);
+    assert(hex_mac_slack_speakers_poll(1u, buf, sizeof(buf)) == 0u);
     dispatch_sync(slack_speakers_queue(), ^{});
 }
 

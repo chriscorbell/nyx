@@ -764,7 +764,7 @@ uint64_t hex_mac_slack_speakers_start(uint64_t teams) {
     return 1u;
 }
 
-uint64_t hex_mac_slack_speakers_stop(void) {
+uint64_t hex_mac_slack_speakers_stop(__unused uint64_t watch) {
     pthread_mutex_lock(&g_ss_mu);
     atomic_store_explicit(&g_ss_running, false, memory_order_release);
     uint64_t gen = atomic_fetch_add_explicit(&g_ss_gen, 1u, memory_order_acq_rel) + 1u;
@@ -779,7 +779,7 @@ uint64_t hex_mac_slack_speakers_stop(void) {
     return 1u;
 }
 
-uint64_t hex_mac_slack_speakers_poll(uint8_t *out, uint64_t out_cap) {
+uint64_t hex_mac_slack_speakers_poll(__unused uint64_t watch, uint8_t *out, uint64_t out_cap) {
     if (!out || out_cap == 0) return 0u;
     uint64_t n = 0u;
     pthread_mutex_lock(&g_ss_mu);

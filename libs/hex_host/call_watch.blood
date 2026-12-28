@@ -1,0 +1,271 @@
+/// Watches a Teams or Slack call window on Windows and Linux, to tell who's speaking. Each system
+/// lists what the window shows (`windows/call_win.c`, `linux/call_linux.c`), and this turns the list
+/// into the same snapshots the Mac's reader (`mac/slack_speakers_mac.m`) gives:
+///   S<TAB>when<TAB>how long the look took, in ms<TAB>ok, cut_short or no_windows
+///   T<TAB>window<TAB>speaking<TAB>id, or "own"<TAB>names<TAB>label<TAB>
+///   W<TAB>window<TAB>out of sight<TAB>small, or main<TAB>Teams' clock
+namespace hex_host
+
+priv const SLACK_TILE_CLASS: str = "p-huddle_peer_tile"
+priv const SLACK_NAME_CLASS: str = "p-huddle_peer_tile__name_overlay"
+priv const SLACK_SPEAKING_CLASS: str = "p-huddle_peer_tile__overlay--active_speaker"
+/// Teams' other class names are generated and change between versions.
+priv const TEAMS_NAME_CLASS: str = "vdi-occlusion"
+priv const TEAMS_SPEAKING_CLASS: str = "vdi-frame-occlusion"
+priv const TEAMS_OWN_CLASS: str = "vdi-dynamic-occlusion"
+
+priv const CALL_LIST_MAX: u64 = 262_144
+priv const CALL_MAX_NAMES: u64 = 4
+/// Snapshots kept for the app when it's slow to take them.
+priv const CALL_MAX_WAITING: u64 = 16
+priv const CALL_TEAMS_GAP_NS: u64 = 250_000_000
+priv const CALL_SLACK_GAP_NS: u64 = 100_000_000
+/// Without a call window to look at.
+priv const CALL_IDLE_GAP_NS: u64 = 500_000_000
+
+/// Each look keeps the call app busy, so there's a longer break after a longer look.
+priv const CALL_REST_PER_LOOK: u64 = 3
+
+priv fn has_class(classes: str, want: str) -> bool {
+    for c in classes.split(" ") {
+        if c == want { return true }
+    }
+    false
+}
+
+/// What the system listed about one element, still in its line.
+priv struct CallElement {
+    win: str
+    depth: u64
+    kind: str
+    classes: str
+    id: str
+    name: str
+}
+
+priv fn call_element(line: str) -> Option<CallElement> {
+    let cols: Vec<str> = []
+    for c in line.split("\t") { cols.push(c.clone()) }
+    if cols.len() != 7 || cols[0] != "E" { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(cols[2])
+    let depth = parsed ?? return .None
+    .Some(CallElement {
+        win: cols[1].clone(),
+        depth,
+        kind: cols[3].clone(),
+        classes: cols[4].clone(),
+        id: cols[5].clone(),
+        name: cols[6].clone(),
+    })
+}
+
+/// A person's tile, as far as it has been read.
+priv struct CallTile {
+    win: str
+    id: str
+    label: str
+    speaking: bool
+    /// How deep the bar with the name on it is.
+    bar: Option<u64>
+    has_bar: bool
+    /// What the bar says, with 0x1f between texts.
+    names: str
+    name_count: u64
+}
+
+priv fn CallTile.start(e: CallElement, teams: bool) -> Option<CallTile> {
+    if e.kind != (if teams { "m" } else { "c" }) { return .None }
+    if !teams && !has_class(e.classes, SLACK_TILE_CLASS) { return .None }
+    let tile = CallTile {
+        win: e.win.clone(),
+        id: if teams && has_class(e.classes, TEAMS_OWN_CLASS) { "own" } else { e.id.clone() },
+        label: e.name.clone(),
+        speaking: false,
+        bar: .None,
+        has_bar: false,
+        names: "",
+        name_count: 0,
+    }
+    tile.add(e, teams)
+    .Some(tile)
+}
+
+priv fn CallTile.add(mut t: CallTile, e: CallElement, teams: bool) {
+    if has_class(e.classes, if teams { TEAMS_SPEAKING_CLASS } else { SLACK_SPEAKING_CLASS }) { t.speaking = true }
+    if t.bar is .Some(d) && e.depth <= d { t.bar = .None }
+    if t.bar is .None && has_class(e.classes, if teams { TEAMS_NAME_CLASS } else { SLACK_NAME_CLASS }) {
+        t.bar = .Some(e.depth)
+        t.has_bar = true
+    }
+    if t.bar is .Some && e.kind == "t" && e.name.len() > 0 && t.name_count < CALL_MAX_NAMES {
+        if t.name_count > 0 { t.names.push("\u{1f}") }
+        t.names.push(e.name)
+        t.name_count += 1
+    }
+}
+
+/// Any item in a Teams menu looks like a tile, except for the bar with the name on it.
+priv fn CallTile.line(t: CallTile, teams: bool) -> str {
+    if teams && !t.has_bar { return "" }
+    "T\t${t.win}\t${if t.speaking { "1" } else { "0" }}\t${t.id}\t${t.names}\t${t.label}\t\n"
+}
+
+/// Turns what the system listed into a snapshot.
+priv fn call_snapshot(list: str, teams: bool, at_ns: u64, took_ms: u64) -> str {
+    let head = "S\t${at_ns}\t${took_ms}\t"
+    if list.len() == 0 { return "${head}no_windows\n" }
+    if list.starts_with("X") { return "${head}cut_short\n" }
+    let out = "${head}ok\n"
+    let windows: Vec<str> = []
+    let clocks: Vec<(str, str)> = []
+    let tiles: Vec<CallTile> = []
+    let in_tile = false
+    let in_clock = false
+    for line in list.lines() {
+        if line.starts_with("W\t") {
+            windows.push(line.clone())
+            continue
+        }
+        let .Some(e) = call_element(line) else { continue }
+        if e.depth == 0 {
+            let tile = CallTile.start(e, teams)
+            in_tile = tile is .Some
+            if tile is .Some(t) { tiles.push(t) }
+            in_clock = e.kind == "k"
+            continue
+        }
+        if in_tile { tiles[tiles.len() - 1].add(e, teams) }
+        if in_clock && e.kind == "t" && e.name.len() > 0 {
+            clocks.push((e.win.clone(), e.name.clone()))
+            in_clock = false
+        }
+    }
+    for t in tiles { out.push(t.line(teams)) }
+    for w in windows { out.push(call_window_line(w, clocks.view_of())) }
+    out
+}
+
+priv fn call_window_line(line: str, clocks: [(str, str)]) -> str {
+    let cols: Vec<str> = []
+    for c in line.split("\t") { cols.push(c.clone()) }
+    if cols.len() != 4 { return "" }
+    let clock = for (win, text) in clocks {
+        if win == cols[1] { break text.clone() }
+    } else {
+        ""
+    }
+    "W\t${cols[1]}\t${cols[2]}\t${if cols[3] == "1" { "small" } else { "main" }}\t${clock}\n"
+}
+
+// ---- The thread that looks ----
+
+@target(os: "linux", os: "windows")
+priv shareable extern service CallShim {
+    fn look(teams: u64, mut out: [u8]) -> u64 = "hex_mac_call_look"
+    fn look_end() = "hex_mac_call_look_end"
+    fn now_ns() -> u64 = "hex_mac_now_ns"
+}
+
+priv linear struct CallWatch {
+    stop: std.sync.Shared<std.sync.WaitFlag>
+    waiting: std.sync.Shared<std.sync.Mutex<Vec<str>>>
+    thread: std.sys.Thread<()>
+}
+
+priv linear struct CallJob {
+    teams: bool
+    stop: std.sync.Shared<std.sync.WaitFlag>
+    waiting: std.sync.Shared<std.sync.Mutex<Vec<str>>>
+}
+
+priv fn call_flag_release(move f: std.sync.Shared<std.sync.WaitFlag>) {
+    std.sync.Shared.release_with(move f, { move wf => std.sync.WaitFlag.close(move wf) })
+}
+
+priv fn call_watch_thread(move j: CallJob) needs { CallShim } {
+    let CallJob { teams, stop, waiting } = move j
+    provide { Arena } { call_watch_loop(teams, stop, waiting) }
+    CallShim.look_end()
+    call_flag_release(move stop)
+    std.sync.Shared.release_mutex(move waiting)
+}
+
+priv fn call_watch_loop(
+    teams: bool,
+    stop: std.sync.Shared<std.sync.WaitFlag>,
+    waiting: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+) needs { CallShim, Arena } {
+    let buf: [u8] = std.slice.new<u8>(CALL_LIST_MAX, 0u8)
+    let gap = if teams { CALL_TEAMS_GAP_NS } else { CALL_SLACK_GAP_NS }
+    loop {
+        let from = CallShim.now_ns()
+        let n = CallShim.look(if teams { 1 } else { 0 }, mut buf)
+        let took = CallShim.now_ns() - from
+        let list = slice_to_str_exact(buf, n) ?? "X\n"
+        let snap = call_snapshot(list, teams, from, took / 1_000_000)
+        std.sync.Shared.with_mutex(waiting) { mut w =>
+            if w.len() >= CALL_MAX_WAITING { let _ = w.remove(0) ?? "" }
+            w.push(snap)
+        }
+        let rest = std.num.max(if n == 0 { CALL_IDLE_GAP_NS } else { gap }, took * CALL_REST_PER_LOOK)
+        let over = std.sync.Shared.with(stop) { f => f.wait_timeout(rest) }
+        if over { break }
+    }
+}
+
+@target(os: "linux", os: "windows")
+@export("hex_mac_slack_speakers_start")
+pub fn call_watch_start(teams: u64) -> u64 {
+    provide { std.sys.Threads.Live, CallShim } {
+        let stop = std.sync.Shared.new(std.sync.WaitFlag.new())
+        let waiting = std.sync.Shared.new_mutex(Vec.new<str>())
+        let job = CallJob { teams: teams != 0, stop: stop.share(), waiting: waiting.share() }
+        match std.sys.Thread.spawn(move job, std.sys.Thread.Options { name: .Some("nyx-call") }, { move j => call_watch_thread(move j) }) {
+            .Ok(th) => match std.hot.try_box_new_shared<CallWatch>(CallWatch { stop: move stop, waiting: move waiting, thread: move th }) {
+                .Ok(id) => id
+                .Err(lost) => {
+                    call_watch_end(move lost)
+                    0
+                }
+            }
+            .Err(e) => {
+                let std.sys.Thread.SpawnError { arg: lost, .. } = move e
+                let CallJob { stop: s, waiting: w, .. } = move lost
+                call_flag_release(move s)
+                call_flag_release(move stop)
+                std.sync.Shared.release_mutex(move w)
+                std.sync.Shared.release_mutex(move waiting)
+                0
+            }
+        }
+    }
+}
+
+priv fn call_watch_end(move w: CallWatch) {
+    let CallWatch { stop, waiting, thread } = move w
+    std.sync.Shared.with(stop) { f => f.notify_all() }
+    std.sys.Thread.join(move thread)
+    call_flag_release(move stop)
+    std.sync.Shared.release_mutex(move waiting)
+}
+
+@target(os: "linux", os: "windows")
+@export("hex_mac_slack_speakers_stop")
+pub fn call_watch_stop(watch: u64) -> u64 {
+    let .Some(w) = std.hot.try_box_into_inner<CallWatch>(watch) else { return 0 }
+    call_watch_end(move w)
+    1
+}
+
+/// Copies the oldest snapshot the app hasn't seen. Returns its length, or 0 when there is none.
+@target(os: "linux", os: "windows")
+@export("hex_mac_slack_speakers_poll")
+pub fn call_watch_poll(watch: u64, mut out: [u8]) -> u64 {
+    let next = std.hot.try_with_box<CallWatch, Option<str>>(watch) { w =>
+        std.sync.Shared.with_mutex(w.waiting) { mut q => try q.remove(0) }
+    } ?? .None
+    let .Some(snap) = next else { return 0 }
+    if snap.len() > out.len() { return 0 }
+    for i in 0..snap.len() { out[i] = snap.byte(i) }
+    snap.len()
+}

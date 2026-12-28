@@ -203,7 +203,14 @@ priv fn step_live_meeting_for_app(mut app: LiveRuntime, asr: u64, now_ns: u64, m
         app.meetings.next_auth_ns = now_ns + 1_000_000_000
         let granted = meeting_audio_granted(host_sys_audio_auth_bits())
         let cal_ok = CalendarAuth.from_code(host_calendar_auth()) is .FullAccess
-        if granted != app.history.meetings.sys_audio_ok || cal_ok != app.history.meetings.calendar_ok {
+        let reading = app.history.meetings.reading
+        // Asking takes a few milliseconds, and it rarely changes.
+        if now_ns >= app.meetings.next_reading_ns {
+            app.meetings.next_reading_ns = now_ns + 5_000_000_000
+            reading = call_reading_now(host_call_reading(), app.meetings.settings.reading_ours, reading)
+        }
+        if granted != app.history.meetings.sys_audio_ok || cal_ok != app.history.meetings.calendar_ok || reading != app.history.meetings.reading {
+            app.history.meetings.reading = reading
             app.history.meetings.sys_audio_ok = granted
             app.history.meetings.calendar_ok = cal_ok
             app.history.dirty = true
@@ -277,7 +284,7 @@ priv fn apply_meeting_ui_action(
     act: MeetingUiAction,
     now_ns: u64,
     mut db: bsqlite.Database,
-) needs { ui.WindowHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Fs } {
+) needs { ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Fs } {
     let now_ms = host_epoch_ms().to_u64()
     match act {
         MeetingUiAction.EnableMeetings => {
@@ -315,6 +322,14 @@ priv fn apply_meeting_ui_action(
             app.meetings.next_auth_ns = 0
             app.meetings.next_calendar_poll_ns = 0
             app.history.meetings.calendar_ok = CalendarAuth.from_code(host_calendar_auth()) is .FullAccess
+            app.history.dirty = true
+        }
+        MeetingUiAction.SetCallReading { on } => {
+            let set = host_set_call_reading(on)
+            app.meetings.settings.reading_ours = on && set == .Some(true)
+            save_meeting_settings(mut db, app.meetings.settings)
+            app.history.meetings.settings.reading_ours = app.meetings.settings.reading_ours
+            app.history.meetings.reading = call_reading_now(set, app.meetings.settings.reading_ours, .Fresh)
             app.history.dirty = true
         }
         MeetingUiAction.StartRecording => {

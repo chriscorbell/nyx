@@ -1,4 +1,4 @@
-/// Asking a Wayland desktop to watch Nyx's shortcuts and press the paste keys (Linux only).
+/// Asking a Linux desktop to watch Nyx's shortcuts, press the paste keys and show call windows.
 namespace hex
 
 /// Settles how Nyx's windows reach the screen, and says whether the pill can be clicked there.
@@ -49,4 +49,17 @@ priv fn host_desktop_add_entry() -> bool needs { hex_host.HotkeyHost } {
 priv fn host_desktop_key_repeat() -> DesktopRepeat needs { hex_host.HotkeyHost } {
     let packed = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_KEY_REPEAT)
     DesktopRepeat { delay_ns: (packed >> 32) * NS_PER_MS, gap_ns: (packed & 0xFFFF_FFFF) * NS_PER_MS }
+}
+
+/// Whether apps show Nyx what's in their windows, or `.None` when that's not the desktop's to decide.
+priv fn host_call_reading() -> Option<bool> needs { hex_host.HotkeyHost } {
+    call_reading_answer(hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_READING))
+}
+
+priv fn host_set_call_reading(on: bool) -> Option<bool> needs { hex_host.HotkeyHost } {
+    call_reading_answer(hex_host.HotkeyHost.desktop_act(if on { hex_host.DESKTOP_READING_ON } else { hex_host.DESKTOP_READING_OFF }))
+}
+
+priv fn call_reading_answer(code: u64) -> Option<bool> {
+    if code == hex_host.DESKTOP_READING_IS_ON { .Some(true) } else if code == hex_host.DESKTOP_READING_IS_OFF { .Some(false) } else { .None }
 }

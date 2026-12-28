@@ -196,42 +196,42 @@ priv fn meeting_empty_record_rect(st: HistoryUiState) -> ui.Rect {
 priv fn meeting_calendar_supported() -> bool { std.os.macos() }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_setup_perm_count() -> u64 { if meeting_calendar_supported() { 3 } else { 2 } }
+priv fn meeting_setup_perm_count(st: HistoryUiState) -> u64 { if meeting_calendar_supported() || !(st.meetings.reading is .None) { 3 } else { 2 } }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_setup_card_rect(w_pt: f32) -> ui.Rect {
-    let h = 76.0 + (meeting_setup_perm_count() + 1).to_f32() * DS_ROW_H + DS_BUTTON_H + DS_ROW_PX * 2.0
-    ui.Rect.new(pane_content_x(w_pt), DS_HEADER_H, pane_content_w(w_pt), h)
+priv fn meeting_setup_card_rect(st: HistoryUiState) -> ui.Rect {
+    let h = 76.0 + (meeting_setup_perm_count(st) + 1).to_f32() * DS_ROW_H + DS_BUTTON_H + DS_ROW_PX * 2.0
+    ui.Rect.new(pane_content_x(st.width), DS_HEADER_H, pane_content_w(st.width), h)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_setup_perm_row(w_pt: f32, idx: u64) -> ui.Rect {
-    let c = meeting_setup_card_rect(w_pt)
+priv fn meeting_setup_perm_row(st: HistoryUiState, idx: u64) -> ui.Rect {
+    let c = meeting_setup_card_rect(st)
     ui.Rect.new(c.x, c.y + 76.0 + idx.to_f32() * DS_ROW_H, c.w, DS_ROW_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_setup_policy_row(w_pt: f32) -> ui.Rect {
-    let c = meeting_setup_card_rect(w_pt)
-    ui.Rect.new(c.x, c.y + 76.0 + meeting_setup_perm_count().to_f32() * DS_ROW_H, c.w, DS_ROW_H)
+priv fn meeting_setup_policy_row(st: HistoryUiState) -> ui.Rect {
+    let c = meeting_setup_card_rect(st)
+    ui.Rect.new(c.x, c.y + 76.0 + meeting_setup_perm_count(st).to_f32() * DS_ROW_H, c.w, DS_ROW_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_setup_enable_rect(w_pt: f32) -> ui.Rect {
-    let c = meeting_setup_card_rect(w_pt)
+priv fn meeting_setup_enable_rect(st: HistoryUiState) -> ui.Rect {
+    let c = meeting_setup_card_rect(st)
     let bw = push_button_w("", "Enable Meetings")
     ui.Rect.new(c.x + c.w - DS_ROW_PX - bw, c.y + c.h - DS_ROW_PX - DS_BUTTON_H, bw, DS_BUTTON_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_setup_record_now_rect(w_pt: f32) -> ui.Rect {
-    let en = meeting_setup_enable_rect(w_pt)
+priv fn meeting_setup_record_now_rect(st: HistoryUiState) -> ui.Rect {
+    let en = meeting_setup_enable_rect(st)
     let bw = push_button_w("record.circle", "Record Now")
     ui.Rect.new(en.x - DS_SPACE_2 - bw, en.y, bw, DS_BUTTON_H)
 }
 
 priv fn draw_meetings_setup(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, snap: SettingsSnap, full: ui.Rect, pal: Palette) {
-    let card = meeting_setup_card_rect(st.width)
+    let card = meeting_setup_card_rect(st)
     draw_group(mut fb, card, full, pal)
     let tx = card.x + DS_ROW_PX
     let tw = card.w - DS_ROW_PX * 2.0
@@ -242,15 +242,20 @@ priv fn draw_meetings_setup(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st:
     let rule_x = card.x + 1.0
     let rule_w = card.w - 2.0
     draw_hairline(mut fb, rule_x, card.y + 76.0, rule_w, full, pal.row_sep)
-    for idx in 0..meeting_setup_perm_count() {
-        let r = meeting_setup_perm_row(st.width, idx)
+    for idx in 0..meeting_setup_perm_count(st) {
+        let r = meeting_setup_perm_row(st, idx)
         if idx > 0 { draw_hairline(mut fb, rule_x, r.y, rule_w, full, pal.row_sep) }
-        let ok = if idx == 0 { snap.perms.mic_ok } else if idx == 1 { st.meetings.sys_audio_ok } else { st.meetings.calendar_ok }
-        let label = if idx == 0 { "Microphone" } else if idx == 1 { "System audio" } else { "Calendar (optional)" }
+        let reads = idx == 2 && !meeting_calendar_supported()
+        let ok = if idx == 0 { snap.perms.mic_ok } else if idx == 1 { st.meetings.sys_audio_ok } else if reads { st.meetings.reading.allowed() } else { st.meetings.calendar_ok }
+        let label = if idx == 0 { "Microphone" } else if idx == 1 { "System audio" } else if reads { "Names in call windows (optional)" } else { "Calendar (optional)" }
         let cy = r.y + r.h * 0.5
         let dot = if ok { pal.status_ok } else if idx == 2 { pal.label_tertiary } else { pal.warning }
         draw_status_dot(mut fb, tx + 4.0, cy, full, dot)
-        push_text(mut fb, mut tb, text_line(tx + 16.0, cy, 220.0, DS_FONT_BODY), full, label, DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_primary)
+        let label_y = if reads { cy - DS_ROW_TITLE_DY } else { cy }
+        push_text(mut fb, mut tb, text_line(tx + 16.0, label_y, 260.0, DS_FONT_BODY), full, label, DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_primary)
+        if reads {
+            push_text(mut fb, mut tb, text_line(tx + 16.0, cy + DS_ROW_DETAIL_DY, r.w - 150.0, DS_FONT_SUB), full, st.meetings.reading.note(), DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_secondary)
+        }
         if ok {
             push_text(mut fb, mut tb, text_line(r.x + r.w - DS_ROW_PX - 80.0, cy, 80.0, DS_FONT_SUB), full, "Allowed", DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_secondary)
         } else {
@@ -260,7 +265,7 @@ priv fn draw_meetings_setup(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st:
         }
     }
 
-    let prow = meeting_setup_policy_row(st.width)
+    let prow = meeting_setup_policy_row(st)
     draw_hairline(mut fb, rule_x, prow.y, rule_w, full, pal.row_sep)
     draw_row_text(mut fb, mut tb, prow, prow.w * 0.52, full, "When a call starts", "", pal)
     let plabels = meeting_policy_labels()
@@ -269,8 +274,8 @@ priv fn draw_meetings_setup(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st:
     draw_segmented(mut fb, mut tb, pseg, full, plabels, meeting_policy_index(st.meetings.settings.default_policy).to_f32(), Option<u64>.None, phov, pal.control_well, pal)
 
     draw_hairline(mut fb, rule_x, prow.y + prow.h, rule_w, full, pal.row_sep)
-    let rec_r = meeting_setup_record_now_rect(st.width)
-    let en_r = meeting_setup_enable_rect(st.width)
+    let rec_r = meeting_setup_record_now_rect(st)
+    let en_r = meeting_setup_enable_rect(st)
     draw_push_button(mut fb, mut tb, rec_r, full, "record.circle", "Record Now", ButtonTone.Plain, st.pointer.on(rec_r), pal)
     draw_push_button(mut fb, mut tb, en_r, full, "", "Enable Meetings", ButtonTone.Accent, st.pointer.on(en_r), pal)
 }
