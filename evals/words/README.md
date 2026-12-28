@@ -29,8 +29,8 @@ ROOT="$PWD"; source scripts/lib.sh
 .build/word-bench --nyx .build/nyx --model "$MODEL" --show fresh         # every result, not only the wrong ones
 ```
 
-Run it after changing `src/words/`, and compare the totals. Then run the [polish benchmark](../polish/README.md)
-too: ordinary dictations shouldn't change.
+Run it after changing `src/words/`, and compare the totals. Then run the [writing
+benchmark](../writing/README.md) too: ordinary dictations shouldn't change.
 
 ## Results, December 27, 2026
 
@@ -47,6 +47,35 @@ A rewrite takes 178 ms at the median. When a word could be meant either way, ask
 What still goes wrong is mostly words heard as something that sounds different ("Gruffanouf" for Grafana, "V" for
 Vite). Teaching Nyx the word helps, because the speech model then listens for it. The model also picks the wrong
 version now and then: "I need one drive to hold all of the photos" became OneDrive.
+
+### Other speech models
+
+The same sentences with other speech models, all as Q8_0 files:
+
+| Speech model | Size | Words right | Sentences right |
+|---|---:|---:|---:|
+| Qwen3-ASR 1.7B | 2.2 GB | 135 of 142 | 90 of 97 |
+| Cohere Transcribe 2.0 | 2.4 GB | 134 of 142 | 89 of 97 |
+| **Parakeet Unified 0.6B** (default) | 0.7 GB | 133 of 142 | 88 of 97 |
+| Whisper large-v3-turbo | 0.9 GB | 131 of 142 | 86 of 97 |
+
+The maintainer also read 42 sentences full of their own names aloud, and those recordings stay private. With the
+names on the screen, this is what each model's text looked like after Nyx had fixed and rewritten it:
+
+| Speech model | Wrong words | Sentences without a mistake | Median time to transcribe |
+|---|---:|---:|---:|
+| **Parakeet Unified 0.6B** (default) | 1.0% | 38 of 42 | 37 ms |
+| Cohere Transcribe 2.0 | 1.0% | 38 of 42 | 77 ms |
+| Whisper large-v3-turbo | 1.2% | 37 of 42 | 326 ms |
+| Qwen3-ASR 1.7B | 1.4% | 37 of 42 | 233 ms |
+| Parakeet TDT 0.6B v2 | 1.9% | 35 of 42 | 22 ms |
+| Nemotron Labs Unified 0.6B | 2.1% | 34 of 42 | 62 ms |
+| Granite Speech 4.1 2B | 3.1% | 31 of 42 | 240 ms |
+| Parakeet TDT 1.1B | 3.3% | 31 of 42 | 26 ms |
+
+Whisper alone hears best (3.9% wrong words before any fixing, Parakeet Unified 4.3%), but most of that lead is
+gone after the fixes. The top four are too close to call on this few sentences. Parakeet Unified stays the
+default: it is the smallest of them, the quickest, and shows words while you talk.
 
 Limits: the speech is synthetic and cleaner than a person talking, and the tech words are ones Nyx already lists
 in `src/words/tech.blood`.

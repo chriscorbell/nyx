@@ -91,6 +91,32 @@ test "cleanup keeps punctuated emphasis without restoring false starts or filler
     assert cleanup_safety_enforce(ums, mut edits, paired.view_of()) == 0
 }
 
+/// How many of `words` stay when the tagger wants to delete the ones from `from` to `to`.
+priv fn kept_of(text: str, from: u64, to: u64, action: CleanupAction) -> u64 {
+    let words: Vec<str> = []
+    let actions: Vec<CleanupAction> = []
+    let paired: Vec<bool> = []
+    for w in text.split(" ") {
+        let gone = words.len() >= from && words.len() < to
+        words.push(w.clone())
+        actions.push(if gone { action } else { CleanupAction.Keep })
+        paired.push(gone)
+    }
+    let _ = cleanup_safety_enforce(words.view_of(), mut actions, paired.view_of())
+    let kept: u64 = 0
+    for a in actions { if !a.is_delete() { kept += 1 } }
+    kept
+}
+
+test "cleanup keeps an instruction to wait and words meant twice" {
+    assert kept_of("Unplug it, 2. Wait 30 seconds, 3. Plug it in.", 2, 4, .DeleteCorrection) == 10
+    assert kept_of("Meet on Tuesday. Wait, Wednesday works.", 2, 4, .DeleteCorrection) == 4
+    assert kept_of("I'm so, so sorry about it.", 1, 2, .DeleteRestart) == 6
+    assert kept_of("It was very, very late.", 2, 3, .DeleteRestart) == 5
+    assert kept_of("I'm late, so, so we should go.", 2, 3, .DeleteRestart) == 6
+    assert kept_of("No potatoes this year, last year they failed.", 3, 4, .DeleteRestart) == 8
+}
+
 test "cleanup CRF posterior span gate matches exact path mass" {
     let zeros15: Vec<f64> = Vec.filled(15, 0.0)
     let zeros225: Vec<f64> = Vec.filled(225, 0.0)

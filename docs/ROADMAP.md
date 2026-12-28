@@ -40,15 +40,15 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 - [x] Fix names and tech words Nyx knows, all the way to the pasted text, and leave ordinary words that sound alike as they are. [`evals/words`](../evals/words/README.md) measures it.
 - [x] Read more of the current window than the text around the cursor, such as the conversation above it.
 - [x] When someone fixes a word after a paste, ask right then whether to remember it.
-- [ ] Compare speech models on these words.
+- [x] Compare speech models on these words. [Eight models](../evals/words/README.md#other-speech-models) end up about as good once Nyx has fixed the names, so the default stays the small, fast one.
 
 ### 2. Say it better
 
-- [ ] Extend the [writing benchmark](../evals/polish/README.md) with rambling dictations, and score clarity as well as meaning.
-- [ ] Make *Say it better* the default. Today's rewrite only fixes grammar, punctuation and layout.
-- [ ] Add the second, more careful try when the meaning check isn't sure.
-- [ ] Compare models up to about 6 GB, and Apple's built-in one. A larger one is only offered where it's clearly better and the computer has the memory.
-- [ ] Fix two cleanup bugs: "Wait 30 seconds" can lose "Wait", and "so, so sorry" can lose a "so".
+- [x] Extend the [writing benchmark](../evals/writing/README.md) with rambling dictations, and score clarity as well as meaning.
+- [x] Make *Say it better* the default. The rewrite used to fix only grammar, punctuation and layout.
+- [x] Add the second, more careful try when the meaning check isn't sure.
+- [x] Compare models up to about 6 GB, and Apple's built-in one. [None is clearly better](../evals/writing/README.md#other-models) than the ones Nyx already offers.
+- [x] Fix two cleanup bugs: "Wait 30 seconds" could lose "Wait", and "so, so sorry" could lose a "so".
 
 ### 3. A simpler app
 
