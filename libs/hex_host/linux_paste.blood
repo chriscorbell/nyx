@@ -379,7 +379,9 @@ priv fn linux_send_paste(shift: bool) -> u64 needs { std.sys.Env, std.sys.Fs, st
             if linux_spawn_wait("wtype", args.view_of(), 2000) { return 1 }
         }
         // Prefer the XDG RemoteDesktop portal over ydotool on KWin/GNOME: it needs no extra daemon.
-        if LinuxShim.portal_chord(1, if shift { 1 } else { 0 }, 47, 0x0076) != 0 { return 1 }
+        // 2 means it may have been sent. Leave the text on the clipboard then, and never paste twice.
+        let sent = LinuxShim.portal_chord(1, if shift { 1 } else { 0 }, 47, 0x0076)
+        if sent != 0 { return if sent == 1 { 1 } else { 0 } }
         if linux_has_cmd("ydotool") {
             let args: Vec<str> = ["key", "29:1"]
             if shift { args.push("42:1") }
