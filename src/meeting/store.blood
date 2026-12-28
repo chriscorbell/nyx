@@ -219,7 +219,9 @@ priv fn serialize_meeting_manifest_json(m: MeetingManifest) -> str {
     s.push(",\"echo_suppressed_utterances\":${m.echo_suppressed_utterances}")
     if m.provisional_title is .Some(pt) { s.push(",\"provisional_title\":\"${json_escape_str(pt)}\"") }
     if m.notes is .Some(n) {
-        s.push(",\"notes\":{\"title\":\"${json_escape_str(n.title)}\",\"summary\":\"${json_escape_str(n.summary)}\"}")
+        s.push(",\"notes\":{\"title\":\"${json_escape_str(n.title)}\",\"summary\":\"${json_escape_str(n.summary)}\"")
+        if n.points.len() > 0 { s.push(",\"points\":${summary_points_json(n.points.view_of())}") }
+        s.push("}")
     }
     if m.notes_error is .Some(ne) { s.push(",\"notes_error\":\"${json_escape_str(ne)}\"") }
     if m.calendar is .Some(cal) {
@@ -294,6 +296,7 @@ priv fn parse_meeting_manifest_json(text: str) -> Result<MeetingManifest, str> {
         std.json.Value.Object => .Some(MeetingNotes {
             title: meeting_json_str(nv, "title") ?? "",
             summary: meeting_json_str(nv, "summary") ?? "",
+            points: summary_points_from_json(meeting_json_get(nv, "points")),
         })
         _ => .None
     }

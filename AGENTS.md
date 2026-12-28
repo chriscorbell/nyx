@@ -46,6 +46,10 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
   wiring. The model runs in `nyx --internal-polish-engine`, which owns a bundled `llama-server` on loopback with a
   random port and key. Never link llama.cpp into the app: its `ggml` clashes with `transcribe.cpp`'s.
   `scripts/fetch-polish-engine.sh` pins the engine. Never paste model output that skipped `polish_check`.
+- **`src/summary/` (meeting summaries):** reads a transcript in sections with the same writing model and checks every
+  note against its lines (`check.blood`, `write.blood`) before keeping it. It runs in
+  `nyx --internal-summary-engine`, which stops while the user dictates. Measure prompt changes with
+  `tools/summary_bench` on `evals/meetings` first. Never save a note that skipped `summary_checked`.
 - **`vendor/release/` (vendored Blood package):** standalone Release v1 desktop auto-updater (`namespace release`).
 - **`cmd/hex/` (binary root):** the only package holding `.Net`; wires `hex_net.Live` and host layers into the `hex` core so `src/` stays `.Net`-free.
 - **`src/` (pure cross-platform Blood, single `hex` namespace, `.Net`-free):** grouped into `src/<area>/` subfolders (`live/`, `meeting/`, `host/`, `onboarding/`, ...). The `src/*.blood` glob in `src/package.blood` already crosses `/`; never write `src/**/*.blood`. Owns the dictation state machine, shortcut chord decoder, streaming deadline policy, text pipeline, paste settle gate, `pkg/bsqlite` history/settings, and `Capabilities`-gated views (never call OS APIs directly; missing capabilities omit UI rather than faking it). Only `src/host/*.blood` touches `hex_host` (enforced by `src/core_purity_tests.blood`).

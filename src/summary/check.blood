@@ -1,0 +1,111 @@
+/// What a meeting note has to pass before it is kept, as far as words alone can tell: its numbers and
+/// names have to be in the lines it comes from. Reuses the word reading of the dictation meaning check.
+namespace hex
+
+/// Digits only, so "12:31" and the "1231" a speech model writes are the same time.
+priv fn summary_digits(n: str) -> str { n.replace(".", "").replace(":", "") }
+
+/// The first number or name in `text` that `source` doesn't have, or empty when there is none.
+priv fn summary_unsupported(text: str, source: str) -> str {
+    let toks = polish_tokens(source)
+    let nums = polish_numbers(toks.view_of())
+    let digits: Vec<str> = []
+    for n in nums { digits.push(summary_digits(n)) }
+    for n in polish_numbers(polish_tokens(text).view_of()) {
+        // "One" is mostly not a number: "one of them", "the old one".
+        if n == "1" || polish_has(nums.view_of(), n) { continue }
+        let clock = n.contains(".") && text.contains(n.replace(".", ":"))
+        if clock && polish_has(digits.view_of(), summary_digits(n)) { continue }
+        if !summary_said_short(nums.view_of(), n) { return n.clone() }
+    }
+    let stems = polish_stems(toks.view_of())
+    for name in polish_names(text) {
+        if !polish_has(stems.view_of(), polish_stem(name)) && name != "you" { return name.clone() }
+    }
+    // The model has slipped into Chinese in the middle of a sentence.
+    if summary_has_cjk(text) && !summary_has_cjk(source) { return "?" }
+    ""
+}
+
+/// "From 22,000 a month to about 26" means 26,000: the thousands go unsaid once one number has them.
+priv fn summary_said_short(said: [str], n: str) -> bool {
+    if n.contains(".") || !n.ends_with("000") || !polish_has(said, n[0..(n.len() - 3)]) { return false }
+    for x in said { if x.len() >= 4 && !x.contains(".") { return true } }
+    false
+}
+
+priv fn summary_has_cjk(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        let c = std.text.decode_char(text, i)
+        if std.text.scalar_at(text, i) >= 0x2E80 { return true }
+        i += c.len
+    }
+    false
+}
+
+/// Whether a line has the number or name that `summary_unsupported` found missing.
+priv fn summary_has_word(line: str, missing: str) -> bool {
+    let toks = polish_tokens(line)
+    if polish_digit(missing.byte(0)) { return polish_has(polish_numbers(toks.view_of()).view_of(), missing) }
+    polish_has(polish_stems(toks.view_of()).view_of(), polish_stem(missing))
+}
+
+/// Leaves out a dollar sign nobody said: "I'm at 140 now" isn't $140.
+priv fn summary_plain_money(text: str, source: str) -> str {
+    if !text.contains("$$") || source.contains("$$") { return text.clone() }
+    let low = std.text.lower(source)
+    if low.contains("dollar") || low.contains("buck") { return text.clone() }
+    text.replace("$$", "")
+}
+
+/// "Dev will tell the landlord" as a task of its own: "Tell the landlord". The owner is shown beside it.
+priv fn summary_task_text(text: str) -> str {
+    let at: u64 = 0
+    let words: u64 = 0
+    while at < text.len() && words < 4 {
+        for verb in [" will try to ", " will ", " must ", " should ", " needs to ", " need to ", " has to ", " have to ", " agreed to ", " is going to "] {
+            if words > 0 || at > 0 {
+                if polish_at(text, at, verb) { return summary_capital(text[(at + verb.len())..text.len()]) }
+            }
+        }
+        at += 1
+        while at < text.len() && text.byte(at) != ' ' { at += 1 }
+        words += 1
+    }
+    text.clone()
+}
+
+priv fn summary_capital(text: str) -> str {
+    if text.len() == 0 { return "" }
+    let first = std.text.decode_char(text, 0).len
+    "${std.text.upper(text[0..first])}${text[first..text.len()]}"
+}
+
+/// Words that say what a note is about, as rough stems.
+priv fn summary_subject(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in polish_content(polish_tokens(text).view_of()) {
+        let s = polish_stem(t)
+        if s.len() >= 3 && !polish_has(out.view_of(), s) { out.push(s) }
+    }
+    out
+}
+
+/// How many words two notes share, and that number as a percentage of the shorter one.
+@budget(max_heap_allocs: 0)
+priv fn summary_overlap(a: [str], b: [str]) -> (u64, u64) {
+    let shared: u64 = 0
+    for w in a { if polish_has(b, w) { shared += 1 } }
+    let least = if a.len() < b.len() { a.len() } else { b.len() }
+    (shared, if least == 0 { 0 } else { shared * 100 / least })
+}
+
+/// The words of a line, ready to stand in for a note that got them wrong. Empty when they don't make
+/// sense on their own, as a question doesn't. A fact is only worth quoting for its numbers.
+priv fn summary_quote(text: str, kind: SummaryKind) -> str {
+    let words = polish_word_count(text)
+    if words < 4 || words > 32 || text.contains("?") { return "" }
+    if kind is .Fact && polish_numbers(polish_tokens(text).view_of()).len() == 0 { return "" }
+    summary_capital(text.trim())
+}

@@ -406,12 +406,12 @@ priv fn meeting_settings_card1_rect(st: HistoryUiState) -> ui.Rect { ui.Rect.new
 @budget(max_heap_allocs: 0)
 priv fn meeting_settings_card2_rect(st: HistoryUiState) -> ui.Rect {
     let c1 = meeting_settings_card1_rect(st)
-    ui.Rect.new(c1.x, c1.y + c1.h + DS_SECTION_GAP, c1.w, DS_ROW_H * 5.0)
+    ui.Rect.new(c1.x, c1.y + c1.h + DS_SECTION_GAP, c1.w, DS_ROW_H * (5 + summary_setting_rows(st)).to_f32())
 }
 
 priv fn meetings_page_content_bottom(st: HistoryUiState) -> f32 {
     if st.meetings.subview is .Settings {
-        return DS_HEADER_H + DS_ROW_H * meeting_settings_card1_rows().to_f32() + DS_SECTION_GAP + DS_ROW_H * 5.0 + 24.0
+        return DS_HEADER_H + DS_ROW_H * meeting_settings_card1_rows().to_f32() + DS_SECTION_GAP + DS_ROW_H * (5 + summary_setting_rows(st)).to_f32() + 24.0
     }
     // The split panes scroll independently (`list_scroll_y` / `detail_scroll_y`).
     if meeting_split_active(st) { return 0.0 }
@@ -638,7 +638,7 @@ priv fn draw_meetings_settings(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     let c2 = meeting_settings_card2_rect(st)
     draw_section_label(mut fb, mut tb, c2, clip, "Transcripts & Apps", pal)
     draw_group(mut fb, c2, clip, pal)
-    draw_group_separators(mut fb, c2, 5, DS_ROW_H, clip, pal)
+    draw_group_separators(mut fb, c2, 5 + summary_setting_rows(st), DS_ROW_H, clip, pal)
 
     let t0 = group_row_rect(c2, 0, DS_ROW_H)
     draw_row_text(mut fb, mut tb, t0, t0.w - 90.0, clip, "Descriptive Markdown filenames", "", pal)
@@ -650,9 +650,12 @@ priv fn draw_meetings_settings(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     let tsw1 = row_switch_rect(t1)
     draw_switch(mut fb, tsw1, clip, if st.meetings.settings.speaker_names { 1.0 } else { 0.0 }, 0.0, st.pointer.on(tsw1), pal)
 
+    let first_app = 2 + summary_setting_rows(st)
+    if first_app > 2 { draw_summary_setting(mut fb, mut tb, st, group_row_rect(c2, 2, DS_ROW_H), clip, pal) }
+
     for pi in 0..3u64 {
         let (pkey, plbl) = settings_provider_entry(pi)
-        let prow = group_row_rect(c2, 2 + pi, DS_ROW_H)
+        let prow = group_row_rect(c2, first_app + pi, DS_ROW_H)
         draw_row_text(mut fb, mut tb, prow, prow.w - 130.0, clip, plbl, "", pal)
         let pol = st.meetings.settings.policy_for(pkey)
         let bw = push_button_w("", pol.label())

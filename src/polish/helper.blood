@@ -8,6 +8,7 @@ namespace hex
 /// How long a model may take to load before it counts as failed.
 priv const POLISH_LOAD_LIMIT_NS: u64 = 90_000_000_000
 priv const POLISH_WARM_LIMIT_MS: u64 = 30_000
+priv const POLISH_CONTEXT: u64 = 4_096
 
 @derive(std.Json)
 priv struct PolishAsk {
@@ -68,18 +69,25 @@ priv fn polish_address() -> Option<(u64, str)> needs { std.sys.Random } {
     .Some((port, key))
 }
 
-/// Waits for the model to load and answers a first request, which also fills the prompt cache.
-priv fn polish_wait_ready(mut server: std.sys.IoChild, port: u64, auth: str) -> bool
+/// Waits until the server has its model loaded. False when it ended or took too long.
+priv fn polish_wait_up(mut server: std.sys.IoChild, port: u64, auth: str, limit_ns: u64) -> bool
     needs { hex_net.LoopbackHttp, hex_host.AsrHost }
 {
     let start = host_now_ns()
     loop {
         // A server that ended also frees its port for a stranger, so look at the process first.
         let gone = try { server.wait_within(40_000_000)? is .Some } catch { std.sys.IoError { .. } => true }
-        if gone || host_now_ns() - start > POLISH_LOAD_LIMIT_NS { return false }
-        if host_loopback_http("GET", "127.0.0.1", port, "/health", auth, "", 1_000) is .Some((status, _)) && status == 200 { break }
+        if gone || host_now_ns() - start > limit_ns { return false }
+        if host_loopback_http("GET", "127.0.0.1", port, "/health", auth, "", 1_000) is .Some((status, _)) && status == 200 { return true }
     }
-    polish_ask_server(port, auth, "So this is a, um, warm up sentence.", POLISH_WARM_LIMIT_MS) is .Ok
+}
+
+/// Waits for the model to load and answers a first request, which also fills the prompt cache.
+priv fn polish_wait_ready(mut server: std.sys.IoChild, port: u64, auth: str) -> bool
+    needs { hex_net.LoopbackHttp, hex_host.AsrHost }
+{
+    polish_wait_up(mut server, port, auth, POLISH_LOAD_LIMIT_NS)
+        && polish_ask_server(port, auth, "So this is a, um, warm up sentence.", POLISH_WARM_LIMIT_MS) is .Ok
 }
 
 priv fn cmd_polish_engine(server_path: str, model_path: str) -> u8
@@ -88,7 +96,7 @@ priv fn cmd_polish_engine(server_path: str, model_path: str) -> u8
     let start = host_now_ns()
     for _ in 0..3 {
         let .Some((port, key)) = polish_address() else { break }
-        let .Some(server) = host_spawn_polish_server(server_path, model_path, port, key) else { break }
+        let .Some(server) = host_spawn_polish_server(server_path, model_path, port, key, POLISH_CONTEXT) else { break }
         let auth = "Bearer ${key}"
         if polish_wait_ready(mut server, port, auth) {
             let _ = polish_say(PolishSaid { id: 0, text: "ready", ms: polish_since_ms(start) })

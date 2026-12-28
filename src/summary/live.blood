@@ -1,0 +1,221 @@
+/// Writes notes for finished meetings in the background, one at a time. The work happens in another process
+/// with its own copy of the model, and stands still while a dictation is going on so that never gets slower.
+namespace hex
+
+/// The only model that is good enough: the smaller one gets half the points and mixes up who does what.
+priv const SUMMARY_MODEL_SLOT: u64 = MODEL_SLOT_POLISH_4B
+
+/// What the engine needs to know.
+priv struct SummaryJob {
+    model: str
+    dir: str
+    /// Off when the user doesn't want speaker names.
+    names: bool
+}
+
+pub struct SummaryRuntime {
+    /// Folders of the meetings to write notes for. The first is next.
+    priv queue: Vec<str> = []
+    /// The folder of the meeting being written, or empty.
+    priv dir: str = ""
+    priv inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The process that runs the model, once it has started.
+    priv server: u64 = 0
+    priv paused: bool = false
+    priv done: u64 = 0
+    priv total: u64 = 0
+}
+
+/// What the meetings page shows of it.
+@derive(Eq)
+pub struct SummaryUiState {
+    /// This copy of Nyx can write notes, in the language being transcribed.
+    priv can_write: bool = false
+    priv has_model: bool = false
+    /// The meeting being written, and those waiting.
+    priv writing: str = ""
+    priv waiting: Vec<str> = []
+    priv percent: u64 = 0
+    priv paused: bool = false
+    /// The transcript line a note was clicked to show, and its meeting.
+    priv shown_id: str = ""
+    priv shown_ms: u64 = 0
+}
+
+@derive(Eq, Show)
+priv enum SummaryAct {
+    Write { id: str }
+    /// Shows where in the transcript a note comes from.
+    Show { id: str, start_ms: u64 }
+    ToggleAutomatic
+}
+
+priv fn summary_model_name() -> str {
+    match polish_download_model(SUMMARY_MODEL_SLOT) { .Some(m) => m.display_name.clone(), .None => "" }
+}
+
+/// The model's file, or empty when it isn't on this computer.
+priv fn summary_model_path(nyx_home: str) -> str needs { std.sys.Fs } {
+    let path = polish_model_path(nyx_home, SUMMARY_MODEL_SLOT)
+    if meeting_file_exists(path) { path } else { "" }
+}
+
+/// Puts a meeting in line. One that is already waiting or being written stays where it is.
+pub fn SummaryRuntime.add(mut s: SummaryRuntime, dir: str) {
+    if s.dir != dir && !polish_has(s.queue.view_of(), dir) { s.queue.push(dir.clone()) }
+}
+
+/// Takes in what the engine wrote. `.Some` once it is finished.
+pub fn SummaryRuntime.receive(mut s: SummaryRuntime) -> Option<SummarySaid> {
+    // A read can end in the middle of a character, and then the rest comes with the next one.
+    let text = (try s.inbox.to_str()).ok() ?? return .None
+    let end = polish_last_newline(text) ?? return .None
+    let lines = text[0..end].clone()
+    let rest = std.bytes.Bytes.new()
+    rest.push_str(text[(end + 1)..text.len()])
+    s.inbox = rest
+    for line in lines.lines() {
+        let said = std.json.decode<SummarySaid>(line) ?? continue
+        if said.finished { return .Some(said) }
+        if said.server > 0 { s.server = said.server }
+        if said.total > 0 {
+            s.done = said.done
+            s.total = said.total
+        }
+    }
+    .None
+}
+
+pub fn SummaryRuntime.reset(mut s: SummaryRuntime) {
+    s.dir = ""
+    s.inbox = std.bytes.Bytes.new()
+    s.server = 0
+    s.paused = false
+    s.done = 0
+    s.total = 0
+}
+
+priv fn summary_can_write(app: LiveRuntime) -> bool {
+    app.polish.server_path.len() > 0 && cleanup_is_english(app.settings.model_lang, app.settings.model_label)
+}
+
+/// Called when a recording is finished and saved.
+priv fn summary_after_call(mut app: LiveRuntime, dir: str) {
+    if app.meetings.settings.write_notes && summary_can_write(app) && app.settings.polish.has(SUMMARY_MODEL_SLOT) { app.summary.add(dir) }
+}
+
+priv fn apply_summary_act(mut app: LiveRuntime, act: SummaryAct, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    match act {
+        .Write { id } => {
+            app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+            if summary_can_write(app) && app.settings.polish.has(SUMMARY_MODEL_SLOT) { app.summary.add("${app.meetings.meetings_root}/${id}") }
+        }
+        .Show => apply_pure_summary_act(mut app.history, act)
+        .ToggleAutomatic => {
+            apply_pure_summary_act(mut app.history, act)
+            app.meetings.settings.write_notes = app.history.meetings.settings.write_notes
+            save_meeting_settings(mut db, app.meetings.settings)
+        }
+    }
+    summary_publish(mut app)
+    app.history.dirty = true
+}
+
+/// Runs the engine: starts it, pauses it, and saves what it wrote. Never blocks.
+priv fn step_summary(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>) -> Option<std.sys.IoChild>
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, hex_host.AsrHost }
+{
+    let busy = app.machine.is_active()
+    let running: Option<std.sys.IoChild> = if move child_in is .Some(old) { .Some(old) } else { summary_start(mut app, busy) }
+    let kept: Option<std.sys.IoChild> = if move running is .Some(ch) {
+        summary_pause(mut app.summary, busy)
+        if summary_pump(mut app, mut ch) {
+            .Some(ch)
+        } else {
+            ch.abort()
+            app.summary.reset()
+            app.history.meetings.needs_refresh = true
+            .None
+        }
+    } else {
+        .None
+    }
+    summary_publish(mut app)
+    kept
+}
+
+priv fn summary_start(mut app: LiveRuntime, busy: bool) -> Option<std.sys.IoChild> needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    if busy || app.summary.queue.len() == 0 { return .None }
+    let dir = app.summary.queue.remove(0) ?? return .None
+    let model = summary_model_path(app.settings.nyx_home)
+    if model.len() == 0 { return .None }
+    let started = host_spawn_summary_helper(app.polish.exe_path, app.polish.server_path, SummaryJob { model, dir: dir.clone(), names: app.meetings.settings.speaker_names })
+    if started is .Some {
+        app.summary.dir = dir
+        std.sys.Stdio.eprintln("[nyx] summary started")
+    } else {
+        summary_save_failure(dir, "the writing engine did not start")
+        app.history.meetings.needs_refresh = true
+    }
+    started
+}
+
+/// Freezes the model while a dictation is going on, and lets it go on afterwards.
+priv fn summary_pause(mut s: SummaryRuntime, busy: bool) needs { std.sys.Process } {
+    if s.server == 0 || s.paused == busy { return }
+    s.paused = busy
+    host_freeze_process(s.server, busy)
+}
+
+/// Reads what is there. False once the notes are saved or can't be written.
+priv fn summary_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild) -> bool needs { std.sys.Stdio, std.sys.Fs, hex_host.AsrHost } {
+    let got = try { ch.read_stdout_within(mut app.summary.inbox, 0u64)? } catch { std.sys.IoError { .. } => 0u64 }
+    if app.summary.receive() is .Some(said) {
+        summary_finish(mut app, said)
+        return false
+    }
+    if got > 0 { return true }
+    let exited = try { ch.try_wait()? } catch { std.sys.IoError { .. } => .None }
+    if exited is .None { return true }
+    summary_finish(mut app, SummarySaid { finished: true, error: "the writing engine ended early" })
+    false
+}
+
+priv fn summary_finish(mut app: LiveRuntime, said: SummarySaid) needs { std.sys.Stdio, std.sys.Fs, hex_host.AsrHost } {
+    let dir = app.summary.dir.clone()
+    if said.error.len() > 0 {
+        std.sys.Stdio.eprintln("[nyx] summary failed (${said.error})")
+        summary_save_failure(dir, said.error)
+        return
+    }
+    // A line was deleted or a speaker renamed in the meantime, and the notes must not bring it back.
+    if summary_load_lines(dir, app.meetings.settings.speaker_names) is .Ok(now) && summary_mark(now.view_of()) != said.read {
+        std.sys.Stdio.eprintln("[nyx] summary starts over, the transcript changed")
+        app.summary.queue.push(dir)
+        return
+    }
+    let offset = match read_meeting_manifest(dir) { .Ok(m) => meeting_tz_offset_secs(m), .Err(_) => 0 }
+    match summary_save(dir, summary_from_said(said), app.meetings.settings.descriptive_filenames, offset) {
+        .Ok(_) => std.sys.Stdio.eprintln("[nyx] summary saved notes=${said.notes.len()} ms=${said.ms}")
+        .Err(why) => std.sys.Stdio.eprintln("[nyx] summary not saved (${why})")
+    }
+}
+
+/// Copies what the meetings page shows.
+priv fn summary_publish(mut app: LiveRuntime) {
+    let was = app.history.meetings.summary.clone()
+    let waiting: Vec<str> = []
+    for dir in app.summary.queue { waiting.push(path_basename(dir)) }
+    let now = SummaryUiState {
+        can_write: summary_can_write(app),
+        has_model: app.settings.polish.has(SUMMARY_MODEL_SLOT),
+        writing: if app.summary.dir.len() > 0 { path_basename(app.summary.dir) } else { "" },
+        waiting,
+        percent: if app.summary.total > 0 { app.summary.done * 100 / app.summary.total } else { 0 },
+        paused: app.summary.paused,
+        ..was.clone()
+    }
+    if now == was { return }
+    app.history.meetings.summary = now
+    if app.history.tab is .Meetings { app.history.dirty = true }
+}

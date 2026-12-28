@@ -52,6 +52,7 @@ priv enum MeetingUiAction {
     CopyAgentPrompt { index: u64 }
     RevealInFinder { index: u64 }
     TrashMeeting { index: u64 }
+    Summary { act: SummaryAct }
     DeleteTurnLine { index: u64, source: MeetingSource, start_ms: u64, end_ms: u64 }
 }
 
@@ -62,6 +63,7 @@ pub struct MeetingUiState {
     /// True once the list has been scanned (tab switches reuse it).
     priv loaded_once: bool = false
     priv ax_active: bool = false
+    priv summary: SummaryUiState = SummaryUiState {}
     priv settings: MeetingSettings = MeetingSettings {}
     priv menu_state: MeetingMenuState = MeetingMenuState.Idle
     priv active_offer: Option<MeetingCandidate> = Option<MeetingCandidate>.None
@@ -475,9 +477,11 @@ priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f3
         if rect_contains(slop(row_switch_rect(group_row_rect(c2, 1, DS_ROW_H)), 4.0), x, y) {
             return wrap_m_act(.ToggleSpeakerNames)
         }
+        let first_app = 2 + summary_setting_rows(st)
+        if first_app > 2 && rect_contains(slop(row_switch_rect(group_row_rect(c2, 2, DS_ROW_H)), 4.0), x, y) { return wrap_m_act(.Summary { act: .ToggleAutomatic }) }
         for pi in 0..3u64 {
             let (pkey, plbl) = settings_provider_entry(pi)
-            let prow = group_row_rect(c2, 2 + pi, DS_ROW_H)
+            let prow = group_row_rect(c2, first_app + pi, DS_ROW_H)
             if rect_contains(prow, x, y) && x >= prow.x + prow.w - 130.0 {
                 return wrap_m_act(.CycleProviderPolicy { key: pkey, label: plbl })
             }
@@ -785,6 +789,7 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             st.fields_dirty = true
             st.dirty = true
         }
+        MeetingUiAction.Summary { act: what } => apply_pure_summary_act(mut st, what)
         MeetingUiAction.DismissOffer => {
             st.meetings.active_offer = .None
             st.dirty = true

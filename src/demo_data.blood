@@ -28,6 +28,7 @@ priv struct CompanionDemo {
     /// History detail in Diff mode.
     diff: bool = false
     onboarding: Option<OnbShot> = Option<OnbShot>.None
+    notes: Option<SummaryShot> = Option<SummaryShot>.None
     meeting_capsule: Option<MeetingCapsuleShot> = Option<MeetingCapsuleShot>.None
     /// Appearance stage: Waveform style instead of Live Words, and the previewed waveform state
     /// (0 Listening, 1 Processing).
@@ -69,13 +70,14 @@ pub fn CompanionDemo.parse(spec: str) -> Result<CompanionDemo, str> {
             else if tok == "diff" { d.diff = true }
             else if OnbShot.parse(tok) is .Some(shot) { d.onboarding = .Some(shot) }
             else if MeetingCapsuleShot.parse(tok) is .Some(shot) { d.meeting_capsule = .Some(shot) }
+            else if SummaryShot.parse(tok) is .Some(shot) { d.notes = .Some(shot) }
             else if tok == "waveform" { d.waveform = true }
             else if tok == "hud-off" { d.hud_off = true }
             else if tok == "no-stream" { d.no_stream = true }
             else if tok == "hex-import" { d.hex_import = true }
             else if tok == "bottom" { d.scroll_end = true }
             else if tok == "processing" { d.preview_state = 1 }
-            else if tok.len() > 0 { return .Err("unknown --demo state '${tok}' (model|polish|mic|banner|recording|light|release|still|small|custom|confirm|field|edit|empty|loading|shortcuts|find|find-hotkey|diff|onboarding[-PAGE[-TWIST]][@SECONDS]|meeting-capsule-STATE|waveform|hud-off|no-stream|hex-import|bottom|processing)") }
+            else if tok.len() > 0 { return .Err("unknown --demo state '${tok}' (model|polish|mic|banner|recording|light|release|still|small|custom|confirm|field|edit|empty|loading|shortcuts|find|find-hotkey|diff|onboarding[-PAGE[-TWIST]][@SECONDS]|meeting-capsule-STATE|notes[-writing|-ready|-no-model]|waveform|hud-off|no-stream|hex-import|bottom|processing)") }
             start = i + 1
         }
     }
@@ -312,6 +314,7 @@ priv fn apply_meetings_demo(mut st: HistoryUiState, demo: CompanionDemo, now_ms:
     if st.meetings.items.len() == 0 {
         st.meetings.set_items(sample_meetings_library(now_ms))
     }
+    if demo.notes is .Some(shot) { apply_summary_demo(mut st, shot, now_ms.to_u64()) }
     if demo.banner && st.tab is .Meetings {
         st.meetings.sys_audio_ok = true
         st.meetings.active_offer = .Some(MeetingCandidate {
