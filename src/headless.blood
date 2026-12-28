@@ -25,6 +25,8 @@ priv fn cmd_headless_render(
         (640, 408)
     } else if mcap_demo is .Some(ms) {
         ((std.f32.ceil(ms.target_w + MCAP_DEMO_PAD * 2.0)).to_u64(), (std.f32.ceil(ms.target_h + MCAP_DEMO_PAD * 2.0)).to_u64())
+    } else if demo.word_question is .Some {
+        (320, 68)
     } else if demo.onboarding is .Some {
         (ONB_WINDOW_W.to_u64(), ONB_WINDOW_H.to_u64())
     } else if companion_pane is .Some && demo.small {
@@ -64,6 +66,13 @@ priv fn cmd_headless_render(
             ms.snap_to_target()
         }
         build_meeting_capsule_frame(mut sh.core.fb, mut tb, ms, w.to_f32(), h.to_f32(), true)
+    } else if demo.word_question is .Some(shot) {
+        let ask = ask_demo(shot)
+        let size = ask_measure(mut ask, sh.host_handle())
+        w = size.0.to_u64()
+        h = size.1.to_u64()
+        sh.set_logical_size(w.to_u32(), h.to_u32())
+        build_word_ask_frame(mut sh.core.fb, mut tb, ask, size.0, size.1)
     } else if companion_pane is .Some(pane) {
         let st = HistoryUiState.new()
         if (pane is .General || pane is .AppIcon) && sh.caps.has(ui.CAP_SHADER_RELOAD) {

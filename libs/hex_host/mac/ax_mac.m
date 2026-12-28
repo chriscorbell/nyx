@@ -661,7 +661,7 @@ uint64_t hex_mac_ax_title_read(uint64_t token, uint8_t *out, uint64_t cap) {
     return hex_mac_ax_url_read(token, out, cap);
 }
 
-// Kicks off an off-thread post-paste AX check (~4.5 s later) to detect single-word user corrections.
+// Reads the text around the cursor off the main thread, to see whether the user fixed a word after a paste.
 uint64_t hex_mac_ax_correction_prefetch(void) {
     bool available = !secure_input() && AXIsProcessTrusted();
     pthread_mutex_lock(&g_corr_mu);

@@ -19,10 +19,11 @@ DIR="${NYX_MAC_DIR:-.nyx-build}"
 [[ $# -gt 0 ]] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ "$DIR" =~ ^[A-Za-z0-9._-]+$ && "$DIR" != "." && "$DIR" != ".." ]] || { echo "mac-remote.sh: NYX_MAC_DIR must be a plain folder name" >&2; exit 2; }
 
+# 24: a temporary file was gone before it was copied, which other tools working in .git cause.
 rsync -az --delete \
   --exclude=/.toolchain --exclude=/.build --exclude=/.blood --exclude=/pkg --exclude=/std \
   --exclude=/libs/hex_host/vendor --exclude=/artifacts --exclude=/.git/worktrees \
-  "$ROOT/" "$HOST:$DIR/"
+  "$ROOT/" "$HOST:$DIR/" || (( $? == 24 ))
 
 if [[ "$1" == "setup" ]]; then
   set -- bash -c 'bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh'

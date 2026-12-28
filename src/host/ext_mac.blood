@@ -234,6 +234,9 @@ priv fn host_app_version() -> str needs { hex_host.PasteHost } {
     }
 }
 
+/// As much of the text box as the host reads around the cursor (`g_corr_buf` in ax_mac.m).
+priv const FIX_TEXT_CAP: u64 = 8192
+
 priv fn host_ax_correction_prefetch() needs { hex_host.PasteHost } {
     let _ = hex_host.PasteHost.ax_correction_prefetch()
 }
@@ -241,7 +244,7 @@ priv fn host_ax_correction_prefetch() needs { hex_host.PasteHost } {
 /// Returns `.Some(text)` once the off-thread post-paste AX snapshot completes, or `.None` while pending.
 priv fn host_ax_correction_poll() -> Option<str> needs { hex_host.PasteHost } {
     provide { Arena } {
-        let buf: [u8] = std.slice.new<u8>(1024, 0u8)
+        let buf: [u8] = std.slice.new<u8>(FIX_TEXT_CAP, 0u8)
         let n = hex_host.PasteHost.ax_correction_poll(mut buf)
         if n < 0 { return .None }
         .Some(hex_host.slice_to_str_exact(buf, n.to_u64()) ?? "")

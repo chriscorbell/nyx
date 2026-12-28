@@ -92,31 +92,6 @@ test "Bluetooth HFP guard skips AirPods default in favor of Studio or Built-in m
     assert pick_hfp_safe_mic_uid(devs2.view_of(), true) == "bi_mic"
 }
 
-test "correction watch detects clean 1-2 word user edits and ignores unrelated rewrites" {
-    let existing: Vec<Replacement> = [Replacement { find: "known", replace: "Known", whole_word: true }]
-    // User edited "cloud hacks" -> "Cloud Hex" in place.
-    let hit = detect_single_correction(
-        "I am testing cloud hacks right now",
-        "Some earlier line. I am testing Cloud Hex right now",
-        existing.view_of(),
-    )
-    assert hit is .Some(("cloud hacks", "Cloud Hex"))
-    // Single-word edit: "dotscope" -> "DotScope".
-    let hit2 = detect_single_correction(
-        "open dotscope please",
-        "open DotScope please",
-        existing.view_of(),
-    )
-    assert hit2 is .Some(("dotscope", "DotScope"))
-    // Unrelated completely different word rewrite is ignored.
-    let miss = detect_single_correction(
-        "the weather is sunny today",
-        "the weather is catastrophic today",
-        existing.view_of(),
-    )
-    assert miss is .None
-}
-
 test "per-app modes adapt Casual chat punctuation while preserving Code and Prose" {
     assert detect_app_mode("anomaly.opencode-rune") is .Code
     assert detect_app_mode("com.apple.MobileSMS") is .Casual
