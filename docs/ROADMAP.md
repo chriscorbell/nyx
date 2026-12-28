@@ -40,7 +40,7 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 - [x] Fix names and tech words Nyx knows, all the way to the pasted text, and leave ordinary words that sound alike as they are. [`evals/words`](../evals/words/README.md) measures it.
 - [x] Read more of the current window than the text around the cursor, such as the conversation above it.
 - [x] When someone fixes a word after a paste, ask right then whether to remember it.
-- [ ] Compare speech models on these words.
+- [x] Compare speech models on these words. [Eight models](../evals/words/README.md#other-speech-models) end up about as good once Nyx has fixed the names, so the default stays the small, fast one.
 
 ### 2. Say it better
 
