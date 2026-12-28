@@ -26,8 +26,10 @@ downloaded until you click Update. A build you make yourself never checks.
   English only for now, on Apple silicon and Linux.
 - **Modes.** Different styles and word replacements for each app or website.
 - **History.** Searchable, with the raw transcript kept next to the final text.
-- **Meetings.** Records and transcribes calls, with search.
-- **Capture.** Screenshots, screen recording and narrated annotations.
+- **Meetings.** Records and transcribes calls, with search. On Macs with Apple silicon it also writes a
+  summary with decisions and tasks, each linked to the line it came from.
+- **Capture.** Screenshots, screen recording and narrated annotations. This is going away, so Nyx can
+  focus on dictation and meetings.
 
 What comes next is in the [roadmap](docs/ROADMAP.md).
 
