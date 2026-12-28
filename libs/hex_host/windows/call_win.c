@@ -26,8 +26,8 @@
 #include <wchar.h>
 
 enum {
-    HX_CALL_TIMEOUT_MS = 400, HX_CALL_MAX_WINDOWS = 8, HX_CALL_MAX_DEPTH = 16,
-    HX_CALL_QUIET_MS = 2000, HX_CALL_QUIET_MAX_MS = 15000,
+    HX_CALL_TIMEOUT_MS = 400, HX_CALL_MAX_WINDOWS = 8, HX_CALL_MAX_PAGES = 4, HX_CALL_MAX_DEPTH = 16,
+    HX_CALL_QUIET_MS = 2000, HX_CALL_QUIET_MAX_MS = 15000, HX_CALL_QUIET_AFTER = 4,
     UIA_ControlTypePropertyId = 30003, UIA_NamePropertyId = 30005,
     UIA_AutomationIdPropertyId = 30011, UIA_ClassNamePropertyId = 30012,
     UIA_MenuItemControlTypeId = 50011, UIA_TextControlTypeId = 50020, UIA_ToolBarControlTypeId = 50021,
@@ -37,8 +37,9 @@ enum {
 
 typedef struct { uint8_t *out; uint64_t cap, pos; bool incomplete; } HxCallList;
 
-// A window without a call in it, such as Teams' chat window, is left alone for a while.
-typedef struct { HWND hwnd; uint64_t until_ms; } HxQuietWindow;
+// A window without a call in it, such as Teams' chat window, is left alone for a while. Not at once, because
+// a browser only starts describing its page after the first question.
+typedef struct { HWND hwnd; uint64_t until_ms; unsigned empty; } HxQuietWindow;
 
 // Used by one thread at a time, which is the one that watches calls.
 static struct {
@@ -152,6 +153,14 @@ static BOOL CALLBACK call_window_cb(HWND hwnd, LPARAM lp) {
     return w->count < HX_CALL_MAX_WINDOWS;
 }
 
+typedef struct { HWND found[HX_CALL_MAX_PAGES]; size_t count; } HxCallPages;
+
+static BOOL CALLBACK call_page_cb(HWND hwnd, LPARAM lp) {
+    HxCallPages *p = (HxCallPages *)lp; wchar_t cls[64];
+    if (IsWindowVisible(hwnd) && GetClassNameW(hwnd, cls, 64) && !wcscmp(cls, L"Chrome_RenderWidgetHostHWND")) p->found[p->count++] = hwnd;
+    return p->count < HX_CALL_MAX_PAGES;
+}
+
 static bool call_out_of_sight(HWND hwnd) {
     DWORD cloaked = 0; // Set on another virtual desktop.
     return IsIconic(hwnd) || (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked);
@@ -178,6 +187,35 @@ static bool call_has_people(IUIAutomationElementArray *found, int n) {
     return type != UIA_ToolBarControlTypeId;
 }
 
+static IUIAutomationElementArray *call_find(HWND hwnd, IUIAutomationCondition *wanted, int *n, bool *failed) {
+    IUIAutomationElement *root = NULL; IUIAutomationElementArray *found = NULL;
+    *n = 0;
+    // A window that closes in between just isn't there anymore.
+    if (FAILED(IUIAutomation_ElementFromHandle(g_call.client, hwnd, &root)) || !root) return NULL;
+    HRESULT hr = IUIAutomationElement_FindAllBuildCache(root, TreeScope_Descendants, wanted, g_call.wanted, &found);
+    if (SUCCEEDED(hr) && found) (void)IUIAutomationElementArray_get_Length(found, n);
+    else if (IsWindow(hwnd)) *failed = true;
+    call_rel(root);
+    return found;
+}
+
+// The people in a window, or NULL. A browser leaves its page out of the window's tree while it shows a
+// dialog, such as the one for choosing what to share, so the page is asked directly when there is one.
+static IUIAutomationElementArray *call_people(HWND hwnd, IUIAutomationCondition *wanted, int *n, bool *failed) {
+    HxCallPages p = { 0 };
+    (void)EnumChildWindows(hwnd, call_page_cb, (LPARAM)&p);
+    // Once a page has answered, the whole window would only repeat it.
+    bool answered = false;
+    for (size_t i = 0; i < p.count || (i == p.count && !answered); i++) {
+        IUIAutomationElementArray *found = call_find(i < p.count ? p.found[i] : hwnd, wanted, n, failed);
+        if (call_has_people(found, *n)) return found;
+        answered = answered || *n > 0;
+        call_rel(found);
+    }
+    *n = 0;
+    return NULL;
+}
+
 uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap) {
     if (!out || cap < 256u || !call_open()) return 0;
     HxCallWindows w = { .teams = teams != 0 };
@@ -189,29 +227,29 @@ uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap) {
         HxQuietWindow *quiet = call_quiet(w.found[i], now);
         if (quiet->hwnd == w.found[i] && now < quiet->until_ms) continue;
         if (now - start > HX_CALL_TIMEOUT_MS) { l.incomplete = true; break; }
-        IUIAutomationElement *root = NULL; IUIAutomationElementArray *tiles = NULL; int n = 0;
-        // A window that closes in between just isn't there anymore.
-        if (FAILED(IUIAutomation_ElementFromHandle(g_call.client, w.found[i], &root)) || !root) continue;
-        HRESULT hr = IUIAutomationElement_FindAllBuildCache(root, TreeScope_Descendants, g_call.people[w.teams], g_call.wanted, &tiles);
-        if (SUCCEEDED(hr) && tiles) (void)IUIAutomationElementArray_get_Length(tiles, &n);
-        else if (IsWindow(w.found[i])) l.incomplete = true;
-        if (!call_has_people(tiles, n)) n = 0;
+        int n = 0; bool failed = false;
+        IUIAutomationElementArray *tiles = call_people(w.found[i], g_call.people[w.teams], &n, &failed);
+        if (!tiles && failed) l.incomplete = true;
+        // The order of the windows changes when one comes to the front, so each keeps its own number.
+        unsigned win = (unsigned)(uintptr_t)w.found[i];
         if (n > 0) {
+            if (quiet->hwnd == w.found[i]) *quiet = (HxQuietWindow){ 0 };
             // Teams keeps its small call window above the others.
             bool compact = w.teams && (GetWindowLongPtrW(w.found[i], GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-            call_print(&l, "W\t%zu\t%u\t%u\n", i, call_out_of_sight(w.found[i]) ? 1u : 0u, compact ? 1u : 0u);
+            call_print(&l, "W\t%u\t%u\t%u\n", win, call_out_of_sight(w.found[i]) ? 1u : 0u, compact ? 1u : 0u);
         } else if (!l.incomplete) {
             uint64_t took = GetTickCount64() - now, rest = took * 50u;
             if (rest < HX_CALL_QUIET_MS) rest = HX_CALL_QUIET_MS;
             if (rest > HX_CALL_QUIET_MAX_MS) rest = HX_CALL_QUIET_MAX_MS;
-            *quiet = (HxQuietWindow){ w.found[i], now + rest };
+            unsigned empty = quiet->hwnd == w.found[i] ? quiet->empty + 1u : 1u;
+            *quiet = (HxQuietWindow){ w.found[i], empty < HX_CALL_QUIET_AFTER ? now : now + rest, empty };
         }
         for (int k = 0; k < n; k++) {
             IUIAutomationElement *tile = NULL;
-            if (SUCCEEDED(IUIAutomationElementArray_GetElement(tiles, k, &tile)) && tile) call_put(&l, tile, (unsigned)i, 0);
+            if (SUCCEEDED(IUIAutomationElementArray_GetElement(tiles, k, &tile)) && tile) call_put(&l, tile, win, 0);
             call_rel(tile);
         }
-        call_rel(tiles); call_rel(root);
+        call_rel(tiles);
     }
     if (l.incomplete) { l.pos = 0; call_print(&l, "X\n"); }
     return l.pos;

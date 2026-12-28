@@ -99,6 +99,8 @@ snapshots the Mac makes, so the rules in `src/meeting/` stay the same everywhere
 times a second, on a thread of its own.
 
 - **Windows:** `libs/hex_host/windows/call_win.c` asks UI Automation for the tiles of the call, with everything in them, in one request.
+  In a browser it asks the page itself, because Edge leaves the page out of the window while it shows a dialog, such as the one
+  for choosing what to share. Chrome on Linux does the same, so lines there stay **Them** until the dialog is closed.
 - **Linux:** `libs/hex_host/linux/call_linux.c` asks for them over AT-SPI. A browser or Electron app decides at its start whether to
   take part, so the service has to be on before that. `libs/hex_host/linux_call.blood` also reads the address of the page, for the
   name of the call. It drops everything after the path, which can hold a meeting's password.
