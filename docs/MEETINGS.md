@@ -18,6 +18,8 @@ Nyx notices a call when one of these apps starts using the microphone.
 
 On Linux this needs `pactl`, which comes with `pulseaudio-utils`. On a page Nyx doesn't recognize it always asks, even if browser calls are set to record.
 
+Don't mute your computer during a call in the Teams app on Windows. Teams stops playing the other side then, so Nyx can't record it. Turn the volume down low instead.
+
 ## Find a recording
 
 Search in Meetings, open a result, then copy the Markdown or show the files in their folder. **You** comes from the microphone. **Them** covers everything else the computer plays, including other apps.
@@ -35,7 +37,7 @@ In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's na
 
 On Linux, apps only show Nyx what's in their windows while the desktop's accessibility service is on. Press **Allow** next to **Read names in call windows** in the Meetings settings, then restart your browser and Slack once. Nyx can then also tell which site a browser call is on. The desktop remembers the choice, and **Turn Off** in the same place takes it back. Firefox doesn't show who is speaking, so its calls get no names.
 
-In real Teams calls, names were right in Chrome on Linux and, apart from one line, in Edge on Windows. Nyx also followed every speaker in the Teams app on Windows. Slack huddles haven't been tested on Windows or Linux yet.
+In real Teams calls, names were right in Chrome on Linux, in the Teams app on Windows and, apart from one line, in Edge on Windows. Slack huddles haven't been tested on Windows or Linux yet.
 
 ## Summaries
 

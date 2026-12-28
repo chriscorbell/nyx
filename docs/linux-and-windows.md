@@ -96,8 +96,9 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 
 `libs/hex_host/windows/loopback_win.c` records the output a call plays on: everything that comes out of those speakers or
 that headset. Windows can also record a single app, but that leaves out sound marked as communications, which is what the
-Teams app plays. Such a recording has the right length and nothing in it. Recording the output works for every app, also
-while the speakers are muted.
+Teams app plays: in a real call such a recording had the right length and nothing in it. Recording the output works for
+every app, also while the speakers are muted, as long as the app keeps playing. The Teams app doesn't. It switches its own
+speaker off when the computer is muted, and then there is nothing to record.
 
 - **Which output:** the one used by an app that is on the microphone, a known call app first. Without one, whichever is
   playing. Nyx looks once a second, so a recording follows a call that moves from the speakers to a headset.
