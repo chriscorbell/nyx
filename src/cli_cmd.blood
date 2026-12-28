@@ -19,7 +19,6 @@ priv fn eprintln(s: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(s)
 }
 
-
 priv fn read_wav_16k(path: str) -> Result<(Vec<f32>, u32, u16), str> needs { std.sys.Fs } {
     let raw = try {
         std.sys.Fs.read(path)?
@@ -177,7 +176,6 @@ priv fn print_transcribe_summary(
     println("meta: backend=${backend_tag} mode=${mode_tag} src=${orig_sr}Hz/${orig_ch}ch audio_ms=${dur_ms} peak_db=${db_val} mel_frames=${mel_frames} wav_us=${wav_us} dsp_us=${dsp_us} load_ms=${load_ms} asr_ms=${asr_ms}")
 }
 
-
 priv fn cmd_history(db_path: str, query: str, delete_id: Option<i64>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     try {
         let db = history_open(db_path)?
@@ -250,8 +248,6 @@ priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8
         let modes_added: u64 = 0
         let hotkey_applied = false
         let skipped_items: Vec<str> = []
-        let rules_added: u64 = 0
-        let saw_routing = false
         let saw_any = false
         let failed = false
         let settings_path = "${base}/settings.json"
@@ -270,16 +266,6 @@ priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8
                 modes_added = applied.modes_added
                 hotkey_applied = applied.hotkey is .Some
                 for s in applied.skipped { skipped_items.push(s.clone()) }
-                if prev.routing.present && db_path.len() > 0 && db_path != ":memory:" {
-                    saw_routing = true
-                    match import_hex_routing_for_db(mut db, path_dirname(db_path), prev.routing, home_dir)? {
-                        .Ok(n) => { rules_added = n }
-                        .Err(e) => {
-                            eprintln("error: ${e}")
-                            failed = true
-                        }
-                    }
-                }
             }
         }
         let hist_path = "${base}/history.json"
@@ -293,8 +279,7 @@ priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8
                 .Ok(st) => {
                     let mnote = if modes_added > 0 { ", ${modes_added} modes" } else { "" }
                     let hnote = if hotkey_applied { ", dictation shortcut" } else { "" }
-                    let rnote = if saw_routing { ", ${rules_added} routing rules" } else { "" }
-                    println("imported: ${rep_added} replacements${mnote}${hnote}${rnote}, ${st.imported} transcripts (skipped ${st.skipped_duplicate} duplicates, ${st.skipped_cancelled} canceled, ${st.skipped_empty} empty)")
+                    println("imported: ${rep_added} replacements${mnote}${hnote}, ${st.imported} transcripts (skipped ${st.skipped_duplicate} duplicates, ${st.skipped_cancelled} canceled, ${st.skipped_empty} empty)")
                 }
                 .Err(e) => {
                     eprintln("error: ${e}")
@@ -305,8 +290,7 @@ priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8
             if !failed {
                 let mnote = if modes_added > 0 { ", ${modes_added} modes" } else { "" }
                 let hnote = if hotkey_applied { ", dictation shortcut" } else { "" }
-                let rnote = if saw_routing { ", ${rules_added} routing rules" } else { "" }
-                println("imported: ${rep_added} replacements${mnote}${hnote}${rnote} (no history.json found)")
+                println("imported: ${rep_added} replacements${mnote}${hnote} (no history.json found)")
             }
         } else {
             eprintln("error: neither settings.json nor history.json found in ${base}")

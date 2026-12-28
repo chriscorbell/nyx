@@ -6,7 +6,7 @@ Native, local-only dictation and meeting notes written in **Blood**, for Macs wi
 
 - **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and released builds checking for a new version of Nyx.
 - **Say it better, meaning first.** The goal is to rewrite for clarity by default, within one to two seconds. Post-processing never changes a name, number, date, negation or commitment. When a check fails or a model is late, paste the simpler text.
-- **Dictation and meetings, English only.** Don't build on screen captures, dropped audio files, pressing Return after a paste, voice commands, or scripts with the local API: they are being removed. The roadmap lists what isn't planned.
+- **Dictation and meetings, English only.** Don't build on dropped audio files, pressing Return after a paste, voice commands, or scripts with the local API: they are being removed. The roadmap lists what isn't planned.
 - **Ask before learning.** Nyx may read the current window and notice fixes after a paste, but adds a word only after a yes.
 - **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so changes picked from upstream apply cleanly. Everything a user can see says Nyx.
 - **Pick from upstream, don't merge it.** Bring over single changes that help, through `scripts/sync-upstream.sh --no-merge` and `git cherry-pick -m 1 upstream-nyx` as the roadmap describes. Never merge or pick from `upstream/blood` directly, because the script renames its tree first.
@@ -27,14 +27,14 @@ Native, local-only dictation and meeting notes written in **Blood**, for Macs wi
 ./scripts/store.sh check        # semantic store inspection (check, test, lint, show, map)
 ```
 
-On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `linux-arm64`) before testing or building. See [docs/linux-and-windows.md](docs/linux-and-windows.md) for Linux, Windows, and Intel Mac details. `evals/annotate` is a separate private-data-free Annotate evaluation package.
+On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `linux-arm64`) before testing or building. See [docs/linux-and-windows.md](docs/linux-and-windows.md) for Linux, Windows, and Intel Mac details.
 
 ## Related Repositories
 
 | Repo | Role |
 |---|---|
 | `anomalyco/hex` (`dev`) | Hex 3 (Rust) UX and numerical reference (`anomaly.hex`). Local GGUF models live in `~/Library/Application Support/hex/models/` on macOS. |
-| `anomalyco/blood` | Blood compiler (`v0.0.25`), `std/`, and shared packages (`pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion,image}`). |
+| `anomalyco/blood` | Blood compiler (`v0.0.25`), `std/`, and shared packages (`pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion}`). |
 | `anomalyco/transcribe.cpp` | Local speech recognition engine (Metal, Vulkan, and CPU backends). |
 
 ## Architecture Boundaries

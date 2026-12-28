@@ -2,8 +2,6 @@
 // Exports exact 4 ABI symbols: hex_mac_paste_picker_{open,close,is_open,poll}.
 #include "glass_win.h"
 #include <windowsx.h>
-#include <objbase.h>
-#include <wincodec.h>
 #include <stdio.h>
 #include <wctype.h>
 
@@ -11,42 +9,38 @@
 enum { PP_MAX_ROWS = 128u, PP_MAX_TSV = (4u << 20), PP_MAX_QUERY = 256u };
 static const float PP_W = 700, PP_H = 514, PP_RAD = 8, PP_IN = 8, PP_SH = 52, PP_FH = 32, PP_BH = 430;
 static const float PP_RW = 304, PP_RPX = 10, PP_RH = 68, PP_RGAP = 2, PP_LH = 18, PP_DH = 26, PP_DIG = 18;
-static const float PP_TW = 44, PP_TH = 32, PP_PAD = 16, PP_BIN = 10, PP_PMAX = 224, PP_AH = 30;
-static const float PP_CH = 26, PP_CHIN = 5, PP_SEGIN = 2, PP_TX = 44, PP_R1 = 6, PP_R2 = 6, PP_RS = 4;
+static const float PP_PAD = 16, PP_BIN = 10, PP_AH = 30, PP_CHIN = 5, PP_SEGIN = 2, PP_TX = 44, PP_R1 = 6, PP_R2 = 6, PP_RS = 4;
 
-enum { PP_SCOPE_ALL = 0, PP_SCOPE_DICT, PP_SCOPE_SHOT, PP_SCOPE_VID, PP_SCOPE_ANNOT };
 enum { PP_BTN_N = 0, PP_BTN_PRI, PP_BTN_GHOST, PP_BTN_SEG };
 enum { PP_WM_OPEN = WM_APP + 60, PP_WM_CLOSE, PP_WM_KEY, PP_WM_CHAR, PP_WM_DISMISS };
 enum { PP_TMR_ANIM = 1, PP_TMR_COPY = 2 };
-enum { PP_HIT_NONE = 0, PP_HIT_PASTE = 1, PP_HIT_COPY = 2, PP_HIT_OPEN = 3,
-       PP_HIT_CLEAN = 10, PP_HIT_RAW = 11, PP_HIT_CLEAR = 12, PP_HIT_PIC = 13, PP_HIT_CHIP0 = 20 };
+enum { PP_HIT_NONE = 0, PP_HIT_PASTE = 1, PP_HIT_COPY = 2, PP_HIT_CLEAN = 10, PP_HIT_RAW = 11, PP_HIT_CLEAR = 12 };
 enum { PPC_WASH, PPC_FIELD, PPC_FIELDB, PPC_PANE, PPC_PANEB, PPC_WELL, PPC_SEL, PPC_SELB, PPC_HOV, PPC_PRESS,
        PPC_HAIR, PPC_TEXT, PPC_MUTED, PPC_FAINT, PPC_ACC, PPC_OK, PPC_BTN, PPC_BTNH, PPC_BTNC, PPC_BTNCFG,
-       PPC_SEG, PPC_IBG, PPC_IFG, PPC_WBG, PPC_WFG, PPC_BORDER, PPC_SHEEN, PPC_N };
+       PPC_SEG, PPC_BORDER, PPC_SHEEN, PPC_N };
 
 static HgColor pp_c(bool dark, int i) {
     static const struct { uint32_t h; float a; } t[2][PPC_N] = {
         { {0xF2F3F7,0.86f},{0xFFFFFF,0.78f},{HG_SMOKE,0.10f},{0xFFFFFF,0.68f},{HG_SMOKE,0.085f},{HG_SMOKE,0.055f},
           {0xFFFFFF,0.90f},{HG_SMOKE,0.09f},{HG_SMOKE,0.045f},{HG_SMOKE,0.095f},{HG_SMOKE,0.09f},{0x14151A,1},
           {0x464A54,1},{0x636875,1},{0x2F5BEA,1},{0x15803D,1},{HG_SMOKE,0.065f},{HG_SMOKE,0.11f},{0x1B1C22,1},
-          {0xFFFFFF,1},{0xFFFFFF,0.95f},{0x2F5BEA,0.12f},{0x2346BA,1},{0xD97706,0.14f},{0x92400E,1},{0xC6C9D2,0.95f},{0xFFFFFF,0.85f} },
+          {0xFFFFFF,1},{0xFFFFFF,0.95f},{0xC6C9D2,0.95f},{0xFFFFFF,0.85f} },
         { {0x131418,0.82f},{0xF2F7FF,0.075f},{0xF2F7FF,0.10f},{0xF2F7FF,0.048f},{0xF2F7FF,0.085f},{0xF2F7FF,0.065f},
           {0xF2F7FF,0.13f},{0xF2F7FF,0.10f},{0xF2F7FF,0.065f},{0xF2F7FF,0.17f},{0xF2F7FF,0.11f},{0xFAFAFC,1},
           {0xC6C9D2,1},{0x9EA3B0,1},{0x6E8BFF,1},{0x4ADE80,1},{0xF2F7FF,0.095f},{0xF2F7FF,0.155f},{0xF2F3F5,1},
-          {0x141519,1},{0xF2F7FF,0.16f},{0x5B7CFF,0.22f},{0xB8C7FF,1},{0xF2B93C,0.20f},{0xF7D88C,1},{0x3A3C44,0.95f},{0xFFFFFF,0.12f} },
+          {0x141519,1},{0xF2F7FF,0.16f},{0x3A3C44,0.95f},{0xFFFFFF,0.12f} },
     }; return hg_rgba(t[dark ? 1 : 0][i].h, t[dark ? 1 : 0][i].a);
 }
 
 typedef struct {
-    uint32_t orig_idx, img_w, img_h; uint64_t kind; bool has_raw, tried_img;
-    wchar_t *title, *disp_title, *subtitle, *preview_path, *full_text, *day_label, *raw_text, *app_name, *stats, *haystack;
-    wchar_t media_meta[32]; uint8_t *img_px;
+    uint32_t orig_idx; bool has_raw;
+    wchar_t *title, *disp_title, *subtitle, *full_text, *day_label, *raw_text, *app_name, *stats, *haystack;
 } PpRow;
 typedef struct { bool is_day; uint32_t idx; float y, h; } PpSlot;
 typedef struct { HgRect r; int id; } PpHit;
 typedef struct { uint8_t *data; uint64_t len, sel, seq, gen; } PpOpenMsg;
 typedef struct {
-    PpRow rows[PP_MAX_ROWS]; uint32_t row_n, filt[PP_MAX_ROWS], filt_n, sel; int scopes[5], scope_n, scope, hov_row, hov_hit, press_hit, hit_n;
+    PpRow rows[PP_MAX_ROWS]; uint32_t row_n, filt[PP_MAX_ROWS], filt_n, sel; int hov_row, hov_hit, press_hit, hit_n;
     PpSlot slots[PP_MAX_ROWS * 2]; uint32_t slot_n, day_n; const wchar_t *days[PP_MAX_ROWS]; float rail_h, rail_scroll, insp_scroll, insp_text_h, dpi;
     wchar_t query[PP_MAX_QUERY]; bool search_focused, show_raw, copied, dark, ui_open, tracking;
     PpHit hits[16]; HgRect search_r, rail_r, insp_r, insp_body_r; HgTrack enter; double last_tick; uint64_t active_gen, copy_gen;
@@ -61,14 +55,6 @@ static PpState g_pp; static HgGfx g_pp_gfx; static HgSurface g_pp_surf;
 static bool g_pp_test_headless = true;
 #endif
 
-static const wchar_t *pp_kind_name(uint64_t k) {
-    static const wchar_t *const n[4] = { L"Dictation", L"Screenshot", L"Video", L"Annotation" };
-    return n[k <= 3 ? k : 0];
-}
-static const wchar_t *pp_scope_name(int s) {
-    static const wchar_t *const n[5] = { L"All", L"Dictations", L"Shots", L"Videos", L"Annotations" };
-    return n[(s >= 0 && s <= 4) ? s : 0];
-}
 static wchar_t *pp_wdup(const wchar_t *s) {
     if (!s) s = L"";
     size_t n = (wcslen(s) + 1u) * sizeof(wchar_t); wchar_t *p = (wchar_t *)malloc(n);
@@ -78,13 +64,13 @@ static wchar_t *pp_wdup(const wchar_t *s) {
 static void pp_set_foc(PpState *st, bool f) { st->search_focused = f; if (st == &g_pp) atomic_store(&g_pp_search_foc, f); }
 static void pp_clear_rows(PpState *st) {
     for (uint32_t i = 0; i < st->row_n; i++) {
-        PpRow *r = &st->rows[i]; free(r->title); free(r->disp_title); free(r->subtitle); free(r->preview_path); free(r->full_text);
-        free(r->day_label); free(r->raw_text); free(r->app_name); free(r->stats); free(r->haystack); free(r->img_px); memset(r, 0, sizeof(*r)); }
+        PpRow *r = &st->rows[i]; free(r->title); free(r->disp_title); free(r->subtitle); free(r->full_text);
+        free(r->day_label); free(r->raw_text); free(r->app_name); free(r->stats); free(r->haystack); memset(r, 0, sizeof(*r)); }
     st->row_n = st->filt_n = st->slot_n = st->day_n = st->sel = 0; st->rail_h = st->rail_scroll = st->insp_scroll = st->insp_text_h = 0;
     st->hov_row = -1; st->hov_hit = st->press_hit = PP_HIT_NONE; st->hit_n = 0;
 }
 
-// ---- TSV parser (6 required + 5 optional columns) ----
+// ---- TSV parser (id, title, subtitle, text + optional day_label, raw_text, app_name, stats, at_ms) ----
 static wchar_t *pp_unesc(const uint8_t *p, uint64_t n, uint64_t cap) {
     uint64_t mx = cap + 8u, o = 0; uint8_t *buf = (uint8_t *)malloc((size_t)((n < mx ? n : mx) + 1u));
     if (!buf) return pp_wdup(L"");
@@ -146,28 +132,21 @@ static uint32_t pp_parse_tsv(PpState *st, const uint8_t *b, uint64_t n, bool sna
     pp_clear_rows(st); if (!b || !n || n > PP_MAX_TSV) return 0;
     for (uint64_t pos = 0; pos < n && st->row_n < PP_MAX_ROWS; ) {
         uint64_t end = pos; while (end < n && b[end] != '\n') end++; uint64_t len = ((end > pos && b[end - 1] == '\r') ? end - 1 : end) - pos;
-        if (!len) { if (end >= n) break; pos = end + 1; continue; } const uint8_t *ln = b + pos; uint64_t fs[11], fl[11], cur = 0; int c = 0;
-        for (uint64_t i = 0; i <= len && c < 11; i++) if (i == len || ln[i] == '\t') { fs[c] = cur; fl[c] = i - cur; c++; cur = i + 1; }
-        if (c < 6) { pp_clear_rows(st); return 0; } PpRow *r = &st->rows[st->row_n]; memset(r, 0, sizeof(*r));
-        r->orig_idx = st->row_n++; uint64_t k = pp_u64(ln + fs[0], fl[0]); r->kind = k <= 3 ? k : 0;
-        r->title = pp_unesc(ln + fs[2], fl[2], 1024); r->subtitle = pp_unesc(ln + fs[3], fl[3], 512);
-        r->preview_path = (fl[4] && memchr(ln + fs[4], 0, (size_t)fl[4])) ? pp_wdup(L"") : pp_unesc(ln + fs[4], fl[4], 2048);
-        r->full_text = pp_unesc(ln + fs[5], fl[5], 1u << 20); r->day_label = c >= 7 ? pp_unesc(ln + fs[6], fl[6], 64) : pp_wdup(L"");
-        r->raw_text  = c >= 8 ? pp_unesc(ln + fs[7], fl[7], 1u << 20) : pp_wdup(L"");
-        r->app_name  = c >= 9 ? pp_unesc(ln + fs[8], fl[8], 128) : pp_wdup(L"");
-        r->stats     = c >= 10 ? pp_unesc(ln + fs[9], fl[9], 128) : pp_wdup(L""); uint64_t at_ms = c >= 11 ? pp_u64(ln + fs[10], fl[10]) : 0;
-        if (!r->title || !r->subtitle || !r->preview_path || !r->full_text || !r->day_label || !r->raw_text || !r->app_name || !r->stats) { pp_clear_rows(st); return 0; }
-        DWORD attr = r->preview_path[0] ? GetFileAttributesW(r->preview_path) : INVALID_FILE_ATTRIBUTES;
-        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-            size_t pl = wcslen(r->preview_path) + 24u; wchar_t *np = (wchar_t *)malloc(pl * sizeof(wchar_t));
-            if (np) { _snwprintf(np, pl, L"%ls\\contact-sheet.png", r->preview_path); np[pl - 1] = 0; free(r->preview_path); r->preview_path = np; }
-        }
+        if (!len) { if (end >= n) break; pos = end + 1; continue; } const uint8_t *ln = b + pos; uint64_t fs[9], fl[9], cur = 0; int c = 0;
+        for (uint64_t i = 0; i <= len && c < 9; i++) if (i == len || ln[i] == '\t') { fs[c] = cur; fl[c] = i - cur; c++; cur = i + 1; }
+        if (c < 4) { pp_clear_rows(st); return 0; } PpRow *r = &st->rows[st->row_n]; memset(r, 0, sizeof(*r));
+        r->orig_idx = st->row_n++; r->title = pp_unesc(ln + fs[1], fl[1], 1024); r->subtitle = pp_unesc(ln + fs[2], fl[2], 512);
+        r->full_text = pp_unesc(ln + fs[3], fl[3], 1u << 20); r->day_label = c >= 5 ? pp_unesc(ln + fs[4], fl[4], 64) : pp_wdup(L"");
+        r->raw_text  = c >= 6 ? pp_unesc(ln + fs[5], fl[5], 1u << 20) : pp_wdup(L"");
+        r->app_name  = c >= 7 ? pp_unesc(ln + fs[6], fl[6], 128) : pp_wdup(L"");
+        r->stats     = c >= 8 ? pp_unesc(ln + fs[7], fl[7], 128) : pp_wdup(L""); uint64_t at_ms = c >= 9 ? pp_u64(ln + fs[8], fl[8]) : 0;
+        if (!r->title || !r->subtitle || !r->full_text || !r->day_label || !r->raw_text || !r->app_name || !r->stats) { pp_clear_rows(st); return 0; }
         if (!snap && at_ms > 0) { free(r->day_label); r->day_label = pp_wdup(pp_local_day(at_ms)); }
-        else if (!r->day_label[0] && c < 7) { free(r->day_label); r->day_label = pp_wdup(pp_infer_day(r->subtitle)); }
+        else if (!r->day_label[0] && c < 5) { free(r->day_label); r->day_label = pp_wdup(pp_infer_day(r->subtitle)); }
         r->disp_title = pp_collapse_ws(r->title[0] ? r->title : r->full_text);
-        if (r->disp_title && !r->disp_title[0]) { free(r->disp_title); r->disp_title = pp_wdup(pp_kind_name(r->kind)); }
+        if (r->disp_title && !r->disp_title[0]) { free(r->disp_title); r->disp_title = pp_wdup(L"Dictation"); }
         if (!r->day_label || !r->disp_title) { pp_clear_rows(st); return 0; }
-        r->has_raw = (r->kind == 0 && r->raw_text[0] && pp_trimmed_differs(r->raw_text, r->full_text));
+        r->has_raw = (r->raw_text[0] && pp_trimmed_differs(r->raw_text, r->full_text));
         size_t hl = wcslen(r->title) + wcslen(r->full_text) + wcslen(r->raw_text) + wcslen(r->app_name) + wcslen(r->subtitle) + 6u;
         r->haystack = (wchar_t *)malloc(hl * sizeof(wchar_t));
         if (!r->haystack) { pp_clear_rows(st); return 0; }
@@ -175,38 +154,6 @@ static uint32_t pp_parse_tsv(PpState *st, const uint8_t *b, uint64_t n, bool sna
         r->haystack[hl - 1] = 0; CharLowerBuffW(r->haystack, (DWORD)wcslen(r->haystack));
         pos = end < n ? end + 1 : n; }
     return st->row_n;
-}
-
-// ---- WIC image preview loader (PBGRA, scaled <= 800 px) ----
-static void pp_load_img(PpRow *r) {
-    if (!r || !r->kind || r->kind == 2 || r->tried_img) return;
-    r->tried_img = true; if (!r->preview_path || !r->preview_path[0]) return;
-    HRESULT chr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (FAILED(chr) && chr != RPC_E_CHANGED_MODE) return;
-    bool uninit = (chr == S_OK || chr == S_FALSE);
-    IWICImagingFactory *fac = NULL; IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *frm = NULL;
-    IWICFormatConverter *cvt = NULL; IWICBitmapScaler *scl = NULL; UINT ow = 0, oh = 0;
-    if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&fac)) &&
-        SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(fac, r->preview_path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &frm)) &&
-        SUCCEEDED(IWICBitmapFrameDecode_GetSize(frm, &ow, &oh)) && ow && oh && ow <= 16384u && oh <= 16384u &&
-        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(fac, &cvt)) &&
-        SUCCEEDED(IWICFormatConverter_Initialize(cvt, (IWICBitmapSource *)frm, &GUID_WICPixelFormat32bppPBGRA,
-                                                 WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom))) {
-        IWICBitmapSource *src = (IWICBitmapSource *)cvt; UINT tw = ow, th = oh; bool scale_ok = true;
-        if (ow > 800u || oh > 800u) {
-            double sc = 800.0 / (double)(ow > oh ? ow : oh); UINT sw = (UINT)(ow * sc), sh = (UINT)(oh * sc); sw = sw ? sw : 1u; sh = sh ? sh : 1u;
-            if (SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(fac, &scl)) &&
-                SUCCEEDED(IWICBitmapScaler_Initialize(scl, src, sw, sh, WICBitmapInterpolationModeFant))) { src = (IWICBitmapSource *)scl; tw = sw; th = sh; }
-            else scale_ok = false;
-        }
-        uint8_t *px = scale_ok ? (uint8_t *)malloc((size_t)tw * th * 4u) : NULL;
-        if (px && SUCCEEDED(IWICBitmapSource_CopyPixels(src, NULL, tw * 4u, tw * th * 4u, px))) {
-            r->img_px = px; r->img_w = tw; r->img_h = th; _snwprintf(r->media_meta, 32, L"%u\u00D7%u", ow, oh); r->media_meta[31] = 0;
-        } else free(px); }
-    if (scl) IWICBitmapScaler_Release(scl); if (cvt) IWICFormatConverter_Release(cvt);
-    if (frm) IWICBitmapFrameDecode_Release(frm); if (dec) IWICBitmapDecoder_Release(dec);
-    if (fac) IWICImagingFactory_Release(fac); if (uninit) CoUninitialize();
 }
 
 // ---- Filtering & selection ----
@@ -228,7 +175,7 @@ static void pp_refilter(PpState *st, int keep_orig, bool to_top) {
         if (*p) *p++ = 0; }
     st->filt_n = 0;
     for (uint32_t i = 0; i < st->row_n; i++) {
-        const PpRow *r = &st->rows[i]; if (st->scope != PP_SCOPE_ALL && (int)(r->kind + 1u) != st->scope) continue;
+        const PpRow *r = &st->rows[i];
         bool ok = true; for (int t = 0; t < tn; t++) if (!wcsstr(r->haystack, toks[t])) { ok = false; break; }
         if (ok) st->filt[st->filt_n++] = i; }
     st->sel = 0;
@@ -243,10 +190,7 @@ static void pp_refilter(PpState *st, int keep_orig, bool to_top) {
     if (to_top && st->sel < 5) st->rail_scroll = 0; else pp_reveal_sel(st);
 }
 static void pp_populate(PpState *st, uint64_t sel) {
-    bool has[4] = { 0 }; for (uint32_t i = 0; i < st->row_n; i++) if (st->rows[i].kind <= 3) has[st->rows[i].kind] = true;
-    st->scope_n = 0; st->scopes[st->scope_n++] = PP_SCOPE_ALL; st->scopes[st->scope_n++] = PP_SCOPE_DICT;
-    for (int k = 1; k <= 3; k++) if (has[k]) st->scopes[st->scope_n++] = k + 1;
-    st->scope = PP_SCOPE_ALL; st->query[0] = 0; st->show_raw = st->copied = false; pp_set_foc(st, false);
+    st->query[0] = 0; st->show_raw = st->copied = false; pp_set_foc(st, false);
     pp_refilter(st, st->row_n ? (int)st->rows[sel < st->row_n ? sel : st->row_n - 1u].orig_idx : -1, true);
 }
 static PpRow *pp_cur_row(PpState *st) { return st->sel < st->filt_n ? &st->rows[st->filt[st->sel]] : NULL; }
@@ -296,27 +240,21 @@ static void pp_draw_rail(PpState *st, HgGfx *g, bool has_q, float hair) {
             if ((int)i != cur_d) hg_draw_text(g, st->days[sl.idx], hg_rc(PP_PAD, y, PP_RW - PP_PAD * 2, sl.h), 11, 600u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_ELLIPSIS, 0);
             continue; }
         uint32_t fi = sl.idx; PpRow *r = &st->rows[st->filt[fi]];
-        bool sel = (fi == st->sel), hov = (!sel && (int)fi == st->hov_row), thumb = (r->kind != 0); HgRect rr = hg_rc(PP_IN, y, PP_RW - PP_IN * 2, sl.h);
+        bool sel = (fi == st->sel), hov = (!sel && (int)fi == st->hov_row); HgRect rr = hg_rc(PP_IN, y, PP_RW - PP_IN * 2, sl.h);
         if (sel || hov) hg_fill_rrect(g, rr, PP_R1, pp_c(d, sel ? PPC_SEL : PPC_HOV));
         if (sel) {
             hg_stroke_rrect(g, hg_inset(rr, hair * 0.5f, hair * 0.5f), PP_R1, hair, pp_c(d, PPC_SELB));
             hg_fill_rrect(g, hg_rc(rr.l + 1, y + (sl.h - 18) * 0.5f, 3, 18), 1.5f, pp_c(d, PPC_ACC)); }
-        float tw = rr.r - (thumb ? 8 + PP_TW + 10 : PP_RPX) - PP_TX, mh = 0; hg_measure_text(g, r->disp_title, 13, 400u, tw, HG_TF_WRAP, PP_LH, NULL, &mh);
+        float tw = rr.r - PP_RPX - PP_TX, mh = 0; hg_measure_text(g, r->disp_title, 13, 400u, tw, HG_TF_WRAP, PP_LH, NULL, &mh);
         bool one = (mh <= PP_LH + 3); float th = one ? PP_LH : PP_LH * 2, ty = one ? roundf(y + (PP_RH - PP_LH - 17) * 0.5f) : (y + 8);
         if (!has_q && fi < 9u) {
             HgRect kr = hg_rc(rr.l + PP_RPX, ty, PP_DIG, PP_DIG); wchar_t ds[2] = { (wchar_t)(L'1' + fi), 0 };
             if (sel) hg_fill_rrect(g, kr, PP_RS, pp_c(d, PPC_HAIR));
             hg_draw_text(g, ds, kr, 11, 500u, pp_c(d, sel ? PPC_TEXT : PPC_FAINT), 2, 2, HG_TF_TABULAR, 0); }
-        if (thumb) {
-            HgRect tr = hg_rc(rr.r - 8 - PP_TW, roundf(y + (PP_RH - PP_TH) * 0.5f), PP_TW, PP_TH);
-            hg_fill_rrect(g, tr, PP_R2, pp_c(d, PPC_WELL)); pp_load_img(r);
-            if (r->img_px) hg_draw_pbgra(g, r->img_px, r->img_w, r->img_h, tr, PP_R2, true, 1);
-            else hg_draw_icon(g, r->kind == 2 ? 0xE714 : 0xEB9F, tr, 13, pp_c(d, PPC_FAINT));
-            hg_stroke_rrect(g, hg_inset(tr, hair * 0.5f, hair * 0.5f), PP_R2, hair, pp_c(d, PPC_HAIR)); }
         hg_draw_text(g, r->disp_title, hg_rc(PP_TX, ty, tw, th), 13, sel ? 500u : 400u, pp_c(d, PPC_TEXT), 0, 0, HG_TF_WRAP | HG_TF_ELLIPSIS | HG_TF_CLIP, PP_LH);
-        const wchar_t *lead = r->app_name[0] ? r->app_name : (r->kind ? pp_kind_name(r->kind) : L""); wchar_t meta[256];
-        if (lead[0] && r->subtitle[0]) _snwprintf(meta, 256, L"%ls \u00B7 %ls", lead, r->subtitle);
-        else _snwprintf(meta, 256, L"%ls", lead[0] ? lead : (r->subtitle[0] ? r->subtitle : pp_kind_name(r->kind)));
+        const wchar_t *lead = r->app_name[0] ? r->app_name : r->subtitle; wchar_t meta[256];
+        if (r->app_name[0] && r->subtitle[0]) _snwprintf(meta, 256, L"%ls \u00B7 %ls", lead, r->subtitle);
+        else _snwprintf(meta, 256, L"%ls", lead[0] ? lead : L"Dictation");
         meta[255] = 0;
         hg_draw_text(g, meta, hg_rc(PP_TX, ty + th + 2, tw, 15), 11, 400u, pp_c(d, sel ? PPC_MUTED : PPC_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_TABULAR | HG_TF_CLIP, 0);
     }
@@ -331,42 +269,19 @@ static void pp_draw_rail(PpState *st, HgGfx *g, bool has_q, float hair) {
 static void pp_draw_insp(PpState *st, HgGfx *g, float hair) {
     bool d = st->dark; HgRect ip = st->insp_r; hg_fill_rrect(g, ip, PP_R1, pp_c(d, PPC_PANE));
     hg_stroke_rrect(g, hg_inset(ip, hair * 0.5f, hair * 0.5f), PP_R1, hair, pp_c(d, PPC_PANEB)); PpRow *r = pp_cur_row(st); if (!r) return;
-    const wchar_t *tag = pp_kind_name(r->kind); float tgw = 0; hg_measure_text(g, tag, 11, 500u, 0, 0, 0, &tgw, NULL); tgw = ceilf(tgw) + 16;
-    HgRect tr = hg_rc(ip.r - PP_BIN - tgw, ip.t + PP_BIN, tgw, 22); bool info = (r->kind == 1 || r->kind == 3), warn = (r->kind == 2);
-    hg_fill_rrect(g, tr, PP_R2, pp_c(d, info ? PPC_IBG : (warn ? PPC_WBG : PPC_WELL)));
-    hg_draw_text(g, tag, tr, 11, 500u, pp_c(d, info ? PPC_IFG : (warn ? PPC_WFG : PPC_MUTED)), 2, 2, 0, 0);
-    const wchar_t *hdr = r->app_name[0] ? r->app_name : ((r->kind && r->title[0]) ? r->title : tag);
-    hg_draw_text(g, hdr, hg_rc(ip.l + PP_PAD, ip.t + PP_BIN, tr.l - 8 - (ip.l + PP_PAD), 22), 14, 600u, pp_c(d, PPC_TEXT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
-    if (r->kind) pp_load_img(r);
-    const wchar_t *shown = pp_shown_text(st, r); uint32_t wc = pp_word_count(r->kind ? r->full_text : shown);
+    hg_draw_text(g, r->app_name[0] ? r->app_name : L"Dictation", hg_rc(ip.l + PP_PAD, ip.t + PP_BIN, hg_rw(ip) - PP_PAD * 2, 22), 14, 600u, pp_c(d, PPC_TEXT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
+    const wchar_t *shown = pp_shown_text(st, r); uint32_t wc = pp_word_count(shown);
     wchar_t meta[320] = L"", wbuf[32] = L""; if (wc) _snwprintf(wbuf, 32, wc == 1 ? L"1 word" : L"%u words", wc);
-    const wchar_t *pts[5] = { r->day_label, r->subtitle, wbuf, r->media_meta, r->stats };
-    for (int k = 0; k < 5; k++) if (pts[k] && pts[k][0]) { if (meta[0]) wcsncat(meta, L" \u00B7 ", 319 - wcslen(meta)); wcsncat(meta, pts[k], 319 - wcslen(meta)); }
+    const wchar_t *pts[4] = { r->day_label, r->subtitle, wbuf, r->stats };
+    for (int k = 0; k < 4; k++) if (pts[k] && pts[k][0]) { if (meta[0]) wcsncat(meta, L" \u00B7 ", 319 - wcslen(meta)); wcsncat(meta, pts[k], 319 - wcslen(meta)); }
     hg_draw_text(g, meta, hg_rc(ip.l + PP_PAD, ip.t + 34, hg_rw(ip) - PP_PAD * 2, 16), 11.5f, 400u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_TABULAR | HG_TF_CLIP, 0);
     hg_draw_line(g, (HgPt){ ip.l + PP_BIN, ip.t + 56 }, (HgPt){ ip.r - PP_BIN, ip.t + 56 }, hair, pp_c(d, PPC_HAIR), false);
     float ay = ip.b - PP_BIN - PP_AH, bt = ip.t + 64, bb = ay - PP_BIN;
-    if (!r->kind) {
-        HgRect br = { ip.l + PP_PAD, bt, ip.r - PP_PAD, bb }; st->insp_body_r = br; float th = 0;
-        hg_measure_text(g, shown, 13.5f, 400u, hg_rw(br) - 6, HG_TF_WRAP, 21, NULL, &th);
-        st->insp_text_h = th + 8; st->insp_scroll = hg_clampf(st->insp_scroll, 0, fmaxf(0, st->insp_text_h - hg_rh(br))); hg_push_clip(g, br);
-        hg_draw_text(g, shown, hg_rc(br.l, br.t - st->insp_scroll, hg_rw(br) - 6, st->insp_text_h), 13.5f, 400u, pp_c(d, PPC_TEXT), 0, 0, HG_TF_WRAP, 21);
-        hg_pop_clip(g); pp_draw_sb(g, d, (HgRect){ ip.l, bt, ip.r - 2, bb }, st->insp_text_h, st->insp_scroll);
-    } else {
-        HgRect pic = hg_rc(ip.l + PP_BIN, bt, hg_rw(ip) - PP_BIN * 2, fminf(PP_PMAX, bb - bt - 40));
-        pp_add_hit(st, pic, PP_HIT_PIC); float ih = hg_rh(pic);
-        if (!r->img_px) {
-            hg_fill_rrect(g, pic, PP_R2, pp_c(d, PPC_WELL)); hg_stroke_rrect(g, hg_inset(pic, hair * 0.5f, hair * 0.5f), PP_R2, hair, pp_c(d, PPC_HAIR));
-            float my = (pic.t + pic.b) * 0.5f; hg_draw_icon(g, warn ? 0xE714 : 0xEB9F, hg_rc(pic.l, my - 22, hg_rw(pic), 26), 22, pp_c(d, PPC_FAINT));
-            hg_draw_text(g, warn ? L"Open to view video" : L"Preview unavailable", hg_rc(pic.l, my + 6, hg_rw(pic), 18), 11.5f, 400u, pp_c(d, PPC_FAINT), 2, 2, 0, 0);
-        } else {
-            ih = roundf((float)r->img_h * fminf(hg_rw(pic) / (float)r->img_w, hg_rh(pic) / (float)r->img_h));
-            HgRect well = hg_rc(pic.l, pic.t, hg_rw(pic), ih);
-            hg_fill_rrect(g, well, PP_R2, pp_c(d, PPC_WELL)); hg_draw_pbgra(g, r->img_px, r->img_w, r->img_h, well, PP_R2, false, 1);
-            hg_stroke_rrect(g, hg_inset(well, hair * 0.5f, hair * 0.5f), PP_R2, hair, pp_c(d, PPC_HAIR)); }
-        const wchar_t *cap = r->full_text[0] ? r->full_text : (r->app_name[0] ? r->title : L""); float cy = pic.t + ih + 12, mh = bb - cy;
-        if (cap[0] && mh >= 18) hg_draw_text(g, cap, hg_rc(ip.l + PP_PAD, cy, hg_rw(ip) - PP_PAD * 2, fminf(mh, 80)),
-            r->full_text[0] ? 13 : 12, 400u, pp_c(d, r->full_text[0] ? PPC_TEXT : PPC_MUTED), 0, 0, HG_TF_WRAP | HG_TF_ELLIPSIS | HG_TF_CLIP, 20);
-    }
+    HgRect br = { ip.l + PP_PAD, bt, ip.r - PP_PAD, bb }; st->insp_body_r = br; float th = 0;
+    hg_measure_text(g, shown, 13.5f, 400u, hg_rw(br) - 6, HG_TF_WRAP, 21, NULL, &th);
+    st->insp_text_h = th + 8; st->insp_scroll = hg_clampf(st->insp_scroll, 0, fmaxf(0, st->insp_text_h - hg_rh(br))); hg_push_clip(g, br);
+    hg_draw_text(g, shown, hg_rc(br.l, br.t - st->insp_scroll, hg_rw(br) - 6, st->insp_text_h), 13.5f, 400u, pp_c(d, PPC_TEXT), 0, 0, HG_TF_WRAP, 21);
+    hg_pop_clip(g); pp_draw_sb(g, d, (HgRect){ ip.l, bt, ip.r - 2, bb }, st->insp_text_h, st->insp_scroll);
     if (r->has_raw) {
         float w0 = pp_btn_w(g, L"Cleaned", NULL, 11.5f, 9), w1 = pp_btn_w(g, L"Raw", NULL, 11.5f, 9);
         HgRect seg = hg_rc(ip.l + PP_BIN, ay, w0 + w1 + PP_SEGIN * 3, PP_AH); hg_fill_rrect(g, seg, PP_R2, pp_c(d, PPC_WELL));
@@ -377,7 +292,6 @@ static void pp_draw_insp(PpState *st, HgGfx *g, float hair) {
     pp_draw_btn(st, g, hg_rc(bx, ay, pw, PP_AH), PP_R2, PP_HIT_PASTE, PP_BTN_PRI, L"Paste", L"Enter", 12, false, hair);
     const wchar_t *ct = st->copied ? L"Copied" : L"Copy", *ch = st->copied ? NULL : L"Ctrl+C"; float cpw = pp_btn_w(g, ct, ch, 12, 10); bx -= 6 + cpw;
     pp_draw_btn(st, g, hg_rc(bx, ay, cpw, PP_AH), PP_R2, PP_HIT_COPY, PP_BTN_N, ct, ch, 12, st->copied, hair);
-    if (r->kind) { float ow = pp_btn_w(g, L"Open", NULL, 12, 10); bx -= 6 + ow; pp_draw_btn(st, g, hg_rc(bx, ay, ow, PP_AH), PP_R2, PP_HIT_OPEN, PP_BTN_N, L"Open", NULL, 12, false, hair); }
 }
 static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
     bool d = st->dark, layer = false; float hair = dpi >= 144 ? (96.0f / dpi) : 1.0f, t = (float)hg_unit(st->enter.x);
@@ -393,12 +307,8 @@ static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
     HgRect f = hg_rc(PP_IN, PP_IN, PP_W - PP_IN * 2, PP_SH - PP_IN * 2); st->search_r = f; hg_fill_rrect(g, f, PP_R1, pp_c(d, PPC_FIELD));
     hg_stroke_rrect(g, hg_inset(f, hair * 0.5f, hair * 0.5f), PP_R1, hair, pp_c(d, st->search_focused ? PPC_ACC : PPC_FIELDB));
     hg_draw_icon(g, 0xE721, hg_rc(f.l + PP_RPX, f.t, PP_DIG, hg_rh(f)), 13.5f, pp_c(d, PPC_MUTED)); float rx = f.r - PP_CHIN;
-    for (int i = st->scope_n - 1; i >= 0; i--) {
-        int sc = st->scopes[i]; const wchar_t *lbl = pp_scope_name(sc); float bw = pp_btn_w(g, lbl, NULL, 11.5f, 9); rx -= bw;
-        pp_draw_btn(st, g, hg_rc(rx, f.t + PP_CHIN, bw, PP_CH), PP_RS, PP_HIT_CHIP0 + sc, sc == st->scope ? PP_BTN_SEG : PP_BTN_GHOST, lbl, NULL, 11.5f, false, hair);
-        rx -= 2; }
     bool has_q = st->query[0] != 0; wchar_t cnt[40];
-    if (has_q || st->scope != PP_SCOPE_ALL) _snwprintf(cnt, 40, L"%u of %u", st->filt_n, st->row_n);
+    if (has_q) _snwprintf(cnt, 40, L"%u of %u", st->filt_n, st->row_n);
     else _snwprintf(cnt, 40, st->row_n == 1 ? L"1 item" : L"%u items", st->row_n);
     cnt[39] = 0; float cw = 0; hg_measure_text(g, cnt, 11.5f, 400u, 0, HG_TF_TABULAR, 0, &cw, NULL); rx -= ceilf(cw) + 10;
     hg_draw_text(g, cnt, hg_rc(rx, f.t, ceilf(cw) + 2, hg_rh(f)), 11.5f, 400u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_TABULAR, 0); float qr = rx - 8;
@@ -422,9 +332,9 @@ static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
     } else { pp_draw_rail(st, g, has_q, hair); pp_draw_insp(st, g, hair); }
     float fy = PP_H - PP_FH, hx = PP_PAD; wchar_t dk[8] = L""; PpRow *cr = pp_cur_row(st);
     if (!has_q && st->filt_n) { uint32_t l = st->filt_n < 9u ? st->filt_n : 9u; _snwprintf(dk, 8, l == 1 ? L"1" : L"1-%u", l); }
-    const wchar_t *hk[4] = { dk[0] ? dk : NULL, (cr && cr->has_raw) ? L"Tab" : NULL, (st->scope_n > 1 && !st->search_focused) ? L"\u2190\u2192" : NULL, L"Esc" };
-    const wchar_t *hl[4] = { L"Paste", st->show_raw ? L"Cleaned" : L"Raw", L"Filter", has_q ? L"Clear" : L"Close" };
-    for (int i = 0; i < 4; i++) if (hk[i]) {
+    const wchar_t *hk[3] = { dk[0] ? dk : NULL, (cr && cr->has_raw) ? L"Tab" : NULL, L"Esc" };
+    const wchar_t *hl[3] = { L"Paste", st->show_raw ? L"Cleaned" : L"Raw", has_q ? L"Clear" : L"Close" };
+    for (int i = 0; i < 3; i++) if (hk[i]) {
         float kw = 0, lw = 0; hg_measure_text(g, hk[i], 10.5f, 600u, 0, HG_TF_TABULAR, 0, &kw, NULL); hg_measure_text(g, hl[i], 10.5f, 400u, 0, 0, 0, &lw, NULL);
         if (hx + kw + 4 + lw > PP_RW - 6) break;
         hg_draw_text(g, hk[i], hg_rc(hx, fy, kw + 2, PP_FH), 10.5f, 600u, pp_c(d, PPC_MUTED), 0, 2, HG_TF_TABULAR, 0);
@@ -458,11 +368,9 @@ static void pp_emit(PpState *st, uint64_t act, bool close) {
 }
 static void pp_do_action(PpState *st, int id) {
     if (id == PP_HIT_CLEAR) { st->query[0] = 0; pp_set_foc(st, false); pp_refilter(st, -1, true); pp_invalidate(); return; }
-    if (id >= PP_HIT_CHIP0 && id <= PP_HIT_CHIP0 + 4) { int sc = id - PP_HIT_CHIP0; if (sc != st->scope) { st->scope = sc; pp_refilter(st, -1, true); pp_invalidate(); } return; }
     if (id == PP_HIT_CLEAN || id == PP_HIT_RAW) { st->show_raw = (id == PP_HIT_RAW); st->insp_scroll = 0; pp_invalidate(); return; }
     PpRow *r = pp_cur_row(st); if (!r) return; bool raw = r->has_raw && st->show_raw;
     if (id == PP_HIT_PASTE) pp_emit(st, raw ? 5u : 1u, true);
-    else if ((id == PP_HIT_OPEN || id == PP_HIT_PIC) && r->kind) pp_emit(st, 3u, true);
     else if (id == PP_HIT_COPY) { pp_emit(st, raw ? 6u : 2u, false); st->copied = true; st->copy_gen++; if (g_pp_hwnd) SetTimer(g_pp_hwnd, PP_TMR_COPY, 1100u, NULL); pp_invalidate(); }
 }
 static void pp_select(PpState *st, int idx) {
@@ -470,17 +378,11 @@ static void pp_select(PpState *st, int idx) {
     idx = idx < 0 ? 0 : ((uint32_t)idx >= st->filt_n ? (int)st->filt_n - 1 : idx);
     if ((uint32_t)idx != st->sel) { st->sel = (uint32_t)idx; st->insp_scroll = 0; st->copied = false; pp_reveal_sel(st); pp_invalidate(); }
 }
-static void pp_step_scope(PpState *st, int d) {
-    if (st->scope_n <= 1) return;
-    int cur = 0; for (int i = 0; i < st->scope_n; i++) if (st->scopes[i] == st->scope) { cur = i; break; }
-    int nxt = cur + d < 0 ? 0 : (cur + d >= st->scope_n ? st->scope_n - 1 : cur + d);
-    if (st->scopes[nxt] != st->scope) { st->scope = st->scopes[nxt]; pp_refilter(st, -1, true); pp_invalidate(); }
-}
 static bool pp_handle_vk(PpState *st, UINT vk, bool ctrl, bool shift) {
     if (!st->ui_open) return false;
     if (ctrl) {
         if (shift) return false;
-        if (vk == 'C' || vk == 'O' || vk == VK_RETURN) { pp_do_action(st, vk == 'C' ? PP_HIT_COPY : (vk == 'O' ? PP_HIT_OPEN : PP_HIT_PASTE)); return true; }
+        if (vk == 'C' || vk == VK_RETURN) { pp_do_action(st, vk == 'C' ? PP_HIT_COPY : PP_HIT_PASTE); return true; }
         if (vk == VK_BACK && st->query[0]) {
             size_t n = wcslen(st->query); while (n && iswspace(st->query[n - 1])) n--;
             while (n && !iswspace(st->query[n - 1])) n--;
@@ -498,7 +400,7 @@ static bool pp_handle_vk(PpState *st, UINT vk, bool ctrl, bool shift) {
         if (n) { st->query[n - 1] = 0; if (n == 1) pp_set_foc(st, false); pp_refilter(st, -1, true); pp_invalidate(); return true; }
         return st->search_focused;
     }
-    if (!st->search_focused && (vk == VK_LEFT || vk == VK_RIGHT)) { pp_step_scope(st, vk == VK_LEFT ? -1 : 1); return true; }
+    if (!st->search_focused && (vk == VK_LEFT || vk == VK_RIGHT)) return true; // Kept from the app behind the list.
     if (!st->search_focused && (vk == VK_HOME || vk == VK_END)) { pp_select(st, vk == VK_HOME ? 0 : (int)st->filt_n - 1); return true; }
     return false;
 }
@@ -551,7 +453,7 @@ static LRESULT CALLBACK pp_kb_proc(int code, WPARAM wp, LPARAM lp) {
     if (alt && vk == VK_TAB) { PostMessageW(g_pp_hwnd, PP_WM_DISMISS, 0, 0); return CallNextHookEx(NULL, code, wp, lp); }
     if (alt || win) return CallNextHookEx(NULL, code, wp, lp);
     if (ctrl) {
-        if (!shift && (vk == 'C' || vk == 'O' || vk == VK_RETURN || (vk == VK_BACK && g_pp.query[0]))) { g_pp_swallowed[wi] |= bit; PostMessageW(g_pp_hwnd, PP_WM_KEY, vk, 1); return 1; }
+        if (!shift && (vk == 'C' || vk == VK_RETURN || (vk == VK_BACK && g_pp.query[0]))) { g_pp_swallowed[wi] |= bit; PostMessageW(g_pp_hwnd, PP_WM_KEY, vk, 1); return 1; }
         return CallNextHookEx(NULL, code, wp, lp);
     }
     PpRow *cr = pp_cur_row(&g_pp);

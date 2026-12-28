@@ -2,6 +2,19 @@
 /// unauthenticated/HTTP probe rejection, watcher re-arming, and dead-PID guard.
 namespace hex_net
 
+priv fn find_dead_pid() -> u64 needs { std.sys.Process } {
+    // Probe a high valid PID range that is virtually guaranteed unused, confirming ESRCH.
+    let cand: u64 = 2_000_000_000
+    for _i in 0..1000u64 {
+        let r = try std.sys.Process.kill(cand, 0)
+        if r is .Err(e) && e.code == std.os.ESRCH {
+            return cand
+        }
+        cand -= 1
+    }
+    2_147_483_646
+}
+
 test "ctl_win endpoint parser and constant-time auth framing reject malformed inputs" {
     let tok = repeat_byte_str('a', 64)
     let good = "nyx-ctl 1\nport=43210\npid=1234\ntoken=${tok}\n"

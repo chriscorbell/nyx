@@ -49,8 +49,7 @@ verify_entitlements() {
   for ent in \
     com.apple.security.device.audio-input \
     com.apple.security.automation.apple-events \
-    com.apple.security.personal-information.calendars \
-    com.apple.security.device.camera; do
+    com.apple.security.personal-information.calendars; do
     if [ "$(printf '%s' "$sealed" | plutil -extract "${ent//./\\.}" raw -o - - 2>/dev/null)" != "true" ]; then
       echo "$caller: $app is missing entitlement $ent (sealed: ${sealed:-none})" >&2
       return 1

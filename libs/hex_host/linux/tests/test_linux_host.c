@@ -333,8 +333,6 @@ static void test_asr_hotkey_tray_and_headless_x11(void) {
     assert(hex_mac_linux_x11_active_window(app, sizeof(app), title, sizeof(title), meta, 3) == 0);
     assert(meta[0] == 0 && meta[1] == 0 && meta[2] == 0);
     assert(hex_mac_linux_xtest_chord(1, 0, 0x0076u) == 0);
-    double rect[4] = { 0 };
-    assert(hex_mac_display_rect(1, rect, 4) == 0);
 
     assert(hex_mac_hotkey_is_active(0) == 0);
     uint64_t hk = hex_mac_hotkey_start();
@@ -643,7 +641,6 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(strcmp(hx_sni_mode_icon(3), "dialog-error-symbolic") == 0);
     assert(strcmp(hx_sni_mode_icon(4), "nyx-active-symbolic") == 0);
     assert(strcmp(hx_sni_mode_icon(5), "call-start-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(6), "nyx-active-symbolic") == 0);
     assert(strcmp(hx_sni_mode_icon(99), "nyx-symbolic") == 0);
 
     assert(strcmp(hx_sni_mode_title(0), "Nyx") == 0);
@@ -652,7 +649,6 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(strcmp(hx_sni_mode_title(3), "Nyx (Error)") == 0);
     assert(strcmp(hx_sni_mode_title(4), "Nyx (Recording)") == 0);
     assert(strcmp(hx_sni_mode_title(5), "Nyx (Call Detected)") == 0);
-    assert(strcmp(hx_sni_mode_title(6), "Nyx (Recording Screen)") == 0);
     assert(strcmp(hx_sni_mode_title(99), "Nyx") == 0);
 
     // Optional live smoke test against a caller-supplied private dbus-daemon --session.

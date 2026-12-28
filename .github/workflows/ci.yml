@@ -444,20 +444,6 @@ jobs:
           mkdir -p "$(cygpath -u "$BLOOD_CACHE_DIR")"
           bash scripts/test.sh --only checks
 
-      - name: Run annotate eval tests
-        if: matrix.part == 'checks'
-        run: |
-          set -euo pipefail
-          ROOT="$PWD"
-          source scripts/lib.sh
-          eval_db="$(cygpath -u "$RUNNER_TEMP")/annotate-evals-store"
-          (
-            cd evals/annotate
-            "$BLOOD" pkg fetch
-            git diff --exit-code package.lock
-            "$BLOOD" --db "$eval_db" test
-          )
-
       - name: Build unsigned release bundle
         if: matrix.part == 'package'
         run: |

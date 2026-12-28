@@ -1,9 +1,6 @@
 #import "hex_host.h"
 #include <sys/stat.h>
 #import <AppKit/AppKit.h>
-#import <AVFoundation/AVFoundation.h>
-#import <CoreMedia/CoreMedia.h>
-#import <ImageIO/ImageIO.h>
 #import <dispatch/dispatch.h>
 #import <stdatomic.h>
 #include <stdlib.h>
@@ -11,9 +8,6 @@
 
 #define STATUS_RING_CAP  16u
 #define STATUS_RING_MASK (STATUS_RING_CAP - 1u)
-
-static const CGFloat kRowW = 272.0, kRowH = 40.0, kPillX = 6.0;
-static const CGFloat kThumbW = 36.0, kThumbH = 24.0, kBtnSize = 22.0;
 
 @interface HexStatusCtrl : NSObject <NSMenuDelegate> {
 @public
@@ -56,298 +50,6 @@ static const CGFloat kThumbW = 36.0, kThumbH = 24.0, kBtnSize = 22.0;
         NSMenu *next = self.pendingMenu;
         self.pendingMenu = nil;
         self.item.menu = next;
-    }
-}
-@end
-
-static NSCache<NSString *, NSImage *> *status_thumb_cache(void) {
-    static NSCache<NSString *, NSImage *> *cache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        cache = [[NSCache alloc] init];
-        cache.countLimit = 32;
-    });
-    return cache;
-}
-
-static dispatch_queue_t status_thumb_queue(void) {
-    static dispatch_queue_t q = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
-        q = dispatch_queue_create("com.nyx.status.thumbs", attr);
-    });
-    return q;
-}
-
-static NSString * _Nullable status_thumb_cache_key(NSString *path) {
-    if (!path || path.length == 0 || path.length > 4096) return nil;
-    const char *fs = path.fileSystemRepresentation;
-    struct stat st;
-    if (!fs || !fs[0] || stat(fs, &st) != 0 || !S_ISREG(st.st_mode)) return nil;
-    return [NSString stringWithFormat:@"%lld:%ld:%lld:%@",
-        (long long)st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec, (long long)st.st_size, path];
-}
-
-static NSImage * _Nullable decode_image_thumb(NSString *path) {
-    NSURL *url = [NSURL fileURLWithPath:path];
-    CGImageSourceRef src = url ? CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL) : NULL;
-    if (!src) return nil;
-    NSDictionary *opts = @{
-        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
-        (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES,
-        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @72,
-    };
-    CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
-    CFRelease(src);
-    if (!cg) return nil;
-    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-    NSImage *img = (w > 0 && h > 0) ? [[NSImage alloc] initWithCGImage:cg size:NSMakeSize((CGFloat)w, (CGFloat)h)] : nil;
-    CGImageRelease(cg);
-    return img;
-}
-
-static NSRect aspect_fill_crop(NSSize src, NSSize dst) {
-    if (src.width <= 0.0 || src.height <= 0.0 || dst.width <= 0.0 || dst.height <= 0.0) return NSZeroRect;
-    CGFloat dstAspect = dst.width / dst.height;
-    if (src.width / src.height > dstAspect) {
-        CGFloat cw = src.height * dstAspect;
-        return NSMakeRect((src.width - cw) * 0.5, 0.0, cw, src.height);
-    }
-    CGFloat ch = src.width / dstAspect;
-    return NSMakeRect(0.0, (src.height - ch) * 0.5, src.width, ch);
-}
-
-static void draw_recent_thumbnail(NSRect r, NSImage * _Nullable image, BOOL isRecording, BOOL hovered) {
-    [NSGraphicsContext saveGraphicsState];
-    NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:r xRadius:4.0 yRadius:4.0];
-    [clip addClip];
-    if (image) {
-        NSRect from = aspect_fill_crop(image.size, r.size);
-        if (from.size.width > 0.0 && from.size.height > 0.0) {
-            [image drawInRect:r fromRect:from operation:NSCompositingOperationSourceOver fraction:1.0 respectFlipped:YES hints:nil];
-        }
-    } else {
-        [(hovered ? [[NSColor whiteColor] colorWithAlphaComponent:0.18] : [NSColor quaternaryLabelColor]) setFill];
-        [clip fill];
-    }
-    if (isRecording) {
-        CGFloat cx = r.origin.x + r.size.width * 0.5, cy = r.origin.y + r.size.height * 0.5;
-        [[[NSColor blackColor] colorWithAlphaComponent:0.55] setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 7.0, cy - 7.0, 14.0, 14.0)] fill];
-        NSBezierPath *tri = [NSBezierPath bezierPath];
-        [tri moveToPoint:NSMakePoint(cx - 2.0, cy - 3.5)];
-        [tri lineToPoint:NSMakePoint(cx - 2.0, cy + 3.5)];
-        [tri lineToPoint:NSMakePoint(cx + 3.6, cy)];
-        [tri closePath];
-        [[[NSColor whiteColor] colorWithAlphaComponent:0.95] setFill];
-        [tri fill];
-    }
-    [NSGraphicsContext restoreGraphicsState];
-    NSRect bRect = NSMakeRect(r.origin.x + 0.25, r.origin.y + 0.25, r.size.width - 0.5, r.size.height - 0.5);
-    NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:bRect xRadius:3.75 yRadius:3.75];
-    [(hovered ? [[NSColor whiteColor] colorWithAlphaComponent:0.25] : [[NSColor labelColor] colorWithAlphaComponent:0.14]) setStroke];
-    border.lineWidth = 0.5;
-    [border stroke];
-}
-
-static NSButton *make_recent_action_button(NSString *symbol, NSString *label, NSRect frame, id target, SEL action) {
-    NSImage *img = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
-    if (img) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:12.0 weight:NSFontWeightMedium scale:NSImageSymbolScaleMedium];
-        img = [img imageWithSymbolConfiguration:cfg] ?: img;
-        img.template = YES;
-    } else {
-        img = [[NSImage alloc] initWithSize:NSMakeSize(14.0, 14.0)];
-    }
-    NSButton *btn = [NSButton buttonWithImage:img target:target action:action];
-    btn.bordered = NO;
-    [btn setButtonType:NSButtonTypeMomentaryChange];
-    btn.imagePosition = NSImageOnly;
-    btn.imageScaling = NSImageScaleProportionallyDown;
-    btn.contentTintColor = [NSColor secondaryLabelColor];
-    btn.toolTip = label;
-    btn.accessibilityLabel = label;
-    btn.frame = frame;
-    btn.autoresizingMask = NSViewMinXMargin;
-    return btn;
-}
-
-@interface HexRecentCaptureRowView : NSView
-@property (nonatomic, weak, nullable) HexStatusCtrl *ctrl;
-@property (nonatomic, assign) uint32_t copyTag, pinTag, rowTag;
-@property (nonatomic, assign) BOOL isRecording, hovered, triggered;
-@property (nonatomic, assign) int hoveredBtn; // 0=none, 1=copy, 2=pin
-@property (nonatomic, copy) NSString *titleText, *metaText;
-@property (nonatomic, strong, nullable) NSImage *thumbnail;
-@property (nonatomic, strong) NSButton *btnCopy;
-@property (nonatomic, strong, nullable) NSButton *btnPin;
-@end
-
-static void deliver_row_thumb(__weak HexRecentCaptureRowView *weakSelf, NSImage *img) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        HexRecentCaptureRowView *v = weakSelf;
-        if (!v) return;
-        v.thumbnail = img;
-        [v setNeedsDisplay:YES];
-    });
-}
-
-@implementation HexRecentCaptureRowView
-- (instancetype)initWithCtrl:(HexStatusCtrl *)ctrl tags:(const uint32_t[3])tags
-                 isRecording:(BOOL)isRecording path:(NSString *)path
-                       title:(NSString *)title meta:(NSString *)meta {
-    self = [super initWithFrame:NSMakeRect(0.0, 0.0, kRowW, kRowH)];
-    if (!self) return nil;
-    _ctrl = ctrl;
-    _copyTag = tags[0]; _pinTag = tags[1]; _rowTag = tags[2];
-    _isRecording = isRecording;
-    _titleText = [title copy] ?: @"";
-    _metaText = [meta copy] ?: @"";
-    self.autoresizingMask = NSViewWidthSizable;
-    [self setAccessibilityRole:NSAccessibilityMenuItemRole];
-    [self setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@", _titleText, _metaText]];
-
-    CGFloat btnY = (kRowH - kBtnSize) * 0.5;
-    CGFloat copyX = kRowW - kPillX - 6.0 - kBtnSize;
-    _btnCopy = make_recent_action_button(@"doc.on.doc", @"Copy", NSMakeRect(copyX, btnY, kBtnSize, kBtnSize), self, @selector(onCopy:));
-    [self addSubview:_btnCopy];
-    if (_pinTag > 0) {
-        _btnPin = make_recent_action_button(@"pin", @"Pin to screen", NSMakeRect(copyX - 4.0 - kBtnSize, btnY, kBtnSize, kBtnSize), self, @selector(onPin:));
-        [self addSubview:_btnPin];
-    }
-    NSTrackingAreaOptions opts = NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect;
-    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:opts owner:self userInfo:nil]];
-    [self loadThumbnailForPath:path];
-    return self;
-}
-
-- (void)loadThumbnailForPath:(NSString *)path {
-    NSString *key = status_thumb_cache_key(path);
-    if (!key) return;
-    NSCache<NSString *, NSImage *> *cache = status_thumb_cache();
-    NSImage *cached = [cache objectForKey:key];
-    if (cached) { self.thumbnail = cached; return; }
-    NSString *pathCopy = [path copy];
-    BOOL isRec = self.isRecording;
-    __weak HexRecentCaptureRowView *weakSelf = self;
-    dispatch_async(status_thumb_queue(), ^{
-        @autoreleasepool {
-            if (!weakSelf) return;
-            NSImage *again = [cache objectForKey:key];
-            if (again) { deliver_row_thumb(weakSelf, again); return; }
-            if (!isRec) {
-                NSImage *img = decode_image_thumb(pathCopy);
-                if (img) { [cache setObject:img forKey:key]; deliver_row_thumb(weakSelf, img); }
-                return;
-            }
-            NSURL *url = [NSURL fileURLWithPath:pathCopy];
-            if (!url) return;
-            AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:url options:nil]];
-            gen.appliesPreferredTrackTransform = YES;
-            gen.maximumSize = CGSizeMake(72.0, 48.0);
-            gen.requestedTimeToleranceBefore = kCMTimeZero;
-            gen.requestedTimeToleranceAfter = kCMTimePositiveInfinity;
-            [gen generateCGImageAsynchronouslyForTime:CMTimeMake(0, 600)
-                                    completionHandler:^(CGImageRef _Nullable cg, CMTime at, NSError * _Nullable err) {
-                (void)gen; (void)at; (void)err;
-                @autoreleasepool {
-                    if (!cg) return;
-                    NSSize sz = NSMakeSize((CGFloat)CGImageGetWidth(cg), (CGFloat)CGImageGetHeight(cg));
-                    if (sz.width <= 0.0 || sz.height <= 0.0) return;
-                    NSImage *img = [[NSImage alloc] initWithCGImage:cg size:sz];
-                    [cache setObject:img forKey:key];
-                    deliver_row_thumb(weakSelf, img);
-                }
-            }];
-        }
-    });
-}
-
-- (BOOL)isFlipped { return YES; }
-
-- (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];
-    self.triggered = NO;
-    [self setHover:NO button:0];
-}
-
-- (int)buttonAtPoint:(NSPoint)pt {
-    if (NSPointInRect(pt, self.btnCopy.frame)) return 1;
-    if (self.btnPin && NSPointInRect(pt, self.btnPin.frame)) return 2;
-    return 0;
-}
-
-- (void)setHover:(BOOL)hovered button:(int)btn {
-    if (self.hovered == hovered && self.hoveredBtn == btn) return;
-    self.hovered = hovered;
-    self.hoveredBtn = btn;
-    NSColor *sel = hovered ? [NSColor alternateSelectedControlTextColor] : nil;
-    NSColor *selDim = sel ? [sel colorWithAlphaComponent:0.82] : nil;
-    self.btnCopy.contentTintColor = hovered ? (btn == 1 ? sel : selDim) : (btn == 1 ? [NSColor labelColor] : [NSColor secondaryLabelColor]);
-    if (self.btnPin) {
-        self.btnPin.contentTintColor = hovered ? (btn == 2 ? sel : selDim) : (btn == 2 ? [NSColor labelColor] : [NSColor secondaryLabelColor]);
-    }
-    [self setNeedsDisplay:YES];
-}
-
-- (void)updateHover:(NSEvent *)event {
-    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-    [self setHover:YES button:[self buttonAtPoint:pt]];
-}
-- (void)mouseEntered:(NSEvent *)event { [self updateHover:event]; }
-- (void)mouseMoved:(NSEvent *)event { [self updateHover:event]; }
-- (void)mouseExited:(NSEvent *)event { (void)event; [self setHover:NO button:0]; }
-- (void)mouseDown:(NSEvent *)event { (void)event; }
-- (void)onCopy:(id)sender { (void)sender; [self triggerTag:self.copyTag]; }
-- (void)onPin:(id)sender { (void)sender; [self triggerTag:self.pinTag]; }
-
-- (void)mouseUp:(NSEvent *)event {
-    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-    if (!NSPointInRect(pt, self.bounds)) return;
-    int btn = [self buttonAtPoint:pt];
-    [self triggerTag:(btn == 1 ? self.copyTag : (btn == 2 ? self.pinTag : self.rowTag))];
-}
-
-- (void)triggerTag:(uint32_t)tag {
-    if (self.triggered) return;
-    self.triggered = YES;
-    HexStatusCtrl *ctrl = self.ctrl;
-    if (ctrl && tag > 0) [ctrl pushCmd:tag];
-    [self.enclosingMenuItem.menu cancelTracking];
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    NSRect bounds = self.bounds;
-    BOOL hovered = self.hovered;
-    if (hovered) {
-        NSRect pill = NSMakeRect(kPillX, 1.0, MAX(0.0, bounds.size.width - kPillX * 2.0), MAX(0.0, bounds.size.height - 2.0));
-        [[NSColor selectedContentBackgroundColor] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:6.0 yRadius:6.0] fill];
-    }
-    NSRect btnFrame = (self.hoveredBtn == 1) ? self.btnCopy.frame : ((self.hoveredBtn == 2 && self.btnPin) ? self.btnPin.frame : NSZeroRect);
-    if (btnFrame.size.width > 0.0) {
-        [(hovered ? [[NSColor whiteColor] colorWithAlphaComponent:0.22] : [[NSColor labelColor] colorWithAlphaComponent:0.08]) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:btnFrame] fill];
-    }
-    CGFloat thumbX = kPillX + 8.0;
-    draw_recent_thumbnail(NSMakeRect(thumbX, (bounds.size.height - kThumbH) * 0.5, kThumbW, kThumbH), self.thumbnail, self.isRecording, hovered);
-
-    CGFloat textX = thumbX + kThumbW + 8.0;
-    CGFloat buttonsLeft = self.btnPin ? self.btnPin.frame.origin.x : self.btnCopy.frame.origin.x;
-    CGFloat textW = MAX(0.0, buttonsLeft - 8.0 - textX);
-    if (textW > 0.0) {
-        NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
-        para.lineBreakMode = NSLineBreakByTruncatingTail;
-        NSColor *fg = hovered ? [NSColor alternateSelectedControlTextColor] : [NSColor labelColor];
-        NSColor *sub = hovered ? [fg colorWithAlphaComponent:0.80] : [NSColor secondaryLabelColor];
-        NSStringDrawingOptions dOpts = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine;
-        NSDictionary *tAttrs = @{ NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium], NSForegroundColorAttributeName: fg, NSParagraphStyleAttributeName: para };
-        NSDictionary *mAttrs = @{ NSFontAttributeName: [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular], NSForegroundColorAttributeName: sub, NSParagraphStyleAttributeName: para };
-        [self.titleText drawWithRect:NSMakeRect(textX, 5.0, textW, 16.0) options:dOpts attributes:tAttrs context:nil];
-        [self.metaText drawWithRect:NSMakeRect(textX, 21.0, textW, 14.0) options:dOpts attributes:mAttrs context:nil];
     }
 }
 @end
@@ -522,11 +224,6 @@ uint64_t hex_mac_status_set_mode(uint64_t handle, uint64_t mode) {
     ctrl->last_mode = mode;
     @autoreleasepool {
         NSStatusBarButton *btn = ctrl.item.button;
-        if (mode == 6u) {
-            if (ctrl.idleIcon) btn.image = ctrl.idleIcon;
-            btn.contentTintColor = [NSColor systemRedColor];
-            return 1u;
-        }
         if (mode == 4u || mode == 1u) {
             btn.image = ctrl.recordingIcon ?: ctrl.idleIcon;
             btn.contentTintColor = nil;
@@ -575,20 +272,12 @@ uint64_t hex_mac_status_set_title(uint64_t handle, const uint8_t *title, uint64_
     }
 }
 
-static uint32_t parse_u32_tag(NSString *s) {
-    const char *cs = s.UTF8String;
-    if (!cs || !cs[0]) return 0u;
-    long long v = strtoll(cs, NULL, 10);
-    return (v > 0 && v <= UINT32_MAX) ? (uint32_t)v : 0u;
-}
-
 // Declarative TSV menu protocol from pure Blood:
 //   S                                                                -> separator
 //   H\ttitle                                                         -> disabled status header
 //   I\ttag\tchecked\tenabled\tkey\tmods\ttitle[\tsym[\ttint]]        -> action item (mods: c/o/s, tint: ""|"red")
 //   B\ttitle[\tsym[\ttint]]                                          -> begin submenu
 //   E                                                                -> end submenu
-//   R\tcopy_tag\tpin_tag\trow_tag\tis_rec(0|1)\tpath\ttitle\tmeta    -> recent capture custom row (272x40pt)
 uint64_t hex_mac_status_set_menu(uint64_t handle, const uint8_t *spec, uint64_t len) {
     if (!handle || !spec || len == 0 || memchr(spec, 0, (size_t)len) != NULL || ![NSThread isMainThread]) return 0;
     HexStatusCtrl *ctrl = (__bridge HexStatusCtrl *)(void *)(uintptr_t)handle;
@@ -626,13 +315,6 @@ uint64_t hex_mac_status_set_menu(uint64_t handle, const uint8_t *spec, uint64_t 
                 if ([cols[5] containsString:@"s"]) mods |= NSEventModifierFlagShift;
                 NSMenuItem *mi = make_item(ctrl, cols[6], tag, cols[4], mods, [cols[3] isEqualToString:@"1"], [cols[2] isEqualToString:@"1"]);
                 if (cols.count >= 8) apply_menu_symbol(mi, cols[7], cols.count >= 9 ? cols[8] : nil);
-                [cur addItem:mi];
-            } else if ([kind isEqualToString:@"R"] && cols.count >= 8) {
-                uint32_t tags[3] = { parse_u32_tag(cols[1]), parse_u32_tag(cols[2]), parse_u32_tag(cols[3]) };
-                HexRecentCaptureRowView *row = [[HexRecentCaptureRowView alloc]
-                    initWithCtrl:ctrl tags:tags isRecording:[cols[4] isEqualToString:@"1"] path:cols[5] title:cols[6] meta:cols[7]];
-                NSMenuItem *mi = [[NSMenuItem alloc] init];
-                mi.view = row;
                 [cur addItem:mi];
             }
         }

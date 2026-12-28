@@ -169,25 +169,20 @@ test "general cleanup subtitle and labs section 3 gate unsupported platform cont
 
     let overlays = host_overlays_supported()
     let llay = lv_layout(st.width, 0.0, snap)
-    assert lv_c3_row_count() == (if overlays { 5 } else { 2 })
+    assert lv_c3_row_count() == (if overlays { 3 } else { 2 })
     assert llay.c3.h == lv_c3_row_count().to_f32() * lv_row_h
     let r0 = group_row_rect(llay.c3, 0, lv_row_h)
     let r1 = group_row_rect(llay.c3, 1, lv_row_h)
     let r2 = group_row_rect(llay.c3, 2, lv_row_h)
-    let r3 = group_row_rect(llay.c3, 3, lv_row_h)
-    let r4 = group_row_rect(llay.c3, 4, lv_row_h)
     assert labs_pane_click(mut st, snap, r0.x + 40.0, r0.y + 20.0) == .Some(.ToggleHistoryStatsStrip)
     assert labs_pane_click(mut st, snap, r1.x + 40.0, r1.y + 20.0) == .Some(.ToggleMeetingExcludeDictation)
     assert labs_pane_click(mut st, snap, r2.x + 40.0, r2.y + 20.0) == (if overlays { .Some(.ToggleHideMeetingMenuBarTimer) } else { .None })
-    assert labs_pane_click(mut st, snap, r3.x + 40.0, r3.y + 20.0) == (if overlays { .Some(.ToggleScreenshotAutoClose) } else { .None })
-    assert labs_pane_click(mut st, snap, r4.x + 40.0, r4.y + 20.0) == (if overlays { .Some(.ToggleConfirmQuickAccessDelete) } else { .None })
 
     let lfb = ui.engine.FrameBuffers.new()
     let ltb: Vec<u8> = []
     draw_labs_pane(mut lfb, mut ltb, st, snap, full, Palette.dark())
     let labs_txt = std.text.from_utf8(ltb) ?? ""
-    assert labs_txt.contains("Auto-close quick access cards") == overlays
-    assert labs_txt.contains("Confirm quick access delete") == overlays
+    assert labs_txt.contains("Suppress the red recording icon") == overlays
 }
 
 test "keep_mic_open defaults true, round-trips, gates idle close, and opens on StartRequested" {
@@ -196,14 +191,6 @@ test "keep_mic_open defaults true, round-trips, gates idle close, and opens on S
     assert validate_setting_kv("keep_mic_open", "false") == .Ok("0")
     assert validate_setting_kv("keep_mic_open", "on") == .Ok("1")
     assert validate_setting_kv("keep_mic_open", "maybe") is .Err
-
-    // Active-guard matrix: any single active capture (including meetings) keeps the mic open.
-    assert audio_wants_mic(true, false, false, false, false)
-    assert !audio_wants_mic(false, false, false, false, false)
-    assert audio_wants_mic(false, true, false, false, false)
-    assert audio_wants_mic(false, false, true, false, false)
-    assert audio_wants_mic(false, false, false, true, false)
-    assert audio_wants_mic(false, false, false, false, true)
 
     // Idle close clears pre_roll, preserves captured_16k & in-flight 48 kHz take, and guards rebinds.
     let fst = std.sync.Shared.new_mutex(FakeBtAudioState {})
@@ -565,14 +552,14 @@ test "cancel_hotkey 3-state parse, format, shortcuts sheet, DB round-trip, and l
 
     // Shortcuts sheet reflects all 3 states.
     let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
-    let sc_def = shortcuts_build_entries_for(snap, CaptureSettings {}, "Cancel active dictation", .Mac)
+    let sc_def = shortcuts_build_entries_for(snap, "Cancel active dictation", .Mac)
     assert sc_def.len() == 2 && sc_def[1].is_set && sc_def[1].keys == "Esc"
     snap.cancel_hotkey = .Some(custom)
     snap.cancel_uses_escape = false
-    let sc_cus = shortcuts_build_entries_for(snap, CaptureSettings {}, "Cancel active dictation", .Mac)
+    let sc_cus = shortcuts_build_entries_for(snap, "Cancel active dictation", .Mac)
     assert sc_cus.len() == 2 && sc_cus[1].is_set && sc_cus[1].keys == sc_bare_keys(custom, .Mac)
     snap.cancel_hotkey = .None
-    let sc_clr = shortcuts_build_entries_for(snap, CaptureSettings {}, "Cancel active dictation", .Mac)
+    let sc_clr = shortcuts_build_entries_for(snap, "Cancel active dictation", .Mac)
     assert sc_clr.len() == 2 && !sc_clr[1].is_set && sc_clr[1].keys == ""
 
     // DB round-trip, ctl get/set, UI actions, recorder outcomes, and drain_hotkeys_with.
@@ -615,12 +602,12 @@ test "cancel_hotkey 3-state parse, format, shortcuts sheet, DB round-trip, and l
         let tr = HotkeyTriggers {}
         let hk_evs: Vec<Event> = []
         let esc_ev = PolledHotkeyEvent.Key { ev: RawKeyEvent.KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns: 600 * NS_PER_MS } }
-        let _ = drain_hotkeys_with(0, [esc_ev], mut app.settings, rec_m, 600 * NS_PER_MS, mut auto_sub, CaptureSettings {}, mut tr, mut pg, mut hk_evs, HotkeyActiveModes {})
+        let _ = drain_hotkeys_with(0, [esc_ev], mut app.settings, rec_m, 600 * NS_PER_MS, mut auto_sub, false, mut tr, mut pg, mut hk_evs)
         assert hk_evs.len() == 1 && (hk_evs[0] is Event.UserInputActivity)
 
         let hk_evs2: Vec<Event> = []
         let cus_ev = PolledHotkeyEvent.Key { ev: RawKeyEvent.KeyDown { code: 34u16, mask: MOD_L_CMD | MOD_L_SHIFT, is_repeat: false, t_ns: 700 * NS_PER_MS } }
-        let _ = drain_hotkeys_with(0, [cus_ev], mut app.settings, rec_m, 700 * NS_PER_MS, mut auto_sub, CaptureSettings {}, mut tr, mut pg, mut hk_evs2, HotkeyActiveModes {})
+        let _ = drain_hotkeys_with(0, [cus_ev], mut app.settings, rec_m, 700 * NS_PER_MS, mut auto_sub, false, mut tr, mut pg, mut hk_evs2)
         assert hk_evs2.len() == 1 && (hk_evs2[0] is Event.CancelRequested)
 
         // Cancelling recorder preserves the custom binding; ResetDefault and ResetCancel restore Esc.

@@ -25,19 +25,7 @@ priv struct HexImportPreview {
     hotkey_mode_only: Option<HotkeyMode> = Option<HotkeyMode>.None
     paste_last_hotkey: HexImportedOptionalHotkey = HexImportedOptionalHotkey.Absent
     skipped: Vec<str> = []
-    routing: HexImportedRouting = HexImportedRouting {}
 }
-
-/// Allowlisted subset of Rust Hex's `capture.routing` (never copies `jevApiKey` or secrets).
-priv struct HexImportedRouting {
-    present: bool = false
-    auto_send: Option<RouterAutoSend> = Option<RouterAutoSend>.None
-    smart_routing: Option<bool> = Option<bool>.None
-    apps: Vec<RouterRule> = []
-    sites: Vec<RouterRule> = []
-    terminals: Vec<RouterRule> = []
-}
-
 
 priv struct HexImportScan {
     seen_mask: u32 = 0u32
@@ -158,8 +146,6 @@ priv fn himp_walk_object(val: std.json.Cursor, mut p: HexImportPreview, mut st: 
                     if himp_take_bit(mut st, 1024u32) { st.transcription_device = himp_as_str(f.value) }
                 } else if f.key_eq("vocabulary") {
                     if himp_take_bit(mut st, 2048u32) { himp_parse_vocab_array(f.value, mut st.vocab_reps)? }
-                } else if f.key_eq("capture") {
-                    if himp_take_bit(mut st, 4096u32) { himp_parse_capture_routing(f.value, mut p.routing)? }
                 } else if f.key_eq("release_microphone_while_idle") {
                     if himp_take_bit(mut st, 8192u32) {
                         if himp_as_bool(f.value) is .Some(v) { p.keep_mic_open = .Some(!v) }
@@ -376,147 +362,6 @@ priv fn read_hex_settings_readonly(home_dir: str) -> Result<HexImportPreview, st
     read_hex_settings_readonly_in(shared_hex_data_dir(home_dir))
 }
 
-
-priv const MAX_HEX_IMPORT_RULES: u64 = 512
-
-priv fn himp_parse_routing_map(val: std.json.Cursor, is_site: bool, mut out: Vec<RouterRule>) fails { std.json.Bad } {
-    if !(val.kind()? is .Object) { return }
-    let cur = val
-    loop {
-        match cur.next_field()? {
-            .Some(f) => {
-                if out.len() >= MAX_HEX_IMPORT_RULES { continue }
-                let raw_k = f.key_str()?
-                let .Some(raw_v) = himp_as_str(f.value) else { continue }
-                let pat = if is_site { router_normalize_site_pattern(raw_k) } else { raw_k.trim().clone() }
-                let target = raw_v.trim().clone()
-                if pat.len() == 0 || target.len() == 0 { continue }
-                out.push(RouterRule { pattern: pat, session: target, title: "", server: "" })
-            }
-            .None => break
-        }
-    }
-}
-
-priv fn himp_parse_routing_obj(val: std.json.Cursor, mut out: HexImportedRouting) fails { std.json.Bad } {
-    if !(val.kind()? is .Object) { return }
-    out.present = true
-    let cur = val
-    loop {
-        match cur.next_field()? {
-            .Some(f) => {
-                // Strict allowlist: never read jevApiKey, jev_api_key, jev, or other unknown/secret keys.
-                if f.key_eq("autoSend") || f.key_eq("auto_send") {
-                    if himp_as_str(f.value) is .Some(s) {
-                        out.auto_send = RouterAutoSend.from_slug(s)
-                    }
-                } else if f.key_eq("smartRouting") || f.key_eq("smart_routing") {
-                    out.smart_routing = himp_as_bool(f.value)
-                } else if f.key_eq("apps") {
-                    himp_parse_routing_map(f.value, false, mut out.apps)?
-                } else if f.key_eq("sites") {
-                    himp_parse_routing_map(f.value, true, mut out.sites)?
-                } else if f.key_eq("terminals") {
-                    himp_parse_routing_map(f.value, false, mut out.terminals)?
-                }
-            }
-            .None => break
-        }
-    }
-}
-
-priv fn himp_parse_capture_routing(val: std.json.Cursor, mut out: HexImportedRouting) fails { std.json.Bad } {
-    if !(val.kind()? is .Object) { return }
-    let cur = val
-    loop {
-        match cur.next_field()? {
-            .Some(f) => {
-                if f.key_eq("routing") {
-                    himp_parse_routing_obj(f.value, mut out)?
-                    return
-                }
-            }
-            .None => break
-        }
-    }
-}
-
-priv fn himp_expand_target(raw: str, home_dir: str) -> str {
-    let t = raw.trim()
-    if t.starts_with("~/") || t.starts_with("~\\") || path_is_any_abs(t) {
-        return router_expand_home(t, home_dir)
-    }
-    t.clone()
-}
-
-/// Merges allowlisted Rust Hex `capture.routing` fields into `cfg`, expanding `~/` paths.
-/// Returns the number of rules upserted.
-priv fn apply_imported_hex_routing(mut cfg: RouterConfig, imp: HexImportedRouting, home_dir: str) -> u64 {
-    if !imp.present { return 0u64 }
-    if imp.auto_send is .Some(mode) { cfg.auto_send = mode }
-    if imp.smart_routing is .Some(sr) { cfg.smart_routing = sr }
-    let count: u64 = 0
-    for r in imp.sites {
-        let pat = router_normalize_site_pattern(r.pattern)
-        let tgt = himp_expand_target(r.session, home_dir)
-        if pat.len() > 0 && tgt.len() > 0 {
-            reng_upsert_rule(mut cfg.sites, pat, tgt, "", false)
-            count += 1
-        }
-    }
-    for r in imp.apps {
-        let pat = r.pattern.trim()
-        let tgt = himp_expand_target(r.session, home_dir)
-        if pat.len() > 0 && tgt.len() > 0 {
-            reng_upsert_rule(mut cfg.apps, pat, tgt, "", false)
-            count += 1
-        }
-    }
-    let home_norm = router_expand_home(home_dir, "")
-    for r in imp.terminals {
-        let pat = router_expand_home(r.pattern, home_dir)
-        let tgt = himp_expand_target(r.session, home_dir)
-        if pat.len() > 1 && pat != "~" && !std.path.is_root_in(.Windows, pat) && (home_norm.len() == 0 || !reng_cwd_eq(pat, home_norm)) && tgt.len() > 0 {
-            reng_upsert_rule(mut cfg.terminals, pat, tgt, "", true)
-            count += 1
-        }
-    }
-    count
-}
-
-/// Writes imported Rust Hex routing rules into Nyx's `annotation-router/config.json`.
-/// Never reads or writes the source Hex directory.
-priv fn import_hex_routing_to_dir(rdir: str, imp: HexImportedRouting, home_dir: str) -> Result<u64, str> needs { std.sys.Fs } {
-    if !imp.present { return .Ok(0u64) }
-    if !rst_ensure_dir(rdir) { return .Err("could not create annotation-router directory") }
-    let cfg = router_load_config(rdir)
-    let count = apply_imported_hex_routing(mut cfg, imp, home_dir)
-    let path = "${rdir}/config.json"
-    if !rst_write_atomic(path, router_config_serialize(cfg)) {
-        return .Err("could not write annotation-router/config.json")
-    }
-    .Ok(count)
-}
-
-/// Resolves the annotation-router directory from `capture_folder` (or `fallback_root`) and writes
-/// allowlisted `capture.routing` rules.
-priv fn import_hex_routing_for_db(
-    mut db: bsqlite.Database,
-    fallback_root: str,
-    imp: HexImportedRouting,
-    home_dir: str,
-) -> Result<u64, str> needs { std.sys.Fs } fails { bsqlite.Error } {
-    if !imp.present || fallback_root.is_empty() { return .Ok(0u64) }
-    let cap_root = match history_get_setting(mut db, "capture_folder")? {
-        .Some(raw_cf) => {
-            let cf = raw_cf.trim()
-            if cf.len() > 0 { capture_strip_trailing_slashes(cf) } else { fallback_root.clone() }
-        }
-        .None => fallback_root.clone()
-    }
-    import_hex_routing_to_dir(router_dir_for_root(cap_root), imp, home_dir)
-}
-
 priv struct HexImportApplied {
     replacements_added: u64 = 0
     modes_added: u64 = 0
@@ -639,7 +484,6 @@ priv fn himp_apply_tx(preview: HexImportPreview, mut db: bsqlite.Database) -> He
 
 /// Persists every parsed SQLite-backed `HexImportPreview` field into `db` in one transaction.
 /// Call only on explicit user invocation (`--import-hex`, `ctl import-hex`, or `ImportFromHex`).
-/// File-backed `preview.routing` is written separately via `import_hex_routing_for_db`.
 priv fn apply_hex_import_preview(preview: HexImportPreview, mut db: bsqlite.Database) -> HexImportApplied
     needs { std.sys.Fs } fails { bsqlite.Error }
 {
@@ -658,8 +502,7 @@ priv fn apply_hex_import_preview(preview: HexImportPreview, mut db: bsqlite.Data
     }
 }
 
-/// Applies an already-persisted `HexImportPreview` to live in-memory state (and writes
-/// `preview.routing` if present). Returns `true` when a requested `compute_device` model swap
+/// Applies an already-persisted `HexImportPreview` to live in-memory state. Returns `true` when a requested `compute_device` model swap
 /// could not be staged (in which case `compute_device` is reverted to its prior value).
 priv fn sync_live_hex_import_preview(
     mut app: LiveRuntime,
@@ -733,16 +576,6 @@ priv fn sync_live_hex_import_preview(
             app.settings.compute_device = prev_cd
             save_setting_quiet(mut db, "compute_device", prev_cd.slug())
             swap_warn = true
-        }
-    }
-    if preview.routing.present && app.settings.nyx_home.len() > 0 {
-        let rres: Result<u64, str> = try {
-            import_hex_routing_for_db(mut db, app.settings.nyx_home, preview.routing, app.settings.home_dir)?
-        } catch {
-            e => .Err(bsqlite.error_text(e))
-        }
-        if rres is .Err(msg) {
-            std.sys.Stdio.eprintln("warning: failed to import Hex routing rules: ${msg}")
         }
     }
     app.history.dirty = true

@@ -452,6 +452,19 @@ priv fn ctl_win_auth_server(mut s: CtlServer) -> CtlWinAuthStep {
     step
 }
 
+/// Returns `true` when `pid` is in `1..=std.sys.PID_MAX` and `Process.kill(pid, 0)` succeeds or
+/// returns `EPERM` (process exists without signal permission).
+priv fn pid_is_alive(pid: u64) -> bool needs { std.sys.Process } {
+    if pid == 0 || pid > std.sys.PID_MAX {
+        return false
+    }
+    let k = try std.sys.Process.kill(pid, 0)
+    match k {
+        .Ok(_) => true
+        .Err(e) => e.code == std.os.EPERM
+    }
+}
+
 /// Stateless Windows client implementation of `Ctl.send`.
 /// Reads the endpoint file without following symlinks, checks PID liveness to avoid dialing a
 /// recycled ephemeral port, sends `AUTH <token>\n` + `cmd` in one buffer (avoiding Nagle/delayed

@@ -6,6 +6,27 @@ priv const SPLIT_PAUSE_MS: u64 = 240
 /// The recognizer stretches a sentence's last word over the silence after it.
 priv const LAST_WORD_MAX_MS: u64 = 700
 
+@derive(Eq, Show)
+priv struct TranscriptWord {
+    t0: u64 = 0
+    t1: u64 = 0
+    text: str = ""
+}
+
+/// Reads the word lines (`W\tt0\tt1\ttext`) of the recognizer's timings.
+priv fn parse_word_times(tsv: str) -> Vec<TranscriptWord> {
+    let out: Vec<TranscriptWord> = []
+    for line in tsv.lines() {
+        let cols = line.split("\t")
+        if cols.len() < 4 || cols[0] != "W" { continue }
+        let .Some(t0) = parse_u64_opt(cols[1]) else { continue }
+        let .Some(t1) = parse_u64_opt(cols[2]) else { continue }
+        let text = cols[3].trim()
+        if !text.is_empty() { out.push(TranscriptWord { t0, t1: std.num.max(t0, t1), text: text.clone() }) }
+    }
+    out
+}
+
 /// Word times for one decoded chunk, on the meeting clock.
 priv struct TimedMeetingLine {
     key: MeetingLineKey
@@ -15,7 +36,7 @@ priv struct TimedMeetingLine {
 /// Reads the recognizer's word times for a chunk whose audio began at `start_ms`.
 priv fn timed_meeting_words(timings_tsv: str, start_ms: u64) -> Vec<TranscriptWord> {
     let out: Vec<TranscriptWord> = []
-    for w in annot_parse_timings_tsv(timings_tsv).words {
+    for w in parse_word_times(timings_tsv) {
         let t1 = if ends_sentence(w.text) { std.num.min(w.t1, w.t0 + LAST_WORD_MAX_MS) } else { w.t1 }
         out.push(TranscriptWord { t0: start_ms + w.t0, t1: start_ms + t1, text: w.text.clone() })
     }

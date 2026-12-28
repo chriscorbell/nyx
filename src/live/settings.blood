@@ -455,9 +455,7 @@ priv fn set_live_bool_setting(mut app: LiveRuntime, key: str, enabled: bool, mut
 priv fn live_mic_active(app: LiveRuntime) -> bool {
     let is_rec = app.machine.phase is .Recording || app.machine.phase is .ReleaseTail
     let mtg_rec = app.meetings.menu_state is .Recording
-    let annot_rec = app.annot.phase is .Recording
-    let cap_mic_rec = cap_phase_rec_active(app.capture.phase) && app.capture.rec_hud_mic_on
-    audio_wants_mic(false, is_rec, mtg_rec, annot_rec, cap_mic_rec)
+    is_rec || mtg_rec
 }
 
 /// Updates `avoid_bt_hfp` in settings and audio pipeline, rebinding the default mic when idle.

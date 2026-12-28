@@ -247,65 +247,6 @@ priv fn linux_pb_record_write(track_transient: bool, hash: u64) needs { LinuxShi
     }
 }
 
-/// Writes `data` under `mime` and bumps `pb_change` so paste-gate restore tracking sees MIME writes.
-priv fn linux_pb_write_mime(mime: str, data: [u8]) -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
-{
-    if !linux_pb_write_mime_raw(mime, data) { return false }
-    linux_pb_record_write(false, 0u64)
-    true
-}
-
-/// Formats an absolute POSIX path as a single percent-encoded `text/uri-list` line.
-priv fn linux_pb_file_uri(path: str) -> Option<str> {
-    if path.is_empty() || path.len() >= LINUX_PATH_MAX || !path.starts_with("/") { return .None }
-    .Some("file://${linux_percent_encode_path(path)}\r\n")
-}
-
-/// Returns `"image/png"` or `"image/jpeg"` for `.png`/`.jpg`/`.jpeg` paths (ASCII case-insensitive),
-/// or `.None` for other extensions (which `linux_pb_write_file` writes as `text/uri-list`).
-priv fn linux_pb_image_mime(path: str) -> Option<str> {
-    let n = path.len()
-    if n >= 4 && matches_ascii_ci(path, n - 4, n, ".png") { return .Some("image/png") }
-    if (n >= 4 && matches_ascii_ci(path, n - 4, n, ".jpg"))
-        || (n >= 5 && matches_ascii_ci(path, n - 5, n, ".jpeg"))
-    {
-        return .Some("image/jpeg")
-    }
-    .None
-}
-
-/// Reads a non-empty, regular, non-symlink image file bounded to `max_bytes` for clipboard copy.
-priv fn linux_pb_read_image_payload(path: str, mime: str, max_bytes: u64) -> Option<LinuxPbSnapshot>
-    needs { std.sys.Fs }
-{
-    let .Ok(raw) = try std.sys.Fs.read_regular_bounded_nofollow(path, max_bytes) else {
-        return .None
-    }
-    if raw.is_empty() { return .None }
-    .Some(LinuxPbSnapshot { mime: mime.clone(), data: std.bytes.Bytes.into_vec(move raw) })
-}
-
-/// Resolves the clipboard MIME and payload for `linux_pb_write_file`: raw image bytes for
-/// `.png`/`.jpg`/`.jpeg` (failing closed on symlinks, non-regular, empty, missing, or oversized
-/// files), and a percent-encoded `text/uri-list` line for non-image files.
-priv fn linux_pb_file_payload(path: str, max_image_bytes: u64) -> Option<LinuxPbSnapshot>
-    needs { std.sys.Fs }
-{
-    let .Some(uri) = linux_pb_file_uri(path) else { return .None }
-    if linux_pb_image_mime(path) is .Some(mime) {
-        return linux_pb_read_image_payload(path, mime, max_image_bytes)
-    }
-    .Some(LinuxPbSnapshot { mime: "text/uri-list", data: std.bytes.of_str(uri) })
-}
-
-priv fn linux_pb_write_file_impl(path: str) -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
-{
-    let .Some(payload) = linux_pb_file_payload(path, LINUX_CAPTURE_CLIP_MAX_BYTES) else { return false }
-    linux_pb_write_mime(payload.mime, payload.data.view_of())
-}
-
 priv fn linux_pb_write_text_impl(utf8: [u8], track_transient: bool) -> u64
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
 {
@@ -416,15 +357,6 @@ pub fn linux_pb_read_text(mut out: [u8]) -> u64 {
     }
 }
 
-@target(os: "linux")
-@export("hex_mac_pb_write_file")
-pub fn linux_pb_write_file(path: [u8]) -> u64 {
-    let .Some(p) = linux_decode_cstr(path, LINUX_PATH_MAX - 1) else { return 0 }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        if linux_pb_write_file_impl(p) { 1 } else { 0 }
-    }
-}
-
 // ---- Key injection (wtype / ydotool / XTest / xdotool) ----
 
 priv fn linux_send_chord(
@@ -520,38 +452,6 @@ pub fn linux_ax_trusted() -> u64 {
             return if linux_has_cmd("wtype") || linux_has_cmd("ydotool") { 1 } else { 0 }
         }
         if linux_is_x11() { 1 } else { 0 }
-    }
-}
-
-@target(os: "linux")
-@export("hex_mac_ax_title_prefetch")
-pub fn linux_ax_title_prefetch() -> u64 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        let info = linux_active_window_info()
-        let title = if info.title.len() > 511 {
-            info.title[0..info.title.floor_char_boundary(511)].clone()
-        } else {
-            info.title
-        }
-        let .Some((box_id, st)) = linux_state_take() else { return 0 }
-        let tok = st.title_tok.wrapping_add(1)
-        let next_tok = if tok == 0 { 1u64 } else { tok }
-        st.title_tok = next_tok
-        st.title_buf = title
-        linux_state_put(box_id, move st)
-        next_tok
-    }
-}
-
-@target(os: "linux")
-@export("hex_mac_ax_title_read")
-pub fn linux_ax_title_read(token: u64, mut out: [u8]) -> u64 {
-    if out.is_empty() || token == 0 { return 0 }
-    provide { LinuxShim } {
-        let .Some((box_id, st)) = linux_state_take() else { return 0 }
-        let n = if token == st.title_tok { linux_write_utf8(st.title_buf, mut out) } else { 0u64 }
-        linux_state_put(box_id, move st)
-        n
     }
 }
 

@@ -430,53 +430,6 @@ test "cmd_import_hex accepts exact size and preserves DB settings on rejected in
     }
 }
 
-
-test "cmd_import_hex imports capture.routing read-only and never copies jevApiKey or secrets" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("bh-himp-rt-")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let root = tmp.path()
-        let src_dir = "${root}/rust-hex"
-        let dst_dir = "${root}/nyx"
-        let db_path = "${dst_dir}/history.db"
-        std.sys.Fs.make_dir_all(src_dir)?
-        std.sys.Fs.make_dir_all(dst_dir)?
-        let payload = "{\"capture\":{\"routing\":{\"autoSend\":\"confident\",\"smartRouting\":false,\"jevApiKey\":\"sk-secret-do-not-copy\",\"jev_api_key\":\"sk-secret-2\",\"jevRouting\":true,\"sites\":{\"https://www.Example.com/org/repo\":\"~/code/repo\",\"https://docs.example.com\":\"ses_docs\"},\"apps\":{\"com.apple.Notes\":\"ses_notes\",\"com.figma.Desktop\":\"~/code/design\"},\"terminals\":{\"~/code/repo\":\"ses_term\",\"/\":\"ses_bad\",\"~\":\"ses_home\"}}}}"
-        std.sys.Fs.write("${src_dir}/settings.json", std.bytes.of_str(payload))?
-
-        let rc = cmd_import_hex(db_path, "/Users/tester", .Some(src_dir.clone()))
-        assert rc == 0u8
-
-        let cfg_path = "${dst_dir}/annotation-router/config.json"
-        let raw_cfg = std.sys.Fs.read_text(cfg_path)?
-        assert !raw_cfg.contains("sk-secret-do-not-copy")
-        assert !raw_cfg.contains("sk-secret-2")
-        assert !raw_cfg.contains("jevApiKey")
-        assert !raw_cfg.contains("jev_api_key")
-        assert !raw_cfg.contains("jevRouting")
-
-        let cfg = router_config_parse(raw_cfg)
-        assert cfg.auto_send is .Confident
-        assert !cfg.smart_routing
-        assert cfg.sites.len() == 2
-        assert cfg.sites[0].pattern == "example.com/org/repo"
-        assert cfg.sites[0].session == "/Users/tester/code/repo"
-        assert cfg.sites[1].pattern == "docs.example.com"
-        assert cfg.sites[1].session == "ses_docs"
-        assert cfg.apps.len() == 2
-        assert cfg.apps[0].pattern == "com.apple.Notes" && cfg.apps[0].session == "ses_notes"
-        assert cfg.apps[1].pattern == "com.figma.Desktop" && cfg.apps[1].session == "/Users/tester/code/design"
-        // Bare "/" and "~" terminal rules are ignored.
-        assert cfg.terminals.len() == 1
-        assert cfg.terminals[0].pattern == "/Users/tester/code/repo" && cfg.terminals[0].session == "ses_term"
-
-        // Source Rust Hex directory stayed strictly untouched (only settings.json, identical bytes).
-        let entries = std.sys.Fs.list(src_dir)?
-        assert entries.len() == 1
-        assert std.sys.Fs.read_text("${src_dir}/settings.json")? == payload
-    }
-}
-
 test "apply_hex_import_preview persists every parsed HexImportPreview field and dedups replacements" {
     provide { std.sys.Host } {
         let db = history_open_memory()?

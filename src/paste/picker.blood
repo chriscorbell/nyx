@@ -1,4 +1,4 @@
-/// Pure-Blood Paste Last hold-vs-tap gesture detector and unified picker row builder.
+/// The Paste Last shortcut, tapped or held, and the rows of the list that holding it opens.
 namespace hex
 
 /// How long Paste Last is held before it opens the picker.
@@ -95,152 +95,31 @@ pub fn PasteLastGesture.on_edge(mut g: PasteLastGesture, binding: HotkeyBinding,
     g.on_up()
 }
 
-/// Resolved paste/copy payload for a `.hexannotation` bundle: the rendered
-/// `summary.md` text (never the raw directory path) plus an optional contact sheet.
-priv struct AnnotPastePayload {
-    summary: str
-    sheet_path: str
-}
-
-/// True for terminal emulator bundle IDs where pasting a PNG does not attach an image.
-priv fn is_terminal_app_bundle(bundle: str) -> bool {
-    let low = std.text.lower(bundle.trim())
-    if low.len() == 0 { return false }
-    low == "com.apple.terminal"
-        || low == "com.googlecode.iterm2"
-        || low == "com.mitchellh.ghostty"
-        || low == "net.kovidgoyal.kitty"
-        || low == "io.alacritty"
-        || low == "org.wezfurlong.wezterm"
-        || low == "dev.warp.warp-stable"
-        || low == "co.zeit.hyper"
-        || low == "windowsterminal.exe"
-        || low == "wt.exe"
-        || low == "cmd.exe"
-        || low == "powershell.exe"
-        || low == "pwsh.exe"
-        || low == "conhost.exe"
-        || low == "mintty.exe"
-        || low == "wezterm-gui.exe"
-        || low == "alacritty.exe"
-        || low == "warp.exe"
-        || low == "ghostty.exe"
-        || low == "kitty.exe"
-        || low == "hyper.exe"
-        || low == "tabby.exe"
-}
-
-priv fn ppk_is_image_path(path: str) -> bool {
-    let low = std.text.lower(path)
-    low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg")
-}
-
-priv fn ppk_file_exists(path: str) -> bool needs { std.sys.Fs } {
-    if path.len() == 0 { return false }
-    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
-}
-
-/// Reads an annotation bundle's `summary.md` (falling back to rendering the manifest,
-/// then `fallback_summary`) and locates its contact sheet image when present.
-priv fn resolve_annotation_paste_payload(
-    dir: str,
-    preview_path: str,
-    fallback_summary: str,
-) -> AnnotPastePayload needs { std.sys.Fs } {
-    let summary = ""
-    if dir.len() > 0 {
-        let md_path = "${dir}/summary.md"
-        let read_md: Option<str> = (try std.sys.Fs.read_text(md_path)).ok()
-        if read_md is .Some(md) && md.trim().len() > 0 {
-            summary = md
-        } else if annot_read_dir(dir) is .Ok((pkg, _)) {
-            let rendered = annot_render_summary_md(pkg.annotation, dir)
-            if rendered.trim().len() > 0 { summary = rendered }
+/// The newest dictation. `mem_text` and `mem_ms` are the last one of this session, which history doesn't
+/// have when it is turned off.
+priv fn latest_paste_text(transcripts: [TranscriptEntry], mem_text: str, mem_ms: i64) -> Option<str> {
+    let best: Option<str> = .None
+    let best_ms: i64 = -1
+    for t in transcripts {
+        if t.final_text.trim().len() > 0 && t.created_ms > best_ms {
+            best_ms = t.created_ms
+            best = .Some(t.final_text.clone())
         }
     }
-    if summary.len() == 0 && fallback_summary.trim().len() > 0 {
-        summary = fallback_summary.clone()
-    }
-    let sheet_path = ""
-    if preview_path.len() > 0 && ppk_is_image_path(preview_path) && ppk_file_exists(preview_path) {
-        sheet_path = preview_path.clone()
-    } else if dir.len() > 0 {
-        let def_sheet = "${dir}/contact-sheet.png"
-        if ppk_file_exists(def_sheet) { sheet_path = def_sheet }
-    }
-    AnnotPastePayload { summary, sheet_path }
+    if mem_text.trim().len() > 0 && (best is .None || mem_ms > best_ms) { return .Some(mem_text.clone()) }
+    best
 }
 
-/// Formats an annotation payload for a terminal target (path + summary as plain text).
-priv fn format_annotation_terminal_text(payload: AnnotPastePayload) -> str {
-    if payload.sheet_path.len() == 0 { return payload.summary.clone() }
-    if payload.summary.len() == 0 { return payload.sheet_path.clone() }
-    if payload.summary.contains(payload.sheet_path) { return payload.summary.clone() }
-    "${payload.sheet_path}\n${payload.summary}"
-}
-
-/// Selects the single newest pasteable item across dictations, capture files, and
-/// screen annotations using the same ordering rule as `build_paste_picker_rows`.
-/// `mem_text` / `mem_ms` preserve the latest in-memory dictation when history
-/// retention is disabled.
-priv fn select_latest_paste_row(
-    transcripts: [TranscriptEntry],
-    captures: [CaptureFileItem],
-    annots: [DiscoveredAnnotation],
-    mem_text: str,
-    mem_ms: i64,
-    now_ms: i64,
-) -> Option<PastePickerRow> {
-    let non_empty: Vec<TranscriptEntry> = []
-    let best_t_ms: i64 = -1
-    for i in 0..transcripts.len() {
-        let t = transcripts[i]
-        if t.final_text.trim().len() == 0 { continue }
-        if t.created_ms > best_t_ms { best_t_ms = t.created_ms }
-        non_empty.push(t.clone())
-    }
-    if mem_text.trim().len() > 0 && (non_empty.len() == 0 || mem_ms > best_t_ms) {
-        let at_ms = if mem_ms > 0 { mem_ms } else { 0i64 }
-        non_empty.push(TranscriptEntry {
-            id: 0,
-            created_ms: at_ms,
-            raw_text: "",
-            final_text: mem_text.clone(),
-            app_bundle: "",
-            model_name: "",
-            duration_ms: 0,
-            asr_ms: 0,
-            word_count: 0,
-        })
-    }
-    let rows = build_paste_picker_rows(non_empty.view_of(), captures, annots, now_ms, 1u64)
-    if rows.len() == 0 { return .None }
-    .Some(rows[0].clone())
-}
-
-/// One unified Paste Last picker row: kind is 0 for a dictation, 1 for a
-/// capture file, and 2 for an annotation bundle.
+/// A dictation in the Paste Last list.
 priv struct PastePickerRow {
-    kind: u64
     id: str
-    title: str
-    subtitle: str
-    preview_path: str
-    full_text: str
+    text: str
+    age: str
     day_label: str = ""
     raw_text: str = ""
     app_name: str = ""
     stats: str = ""
     at_ms: i64 = 0
-}
-
-priv const ppk_kind_transcript: u64 = 0
-priv const ppk_kind_capture: u64 = 1
-priv const ppk_kind_annotation: u64 = 2
-
-priv struct PickerItem {
-    at_ms: i64
-    row: PastePickerRow
 }
 
 priv fn ppk_escape_field(s: str) -> str {
@@ -259,12 +138,6 @@ priv fn ppk_escape_field(s: str) -> str {
     }
     if start < s.len() { out.push(s[start..s.len()]) }
     out
-}
-
-priv fn ppk_join_preview_path(dir: str, name: str) -> str {
-    if name.len() == 0 { return "" }
-    if path_is_any_abs(name) || dir.len() == 0 { return name.clone() }
-    path_join(dir, name)
 }
 
 priv fn ppk_day_index(ms: i64) -> i64 {
@@ -299,7 +172,7 @@ priv fn ppk_format_ms(ms: i64) -> str {
     "${tenths / 10}.${tenths % 10} s"
 }
 
-priv fn ppk_format_stats(duration_ms: i64, asr_ms: i64, is_audio: bool) -> str {
+priv fn ppk_format_stats(duration_ms: i64, asr_ms: i64) -> str {
     let out = ""
     if duration_ms > 0 {
         let dur: str = if duration_ms < 60_000 {
@@ -309,17 +182,9 @@ priv fn ppk_format_stats(duration_ms: i64, asr_ms: i64, is_audio: bool) -> str {
             let total_s = (duration_ms + 500) / 1_000
             let mins = total_s / 60
             let secs = total_s % 60
-            if secs < 10 {
-                "${mins}:0${secs}"
-            } else {
-                "${mins}:${secs}"
-            }
+            if secs < 10 { "${mins}:0${secs}" } else { "${mins}:${secs}" }
         }
-        if is_audio {
-            out.push("${dur} audio")
-        } else {
-            out.push(dur)
-        }
+        out.push("${dur} audio")
     }
     if asr_ms > 0 {
         if out.len() > 0 {
@@ -330,166 +195,36 @@ priv fn ppk_format_stats(duration_ms: i64, asr_ms: i64, is_audio: bool) -> str {
     out
 }
 
-priv fn ppk_format_bytes(n: u64) -> str {
-    if n == 0 {
-        return ""
-    }
-    if n < 1_024 {
-        return "${n} B"
-    }
-    let kb = (n + 512) / 1_024
-    if kb < 1_024 {
-        return "${kb} KB"
-    }
-    let mb_t = (n + 52_428) / 104_858
-    "${mb_t / 10}.${mb_t % 10} MB"
-}
-
-/// Merges transcripts, capture files, and annotation bundles newest first,
-/// caps at `limit`, and formats each row's relative age, day group, and
-/// optional inspector metadata beside its title.
-priv fn build_paste_picker_rows(
-    transcripts: [TranscriptEntry],
-    captures: [CaptureFileItem],
-    annots: [DiscoveredAnnotation],
-    now_ms: i64,
-    limit: u64,
-) -> Vec<PastePickerRow> {
-    let empty: Vec<PastePickerRow> = []
-    if limit == 0 { return empty }
-    let items: Vec<PickerItem> = []
-    for i in 0..transcripts.len() {
-        let t = transcripts[i]
-        let text: str = t.final_text.clone()
-        let raw_trim = t.raw_text.trim()
-        let raw_s: str = if raw_trim.len() > 0 && raw_trim != text.trim() {
-            t.raw_text.clone()
-        } else {
-            ""
-        }
-        let app_s: str = if t.app_bundle.len() > 0 {
-            app_display_name(t.app_bundle)
-        } else {
-            ""
-        }
-        items.push(PickerItem {
+/// The list's rows, newest first, `limit` at most.
+priv fn build_paste_picker_rows(transcripts: [TranscriptEntry], now_ms: i64, limit: u64) -> Vec<PastePickerRow> {
+    let out: Vec<PastePickerRow> = []
+    for t in transcripts {
+        let raw = t.raw_text.trim()
+        out.push(PastePickerRow {
+            id: "${t.id}",
+            text: t.final_text.clone(),
+            age: history_format_age(t.created_ms, now_ms),
+            day_label: ppk_day_label(t.created_ms, now_ms),
+            raw_text: if raw.len() > 0 && raw != t.final_text.trim() { t.raw_text.clone() } else { "" },
+            app_name: if t.app_bundle.len() > 0 { app_display_name(t.app_bundle) } else { "" },
+            stats: ppk_format_stats(t.duration_ms, t.asr_ms),
             at_ms: t.created_ms,
-            row: PastePickerRow {
-                kind: ppk_kind_transcript,
-                id: "${t.id}",
-                title: text.clone(),
-                subtitle: history_format_age(t.created_ms, now_ms),
-                preview_path: "",
-                full_text: text,
-                day_label: ppk_day_label(t.created_ms, now_ms),
-                raw_text: raw_s,
-                app_name: app_s,
-                stats: ppk_format_stats(t.duration_ms, t.asr_ms, true),
-                at_ms: t.created_ms,
-            },
         })
     }
-    for i in 0..captures.len() {
-        let c = captures[i]
-        let at_ms: i64 = c.modified_ms.to_i64()
-        let path: str = c.path.clone()
-        items.push(PickerItem {
-            at_ms,
-            row: PastePickerRow {
-                kind: ppk_kind_capture,
-                id: path.clone(),
-                title: c.name.clone(),
-                subtitle: history_format_age(at_ms, now_ms),
-                preview_path: path,
-                full_text: "",
-                day_label: ppk_day_label(at_ms, now_ms),
-                raw_text: "",
-                app_name: "",
-                stats: ppk_format_bytes(c.size_bytes),
-                at_ms,
-            },
-        })
-    }
-    for i in 0..annots.len() {
-        let a = annots[i]
-        let at_ms: i64 = a.created_at_ms.to_i64()
-        let title: str = if a.summary.len() > 0 {
-            a.summary.clone()
-        } else if a.destination_title.len() > 0 {
-            a.destination_title.clone()
-        } else {
-            a.id.clone()
-        }
-        let app_s: str = if a.summary.len() > 0 && a.destination_title.len() > 0 {
-            a.destination_title.clone()
-        } else {
-            ""
-        }
-        items.push(PickerItem {
-            at_ms,
-            row: PastePickerRow {
-                kind: ppk_kind_annotation,
-                id: a.id.clone(),
-                title,
-                subtitle: history_format_age(at_ms, now_ms),
-                preview_path: ppk_join_preview_path(a.dir, a.contact_sheet),
-                full_text: a.summary.clone(),
-                day_label: ppk_day_label(at_ms, now_ms),
-                raw_text: "",
-                app_name: app_s,
-                stats: ppk_format_stats(a.duration_ms.to_i64(), 0i64, false),
-                at_ms,
-            },
-        })
-    }
-    items.sort_by { a, b =>
-        if a.at_ms != b.at_ms {
-            return if a.at_ms > b.at_ms { .Less } else { .Greater }
-        }
-        if a.row.kind != b.row.kind {
-            return if a.row.kind < b.row.kind { .Less } else { .Greater }
-        }
-        a.row.id.cmp(b.row.id)
-    }
-    if items.len() > limit { items.truncate(limit) }
-    let out: Vec<PastePickerRow> = Vec.with_capacity(items.len())
-    for item in items { out.push(item.row.clone()) }
+    out.sort_by { a, b => if a.at_ms != b.at_ms { b.at_ms.cmp(a.at_ms) } else { a.id.cmp(b.id) } }
+    if out.len() > limit { out.truncate(limit) }
     out
 }
 
-/// Serializes rows as escaped TSV: kind, id, title, subtitle, preview_path,
-/// and full_text per line, followed by optional trailing columns (day_label,
-/// raw_text, app_name, stats, at_ms) whenever any optional field is set.
+/// The rows for the native lists, one escaped line each: id, title, age, text, day, raw text, app, stats
+/// and time.
 priv fn serialize_paste_picker_rows_tsv(rows: [PastePickerRow]) -> str {
     let out = ""
-    for i in 0..rows.len() {
-        let r = rows[i]
-        out.push("${r.kind}")
-        out.push("\t")
-        out.push(ppk_escape_field(r.id))
-        out.push("\t")
-        out.push(ppk_escape_field(r.title))
-        out.push("\t")
-        out.push(ppk_escape_field(r.subtitle))
-        out.push("\t")
-        out.push(ppk_escape_field(r.preview_path))
-        out.push("\t")
-        out.push(ppk_escape_field(r.full_text))
-        let at_s: str = if r.at_ms > 0 { "${r.at_ms}" } else { "" }
-        let has_tail = r.day_label.len() > 0 || r.raw_text.len() > 0 || r.app_name.len() > 0 || r.stats.len() > 0 || at_s.len() > 0
-        if has_tail {
-            out.push("\t")
-            out.push(ppk_escape_field(r.day_label))
-            out.push("\t")
-            out.push(ppk_escape_field(r.raw_text))
-            out.push("\t")
-            out.push(ppk_escape_field(r.app_name))
-            out.push("\t")
-            out.push(ppk_escape_field(r.stats))
-            out.push("\t")
-            out.push(at_s)
-        }
-        out.push("\n")
+    for r in rows {
+        let text = ppk_escape_field(r.text)
+        let at = if r.at_ms > 0 { "${r.at_ms}" } else { "" }
+        out.push("${ppk_escape_field(r.id)}\t${text}\t${ppk_escape_field(r.age)}\t${text}")
+        out.push("\t${ppk_escape_field(r.day_label)}\t${ppk_escape_field(r.raw_text)}\t${ppk_escape_field(r.app_name)}\t${ppk_escape_field(r.stats)}\t${at}\n")
     }
     out
 }
@@ -502,25 +237,13 @@ priv fn paste_picker_supported() -> bool { true }
 
 priv const PP_MAX_ROWS: u64 = 128
 
-@derive(Copy, Eq, Show)
-pub enum PastePickerScope { All, Dictations, Shots, Videos, Annotations }
-
-pub fn PastePickerScope.code(s: PastePickerScope) -> u64 {
-    match s { .All => 0, .Dictations => 1, .Shots => 2, .Videos => 3, .Annotations => 4 }
-}
-
-pub fn PastePickerScope.label(s: PastePickerScope) -> str {
-    match s { .All => "All", .Dictations => "Dictations", .Shots => "Shots", .Videos => "Videos", .Annotations => "Annotations" }
-}
-
 /// Action emitted by the pure-Blood picker, matching native `host_paste_picker_poll` codes:
-/// 1 paste, 2 copy, 3 open/reveal, 4 dismiss, 5 paste raw, 6 copy raw.
+/// 1 paste, 2 copy, 4 dismiss, 5 paste raw, 6 copy raw.
 @derive(Copy, Eq, Show)
 pub enum PastePickerAction {
     None
     Paste { orig_idx: u64, raw: bool }
     Copy { orig_idx: u64, raw: bool }
-    Open { orig_idx: u64 }
     Dismiss
 }
 
@@ -529,23 +252,18 @@ pub fn PastePickerAction.to_code(a: PastePickerAction) -> (u64, u64) {
         .None => (0u64, 0u64)
         .Paste { orig_idx, raw } => (if raw { 5u64 } else { 1u64 }, orig_idx)
         .Copy { orig_idx, raw } => (if raw { 6u64 } else { 2u64 }, orig_idx)
-        .Open { orig_idx } => (3u64, orig_idx)
         .Dismiss => (4u64, std.u64.MAX)
     }
 }
 
 priv struct PastePickerItem {
     orig_idx: u64
-    /// Normalized display kind: 0 dictation, 1 screenshot/audio, 2 video, 3 annotation.
-    kind: u64
-    is_audio: bool
     has_raw: bool
-    title: str
-    disp_title: str
-    subtitle: str
-    preview_path: str
-    full_text: str
+    text: str
     raw_text: str
+    /// The text on one line.
+    title: str
+    age: str
     day_label: str
     app_name: str
     stats: str
@@ -568,19 +286,6 @@ priv fn ppv_text_w(s: str, font_pt: f32) -> f32 {
         pos += step
     }
     em * font_pt
-}
-
-priv fn ppv_is_audio_path(path: str) -> bool {
-    let low = std.text.lower(path)
-    low.ends_with(".wav") || low.ends_with(".m4a") || low.ends_with(".mp3") || low.ends_with(".ogg") || low.ends_with(".flac")
-}
-
-priv fn ppv_kind_name(kind: u64, is_audio: bool) -> str {
-    if kind == 0 { "Dictation" } else if kind == 2 { "Video" } else if kind == 3 { "Annotation" } else if is_audio { "Audio" } else { "Screenshot" }
-}
-
-priv fn ppv_kind_symbol(kind: u64, is_audio: bool) -> str {
-    if kind == 0 || is_audio { "waveform" } else if kind == 2 { "video" } else if kind == 3 { "pencil.and.outline" } else { "photo" }
 }
 
 priv fn ppv_infer_day(sub: str) -> str {
@@ -680,45 +385,41 @@ priv fn ppv_wrap_clamped(text: str, max_w: f32, font_pt: f32, max_lines: u64) ->
 }
 
 priv fn ppv_shown_text(show_raw: bool, it: PastePickerItem) -> str {
-    if show_raw && it.has_raw { it.raw_text.clone() }
-    else if !it.full_text.is_empty() { it.full_text.clone() }
-    else { it.title.clone() }
+    if show_raw && it.has_raw { it.raw_text.clone() } else { it.text.clone() }
 }
 
 priv fn ppv_when_text(it: PastePickerItem) -> str {
-    if !it.day_label.is_empty() && !it.subtitle.is_empty() { "${it.day_label} · ${it.subtitle}" }
-    else if !it.subtitle.is_empty() { it.subtitle.clone() }
+    if !it.day_label.is_empty() && !it.age.is_empty() { "${it.day_label} · ${it.age}" }
+    else if !it.age.is_empty() { it.age.clone() }
     else { it.day_label.clone() }
 }
 
 priv fn ppv_stats_text(show_raw: bool, it: PastePickerItem) -> str {
     let parts: Vec<str> = []
-    let wc = if it.kind != 0 { ppv_word_count(it.full_text) } else { ppv_word_count(ppv_shown_text(show_raw, it)) }
+    let wc = ppv_word_count(ppv_shown_text(show_raw, it))
     if wc == 1 { parts.push("1 word") } else if wc > 1 { parts.push("${wc} words") }
     if !it.stats.is_empty() { parts.push(it.stats.clone()) }
     if parts.is_empty() { "" } else { std.text.join(parts, " · ") }
 }
 
-/// Converts structured `PastePickerRow` slices directly into normalized picker items (no TSV).
 priv fn ppv_build_items(rows: [PastePickerRow]) -> Vec<PastePickerItem> {
-    let cap = if rows.len() > PP_MAX_ROWS { PP_MAX_ROWS } else { rows.len() }
-    let out: Vec<PastePickerItem> = Vec.with_capacity(cap)
-    for i in 0..cap {
+    let out: Vec<PastePickerItem> = []
+    for i in 0..rows.len() {
+        if i >= PP_MAX_ROWS { break }
         let r = rows[i]
-        let kind = ppa_native_kind(r)
-        let is_audio = kind == 1 && ppv_is_audio_path(r.preview_path)
-        let disp = ppv_collapse_ws(if !r.title.is_empty() { r.title } else { r.full_text })
-        let disp_title = if !disp.is_empty() { disp } else { ppv_kind_name(kind, is_audio) }
-        let rt = r.raw_text.trim()
-        let has_raw = kind == 0 && !rt.is_empty() && rt != r.full_text.trim()
-        let day_label = if !r.day_label.is_empty() { r.day_label.clone() } else { ppv_infer_day(r.subtitle) }
-        let haystack = std.text.lower("${r.title}\n${r.full_text}\n${r.raw_text}\n${r.app_name}\n${r.subtitle}")
+        let title = ppv_collapse_ws(r.text)
+        let raw = r.raw_text.trim()
         out.push(PastePickerItem {
-            orig_idx: i, kind, is_audio, has_raw,
-            title: r.title.clone(), disp_title, subtitle: r.subtitle.clone(),
-            preview_path: r.preview_path.clone(), full_text: r.full_text.clone(),
-            raw_text: r.raw_text.clone(), day_label, app_name: r.app_name.clone(),
-            stats: r.stats.clone(), haystack,
+            orig_idx: i,
+            has_raw: !raw.is_empty() && raw != r.text.trim(),
+            text: r.text.clone(),
+            raw_text: r.raw_text.clone(),
+            title: if title.is_empty() { "Dictation" } else { title },
+            age: r.age.clone(),
+            day_label: if r.day_label.is_empty() { ppv_infer_day(r.age) } else { r.day_label.clone() },
+            app_name: r.app_name.clone(),
+            stats: r.stats.clone(),
+            haystack: std.text.lower("${r.text}\n${r.raw_text}\n${r.app_name}\n${r.age}"),
         })
     }
     out

@@ -271,15 +271,13 @@ static void test_tsv_menu_parser(void) {
         L"I\t2999\t1\t1\t\t\tDefault\n"
         L"I\t21\t0\t1\t\t\tDup B\n"
         L"E\n"
-        L"R\t5000\t5100\t5200\t0\tC:\\shot.png\tA & B.png\t42 KB & PNG\n"
-        L"R\t5001\t0\t5201\t1\tC:\\rec.mp4\tClip.mp4\t\n"
         L"I\tbad\n" // malformed: ignored
         L"E\n";     // stray E at root: safe no-op
 
     HxCmdMap map = { 0 };
     HMENU m = hx_build_menu_tsv(spec, &map);
     CHECK(m != NULL);
-    CHECK(GetMenuItemCount(m) == 14);
+    CHECK(GetMenuItemCount(m) == 12);
 
     wchar_t txt[256];
     // 0: Header
@@ -322,21 +320,6 @@ static void test_tsv_menu_parser(void) {
     CHECK(sub && GetMenuItemCount(sub) == 2);
     CHECK(map.tags[GetMenuItemID(sub, 0) - 1] == 2999);
     CHECK(map.tags[GetMenuItemID(sub, 1) - 1] == 21);
-    // 12: R screenshot (Open, Copy, Pin)
-    (void)GetMenuStringW(m, 12, txt, 256, MF_BYPOSITION);
-    CHECK(wcscmp(txt, L"A && B.png  (42 KB && PNG)") == 0);
-    HMENU rs = GetSubMenu(m, 12);
-    CHECK(rs && GetMenuItemCount(rs) == 3);
-    CHECK(map.tags[GetMenuItemID(rs, 0) - 1] == 5200);
-    CHECK(map.tags[GetMenuItemID(rs, 1) - 1] == 5000);
-    CHECK(map.tags[GetMenuItemID(rs, 2) - 1] == 5100);
-    // 13: R recording (Open, Copy; no Pin; empty meta)
-    (void)GetMenuStringW(m, 13, txt, 256, MF_BYPOSITION);
-    CHECK(wcscmp(txt, L"Clip.mp4") == 0);
-    HMENU rr = GetSubMenu(m, 13);
-    CHECK(rr && GetMenuItemCount(rr) == 2);
-    CHECK(map.tags[GetMenuItemID(rr, 0) - 1] == 5201);
-    CHECK(map.tags[GetMenuItemID(rr, 1) - 1] == 5001);
     DestroyMenu(m);
 
     // Deep nesting: 12 B's, item inside overflow, 12 E's, then root item.

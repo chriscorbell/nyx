@@ -161,7 +161,7 @@ priv fn run_ui_import_from_hex(mut app: LiveRuntime, mut db: bsqlite.Database)
     }
 }
 
-priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns: u64, mut db: bsqlite.Database, mut events: Vec<Event>) needs { ui.WindowHost, hex_host.StatusHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_net.LoopbackHttp, hex_net.ServiceDiscovery, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns: u64, mut db: bsqlite.Database, mut events: Vec<Event>) needs { ui.WindowHost, hex_host.StatusHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let active = app.machine.is_active()
     let tick = app.hud.haptics_enabled
     cancel_hidden_hotkey_recording(mut app)
@@ -248,7 +248,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
                 app.settings.recording_slot = .Primary
                 app.settings.recorder.begin(app.settings.binding.mode)
                 app.history.status_note = ""
-                sync_captures_panel_mem(mut app)
                 app.history.dirty = true
             }
         }
@@ -477,7 +476,6 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             apply_find_action(mut app, fact, mut db)
             if app.history.tab is .History { ensure_selected_history_detail(mut app.history, mut db) }
         }
-        HistoryUiAction.Captures { act: cact } => apply_captures_ui_action(mut app, cact, host_epoch_ms().to_u64(), mut db)
         HistoryUiAction.ExtraSettings { act: eact } => apply_extra_settings_action(mut app, eact, now_ns, mut db, mut events)
         HistoryUiAction.VocabV2 { act: vact } => apply_vocab_v2_action(mut app, vact, mut db)
         HistoryUiAction.Modes { act: mact } => apply_modes_ui_action(mut app, mact, host_epoch_ms().to_u64(), mut db)

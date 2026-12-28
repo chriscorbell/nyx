@@ -11,23 +11,23 @@ void hex_mac_wake_ui(void) { g_wake_count++; }
 static void test_filtered_orig_idx_and_empty_guard(void) {
     @autoreleasepool {
         NSString *tsv =
-            @"0\t1\tFirst dictation\tjust now\t\tFirst dictation\tToday\t\tNotes\t\t1000\n"
-            @"1\t/c/shot.png\tshot.png\t1m ago\t/c/shot.png\t\tToday\t\t\t12 KB\t900\n"
-            @"2\t/c/clip.mp4\tclip.mp4\t2m ago\t/c/clip.mp4\t\tToday\t\t\t1.2 MB\t800\n"
-            @"3\tann-7\tFix glass rim\t3m ago\t/a/ann-7/contact-sheet.png\tFix glass rim\tToday\t\tRune\t4.0 s\t700\n";
+            @"1\tFirst dictation\tjust now\tFirst dictation\tToday\t\tNotes\t\t1000\n"
+            @"2\tSecond one\t1m ago\tSecond one\tToday\t\t\t\t900\n"
+            @"3\tRead the clip\t2m ago\tRead the clip\tToday\t\t\t\t800\n"
+            @"4\tFix glass rim\t3m ago\tFix glass rim\tToday\t\tRune\t4.0 s\t700\n";
         NSData *data = [tsv dataUsingEncoding:NSUTF8StringEncoding];
         NSArray<HexPPRow *> *rows = pp_parse(data, YES);
         assert(rows.count == 4);
-        assert(rows[0].origIdx == 0 && rows[0].kind == 0);
-        assert(rows[3].origIdx == 3 && rows[3].kind == 3);
+        assert(rows[0].origIdx == 0 && [rows[0].rowId isEqualToString:@"1"]);
+        assert(rows[3].origIdx == 3 && [rows[3].stats isEqualToString:@"4.0 s"]);
 
         HexPPCtrl *ctrl = [[HexPPCtrl alloc] init];
         HexPPCard *card = [ctrl buildCard:YES];
         assert(card != nil);
         [ctrl populate:rows sel:0];
 
-        // Scope filter to Annotations: visual row 0 must emit unfiltered origIdx 3.
-        ctrl.scope = PPScopeAnnot;
+        // Filtering by app: visual row 0 must emit unfiltered origIdx 3.
+        ctrl.query = @"rune";
         [ctrl refilterKeep:-1 top:YES];
         assert(ctrl.filt.count == 1 && ctrl.sel == 0);
         pthread_mutex_lock(&g_lock); g_open = 1; g_gen = 42; g_act = 0; g_act_idx = 0; pthread_mutex_unlock(&g_lock);
@@ -38,8 +38,7 @@ static void test_filtered_orig_idx_and_empty_guard(void) {
         assert(hex_mac_paste_picker_poll(out, 2) == 1u);
         assert(out[0] == 1u && out[1] == 3u);
 
-        // Query filter matching only clip.mp4: visual row 0 must emit unfiltered origIdx 2.
-        ctrl.scope = PPScopeAll;
+        // Query filter matching one line of text: visual row 0 must emit unfiltered origIdx 2.
         ctrl.query = @"clip";
         [ctrl refilterKeep:-1 top:YES];
         assert(ctrl.filt.count == 1 && ctrl.filt[0].origIdx == 2);
@@ -95,8 +94,8 @@ static void test_smoke_keeps_text_legible(void) {
 static void test_concentric_geometry(void) {
     @autoreleasepool {
         NSString *tsv =
-            @"0\t1\tHello\tjust now\t\tHello there\tToday\thello um there\tNotes\t\t1000\n"
-            @"3\tann-7\tFix rim\t3m ago\t\tFix rim\tToday\t\tSafari\t4.0 s\t700\n";
+            @"1\tHello\tjust now\tHello there\tToday\thello um there\tNotes\t\t1000\n"
+            @"7\tFix rim\t3m ago\tFix rim\tToday\t\tSafari\t4.0 s\t700\n";
         HexPPCtrl *ctrl = [[HexPPCtrl alloc] init];
         HexPPCard *card = [ctrl buildCard:YES];
         [ctrl populate:pp_parse([tsv dataUsingEncoding:NSUTF8StringEncoding], YES) sel:0];
@@ -106,14 +105,6 @@ static void test_concentric_geometry(void) {
         assert(PP_R1 == PP_RAD - NSMinX(f) && NSMinX(f) == NSMinY(f) && NSMaxX(f) == PP_W - PP_IN);
         assert(PP_R1 == PP_RAD - (PP_W - NSMaxX(pane)) && PP_W - NSMaxX(pane) == PP_H - NSMaxY(pane));
         assert(PP_R1 == PP_RAD - NSMinX(row) && NSMaxX(row) + PP_IN == NSMinX(pane));
-
-        // Filter pills inside the search field.
-        assert(card.chips.count == 3);
-        for (HexPPBtn *b in card.chips) {
-            assert(b.rad == PP_R1 - (NSMinY(b.frame) - NSMinY(f)));
-            assert(NSMaxY(f) - NSMaxY(b.frame) == NSMinY(b.frame) - NSMinY(f));
-        }
-        assert(NSMaxX(f) - NSMaxX(card.chips.lastObject.frame) == PP_CHIN);
 
         // Buttons in the preview pane, and the Cleaned / Raw halves inside their track.
         NSUInteger seen = 0;

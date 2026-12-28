@@ -77,7 +77,7 @@ priv fn dta_sweep_hexdrop_dir(dir: str, now_ms: u64) needs { std.sys.Fs } {
 /// Removes orphaned `.drop-decode-*.wav` files and `.hexdrop-*` staging dirs older than
 /// `DROP_TEMP_MAX_AGE_MS` from `scratch_dir` without following symlinks.
 priv fn drop_sweep_temp_files(scratch_dir: str, now_ms: u64) needs { std.sys.Fs } {
-    let clean = capture_strip_trailing_slashes(scratch_dir.trim())
+    let clean = std.path.trim_dir_in(std.path.host_flavor(), scratch_dir.trim())
     if clean.len() == 0 || clean == "/" || clean == "\\" { return }
     if clean.len() >= 2 && clean.len() <= 3 && clean.byte(1) == ':' { return }
     if dta_is_symlink(clean) { return }
@@ -404,7 +404,7 @@ priv fn dta_start_prefetch(mut app: LiveRuntime) needs { hex_host.StatusHost, st
 priv fn dta_submit_next_chunk(mut app: LiveRuntime, asr: u64, gate: DropModelGate, now_ns: u64)
     needs { hex_host.AsrHost, std.sys.Fs }
 {
-    if app.machine.is_active() || app.retranscribe is .Some || app.meetings.in_flight is .Some || app.annot.asr_job_id != 0 {
+    if app.machine.is_active() || app.retranscribe is .Some || app.meetings.in_flight is .Some {
         let _ = drop_apply_wait(mut app.drop, .None)
         return
     }

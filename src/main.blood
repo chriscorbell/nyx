@@ -162,10 +162,6 @@ priv struct CliOptions {
     import_hex_dir: Option<str> = Option<str>.None
     run_mcp: bool = false
     mcp_meetings_dir: Option<str> = Option<str>.None
-    run_annotate_cli: bool = false
-    annotate_args: Vec<str> = []
-    run_router_cli: bool = false
-    router_args: Vec<str> = []
     run_vocab_cli: u8 = 0
     vocab_args: Vec<str> = []
     run_updater_cli: u8 = 0
@@ -235,8 +231,6 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
             o.companion_pane = .Some(WindowTab.Vocabulary)
         } else if a == "--meetings-view" {
             o.companion_pane = .Some(WindowTab.Meetings)
-        } else if a == "--captures-view" {
-            o.companion_pane = .Some(WindowTab.Captures)
         } else if a == "--modes" { o.companion_pane = .Some(WindowTab.Modes)
         } else if a == "--labs-view" { o.companion_pane = .Some(WindowTab.Labs)
         } else if a == "mcp" || a == "--mcp" {
@@ -264,28 +258,6 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
                     k += 1
                     o.explicit_db = .Some(args[k].clone())
                 } else { o.vocab_args.push(args[k].clone()) }
-                k += 1
-            }
-            return .Ok(o)
-        } else if a == "router" || a == "--router" {
-            o.run_router_cli = true
-            let k = i + 1
-            while k < args.len() {
-                if args[k] == "--db" && k + 1 < args.len() {
-                    k += 1
-                    o.explicit_db = .Some(args[k].clone())
-                } else { o.router_args.push(args[k].clone()) }
-                k += 1
-            }
-            return .Ok(o)
-        } else if a == "annotate" || a == "--annotate" {
-            o.run_annotate_cli = true
-            let k = i + 1
-            while k < args.len() {
-                if args[k] == "--db" && k + 1 < args.len() {
-                    k += 1
-                    o.explicit_db = .Some(args[k].clone())
-                } else { o.annotate_args.push(args[k].clone()) }
                 k += 1
             }
             return .Ok(o)
@@ -451,7 +423,7 @@ pub fn run_main() -> u8
         std.sys.FsSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Random,
         std.os.Libc, release.Darwin, ui.WindowHost, ui.WaylandHost, CompanionResizeSym,
         hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost,
-        hex_net.Ctl, hex_net.LocalApi, hex_net.LoopbackHttp, hex_net.ServiceDiscovery,
+        hex_net.Ctl, hex_net.LocalApi, hex_net.LoopbackHttp,
     }
 {
     let opts = match parse_cli_args(std.os.args()) {
@@ -531,10 +503,6 @@ pub fn run_main() -> u8
             }
         }
         cmd_headless_daemon(sp, model_path, db_path, opts.preload, opts.use_gpu)
-    } else if opts.run_annotate_cli {
-        cmd_annotate_cli(opts.annotate_args.view_of(), db_path)
-    } else if opts.run_router_cli {
-        cmd_router_cli(opts.router_args.view_of(), db_path)
     } else if opts.run_vocab_cli == 3u8 {
         cmd_api_cli(opts.vocab_args.view_of(), db_path)
     } else if opts.run_vocab_cli > 0 {

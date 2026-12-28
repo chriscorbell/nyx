@@ -1,7 +1,7 @@
-// Windows UI Automation context, window title, browser URL, and call-page bridge.
+// Windows UI Automation context, browser URL, and call-page bridge.
 // Mirrors libs/hex_host/mac/ax_mac.m and hex_mac_browser_call_pages (meeting_mac.m).
 // One persistent MTA worker starts lazily on first request; CUIAutomation8 is created
-// only for UIA jobs so Chromium's accessibility tree stays off at idle and title reads.
+// only for UIA jobs so Chromium's accessibility tree stays off at idle.
 #include "win_util.h"
 #include <objbase.h>
 #include <oleauto.h>
@@ -45,7 +45,7 @@ enum {
 #define HX_UIA_BP_TTL_MS 60000ULL
 
 typedef struct { uint64_t token, len; bool ready; uint8_t buf[HX_UIA_SLOT_CAP]; } HxUiaSlot;
-typedef struct { uint64_t token, sec_gen, deadline_ms; HWND hwnd; bool is_title, pending; } HxUiaSlotJob;
+typedef struct { uint64_t token, sec_gen, deadline_ms; HWND hwnd; bool pending; } HxUiaSlotJob;
 
 static _Atomic uint64_t  g_uia_is_password = 0, g_uia_ax_gen = 0, g_uia_sec_gen = 0, g_uia_corr_gen = 0;
 static _Atomic uint64_t  g_uia_slot_seq = 0, g_uia_click_ticket = 0, g_uia_click_answer = 0;
@@ -470,13 +470,7 @@ static void uia_run_slot(IUIAutomation **slot, const HxUiaSlotJob *j) {
     ReleaseSRWLockShared(&g_uia_mu);
     if (!active) return;
     uint8_t tmp[HX_UIA_SLOT_CAP]; uint64_t n = 0;
-    if (j->is_title) {
-        uintptr_t pwh = atomic_load_explicit(&g_uia_pw_hwnd, memory_order_acquire);
-        if (pwh && (uintptr_t)j->hwnd != pwh) uia_set_password(false, NULL);
-        wchar_t wb[1024];
-        if (!hx_win_uia_is_password_focused() && uia_read_hwnd_title_wide(j->hwnd, wb, 1024))
-            n = hx_wide_to_utf8_out(wb, tmp, sizeof(tmp));
-    } else if (GetTickCount64() < j->deadline_ms) {
+    if (GetTickCount64() < j->deadline_ms) {
         char stem[64], ub[HX_UIA_SLOT_CAP + 1u]; bool is_pw = false;
         if (uia_hwnd_exe_stem(j->hwnd, stem, sizeof(stem)) && uia_find_browser_stem(stem)) {
             IUIAutomation *u = uia_ensure_client(slot);
@@ -496,10 +490,10 @@ static void uia_run_slot(IUIAutomation **slot, const HxUiaSlotJob *j) {
     }
     ReleaseSRWLockExclusive(&g_uia_mu); if (sec) uia_wipe_caches(true);
 }
-static bool uia_pop_slot_locked(bool want_title, HxUiaSlotJob *out) {
+static bool uia_pop_slot_locked(HxUiaSlotJob *out) {
     int best = -1;
     for (int i = 0; i < HX_UIA_SLOTS; i++)
-        if (g_uia_slot_jobs[i].pending && g_uia_slot_jobs[i].is_title == want_title &&
+        if (g_uia_slot_jobs[i].pending &&
             (best < 0 || g_uia_slot_jobs[i].token < g_uia_slot_jobs[best].token)) best = i;
     if (best < 0) return false;
     *out = g_uia_slot_jobs[best]; g_uia_slot_jobs[best].pending = false; return true;
@@ -514,10 +508,9 @@ static DWORD WINAPI uia_worker_proc(LPVOID param) {
         int kind = 0; uint64_t gen = 0; uint32_t mask = 0; HWND hwnd = NULL;
         AcquireSRWLockExclusive(&g_uia_mu);
         while (!atomic_load_explicit(&g_uia_stop, memory_order_acquire)) {
-            if (uia_pop_slot_locked(true, &sj)) { kind = 1; break; }
             if (g_uia_q_click) { kind = 2; gen = g_uia_q_click; g_uia_q_click = 0; break; }
             if (g_uia_q_caret_gen) { kind = 3; gen = g_uia_q_caret_gen; mask = g_uia_q_caret_mask; hwnd = g_uia_q_caret_hwnd; g_uia_q_caret_gen = 0; break; }
-            if (uia_pop_slot_locked(false, &sj)) { kind = 1; break; }
+            if (uia_pop_slot_locked(&sj)) { kind = 1; break; }
             if (g_uia_q_corr_gen) { kind = 4; gen = g_uia_q_corr_gen; hwnd = g_uia_q_corr_hwnd; g_uia_q_corr_gen = 0; break; }
             if (g_uia_bp_pending) { kind = 5; hx_strlcpy(bp_bid, g_uia_bp_req, sizeof(bp_bid)); g_uia_bp_pending = false; break; }
             SleepConditionVariableSRW(&g_uia_cv, &g_uia_mu, INFINITE, 0);
@@ -561,7 +554,7 @@ static bool uia_ensure_worker_locked(void) {
     CloseHandle(th); return (g_uia_started = true);
 }
 
-// ---- Public hex_mac_* exports (12 symbols) ----
+// ---- Public hex_mac_* exports (10 symbols) ----
 static uint64_t uia_read_buf(uint8_t *src, size_t src_cap, uint64_t *len, uint8_t *out, uint64_t cap, bool consume) {
     if (!out || !cap || uia_secure_guard() || hx_win_uia_is_password_focused()) return 0;
     AcquireSRWLockExclusive(&g_uia_mu);
@@ -588,7 +581,7 @@ uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap) {
     return uia_read_buf(g_uia_ctx_buf, sizeof(g_uia_ctx_buf), &g_uia_ctx_len, out, cap, false);
 }
 
-static uint64_t uia_slot_prefetch(bool is_title) {
+uint64_t hex_mac_ax_url_prefetch(void) {
     if (uia_secure_guard()) return 0;
     HWND fg = GetForegroundWindow();
     AcquireSRWLockExclusive(&g_uia_mu);
@@ -599,11 +592,9 @@ static uint64_t uia_slot_prefetch(bool is_title) {
     g_uia_slots[idx].token = tok; g_uia_slots[idx].len = 0; g_uia_slots[idx].ready = false;
     memset(g_uia_slots[idx].buf, 0, sizeof(g_uia_slots[idx].buf));
     g_uia_slot_jobs[idx] = (HxUiaSlotJob){ tok, atomic_load_explicit(&g_uia_sec_gen, memory_order_acquire),
-        GetTickCount64() + HX_UIA_URL_MS, fg, is_title, true };
+        GetTickCount64() + HX_UIA_URL_MS, fg, true };
     ReleaseSRWLockExclusive(&g_uia_mu); WakeConditionVariable(&g_uia_cv); return tok;
 }
-uint64_t hex_mac_ax_url_prefetch(void) { return uia_slot_prefetch(false); }
-uint64_t hex_mac_ax_title_prefetch(void) { return uia_slot_prefetch(true); }
 
 uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap) {
     if (!token || !out || !cap || uia_secure_guard()) return 0;
@@ -616,7 +607,6 @@ uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap) {
     }
     ReleaseSRWLockShared(&g_uia_mu); return res;
 }
-uint64_t hex_mac_ax_title_read(uint64_t token, uint8_t *out, uint64_t cap) { return hex_mac_ax_url_read(token, out, cap); }
 
 uint64_t hex_mac_ax_correction_prefetch(void) {
     bool avail = !uia_secure_guard(); HWND fg = GetForegroundWindow();

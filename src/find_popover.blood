@@ -1,5 +1,5 @@
 /// Pure-Blood `Cmd+K` quick-jump & search popover for the companion window.
-/// Searches panes, quick actions, recent transcripts, captures, and meetings.
+/// Searches panes, quick actions, recent transcripts, and meetings.
 /// Zero `hex_host` imports; semantic `Palette` tokens only.
 namespace hex
 
@@ -12,14 +12,11 @@ priv const fp_max_entries: u64 = 40
 @derive(Eq, Show)
 priv enum FindAction {
     SwitchTab { tab: WindowTab }
-    TriggerCapture { mode: CaptureMode }
-    TriggerAnnotate
     OpenPastePicker
     CycleAppearance
     OpenShortcuts
     ImportFromHex
     SelectHistory { id: i64 }
-    SelectCapture { path: str, is_screenshot: bool }
     SelectMeeting { id: str }
 }
 
@@ -112,7 +109,6 @@ priv fn fp_push_kw(mut out: Vec<FindEntry>, q_low: str, base_bonus: u64, icon: s
     out.push(FindEntry { icon: icon.clone(), title: title.clone(), subtitle: subtitle.clone(), keywords: keywords.clone(), score: sc + base_bonus, action: action.clone() })
 }
 
-
 priv fn fp_one_line(s: str, max_bytes: u64) -> str {
     let t = s.trim()
     let out = std.text.with_capacity(if t.len() < max_bytes { t.len() } else { max_bytes })
@@ -151,9 +147,8 @@ priv fn find_build_entries_for(st: HistoryUiState, p: KeycapPlatform) -> Vec<Fin
     fp_push_kw(mut out, q_low, 4u64, "book.closed", "Vocabulary", "Pane  ${p.primary_chord("3")}", .SwitchTab { tab: .Vocabulary }, "words dictionary spelling replacements")
     fp_push_kw(mut out, q_low, 4u64, "clock.arrow.circlepath", "History", "Pane  ${p.primary_chord("4")}", .SwitchTab { tab: .History }, "transcripts dictations")
     fp_push_kw(mut out, q_low, 4u64, "person.2.wave.2", "Meetings", "Pane  ${p.primary_chord("5")}", .SwitchTab { tab: .Meetings }, "calls huddles")
-    fp_push_kw(mut out, q_low, 4u64, "camera.viewfinder", "Captures", "Pane  ${p.primary_chord("6")}", .SwitchTab { tab: .Captures }, "screenshots")
-    fp_push(mut out, q_low, 4u64, "slider.horizontal.3", "Modes", "Pane  ${p.primary_chord("7")}", .SwitchTab { tab: .Modes })
-    fp_push_kw(mut out, q_low, 4u64, "flask", "Labs", "Pane  ${p.primary_chord("8")}", .SwitchTab { tab: .Labs }, "experimental")
+    fp_push(mut out, q_low, 4u64, "slider.horizontal.3", "Modes", "Pane  ${p.primary_chord("6")}", .SwitchTab { tab: .Modes })
+    fp_push_kw(mut out, q_low, 4u64, "flask", "Labs", "Pane  ${p.primary_chord("7")}", .SwitchTab { tab: .Labs }, "experimental")
     fp_push_kw(mut out, q_low, 4u64, "keyboard", "Dictation Shortcut", "General", .SwitchTab { tab: .General }, "hotkey keybind trigger key chord push-to-talk")
     fp_push_kw(mut out, q_low, 3u64, "hand.tap", "Shortcut Mode", "General", .SwitchTab { tab: .General }, "hold tap double-tap hotkey keybind trigger")
     fp_push_kw(mut out, q_low, 3u64, "waveform", "Speech Model", "General", .SwitchTab { tab: .General }, "parakeet whisper asr transcription language download")
@@ -172,20 +167,13 @@ priv fn find_build_entries_for(st: HistoryUiState, p: KeycapPlatform) -> Vec<Fin
     fp_push_kw(mut out, q_low, 3u64, "captions.bubble", "Live Words", "Appearance", .SwitchTab { tab: .AppIcon }, "preview caption")
     fp_push_kw(mut out, q_low, 3u64, "rectangle.bottomthird.inset.filled", "Pill position", "Appearance", .SwitchTab { tab: .AppIcon }, if p is .Mac { "auto bottom top notch" } else { "auto bottom top" })
 
-    if !(p is .Linux) {
-        fp_push_kw(mut out, q_low, 3u64, "camera", "Capture Area Screenshot", "Action", .TriggerCapture { mode: .Area }, "screenshot")
-        fp_push_kw(mut out, q_low, 3u64, "macwindow", "Capture Window Screenshot", "Action", .TriggerCapture { mode: .Window }, "screenshot")
-        fp_push_kw(mut out, q_low, 3u64, "record.circle", "Record Screen", "Action", .TriggerCapture { mode: .Record }, "video")
-        fp_push_kw(mut out, q_low, 3u64, "text.viewfinder", "Copy Text from Screen (OCR)", "Action", .TriggerCapture { mode: .OcrText }, "ocr")
-        fp_push_kw(mut out, q_low, 3u64, "pencil.tip.crop.circle", "Annotate Screen", "Action", .TriggerAnnotate, "sketch voice")
-    }
     if paste_picker_supported() {
         fp_push_kw(mut out, q_low, 3u64, "doc.on.clipboard", "Open Paste Last Picker", "Action", .OpenPastePicker, "paste")
     }
     fp_push_kw(mut out, q_low, 3u64, "sun.max", "Switch Light / Dark Appearance", "Action", .CycleAppearance, "theme dark light")
     fp_push_kw(mut out, q_low, 3u64, "keyboard", "Keyboard Shortcuts", "Action  ${p.primary_chord("/")}", .OpenShortcuts, "hotkey hotkeys keybinds cheatsheet")
     if st.hex_import_available {
-        fp_push_kw(mut out, q_low, 3u64, "square.and.arrow.down", "Import from Hex 3", "Action", .ImportFromHex, "migrate history settings vocabulary routing")
+        fp_push_kw(mut out, q_low, 3u64, "square.and.arrow.down", "Import from Hex 3", "Action", .ImportFromHex, "migrate history settings vocabulary")
     }
 
     let h_added: u64 = 0
@@ -197,17 +185,6 @@ priv fn find_build_entries_for(st: HistoryUiState, p: KeycapPlatform) -> Vec<Fin
         if sc == 0u64 { continue }
         h_added += 1
         out.push(FindEntry { icon: "text.quote", title: fp_one_line(full_txt, 64u64), subtitle: "History", score: sc + 2u64, action: .SelectHistory { id: st.entries[i].id } })
-    }
-
-    let c_added: u64 = 0
-    for i in 0..st.captures.rows.len() {
-        if q_low.len() == 0 && c_added >= 4u64 { break }
-        let row = st.captures.rows[i]
-        let is_shot = row.kind is .Screenshot
-        let icon = if row.kind is .Annotation { "pencil.and.outline" } else if row.kind is .Recording { "video" } else { "photo" }
-        let before = out.len()
-        fp_push(mut out, q_low, 2u64, icon, row.name, "Capture  ${row.detail}", .SelectCapture { path: row.path.clone(), is_screenshot: is_shot })
-        if out.len() > before { c_added += 1 }
     }
 
     let m_added: u64 = 0
@@ -235,15 +212,13 @@ priv fn find_build_entries_for(st: HistoryUiState, p: KeycapPlatform) -> Vec<Fin
     out
 }
 
-/// O(1) revision stamp of the searchable sources (transcripts, captures, meetings) behind the
-/// cache. Callers that mutate `entries`, `captures.rows`, or `meetings.items` bump the matching
+/// O(1) revision stamp of the searchable sources (transcripts and meetings) behind the
+/// cache. Callers that mutate `entries` or `meetings.items` bump the matching
 /// monotonic revision so same-length edits invalidate without scanning rows on `EV_MOVE`.
 @budget(max_heap_allocs: 0)
 priv fn fp_source_key(st: HistoryUiState) -> u64 {
     let h = fnv1a_update_u64(FNV1A_OFFSET, st.entries_rev)
     h = fnv1a_update_u64(h, st.entries.len())
-    h = fnv1a_update_u64(h, st.captures.rows_rev)
-    h = fnv1a_update_u64(h, st.captures.rows.len())
     h = fnv1a_update_u64(h, st.meetings.items_rev)
     h = fnv1a_update_u64(h, st.meetings.items.len())
     fnv1a_update_u64(h, if st.hex_import_available { 1u64 } else { 0u64 })
@@ -431,7 +406,7 @@ priv const fp_sub_pad: f32 = 2.0
 
 /// Fits a Quick Find subtitle into `max_w` using the same advance estimate as `fp_row_split`,
 /// stripping trailing whitespace and `·` / `-` / `|` separators before appending `…` so a clipped
-/// subtitle never reads `Capture  Screenshot ·…`. Preserves internal spacing when it fits.
+/// subtitle never reads `General ·…`. Preserves internal spacing when it fits.
 priv fn fp_fit_subtitle(subtitle: str, max_w: f32) -> str {
     if subtitle.len() == 0 || max_w <= 0.0 { return "" }
     if approx_text_w(subtitle, fp_sub_font) * fp_sub_scale + fp_sub_pad <= max_w + 0.01 {
@@ -479,7 +454,7 @@ priv fn draw_find_popover(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
     let count = if fresh { st.find.entries.len() } else { built.len() }
     let card = find_popover_card_for(st.width, st.height, count)
     draw_modal_chrome(mut fb, full, card, pal)
-    draw_modal_header(mut fb, mut tb, card, "magnifyingglass", st.find.field, st.blink.focus(st.window_active), "Search panes, actions, history, captures, meetings…", pal.label_secondary, pal)
+    draw_modal_header(mut fb, mut tb, card, "magnifyingglass", st.find.field, st.blink.focus(st.window_active), "Search panes, actions, history, meetings…", pal.label_secondary, pal)
     if fresh {
         fp_draw_rows(mut fb, mut tb, st, st.find.entries, card, pal)
     } else {

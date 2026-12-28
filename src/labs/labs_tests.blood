@@ -108,12 +108,12 @@ test "labs pane layout expands for conditional rows and hits Reset & switches in
 
 test "shortcuts sheet generated from single table, opens on Cmd+/, filters, and closes on Esc" {
     let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
-    let all = shortcuts_build_entries(snap, CaptureSettings {}, "")
+    let all = shortcuts_build_entries(snap, "")
     assert all.len() > 25
-    let filtered = shortcuts_build_entries_for(snap, CaptureSettings {}, "labs", .Mac)
-    assert filtered.len() == 2 && filtered[0].is_header && filtered[1].keys == "⌘8"
-    let filtered_lin = shortcuts_build_entries_for(snap, CaptureSettings {}, "labs", .Linux)
-    assert filtered_lin.len() == 2 && filtered_lin[1].keys == "Ctrl+8"
+    let filtered = shortcuts_build_entries_for(snap, "labs", .Mac)
+    assert filtered.len() == 2 && filtered[0].is_header && filtered[1].keys == "⌘7"
+    let filtered_lin = shortcuts_build_entries_for(snap, "labs", .Linux)
+    assert filtered_lin.len() == 2 && filtered_lin[1].keys == "Ctrl+7"
 
     let st = HistoryUiState.new()
     provide { ui.WindowHost } {
@@ -125,8 +125,8 @@ test "shortcuts sheet generated from single table, opens on Cmd+/, filters, and 
         assert st.shortcuts.open && st.shortcuts.field.value == ""
         let _ = companion_dispatch(mut st, 0, snap, lt_key(27i32, 0u32))
         assert !st.shortcuts.open
-        // Cmd+9 switches to Labs tab.
-        assert companion_dispatch(mut st, 0, snap, lt_key(56i32, 1u32)) == .None && st.tab is .Labs
+        // Cmd+7 switches to Labs tab.
+        assert companion_dispatch(mut st, 0, snap, lt_key(55i32, 1u32)) == .None && st.tab is .Labs
         // Sidebar Shortcuts button opens sheet and clears mouse_down.
         let sr = sidebar_shortcuts_rect(st.height)
         assert companion_dispatch(mut st, 0, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: ((sr.x + 12.0) * 16.0).to_i32(), b: ((sr.y + 12.0) * 16.0).to_i32(), t_ns: 0u64 }) == .None
@@ -135,7 +135,7 @@ test "shortcuts sheet generated from single table, opens on Cmd+/, filters, and 
 }
 test "labs key spec table is complete, unique, and round-trips through get/set and JSON" {
     let specs = labs_key_specs()
-    assert specs.len() == 23
+    assert specs.len() == 21
     for i in 0..specs.len() {
         for j in (i + 1)..specs.len() {
             assert specs[i].key != specs[j].key

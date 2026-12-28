@@ -52,7 +52,7 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 
 ### 3. A simpler app
 
-- [ ] Remove screen captures, recording, annotations and their routing.
+- [x] Remove screen captures, recording, annotations and their routing.
 - [ ] Remove four smaller features that came from Hex: transcribing dropped audio files, pressing Return after a paste, voice commands, and scripts with the local API.
 - [ ] Sort out Labs. Good switches become normal settings or automatic, and the rest go. The maintainer sees the list first.
 - [ ] Give Nyx its own folder for speech models, so removing Hex can't break it.

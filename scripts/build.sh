@@ -23,7 +23,7 @@ if [ "$HOST_OS" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
 elif hex_is_windows; then
   ARCH="x86_64"
 fi
-# Hardened-runtime Release bundles must seal mic, AppleEvents, calendar, and camera entitlements:
+# Hardened-runtime Release bundles must seal mic, AppleEvents and calendar entitlements:
 # macOS denies those APIs without them, and a Developer ID app gets no prompt to fix that later.
 ENTITLEMENTS="$ROOT/scripts/entitlements-release.plist"
 
@@ -792,8 +792,6 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <key>NSAccessibilityUsageDescription</key><string>${APP_NAME} uses Accessibility to paste dictation and identify active browser calls.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>${APP_NAME} optionally reads upcoming calendar events to name recorded meetings and show reminders.</string>
   <key>NSCalendarsUsageDescription</key><string>${APP_NAME} optionally reads upcoming calendar events to name recorded meetings and show reminders.</string>
-  <key>NSCameraUsageDescription</key><string>${APP_NAME} optionally displays your camera overlay while recording your screen.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>${APP_NAME} captures screenshots, screen text via Vision OCR, and screen recordings when you trigger capture.</string>
 </dict>
 </plist>
 PLIST
@@ -830,7 +828,7 @@ if [ "$UNSIGNED" != "1" ]; then
     codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$APP_DIR"
     codesign --verify --deep --strict --verbose=1 "$APP_DIR" 2>&1 | sed 's/^/build.sh: /'
     verify_entitlements "$APP_DIR"
-    echo "build.sh: verified entitlements on $APP_DIR (audio-input + apple-events + calendars + camera)"
+    echo "build.sh: verified entitlements on $APP_DIR (audio-input + apple-events + calendars)"
   else
     codesign --force --deep --timestamp=none --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$APP_DIR"
     codesign --verify --deep --strict --verbose=1 "$APP_DIR" 2>&1 | sed 's/^/build.sh: /'

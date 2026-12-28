@@ -459,11 +459,6 @@ priv fn host_paste_perform(text: str) -> (bool, i64) needs { hex_host.PasteHost 
     (wrote && sent, cc)
 }
 
-/// Sends a clean synthetic Cmd+V keystroke (private source, tagged synthetic).
-priv fn host_paste_send_cmd_v() -> bool needs { hex_host.PasteHost } {
-    host_paste_ax_trusted() && hex_host.PasteHost.send_cmd_v() == 1
-}
-
 /// Sends a clean synthetic Return keystroke (private source, zero modifiers, tagged synthetic).
 priv fn host_paste_send_return() -> bool needs { hex_host.PasteHost } {
     if !host_paste_ax_trusted() { return false }
@@ -552,7 +547,6 @@ priv enum MeetingIndicator {
     Hidden
     Recording
     CallDetected
-    ScreenRecording
 }
 
 priv fn host_status_meeting(h: u64, indicator: MeetingIndicator) needs { hex_host.StatusHost } {
@@ -560,7 +554,6 @@ priv fn host_status_meeting(h: u64, indicator: MeetingIndicator) needs { hex_hos
         MeetingIndicator.Hidden => 0
         MeetingIndicator.Recording => 4
         MeetingIndicator.CallDetected => 5
-        MeetingIndicator.ScreenRecording => 6
     }
     if h != 0 { let _ = hex_host.StatusHost.set_mode(h, code) }
 }
@@ -587,45 +580,6 @@ priv fn host_status_set_mode(h: u64, mode: HudMode) needs { hex_host.StatusHost 
 
 priv fn host_status_close(h: u64) needs { hex_host.StatusHost } {
     if h != 0 { let _ = hex_host.StatusHost.close(h) }
-}
-
-priv enum HostAnnotBatchPoll {
-    Pending
-    Done { sheet_ok: bool, frame_ok: Vec<bool> }
-    Failed
-}
-
-priv struct HostAnnotBatchRequest {
-    video_path: str
-    spec_tsv: str
-    sheet_png: str
-    title: str
-}
-
-priv fn host_annot_batch_submit(req: HostAnnotBatchRequest) -> u64 needs { hex_host.StatusHost } {
-    hex_host.StatusHost.annot_batch_submit(req.video_path, req.spec_tsv, req.sheet_png, req.title)
-}
-
-priv fn host_annot_batch_poll(token: u64) -> HostAnnotBatchPoll needs { hex_host.StatusHost } {
-    if token == 0 { return .Failed }
-    provide { Arena } {
-        let buf: [u8] = std.slice.new<u8>(257, 0u8)
-        let rc = hex_host.StatusHost.annot_batch_poll(token, mut buf)
-        if rc == 0 { return .Pending }
-        if rc < 1 { return .Failed }
-        let n = rc.to_u64()
-        if n > buf.len() { return .Failed }
-        let sheet_ok = buf[0] != 0u8
-        let frame_ok: Vec<bool> = Vec.with_capacity(n - 1)
-        for i in 1..n {
-            frame_ok.push(buf[i] != 0u8)
-        }
-        .Done { sheet_ok, frame_ok }
-    }
-}
-
-priv fn host_annot_batch_cancel(token: u64, mode: u64) needs { hex_host.StatusHost } {
-    if token != 0 { let _ = hex_host.StatusHost.annot_batch_cancel(token, mode) }
 }
 
 priv fn host_ctl_open(path: str) -> u64 needs { hex_net.Ctl } {

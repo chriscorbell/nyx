@@ -13,7 +13,6 @@ priv enum LocalApiAction {
     Ctl { line: str, raw_json: bool },
     ListDictations { query: str, limit: u64 },
     ListMeetings { limit: u64 },
-    TriggerCapture { mode_slug: str },
     CheckUpdates,
     Restart,
 }
@@ -220,8 +219,6 @@ priv fn lapi_route_control(body: str) -> LocalApiAction {
     if command == "models.list" { return .Ctl { line: "models", raw_json: false } }
     if command == "history.clear" { return .Ctl { line: "clear-history", raw_json: false } }
     if command == "meetings.status" { return .Ctl { line: "meeting status", raw_json: false } }
-    if command == "record" { return .TriggerCapture { mode_slug: "record" } }
-    if command == "annotate" { return .TriggerCapture { mode_slug: "annotate" } }
     if command == "check_for_updates" { return .CheckUpdates }
     if command == "settings.get" {
         let .Some(key) = lapi_ctl_token(args, "key") else { return lapi_bad_argument() }
@@ -252,14 +249,6 @@ priv fn lapi_route_control(body: str) -> LocalApiAction {
         let .Some(id) = lapi_ctl_token(args, "id") else { return lapi_bad_argument() }
         return .Ctl { line: "meeting stop ${id}", raw_json: false }
     }
-    if command == "screenshot" {
-        let mode: str = "screenshot"
-        if lapi_obj_get(args, "mode") is .Some {
-            let .Some(m) = lapi_ctl_token(args, "mode") else { return lapi_bad_argument() }
-            mode = m
-        }
-        return .TriggerCapture { mode_slug: mode }
-    }
     lapi_not_found()
 }
 
@@ -285,16 +274,8 @@ priv fn local_api_route(method_and_path: str, body: str, capabilities_json: str)
     lapi_not_found()
 }
 
-priv fn local_api_capabilities_json_for(overlays: bool) -> str {
-    if overlays {
-        "{\"version\":${LOCAL_API_VERSION},\"features\":[\"dictation\",\"meetings\",\"mcp\",\"screenshots\",\"screen_recording\",\"ocr\",\"annotations\",\"router\",\"paste_picker\",\"modes\",\"history_v1\"]}"
-    } else {
-        "{\"version\":${LOCAL_API_VERSION},\"features\":[\"dictation\",\"meetings\",\"mcp\",\"router\",\"paste_picker\",\"modes\",\"history_v1\"]}"
-    }
-}
-
 priv fn local_api_capabilities_json() -> str {
-    local_api_capabilities_json_for(host_overlays_supported())
+    "{\"version\":${LOCAL_API_VERSION},\"features\":[\"dictation\",\"meetings\",\"mcp\",\"paste_picker\",\"modes\",\"history_v1\"]}"
 }
 
 priv fn lapi_parse_semver(raw: str) -> Option<(u64, u64, u64, str)> {

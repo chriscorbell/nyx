@@ -84,7 +84,7 @@ priv fn sc_add_section(mut out: Vec<ShortcutEntry>, q_low: str, section: str, it
 }
 
 /// Single-source-of-truth keyboard shortcut rows (including headers) filtered by `query` for `p`.
-priv fn shortcuts_build_entries_for(snap: SettingsSnap, cap_cfg: CaptureSettings, query: str, p: KeycapPlatform) -> Vec<ShortcutEntry> {
+priv fn shortcuts_build_entries_for(snap: SettingsSnap, query: str, p: KeycapPlatform) -> Vec<ShortcutEntry> {
     let q_low = std.text.lower(query.trim())
     let out: Vec<ShortcutEntry> = []
     let ret = p.return_word()
@@ -95,12 +95,6 @@ priv fn shortcuts_build_entries_for(snap: SettingsSnap, cap_cfg: CaptureSettings
         ("Dictate (${if snap.hotkey.mode is .Hold { "hold" } else if snap.hotkey.mode is .Tap { "tap" } else if snap.hotkey.mode is .DoubleTap { "double-tap" } else { "auto" }})", sc_bare_keys(snap.hotkey, p)),
         ("Paste last transcript (hold for picker)", sc_binding_keys(snap.paste_last_hotkey, p)),
         ("Cancel active dictation", if snap.cancel_hotkey is .Some { sc_binding_keys(snap.cancel_hotkey, p) } else if snap.cancel_uses_escape { "Esc" } else { sc_binding_keys(.None, p) }),
-        ("Capture area screenshot", sc_binding_keys(cap_cfg.area_hotkey, p)),
-        ("Capture window screenshot", sc_binding_keys(cap_cfg.window_hotkey, p)),
-        ("Capture full screen", sc_binding_keys(cap_cfg.screen_hotkey, p)),
-        ("Copy text from screen (OCR)", sc_binding_keys(cap_cfg.text_hotkey, p)),
-        ("Record screen", sc_binding_keys(cap_cfg.record_hotkey, p)),
-        ("Annotate screen", sc_binding_keys(cap_cfg.annotate_hotkey, p)),
         ("Quit ${snap.app_name}", p.primary_chord("Q")),
     ]
     sc_add_section(mut out, q_low, "Global", global)
@@ -140,8 +134,6 @@ priv fn shortcuts_build_entries_for(snap: SettingsSnap, cap_cfg: CaptureSettings
     sc_add_section(mut out, q_low, "Meetings", meet)
 
     let other: Vec<(str, str)> = [
-        ("Captures: open or copy", "${ret} / ${copy}"),
-        (if p is .Windows { "Captures: move to Recycle Bin" } else { "Captures: move to Trash" }, del),
         ("Vocabulary & Modes: next field", "Tab"),
         ("Vocabulary & Modes: add entry", ret),
         ("Vocabulary & Modes: clear / blur", "Esc"),
@@ -152,8 +144,8 @@ priv fn shortcuts_build_entries_for(snap: SettingsSnap, cap_cfg: CaptureSettings
 }
 
 /// Single-source-of-truth keyboard shortcut rows filtered by `query` for the current platform.
-priv fn shortcuts_build_entries(snap: SettingsSnap, cap_cfg: CaptureSettings, query: str) -> Vec<ShortcutEntry> {
-    shortcuts_build_entries_for(snap, cap_cfg, query, KeycapPlatform.current())
+priv fn shortcuts_build_entries(snap: SettingsSnap, query: str) -> Vec<ShortcutEntry> {
+    shortcuts_build_entries_for(snap, query, KeycapPlatform.current())
 }
 
 priv fn sc_total_height(entries: [ShortcutEntry]) -> f32 {
@@ -174,7 +166,7 @@ priv fn sc_clamp_scroll(mut s: ShortcutsSheetState, card: ui.Rect, entries: [Sho
 priv fn shortcuts_sheet_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap, ev: ui.engine.HostEvent) -> HistoryUiAction needs { ui.WindowHost } {
     if ev.kind == ui.engine.EV_QUIT { return .Close }
     let card = shortcuts_sheet_card(st.width, st.height)
-    let entries = shortcuts_build_entries(snap, st.captures.settings_data.cfg, st.shortcuts.field.value)
+    let entries = shortcuts_build_entries(snap, st.shortcuts.field.value)
     sc_clamp_scroll(mut st.shortcuts, card, entries.view_of())
 
     if ev.kind == ui.engine.EV_SCROLL {
@@ -255,7 +247,7 @@ priv fn draw_shortcuts_sheet(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     let q = st.shortcuts.field.value
     draw_modal_header(mut fb, mut tb, card, "keyboard", st.shortcuts.field, st.blink.focus(st.window_active), "Filter keyboard shortcuts…", pal.label_secondary, pal)
 
-    let entries = shortcuts_build_entries(snap, st.captures.settings_data.cfg, q)
+    let entries = shortcuts_build_entries(snap, q)
     let list_clip = ui.Rect.new(card.x + 1.0, card.y + DS_MODAL_HEADER_H + 2.0, card.w - 2.0, hex_dsp.f32_max(card.h - DS_MODAL_HEADER_H - DS_MODAL_FOOTER_H - 6.0, 0.0))
     if entries.len() == 0 {
         push_text(mut fb, mut tb, ui.Rect.new(card.x, list_clip.y + list_clip.h * 0.42, card.w, 20.0), list_clip, "No matching shortcuts", DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_tertiary)

@@ -30,60 +30,39 @@ test "Paste Last gesture distinguishes tap from hold, fires picker once, and res
     assert g.on_up() == .PasteLatest
 }
 
-test "paste picker rows merge newest first, cap by limit, and serialize escaped TSV" {
+test "paste picker rows keep newest first, cap by limit, and serialize escaped TSV" {
     let now_ms: i64 = 1_000_000_000
     let transcripts: Vec<TranscriptEntry> = []
     transcripts.push(TranscriptEntry { id: 1, created_ms: now_ms - 30_000, raw_text: "raw", final_text: "Best\tline\nend", app_bundle: "com.test", model_name: "model", duration_ms: 100, asr_ms: 20, word_count: 3 })
-    let captures: Vec<CaptureFileItem> = []
-    captures.push(CaptureFileItem { name: "shot.png", path: "/captures/shot.png", kind: CaptureKind.Screenshot, size_bytes: 123, modified_ms: (now_ms - 60_000).to_u64() })
-    let annots: Vec<DiscoveredAnnotation> = []
-    annots.push(DiscoveredAnnotation { id: "ann-1", dir: "/annot", manifest_path: "/annot/manifest.json", is_legacy: false, created_at_ms: (now_ms - 180_000).to_u64(), duration_ms: 5_000, summary: "Annot title", contact_sheet: "sheet.png", has_video: false, has_audio: false, pinned: false, destination_title: "Destination" })
+    transcripts.push(TranscriptEntry { id: 2, created_ms: now_ms - 60_000, raw_text: "", final_text: "Second", app_bundle: "", model_name: "model", duration_ms: 0, asr_ms: 0, word_count: 1 })
 
-    let rows = build_paste_picker_rows(transcripts.view_of(), captures.view_of(), annots.view_of(), now_ms, 10)
-    assert rows.len() == 3
-    assert rows[0].kind == 0 && rows[1].kind == 1 && rows[2].kind == 2
-    assert rows[0].id == "1" && rows[0].title == "Best\tline\nend"
-    assert rows[0].subtitle == "just now" && rows[0].preview_path == ""
-    assert rows[1].id == "/captures/shot.png" && rows[1].title == "shot.png"
-    assert rows[1].subtitle == "1m ago" && rows[1].preview_path == "/captures/shot.png"
-    assert rows[2].id == "ann-1" && rows[2].title == "Annot title"
-    let want_sheet = path_join("/annot", "sheet.png")
-    assert rows[2].subtitle == "3m ago" && rows[2].preview_path == want_sheet
-    assert rows[2].full_text == "Annot title"
-
-    let capped = build_paste_picker_rows(transcripts.view_of(), captures.view_of(), annots.view_of(), now_ms, 2)
-    assert capped.len() == 2 && capped[0].id == "1" && capped[1].id == "/captures/shot.png"
-    let none = build_paste_picker_rows(transcripts.view_of(), captures.view_of(), annots.view_of(), now_ms, 0)
-    assert none.len() == 0
-
+    let rows = build_paste_picker_rows(transcripts.view_of(), now_ms, 10)
+    assert rows.len() == 2
+    assert rows[0].id == "1" && rows[0].text == "Best\tline\nend" && rows[0].age == "just now"
     assert rows[0].day_label == "Today" && rows[0].raw_text == "raw"
     assert rows[0].app_name == "Test" && rows[0].stats == "0.1 s audio · Latency 20 ms"
-    assert rows[1].day_label == "Today" && rows[1].stats == "123 B"
-    assert rows[2].day_label == "Today" && rows[2].app_name == "Destination" && rows[2].stats == "5.0 s"
+    assert rows[1].id == "2" && rows[1].age == "1m ago"
 
-    let want_sheet_tsv = ppk_escape_field(want_sheet)
-    let tsv = serialize_paste_picker_rows_tsv(rows.view_of())
-    assert tsv == "0\t1\tBest\\tline\\nend\tjust now\t\tBest\\tline\\nend\tToday\traw\tTest\t0.1 s audio · Latency 20 ms\t999970000\n1\t/captures/shot.png\tshot.png\t1m ago\t/captures/shot.png\t\tToday\t\t\t123 B\t999940000\n2\tann-1\tAnnot title\t3m ago\t${want_sheet_tsv}\tAnnot title\tToday\t\tDestination\t5.0 s\t999820000\n"
+    let capped = build_paste_picker_rows(transcripts.view_of(), now_ms, 1)
+    assert capped.len() == 1 && capped[0].id == "1"
+    assert build_paste_picker_rows(transcripts.view_of(), now_ms, 0).is_empty()
+
+    let tsv = serialize_paste_picker_rows_tsv(capped.view_of())
+    assert tsv == "1\tBest\\tline\\nend\tjust now\tBest\\tline\\nend\tToday\traw\tTest\t0.1 s audio · Latency 20 ms\t999970000\n"
 }
 
-test "paste picker day labels, distinct raw text, and 6-column legacy TSV fallback" {
+test "paste picker day labels and distinct raw text" {
     let day_ms: i64 = 86_400_000
     let now_ms: i64 = 10 * day_ms + 3_600_000
     let transcripts: Vec<TranscriptEntry> = []
     transcripts.push(TranscriptEntry { id: 1, created_ms: now_ms - 60_000, raw_text: "Same text", final_text: "Same text", app_bundle: "", model_name: "m", duration_ms: 0, asr_ms: 0, word_count: 2 })
     transcripts.push(TranscriptEntry { id: 2, created_ms: now_ms - day_ms, raw_text: "um\told", final_text: "Old", app_bundle: "", model_name: "m", duration_ms: 0, asr_ms: 0, word_count: 1 })
     transcripts.push(TranscriptEntry { id: 3, created_ms: now_ms - 3 * day_ms, raw_text: "  ", final_text: "Ancient", app_bundle: "", model_name: "m", duration_ms: 0, asr_ms: 0, word_count: 1 })
-    let caps: Vec<CaptureFileItem> = []
-    let annots: Vec<DiscoveredAnnotation> = []
-    let rows = build_paste_picker_rows(transcripts.view_of(), caps.view_of(), annots.view_of(), now_ms, 10)
+    let rows = build_paste_picker_rows(transcripts.view_of(), now_ms, 10)
     assert rows.len() == 3
     assert rows[0].day_label == "Today" && rows[0].raw_text == ""
     assert rows[1].day_label == "Yesterday" && rows[1].raw_text == "um\told"
     assert rows[2].day_label == "Earlier" && rows[2].raw_text == ""
-
-    let plain: Vec<PastePickerRow> = []
-    plain.push(PastePickerRow { kind: 0, id: "9", title: "Hi", subtitle: "now", preview_path: "", full_text: "Hi" })
-    assert serialize_paste_picker_rows_tsv(plain.view_of()) == "0\t9\tHi\tnow\t\tHi\n"
 }
 
 test "vocabulary normalization, replacements, CSV and .hexwords roundtrip" {

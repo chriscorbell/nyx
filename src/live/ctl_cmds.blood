@@ -1,4 +1,4 @@
-/// Live control-socket command handlers for state, settings, models, history, shaders, and capture.
+/// Live control-socket command handlers for state, settings, models, history, and shaders.
 namespace hex
 
 priv fn ctl_asr_tag(asr: u64) -> str needs { hex_host.AsrHost } {
@@ -51,7 +51,6 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
         screen_vocab_enabled: app.settings.screen_vocab_enabled,
         ask_words_enabled: app.settings.ask_words_enabled,
         app_modes_enabled: app.settings.app_modes_enabled,
-        capture_timer_seconds: app.capture.settings.timer_seconds,
         labs: app.settings.labs,
         signature_text: app.settings.labs_texts.signature_text.clone(),
         clipboard_phrase_text: app.settings.labs_texts.clipboard_phrase_text.clone(),
@@ -75,7 +74,6 @@ priv fn ctl_get_setting(app: LiveRuntime, key: str, mut db: bsqlite.Database) ->
         else if key == "hud_motion" { app.hud.motion_preset.slug() }
         else if key == "hud_height" { "${app.hud.pill_height_pt.to_i64()}" }
         else if key == "live_words_max_width" { "${app.hud.live_words_max_width}" }
-        else if key == "capture_timer_seconds" { "${app.capture.settings.timer_seconds}" }
         else { labs_get_setting(app.settings.labs, app.settings.labs_texts, key) ?? (load_text_setting(mut db, key) ?? "") }
     "${v}\n"
 }
@@ -170,11 +168,6 @@ priv fn ctl_set_setting(
         if parse_i64_checked(canon) is .Some(h) { app.hud.pill_height_pt = clamp_pill_height(h.to_f32()) }
     } else if key == "live_words_max_width" {
         if parse_live_words_width(canon) is .Some(w) { app.hud.live_words_max_width = w }
-    } else if key == "capture_timer_seconds" {
-        if parse_u64_opt(canon) is .Some(secs) {
-            app.capture.settings.timer_seconds = secs
-            sync_captures_panel_mem(mut app)
-        }
     } else if key == "snippets" {
         app.settings.snippets = parse_snippets_setting(canon)
         app.history.snippets = parse_snippets_setting(canon)
@@ -450,64 +443,13 @@ priv fn ctl_take_48k(mut app: LiveRuntime, arm: bool, active: bool, audio_sr: u3
     }
 }
 
-priv fn ctl_capture_trigger(mut app: LiveRuntime, kind: str, mut db: bsqlite.Database) -> str
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_net.LoopbackHttp, hex_net.ServiceDiscovery, std.sys.Fs }
-{
-    if kind == "status" {
-        format_live_capture_status(app.capture)
-    } else if kind == "list" {
-        format_live_capture_list(app.capture)
-    } else if kind == "save-settings" {
-        if persist_live_capture_settings(mut app, mut db) { "ok saved\n" } else { "err sqlite save failed\n" }
-    } else if kind == "stop" {
-        if stop_live_screen_recording(mut app, false) { "ok stopping\n" } else { "err not recording\n" }
-    } else if kind == "pause" {
-        if pause_live_screen_recording(mut app, true) { "ok paused\n" } else { "err not recording\n" }
-    } else if kind == "resume" {
-        if pause_live_screen_recording(mut app, false) { "ok resumed\n" } else { "err not paused\n" }
-    } else if kind == "annotate" {
-        if std.os.linux() {
-            "err unsupported on Linux\n"
-        } else if trigger_live_annotate(mut app, host_epoch_ms().to_u64()) {
-            "ok annotate\n"
-        } else {
-            "err annotate unavailable\n"
-        }
-    } else if kind == "annotate-stop" {
-        if finish_live_annotate(mut app, false, host_epoch_ms().to_u64()) { "ok finalizing\n" } else { "err not annotating\n" }
-    } else if kind == "annotate-cancel" {
-        if finish_live_annotate(mut app, true, host_epoch_ms().to_u64()) { "ok cancelled\n" } else { "err not annotating\n" }
-    } else if kind == "annotate-status" {
-        format_live_annot_status(app.annot)
-    } else if kind == "route-status" {
-        let rdir = router_dir_for_root(capture_root_dir(app.capture))
-        let ok = router_probe_opencode(router_discover_endpoint())
-        "configured=${router_config_exists(rdir)} opencode=${ok}\n"
-    } else if kind == "route-retries" {
-        let rdir = router_dir_for_root(capture_root_dir(app.capture))
-        let items = router_list_retries(rdir)
-        "retries=${items.len()}\n"
-    } else if kind == "paste-picker" {
-        if app.paste_picker.open {
-            close_live_paste_picker(mut app.paste_picker)
-            "ok closed\n"
-        } else if open_live_paste_picker(mut app, mut db, host_epoch_ms()) {
-            "ok opened\n"
-        } else {
-            "err empty\n"
-        }
-    } else if kind == "cancel" {
-        if !(app.annot.phase is .Idle) {
-            if finish_live_annotate(mut app, true, host_epoch_ms().to_u64()) { "ok cancelled\n" } else { "err annotate busy\n" }
-        } else if cancel_live_capture(mut app) {
-            "ok cancelled\n"
-        } else {
-            "err capture busy\n"
-        }
-    } else if std.os.linux() {
-        "err unsupported on Linux\n"
+priv fn ctl_toggle_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs } {
+    if app.paste_picker.open {
+        close_live_paste_picker(mut app.paste_picker)
+        "ok closed\n"
+    } else if open_live_paste_picker(mut app, mut db, host_epoch_ms()) {
+        "ok opened\n"
     } else {
-        let mode = CaptureMode.from_slug(kind)
-        if trigger_live_capture(mut app, mode) { "ok capture=${mode.slug()}\n" } else { "err capture unavailable\n" }
+        "err empty\n"
     }
 }

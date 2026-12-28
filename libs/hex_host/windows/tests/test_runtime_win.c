@@ -533,22 +533,6 @@ static void test_displays_theme_and_self(void) {
     assert(!hx_win_supports_mica(10, 22621, true, true, true));
     printf("  theme: sys_light=%d app_dark=%d reduce_motion=%llu backdrop=%llu\n", (int)sys_light, (int)app_dark, (unsigned long long)rm, (unsigned long long)bd);
 
-    uint64_t did = 0;
-    double rc[4] = { 0 };
-    assert(hex_mac_display_rect(0, rc, 4) == 0 && hex_mac_display_rect(1, rc, 3) == 0);
-    assert(hex_mac_display_rect((uint64_t)UINT32_MAX + 1u, rc, 4) == 0);
-    assert(hex_mac_cursor_display_rect(&did, 0, rc, 4) == 0);
-    if (hex_mac_cursor_display_rect(&did, 1, rc, 4) == 1) {
-        assert(did >= 1 && rc[2] > 0.0 && rc[3] > 0.0);
-        double rc2[4] = { 0 };
-        assert(hex_mac_display_rect(did, rc2, 4) == 1);
-        assert(rc[0] == rc2[0] && rc[1] == rc2[1] && rc[2] == rc2[2] && rc[3] == rc2[3]);
-        RECT mrc = { 0 };
-        HMONITOR mon = hx_win_monitor_by_id(did, &mrc);
-        assert(mon && hx_win_monitor_id(mon, NULL) == did);
-        printf("  display: did=%llu rect=%.0f,%.0f %.0fx%.0f\n", (unsigned long long)did, rc[0], rc[1], rc[2], rc[3]);
-    }
-
     uint8_t id[64], name[64], title[64];
     int64_t meta[4] = { -1, -1, -1, -1 };
     uint64_t fm = hex_mac_win_frontmost(id, sizeof(id), name, sizeof(name), title, sizeof(title), meta, 4);

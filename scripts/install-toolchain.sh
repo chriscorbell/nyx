@@ -2,7 +2,7 @@
 # Download, SHA-256-verify, and unpack the Nyx toolchain
 # (macOS arm64, Linux x86_64, Linux arm64, Windows x86_64):
 #   - pinned Blood 0.0.25 compiler + bundled std-store from public anomalyco/blood (v0.0.25)
-#   - pinned upstream pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion,image} from public anomalyco/blood
+#   - pinned upstream pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion} from public anomalyco/blood
 #     (427981f4d5a53da52eaa1f70b75170bd23c2de46), verified against pinned SHA-256 tree digests
 #     (no GH_TOKEN required)
 #   - (on macOS arm64 and Windows x86_64) pinned transcribe.cpp sidecar static libs, downloaded
@@ -29,7 +29,6 @@ BLOOD_TAG="v${BLOOD_VER}"
 # Pinned public anomalyco/blood commit + deterministic SHA-256 tree digests.
 BLOOD_PKG_COMMIT="427981f4d5a53da52eaa1f70b75170bd23c2de46"
 PKG_TREE_SHA256="516c06b1cfc0a5f11f258635ce57ca7149e19fb54e765d656862b1b0674edd42"
-IMAGE_TREE_SHA256="f5ef9da59a269d359372a3abb02f248a8407bb8b24c973d566622fd36af3b20d"
 
 # Prebuilt transcribe.cpp tarball source (defaults to the public anomalyco/transcribe.cpp release).
 # Override with NYX_TOOLCHAIN_URL (base URL) or NYX_TOOLCHAIN_REPO + NYX_TOOLCHAIN_TAG.
@@ -259,22 +258,11 @@ unpack_pkg() {
 install_pkg_bundle() {
   local pkg_dest="$DEST/pkg"
   local pkg_stamp="$pkg_dest/.sha256"
-  local img_dest="$pkg_dest/image"
-  local img_stamp="$img_dest/.sha256"
-  local need_pkg=1
-  local need_img=1
   if [[ "$FORCE" -eq 0 && -f "$pkg_dest/abi/package.blood" && -f "$pkg_dest/objc/package.blood" \
         && -d "$pkg_dest/ui/tokens" && -f "$pkg_dest/bsqlite/fts5/fts5.blood" \
         && -f "$pkg_dest/verify/package.blood" && -f "$pkg_dest/color/package.blood" \
         && -f "$pkg_dest/gpu/package.blood" && -f "$pkg_dest/motion/package.blood" \
         && -f "$pkg_stamp" && "$(tr -d '\r' < "$pkg_stamp")" == "$PKG_TREE_SHA256" ]]; then
-    need_pkg=0
-  fi
-  if [[ "$FORCE" -eq 0 && -f "$img_dest/package.blood" \
-        && -f "$img_stamp" && "$(tr -d '\r' < "$img_stamp")" == "$IMAGE_TREE_SHA256" ]]; then
-    need_img=0
-  fi
-  if [[ "$need_pkg" -eq 0 && "$need_img" -eq 0 ]]; then
     return 0
   fi
   command -v git >/dev/null 2>&1 || {
@@ -299,45 +287,26 @@ install_pkg_bundle() {
         fetch -q --depth 1 --filter=blob:none --no-tags origin "$BLOOD_PKG_COMMIT"
     fi
 
-    if [[ "$need_pkg" -eq 1 ]]; then
-      unpack_pkg pkg/abi pkg/objc pkg/ui pkg/bsqlite pkg/verify pkg/color pkg/gpu pkg/motion
-      for p in abi objc ui bsqlite verify color gpu motion; do
-        if [[ ! -f "$unpack/pkg/$p/package.blood" ]]; then
-          printf 'install-toolchain.sh: fetched archive is missing pkg/%s/package.blood.\n' "$p" >&2
-          exit 1
-        fi
-      done
-      actual_pkg_sha="$(compute_tree_sha256 "$unpack/pkg" abi objc ui bsqlite verify color gpu motion)"
-      if [[ "$actual_pkg_sha" != "$PKG_TREE_SHA256" ]]; then
-        printf 'install-toolchain.sh: pkg/* tree SHA-256 mismatch (expected %s, got %s).\n' "$PKG_TREE_SHA256" "$actual_pkg_sha" >&2
+    unpack_pkg pkg/abi pkg/objc pkg/ui pkg/bsqlite pkg/verify pkg/color pkg/gpu pkg/motion
+    for p in abi objc ui bsqlite verify color gpu motion; do
+      if [[ ! -f "$unpack/pkg/$p/package.blood" ]]; then
+        printf 'install-toolchain.sh: fetched archive is missing pkg/%s/package.blood.\n' "$p" >&2
         exit 1
       fi
-      rm -f "$pkg_stamp"
-      for p in abi objc ui bsqlite verify color gpu motion; do
-        rm_tree_writable "$pkg_dest/$p"
-        mv "$unpack/pkg/$p" "$pkg_dest/$p"
-      done
-      printf '%s\n' "$PKG_TREE_SHA256" > "$pkg_stamp.tmp"
-      mv -f "$pkg_stamp.tmp" "$pkg_stamp"
-      printf 'Installed Blood pkg snapshot (%s) into %s\n' "$REV" "$pkg_dest" >&2
+    done
+    actual_pkg_sha="$(compute_tree_sha256 "$unpack/pkg" abi objc ui bsqlite verify color gpu motion)"
+    if [[ "$actual_pkg_sha" != "$PKG_TREE_SHA256" ]]; then
+      printf 'install-toolchain.sh: pkg/* tree SHA-256 mismatch (expected %s, got %s).\n' "$PKG_TREE_SHA256" "$actual_pkg_sha" >&2
+      exit 1
     fi
-
-    if [[ "$need_img" -eq 1 ]]; then
-      unpack_pkg pkg/image
-      if [[ ! -f "$unpack/pkg/image/package.blood" ]]; then
-        printf 'install-toolchain.sh: fetched archive is missing pkg/image/package.blood.\n' >&2
-        exit 1
-      fi
-      actual_img_sha="$(compute_tree_sha256 "$unpack/pkg" image)"
-      if [[ "$actual_img_sha" != "$IMAGE_TREE_SHA256" ]]; then
-        printf 'install-toolchain.sh: pkg/image tree SHA-256 mismatch (expected %s, got %s).\n' "$IMAGE_TREE_SHA256" "$actual_img_sha" >&2
-        exit 1
-      fi
-      printf '%s\n' "$IMAGE_TREE_SHA256" > "$unpack/pkg/image/.sha256"
-      rm_tree_writable "$img_dest"
-      mv "$unpack/pkg/image" "$img_dest"
-      printf 'Installed Blood pkg/image snapshot (%s) into %s\n' "${BLOOD_PKG_COMMIT:0:8}" "$img_dest" >&2
-    fi
+    rm -f "$pkg_stamp"
+    for p in abi objc ui bsqlite verify color gpu motion; do
+      rm_tree_writable "$pkg_dest/$p"
+      mv "$unpack/pkg/$p" "$pkg_dest/$p"
+    done
+    printf '%s\n' "$PKG_TREE_SHA256" > "$pkg_stamp.tmp"
+    mv -f "$pkg_stamp.tmp" "$pkg_stamp"
+    printf 'Installed Blood pkg snapshot (%s) into %s\n' "$REV" "$pkg_dest" >&2
   )
 }
 

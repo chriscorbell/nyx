@@ -29,7 +29,6 @@ priv fn win_paste_uses_shift(app_id: str, override_env: Option<str>) -> bool {
     win_is_shift_paste_terminal(app_id)
 }
 
-
 /// Returns `true` only when `send_return` may safely submit after a transient dictation paste.
 priv fn win_send_return_allowed(secure_input: bool, last_paste_seq: u64, cur_seq: u64) -> bool {
     !secure_input && last_paste_seq != 0 && cur_seq == last_paste_seq
@@ -156,21 +155,6 @@ pub fn win_pb_read_text(mut out: [u8]) -> u64 {
     provide { WinShim } {
         if WinShim.pb_is_secret() != 0 { return 0 }
         WinShim.pb_read_text(mut out)
-    }
-}
-
-@target(os: "windows")
-@export("hex_mac_pb_write_file")
-pub fn win_pb_write_file(path: [u8]) -> u64 {
-    if win_decode_cstr(path, WIN_PATH_MAX) is .None { return 0 }
-    provide { WinShim } {
-        if WinShim.pb_write_file(path) == 0 { return 0 }
-        if win_state_take() is .Some((box_id, st)) {
-            st.last_transient_seq = 0
-            st.last_paste_seq = 0
-            win_state_put(box_id, move st)
-        }
-        1
     }
 }
 

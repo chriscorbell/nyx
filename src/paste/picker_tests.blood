@@ -1,6 +1,4 @@
-/// Regression tests for Paste Last gesture edge handling, unified newest-item
-/// selection (dictations + captures + annotations), annotation bundle paste
-/// payloads, and unfiltered picker row resolution.
+/// Tests for the Paste Last shortcut, tapped or held, and the rows of the list that holding it opens.
 namespace hex
 
 priv fn ppt_ms(n: u64) -> u64 {
@@ -18,23 +16,6 @@ priv fn ppt_transcript(id: i64, created_ms: i64, text: str) -> TranscriptEntry {
         duration_ms: 100,
         asr_ms: 10,
         word_count: 1,
-    }
-}
-
-priv fn ppt_annot(id: str, dir: str, created_ms: u64, summary: str, sheet: str) -> DiscoveredAnnotation {
-    DiscoveredAnnotation {
-        id: id.clone(),
-        dir: dir.clone(),
-        manifest_path: "${dir}/annotation.json",
-        is_legacy: false,
-        created_at_ms: created_ms,
-        duration_ms: 2_500,
-        summary: summary.clone(),
-        contact_sheet: sheet.clone(),
-        has_video: false,
-        has_audio: false,
-        pinned: false,
-        destination_title: "",
     }
 }
 
@@ -87,104 +68,29 @@ test "PasteLastGesture.on_edge matches tap/hold and cancels on extra key, modifi
     assert !g.held
 }
 
-test "select_latest_paste_row picks newest across transcripts, annotations, captures, and memory" {
-    let now_ms: i64 = 10_000
-    let ts: Vec<TranscriptEntry> = [
-        ppt_transcript(1, 1_000, "older dictation"),
-        ppt_transcript(2, 9_000, "   "),
-    ]
-    let caps: Vec<CaptureFileItem> = []
-    let annots: Vec<DiscoveredAnnotation> = [
-        ppt_annot("ann-1", "/tmp/ann-1.hexannotation", 2_000u64, "Move button left", "contact-sheet.png"),
-    ]
-    // Newest annotation beats older transcript and skips empty transcript at 9_000.
-    let r1 = select_latest_paste_row(ts.view_of(), caps.view_of(), annots.view_of(), "", 0, now_ms)
-    assert r1 is .Some(row) && row.kind == 2 && row.id == "ann-1"
-
-    // Newer non-empty transcript beats older annotation.
-    ts.push(ppt_transcript(3, 3_000, "newer dictation"))
-    let r2 = select_latest_paste_row(ts.view_of(), caps.view_of(), annots.view_of(), "", 0, now_ms)
-    assert r2 is .Some(row) && row.kind == 0 && row.full_text == "newer dictation"
-
-    // Newer capture beats transcript.
-    caps.push(CaptureFileItem { name: "shot.png", path: "/tmp/shot.png", kind: CaptureKind.Screenshot, size_bytes: 64, modified_ms: 4_000u64 })
-    let r3 = select_latest_paste_row(ts.view_of(), caps.view_of(), annots.view_of(), "", 0, now_ms)
-    assert r3 is .Some(row) && row.kind == 1 && row.preview_path == "/tmp/shot.png"
-
-    // In-memory dictation wins when retention is disabled (newer timestamp than saved items).
-    let r4 = select_latest_paste_row(ts.view_of(), caps.view_of(), annots.view_of(), "ephemeral", 5_000, now_ms)
-    assert r4 is .Some(row) && row.kind == 0 && row.full_text == "ephemeral"
-
-    // Stale in-memory dictation does not beat a newer annotation.
-    let empty_ts: Vec<TranscriptEntry> = []
-    let empty_caps: Vec<CaptureFileItem> = []
-    let r5 = select_latest_paste_row(empty_ts.view_of(), empty_caps.view_of(), annots.view_of(), "stale", 1_500, now_ms)
-    assert r5 is .Some(row) && row.kind == 2 && row.id == "ann-1"
+test "latest_paste_text takes the newest dictation, saved or not" {
+    let ts: Vec<TranscriptEntry> = [ppt_transcript(1, 1_000, "older"), ppt_transcript(2, 3_000, "newer"), ppt_transcript(3, 9_000, "   ")]
+    assert latest_paste_text(ts.view_of(), "", 0) == .Some("newer")
+    // With history off, only the app itself remembers the last one.
+    assert latest_paste_text(ts.view_of(), "ephemeral", 5_000) == .Some("ephemeral")
+    assert latest_paste_text(ts.view_of(), "stale", 1_500) == .Some("newer")
+    let none: Vec<TranscriptEntry> = []
+    assert latest_paste_text(none.view_of(), "stale", 0) == .Some("stale")
+    assert latest_paste_text(none.view_of(), " ", 5_000) is .None
 }
 
-test "resolve_annotation_paste_payload reads summary.md and sheet instead of raw dir path" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("bh-ppt-annot-")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let root = tmp.path()
-        let bdir = "${root}/sample.hexannotation"
-        assert atst_mkdir(bdir)
-        let md = "[nyx-annotate 00:03 · App · sample]\nAlign the header.\n"
-        assert atst_write("${bdir}/summary.md", md)
-        assert atst_write("${bdir}/contact-sheet.png", "PNGDATA")
-
-        let p1 = resolve_annotation_paste_payload(bdir, "${bdir}/contact-sheet.png", "fallback")
-        assert p1.summary == md
-        assert p1.summary != bdir
-        assert p1.sheet_path == "${bdir}/contact-sheet.png"
-
-        // Missing preview_path still finds default contact-sheet.png.
-        let p2 = resolve_annotation_paste_payload(bdir, "", "fallback")
-        assert p2.summary == md && p2.sheet_path == "${bdir}/contact-sheet.png"
-
-        // Missing summary.md and manifest falls back to fallback_summary, never the raw dir.
-        let bare = "${root}/bare.hexannotation"
-        assert atst_mkdir(bare)
-        let p3 = resolve_annotation_paste_payload(bare, "", "Short spoken note")
-        assert p3.summary == "Short spoken note" && p3.sheet_path == ""
-
-        let p4 = resolve_annotation_paste_payload(bare, "", "")
-        assert p4.summary == "" && p4.sheet_path == ""
-
-        // Terminal formatting includes sheet path once alongside summary.
-        assert is_terminal_app_bundle("com.mitchellh.ghostty")
-        assert is_terminal_app_bundle("com.apple.Terminal")
-        assert is_terminal_app_bundle("WindowsTerminal.exe")
-        assert is_terminal_app_bundle("pwsh.exe")
-        assert is_terminal_app_bundle("cmd.exe")
-        assert !is_terminal_app_bundle("com.tinyspeck.slackmacgap")
-        assert !is_terminal_app_bundle("slack.exe")
-        assert ppk_join_preview_path("C:\\caps\\a", "D:\\other\\sheet.png") == "D:\\other\\sheet.png"
-        assert ppk_join_preview_path("C:\\caps\\a", "\\\\srv\\share\\sheet.png") == "\\\\srv\\share\\sheet.png"
-        assert ppk_join_preview_path("C:\\caps\\a", "sheet.png") == path_join("C:\\caps\\a", "sheet.png")
-        let term = format_annotation_terminal_text(p1)
-        assert term.starts_with("${bdir}/contact-sheet.png\n")
-        assert term.contains("Align the header.")
-    }
-}
-
-test "ppa_resolve_picked_row and ppa_native_kind preserve unfiltered row index and kind" {
-    let rows: Vec<PastePickerRow> = [
-        PastePickerRow { kind: 0, id: "1", title: "Hello", subtitle: "now", preview_path: "", full_text: "Hello", raw_text: "um hello" },
-        PastePickerRow { kind: 1, id: "/c/s.png", title: "s.png", subtitle: "1m", preview_path: "/c/s.png", full_text: "" },
-        PastePickerRow { kind: 1, id: "/c/v.mp4", title: "v.mp4", subtitle: "2m", preview_path: "/c/v.mp4", full_text: "" },
-        PastePickerRow { kind: 2, id: "ann-9", title: "Fix rim", subtitle: "3m", preview_path: "/a/ann-9/contact-sheet.png", full_text: "Fix rim" },
-    ]
-    assert ppa_native_kind(rows[0]) == 0u64
-    assert ppa_native_kind(rows[1]) == 1u64
-    assert ppa_native_kind(rows[2]) == 2u64
-    assert ppa_native_kind(rows[3]) == 3u64
-
-    let aids: Vec<str> = ["ann-9"]
-    let adirs: Vec<str> = ["/a/ann-9"]
-    // Suppose the native picker filtered to Annotations (visual row 0 -> origIdx 3).
-    let picked = ppa_resolve_picked_row(rows.view_of(), aids.view_of(), adirs.view_of(), 3u64)
-    assert picked is .Some(r) && r.kind == 2 && r.path == "/a/ann-9" && r.preview_path == "/a/ann-9/contact-sheet.png" && r.text == "Fix rim"
-    assert ppa_resolve_picked_row(rows.view_of(), aids.view_of(), adirs.view_of(), 4u64) is .None
-    assert ppa_resolve_picked_row(rows.view_of(), aids.view_of(), adirs.view_of(), std.u64.MAX) is .None
+test "paste list rows are newest first, and the native lists get one escaped line each" {
+    let ts: Vec<TranscriptEntry> = [ppt_transcript(1, 1_000, "older"), ppt_transcript(2, 3_000, "two\nlines"), ppt_transcript(3, 2_000, "middle")]
+    ts[1].raw_text = "um two lines"
+    ts[2].raw_text = "middle"
+    let rows = build_paste_picker_rows(ts.view_of(), 10_000, 2)
+    assert rows.len() == 2 && rows[0].id == "2" && rows[1].id == "3"
+    assert rows[0].raw_text == "um two lines" && rows[1].raw_text == ""
+    let tsv = serialize_paste_picker_rows_tsv(rows.view_of())
+    let lines = tsv.split("\n")
+    assert lines.len() == 3 && lines[2] == ""
+    let cols = lines[0].split("\t")
+    assert cols.len() == 9
+    assert cols[0] == "2" && cols[1] == "two\\nlines" && cols[3] == cols[1]
+    assert cols[5] == "um two lines" && cols[8] == "3000"
 }

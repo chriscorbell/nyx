@@ -32,11 +32,6 @@ priv fn path_is_win_drive_at(s: str, i: u64) -> bool {
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-/// True for POSIX-rooted (`/...`) or fully qualified Windows (`C:\...`, `C:/...`, UNC) paths.
-priv fn path_is_any_abs(path: str) -> bool {
-    path.starts_with("/") || std.path.is_fully_qualified_win(path)
-}
-
 /// Returns the parent directory of `path` using the host path flavor (empty if none).
 priv fn path_dirname(path: str) -> str {
     let flavor = std.path.host_flavor()
@@ -65,27 +60,6 @@ priv fn path_eq_in(flavor: std.path.PathFlavor, a: str, b: str) -> bool {
 /// Compares two paths after lexical normalization for the host OS.
 priv fn path_eq(a: str, b: str) -> bool {
     path_eq_in(std.path.host_flavor(), a, b)
-}
-
-/// Strips trailing host separators and `<sep>.` segments while preserving filesystem roots.
-priv fn path_strip_trailing_dots(path: str) -> str {
-    let flavor = std.path.host_flavor()
-    let cur = std.path.trim_dir_in(flavor, path)
-    loop {
-        let n = cur.len()
-        if n < 2 || cur.byte(n - 1) != '.' { break }
-        let prev = cur.byte(n - 2)
-        let is_sep = if flavor is .Windows && std.path.win_is_verbatim_path(cur) {
-            prev == '\\'
-        } else {
-            std.path.is_sep_in(flavor, prev)
-        }
-        if !is_sep { break }
-        let next = std.path.trim_dir_in(flavor, cur[0..(n - 1)].clone())
-        if next.len() >= n { break }
-        cur = move next
-    }
-    cur
 }
 
 priv fn parse_u64_opt(s: str) -> Option<u64> {

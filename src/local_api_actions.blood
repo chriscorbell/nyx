@@ -14,7 +14,7 @@ priv fn laa_manifest_path_for_db(db_path: str) -> str {
 }
 
 priv fn init_live_local_api(db_path: str) -> LiveLocalApiRuntime needs { hex_net.LocalApi, std.sys.Fs } {
-    let dir = capture_strip_trailing_slashes(path_dirname(db_path))
+    let dir = std.path.trim_dir_in(std.path.host_flavor(), path_dirname(db_path))
     if dir.len() == 0 { return LiveLocalApiRuntime {} }
     let _ = try {
         std.sys.Fs.make_dir_all(dir)?
@@ -76,7 +76,7 @@ priv fn local_api_should_continue(port: u64, running: bool, processed: u64) -> b
 }
 
 priv fn step_live_local_api(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database, mut events: Vec<Event>)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_net.LocalApi, hex_net.LoopbackHttp, hex_net.ServiceDiscovery, std.sys.Fs, std.sys.Stdio, hex_host.StatusHost }
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_net.LocalApi, std.sys.Fs, std.sys.Stdio, hex_host.StatusHost }
 {
     let processed: u64 = 0
     while local_api_should_continue(app.local_api.port, app.running, processed) {
@@ -122,27 +122,6 @@ priv fn step_live_local_api(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.D
                 let items = meeting_list_all(app.meetings.meetings_root, active_id)
                 if items.len() > limit { items.truncate(limit) }
                 let _ = host_local_api_respond(req_id, 200, "application/json", format_meetings_v1_json(items.view_of()))
-            }
-            LocalApiAction.TriggerCapture { mode_slug } => {
-                if !app.running || app.quit_requested {
-                    let _ = host_local_api_respond(req_id, 400, "application/json", "{\"ok\":false,\"error\":\"shutting down\"}")
-                    continue
-                }
-                let t = std.text.lower(mode_slug.trim())
-                if t == "annotate" {
-                    let ok = trigger_live_annotate(mut app, host_epoch_ms().to_u64())
-                    let body = if ok { "{\"ok\":true,\"mode\":\"annotate\"}" } else { "{\"ok\":false,\"error\":\"capture unavailable\"}" }
-                    let _ = host_local_api_respond(req_id, if ok { 200 } else { 400 }, "application/json", body)
-                } else {
-                    match CaptureMode.try_from_slug(mode_slug) {
-                        .None => { let _ = host_local_api_respond(req_id, 400, "application/json", "{\"ok\":false,\"error\":\"unknown capture mode\"}") }
-                        .Some(cm) => {
-                            let ok = trigger_live_capture(mut app, cm)
-                            let body = if ok { "{\"ok\":true,\"mode\":\"${cm.slug()}\"}" } else { "{\"ok\":false,\"error\":\"capture unavailable\"}" }
-                            let _ = host_local_api_respond(req_id, if ok { 200 } else { 400 }, "application/json", body)
-                        }
-                    }
-                }
             }
             LocalApiAction.CheckUpdates => {
                 let (_, st, jbody) = laa_check_staged_release(laa_manifest_path_for_db(app.settings.db_path), host_app_version())

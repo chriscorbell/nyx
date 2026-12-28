@@ -327,7 +327,7 @@ test "a new Theme choice glides its thumb instead of jumping" {
     assert st.anim.theme_mode.x == 2.0
 }
 
-test "tab switches reuse loaded Meetings and Captures lists and keep the Appearance stage seeded" {
+test "tab switches reuse the loaded Meetings list and keep the Appearance stage seeded" {
     let st = HistoryUiState.new()
     let _ = set_tab(mut st, .Meetings)
     assert st.meetings.needs_refresh && st.dirty && !companion_needs_tab_scan(st)
@@ -335,15 +335,11 @@ test "tab switches reuse loaded Meetings and Captures lists and keep the Appeara
     assert companion_needs_tab_scan(st)
     st.meetings.needs_refresh = false
     st.meetings.loaded_once = true
-    let _ = set_tab(mut st, .Captures)
-    st.captures.needs_refresh = false
-    st.captures.loaded_once = true
     st.appearance.seeded = true
     let _ = set_tab(mut st, .AppIcon)
     let _ = set_tab(mut st, .Meetings)
     assert !st.meetings.needs_refresh
-    let _ = set_tab(mut st, .Captures)
-    assert !st.captures.needs_refresh && st.appearance.seeded
+    assert st.appearance.seeded
     st.dirty = false
     assert !companion_needs_tab_scan(st)
 }

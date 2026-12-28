@@ -1,6 +1,5 @@
-// Windows Media Foundation audio decode (16 kHz mono PCM16 WAV), video frame
-// extraction (RGB32 + WIC PNG), and OLE IDropTarget companion file-drop bridge.
-// Mirrors file_drop_mac.m, meeting_mac.m (decode), and annot_media_mac.m (extract_frame).
+// Windows Media Foundation audio decode (16 kHz mono PCM16 WAV) and OLE IDropTarget
+// companion file-drop bridge. Mirrors file_drop_mac.m and meeting_mac.m (decode).
 
 #include "win_util.h"
 #include <ole2.h>
@@ -11,7 +10,6 @@
 #include <mftransform.h>
 #include <mferror.h>
 #include <wmcodecdsp.h>
-#include <wincodec.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,10 +20,8 @@ static const GUID kMed_GUID_NULL    = {0x00000000, 0x0000, 0x0000, {0x00, 0x00, 
 static const GUID kMed_IID_IUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const GUID kMed_IID_DropTgt  = {0x00000122, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const GUID kMed_MT_Audio     = {0x73647561, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
-static const GUID kMed_MT_Video     = {0x73646976, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 static const GUID kMed_Fmt_PCM      = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 static const GUID kMed_Fmt_Float    = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
-static const GUID kMed_Fmt_RGB32    = {0x00000016, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 static const GUID kMed_K_Major      = {0x48eba18e, 0xf8c9, 0x4687, {0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f}};
 static const GUID kMed_K_Sub        = {0xf7e34c9a, 0x42e8, 0x4714, {0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5}};
 static const GUID kMed_K_Ch         = {0x37e48bf5, 0x645e, 0x4c5b, {0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a}};
@@ -33,25 +29,16 @@ static const GUID kMed_K_Rate       = {0x5faeeae7, 0x0290, 0x4c31, {0x9e, 0x8a, 
 static const GUID kMed_K_Bits       = {0xf2deb57f, 0x40fa, 0x4764, {0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69}};
 static const GUID kMed_K_Align      = {0x322de230, 0x9eeb, 0x43bd, {0xab, 0x7a, 0xff, 0x41, 0x22, 0x51, 0x54, 0x1d}};
 static const GUID kMed_K_AvgBps     = {0x1aab75c8, 0xcfef, 0x451c, {0xab, 0x95, 0xac, 0x03, 0x4b, 0x8e, 0x17, 0x31}};
-static const GUID kMed_K_FrameSz    = {0x1652c33d, 0xd6b2, 0x4012, {0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d}};
-static const GUID kMed_K_Stride     = {0x644b4e48, 0x1e02, 0x4516, {0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6}};
 static const GUID kMed_K_Duration   = {0x6c990d33, 0xbb8e, 0x477a, {0x85, 0x98, 0x0d, 0x5d, 0x96, 0xfc, 0xd8, 0x8a}};
-static const GUID kMed_K_VidProc    = {0xfb394f3d, 0xccf1, 0x42ee, {0xbb, 0xb3, 0xf9, 0xb8, 0x45, 0xd5, 0x68, 0x1d}};
 static const GUID kMed_CLSID_Resamp = {0xf447b69e, 0x1884, 0x4a7e, {0x80, 0x55, 0x34, 0x6f, 0x74, 0xd6, 0xed, 0xb3}};
 static const GUID kMed_IID_MFT      = {0xbf94c121, 0x5b05, 0x4e6f, {0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d}};
 static const GUID kMed_IID_ResProps = {0xe7e9984f, 0xf09f, 0x4da4, {0x90, 0x3f, 0x6e, 0x2e, 0x0e, 0xfe, 0x56, 0xb5}};
-static const GUID kMed_CLSID_WIC    = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
-static const GUID kMed_IID_WIC      = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
-static const GUID kMed_WIC_PNG      = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-// RGB32 (X8R8G8B8) leaves alpha undefined/zero; 32bppBGR writes opaque PNGs.
-static const GUID kMed_WIC_32BGR    = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0e}};
 
 enum { HX_MED_MAX_PATH = 4096, HX_MED_STAGE_CAP = 4160, HX_MED_DROP_MAX = 64, HX_MED_WAV_HDR = 44 };
 enum { HX_MED_CANCELLED = 0, HX_MED_OK = 2, HX_MED_ERR = 3, HX_MED_TOO_LARGE = 4 };
 #define HX_MED_SYNC_MAX_SEC 43200ULL
 #define HX_MED_DROP_MAX_SEC 14400ULL
 #define HX_MED_DROP_MAX_WAV (14400ULL * 32000ULL + 65536ULL)
-#define HX_MED_MAX_PNG      (128ULL * 1024ULL * 1024ULL)
 #define HX_MED_BAD_ATTRS    (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)
 
 typedef struct { IDropTarget iface; LONG refs; bool accept; } HxMedDropTarget;
@@ -403,119 +390,6 @@ uint64_t hex_mac_audio_decode_poll(uint64_t *out_job_id, uint64_t cap) {
     else if (g_med_dec_busy) { st = 1u; jid = g_med_dec_job; }
     else jid = 0;
     ReleaseSRWLockExclusive(&g_med_mu); out_job_id[0] = jid; return st;
-}
-
-// ---- Video frame extraction (IMFSourceReader RGB32 + WIC PNG) ----
-static bool med_encode_png(const uint8_t *px, UINT32 w, UINT32 h, UINT32 dw, UINT32 dh, const wchar_t *out_w) {
-    if ((uint64_t)w * 4u * (uint64_t)h > UINT32_MAX) return false;
-    IWICImagingFactory *fac = NULL; IWICBitmap *bmp = NULL; IWICBitmapScaler *sc = NULL;
-    IStream *mem = NULL; IWICBitmapEncoder *enc = NULL; IWICBitmapFrameEncode *fr = NULL;
-    bool ok = false;
-    if (FAILED(CoCreateInstance(&kMed_CLSID_WIC, NULL, CLSCTX_INPROC_SERVER, &kMed_IID_WIC, (void **)&fac)) || !fac ||
-        FAILED(IWICImagingFactory_CreateBitmapFromMemory(fac, w, h, &kMed_WIC_32BGR, w * 4u, w * 4u * h, (BYTE *)px, &bmp)) || !bmp)
-        goto done;
-    IWICBitmapSource *src = (IWICBitmapSource *)bmp;
-    if (dw != w || dh != h) {
-        if (FAILED(IWICImagingFactory_CreateBitmapScaler(fac, &sc)) || !sc ||
-            FAILED(IWICBitmapScaler_Initialize(sc, src, dw, dh, WICBitmapInterpolationModeFant))) goto done;
-        src = (IWICBitmapSource *)sc;
-    }
-    WICPixelFormatGUID pf = kMed_WIC_32BGR;
-    STATSTG st; HGLOBAL hg = NULL;
-    if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &mem)) || !mem ||
-        FAILED(IWICImagingFactory_CreateEncoder(fac, &kMed_WIC_PNG, NULL, &enc)) || !enc ||
-        FAILED(IWICBitmapEncoder_Initialize(enc, mem, WICBitmapEncoderNoCache)) ||
-        FAILED(IWICBitmapEncoder_CreateNewFrame(enc, &fr, NULL)) || !fr ||
-        FAILED(IWICBitmapFrameEncode_Initialize(fr, NULL)) || FAILED(IWICBitmapFrameEncode_SetSize(fr, dw, dh)) ||
-        FAILED(IWICBitmapFrameEncode_SetPixelFormat(fr, &pf)) || FAILED(IWICBitmapFrameEncode_WriteSource(fr, src, NULL)) ||
-        FAILED(IWICBitmapFrameEncode_Commit(fr)) || FAILED(IWICBitmapEncoder_Commit(enc)) ||
-        FAILED(IStream_Stat(mem, &st, STATFLAG_NONAME)) || !st.cbSize.QuadPart ||
-        st.cbSize.QuadPart > HX_MED_MAX_PNG || FAILED(GetHGlobalFromStream(mem, &hg)) || !hg) goto done;
-    const uint8_t *raw = (const uint8_t *)GlobalLock(hg);
-    wchar_t *tw = raw ? (wchar_t *)calloc(HX_MED_STAGE_CAP, sizeof(wchar_t)) : NULL;
-    if (tw) {
-        HANDLE fh = med_open_stage(out_w, tw, HX_MED_STAGE_CAP);
-        if (fh != INVALID_HANDLE_VALUE) {
-            bool wrote = med_write_all(fh, raw, (size_t)st.cbSize.QuadPart);
-            CloseHandle(fh);
-            if (wrote && med_publish(tw, out_w)) ok = true; else DeleteFileW(tw);
-        }
-        free(tw);
-    }
-    if (raw) GlobalUnlock(hg);
-done:
-    med_rel(fr); med_rel(enc); med_rel(mem); med_rel(sc); med_rel(bmp); med_rel(fac);
-    return ok;
-}
-
-uint64_t hex_mac_annot_extract_frame(const uint8_t *video_path, uint64_t vp_len, uint64_t seek_ms,
-                                     uint64_t max_width, const uint8_t *out_png, uint64_t op_len) {
-    if (seek_ms > (uint64_t)(INT64_MAX / 10000)) return 0;
-    wchar_t *vw = med_to_wide(video_path, vp_len), *ow = med_to_wide(out_png, op_len);
-    bool uninit = false;
-    if (!vw || !ow || !med_valid_in(vw, true) || med_bad_out(ow) || !med_enter_mf(&uninit)) {
-        free(vw); free(ow); return 0;
-    }
-    const DWORD stream = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-    IMFAttributes *attrs = NULL; IMFSourceReader *rd = NULL; IMFMediaType *req = NULL, *cur = NULL;
-    IMFSample *best = NULL; IMFMediaBuffer *buf = NULL; uint8_t *td = NULL;
-    uint64_t ok = 0;
-
-    if (FAILED(MFCreateAttributes(&attrs, 1)) || !attrs) goto done;
-    (void)IMFAttributes_SetUINT32(attrs, &kMed_K_VidProc, TRUE);
-    if (FAILED(MFCreateSourceReaderFromURL(vw, attrs, &rd)) || !rd ||
-        FAILED(IMFSourceReader_SetStreamSelection(rd, (DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE)) ||
-        FAILED(IMFSourceReader_SetStreamSelection(rd, stream, TRUE)) ||
-        FAILED(MFCreateMediaType(&req)) || !req) goto done;
-    (void)IMFMediaType_SetGUID(req, &kMed_K_Major, &kMed_MT_Video);
-    (void)IMFMediaType_SetGUID(req, &kMed_K_Sub, &kMed_Fmt_RGB32);
-    if (FAILED(IMFSourceReader_SetCurrentMediaType(rd, stream, NULL, req))) goto done;
-
-    LONGLONG target = (LONGLONG)(seek_ms * 10000ULL);
-    if (seek_ms > 0) {
-        PROPVARIANT pv; PropVariantInit(&pv); pv.vt = VT_I8; pv.hVal.QuadPart = target;
-        HRESULT shr = IMFSourceReader_SetCurrentPosition(rd, &kMed_GUID_NULL, &pv);
-        PropVariantClear(&pv);
-        if (FAILED(shr)) goto done;
-    }
-    for (int i = 0; i < 300; i++) {
-        DWORD flags = 0; LONGLONG ts = 0; IMFSample *s = NULL;
-        if (FAILED(IMFSourceReader_ReadSample(rd, stream, 0, NULL, &flags, &ts, &s)) || (flags & MF_SOURCE_READERF_ERROR)) {
-            med_rel(s); break;
-        }
-        if (s) { med_rel(best); best = s; if (!seek_ms || ts + 500000LL >= target) break; }
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
-    }
-    UINT64 fs = 0;
-    if (!best || FAILED(IMFSourceReader_GetCurrentMediaType(rd, stream, &cur)) || !cur ||
-        FAILED(IMFMediaType_GetUINT64(cur, &kMed_K_FrameSz, &fs))) goto done;
-    UINT32 w = (UINT32)(fs >> 32), h = (UINT32)(fs & 0xFFFFFFFFu), raw_st = 0;
-    if (!w || !h || w > 16384u || h > 16384u) goto done;
-    LONG stride = 0;
-    if (SUCCEEDED(IMFMediaType_GetUINT32(cur, &kMed_K_Stride, &raw_st))) stride = (LONG)(INT32)raw_st;
-    else if (FAILED(MFGetStrideForBitmapInfoHeader(22u, w, &stride))) stride = (LONG)(w * 4u);
-    size_t row = (size_t)w * 4u, abs_st = stride < 0 ? (size_t)(-(int64_t)stride) : (size_t)stride;
-    if (abs_st < row || (uint64_t)row * h > 512ULL * 1024ULL * 1024ULL) goto done;
-
-    BYTE *ptr = NULL; DWORD blen = 0;
-    if (FAILED(IMFSample_ConvertToContiguousBuffer(best, &buf)) || !buf || FAILED(IMFMediaBuffer_Lock(buf, &ptr, NULL, &blen)))
-        goto done;
-    if ((uint64_t)blen >= (uint64_t)abs_st * (h - 1u) + row && (td = (uint8_t *)malloc(row * h)) != NULL) {
-        for (UINT32 y = 0; y < h; y++)
-            memcpy(td + (size_t)y * row, ptr + (size_t)(stride < 0 ? h - 1u - y : y) * abs_st, row);
-    }
-    (void)IMFMediaBuffer_Unlock(buf);
-    if (!td) goto done;
-    UINT32 dw = w, dh = h;
-    if (max_width && (w > max_width || h > max_width)) {
-        UINT32 me = w > h ? w : h;
-        dw = (UINT32)(((uint64_t)w * max_width + me / 2u) / me); if (!dw) dw = 1;
-        dh = (UINT32)(((uint64_t)h * max_width + me / 2u) / me); if (!dh) dh = 1;
-    }
-    if (med_encode_png(td, w, h, dw, dh, ow)) ok = 1u;
-done:
-    free(td); med_rel(buf); med_rel(best); med_rel(cur); med_rel(req); med_rel(rd); med_rel(attrs);
-    if (uninit) CoUninitialize(); free(vw); free(ow); return ok;
 }
 
 // ---- OLE IDropTarget companion-window file drop ----
