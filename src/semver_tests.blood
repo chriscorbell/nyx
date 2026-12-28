@@ -1,0 +1,13 @@
+namespace hex
+
+test "compare_semver orders releases and prereleases, and refuses malformed versions" {
+    assert compare_semver("0.2.0", "0.1.0") == .Some(1)
+    assert compare_semver("0.1.0", "0.2.0") == .Some(-1)
+    assert compare_semver("0.2.0", "0.2.0") == .Some(0)
+    assert compare_semver("v1.2.3", "1.2.3-beta") == .Some(1)
+    assert compare_semver("", "0.1.0") == .None
+    assert compare_semver("nope", "0.1.0") == .None
+    assert compare_semver("1.0.0-rc.10", "1.0.0-rc.2") == .Some(1)
+    assert compare_semver("1.2.3-", "1.2.3") == .None
+    assert compare_semver("1.2.3+", "1.2.3") == .None
+}

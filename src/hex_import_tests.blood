@@ -650,7 +650,7 @@ test "live hex import handles history-only, combined without pruning, and idempo
         // 1. history.json-only import succeeds and refreshes history state.
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        let app = lapi_new_live_app(mut db, home)
+        let app = new_test_app(mut db, home)
         assert !app.settings.hex_import_available
         let evs: Vec<Event> = []
         apply_history_action(mut app, .ImportFromHex, 0, mut db, mut evs)
@@ -671,7 +671,7 @@ test "live hex import handles history-only, combined without pruning, and idempo
         defer { bsqlite.Database.close(move db2) }
         let old_ms = host_epoch_ms() - 30 * 86_400_000
         let _ = history_record(mut db2, HistoryInsert { created_ms: old_ms, raw_text: "old", final_text: "Old.", app_bundle: "com.example", model_name: "parakeet", duration_ms: 400, asr_ms: 10 })?
-        let app2 = lapi_new_live_app(mut db2, home)
+        let app2 = new_test_app(mut db2, home)
         apply_history_action(mut app2, .ImportFromHex, 0, mut db2, mut evs)
         assert !app2.settings.keep_mic_open && !app2.audio.keep_mic_open && !app2.settings.hud_visible
         assert app2.settings.retention is .Forever && history_get_setting(mut db2, "history_retention")? is .None

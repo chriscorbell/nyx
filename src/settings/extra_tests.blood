@@ -239,7 +239,7 @@ test "keep_mic_open defaults true, round-trips, gates idle close, and opens on S
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        let app = lapi_new_live_app(mut db, tmp.path())
+        let app = new_test_app(mut db, tmp.path())
         assert app.settings.keep_mic_open && ctl_get_setting(app, "keep_mic_open", mut db) == "1\n"
         let reload = false
         assert ctl_set_setting(mut app, "keep_mic_open", "off", false, 0, mut db, mut reload) == "ok keep_mic_open=0\n"
@@ -289,7 +289,7 @@ test "hud_visible defaults true, Off collapses Appearance and preserves live_pre
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        let app = lapi_new_live_app(mut db, tmp.path())
+        let app = new_test_app(mut db, tmp.path())
         assert app.settings.hud_visible && ctl_get_setting(app, "hud_visible", mut db) == "1\n"
         let evs: Vec<Event> = []
         apply_history_action(mut app, .SetHudStyle { index: 0 }, 0, mut db, mut evs)
@@ -498,7 +498,7 @@ test "show_dock_icon defaults true, validates, gates row to macOS cap, persists,
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        let app = lapi_new_live_app(mut db, tmp.path())
+        let app = new_test_app(mut db, tmp.path())
         assert app.settings.show_dock_icon && ctl_get_setting(app, "show_dock_icon", mut db) == "1\n"
         assert ctl_format_state_or_settings_json(app, 0, 0, false).contains("\"show_dock_icon\":true")
 
@@ -571,7 +571,7 @@ test "cancel_hotkey 3-state parse, format, shortcuts sheet, DB round-trip, and l
         let db_path = "${tmp.path()}/h.sqlite"
 
         // Unset in DB -> Esc default.
-        let app = lapi_new_live_app(mut db, tmp.path())
+        let app = new_test_app(mut db, tmp.path())
         assert app.settings.cancel_binding is .None && app.settings.cancel_uses_escape && app.settings.matcher.escape_cancels
         assert ctl_get_setting(app, "cancel_hotkey", mut db) == "esc\n"
         assert ctl_format_state_or_settings_json(app, 0, 0, false).contains("\"cancel_hotkey\":\"esc\"")

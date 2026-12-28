@@ -6,7 +6,7 @@ Native, local-only dictation and meeting notes written in **Blood**, for Macs wi
 
 - **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and released builds checking for a new version of Nyx.
 - **Say it better, meaning first.** The goal is to rewrite for clarity by default, within one to two seconds. Post-processing never changes a name, number, date, negation or commitment. When a check fails or a model is late, paste the simpler text.
-- **Dictation and meetings, English only.** Don't build on dropped audio files, pressing Return after a paste, voice commands, or scripts with the local API: they are being removed. The roadmap lists what isn't planned.
+- **Dictation and meetings, English only.** Screen captures, dropped audio files, pressing Return after a paste, voice commands, snippets, and scripts with the local API came from Hex and were removed on purpose: don't bring them back with a pick. The roadmap lists what isn't planned.
 - **Ask before learning.** Nyx may read the current window and notice fixes after a paste, but adds a word only after a yes.
 - **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so changes picked from upstream apply cleanly. Everything a user can see says Nyx.
 - **Pick from upstream, don't merge it.** Bring over single changes that help, through `scripts/sync-upstream.sh --no-merge` and `git cherry-pick -m 1 upstream-nyx` as the roadmap describes. Never merge or pick from `upstream/blood` directly, because the script renames its tree first.
@@ -41,7 +41,7 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 
 - **`libs/hex_dsp/` (pure Blood, `caps: [.Scheduler]`, cross-platform):** zero OS dependencies (only `.Scheduler` for `PoolTasks`; no FS/Net/Env/Process), `@budget(max_heap_allocs: 0)` on hot paths, `std.simd.f32x4`, `@repr(C, nopad) @derive(abi.C)` C-ABI exports (`hex_dsp.h`, `--emit cdylib`). Owns SPSC ring framing, DC-removed level/peak meters, adaptive noise-floor pause segmentation, resampling to 16 kHz mono, and pure-Blood NeMo log-Mel spectrogram.
 - **`libs/hex_asr/` (pure Blood, `caps: []`):** ASR worker, job queue, cancellation, coalescing, and vocabulary; callers supply `AsrEngine`. `libs/hex_host/asr_bridge.blood` adapts it to `transcribe.cpp`.
-- **`libs/hex_net/` (pure Blood, `caps: []`):** loopback-only control socket, local API, and HTTP client/server services. Only `cmd/hex` provides `hex_net.Live`.
+- **`libs/hex_net/` (pure Blood, `caps: []`):** loopback-only control socket and HTTP client. Only `cmd/hex` provides `hex_net.Live`.
 - **`libs/hex_host/` (thin OS shims):** per-OS host bridges (`mac/` via `pkg/objc` + ObjC, `linux/`, `windows/`) compiled with `-Wall -Wextra -Werror`. Zero business logic.
 - **`src/polish/` (writing model):** rewrites a dictation so it reads as if it had been typed with care. Holds the
   tested models (`catalog.blood`), prompt, meaning check (`guard.blood`, `words.blood`), the second try when that check

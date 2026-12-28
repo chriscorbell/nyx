@@ -148,7 +148,7 @@ test "history_analytics matches full scan across all mutations" {
     }
 }
 
-test "history_analytics migrates legacy DB and falls back on readonly" {
+test "history_analytics rebuilds missing totals when an older history opens" {
     provide { std.sys.Host } {
         let dir = ".blood/perf-wave-history-mig"
         let db_path = "${dir}/history.sqlite"
@@ -178,13 +178,6 @@ test "history_analytics migrates legacy DB and falls back on readonly" {
             let _ = db.exec("DROP TABLE IF EXISTS transcript_stats")?
         }
         {
-            let ro = history_open_readonly(db_path)?
-            defer { bsqlite.Database.close(move ro) }
-            pw_assert_analytics_match(mut ro, 45)?
-            let tbl = ro.query("SELECT name FROM sqlite_schema WHERE type='table' AND name='transcript_stats'")?
-            assert tbl.len() == 0
-        }
-        {
             let db = history_open(db_path)?
             defer { bsqlite.Database.close(move db) }
             let sr = db.query("SELECT total_dictations, total_words, total_audio_ms, total_audio_bytes FROM transcript_stats WHERE id = 1")?
@@ -193,11 +186,6 @@ test "history_analytics migrates legacy DB and falls back on readonly" {
             let _ = history_record(mut db, HistoryInsert { created_ms: 3_000, raw_text: "third", final_text: "third", app_bundle: "app", model_name: "m", duration_ms: 500, asr_ms: 5 })?
             pw_assert_analytics_match(mut db, 45)?
             let _ = db.exec("DELETE FROM transcript_stats")?
-        }
-        {
-            let ro = history_open_readonly(db_path)?
-            defer { bsqlite.Database.close(move ro) }
-            pw_assert_analytics_match(mut ro, 45)?
         }
         {
             let db = history_open(db_path)?
@@ -583,15 +571,6 @@ test "pending paste promotion respects PasteGate 80 ms settle window" {
     head = .None
     advance_pending_paste(mut head, mut q, gate, due2)
     assert head is .Some(h3) && h3.text == "third" && h3.due_ns == due2 + DEFAULT_SETTLE_WINDOW_NS
-}
-
-test "host_loopback_http_poll returns Failed for unknown tokens" {
-    provide { std.sys.Host, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.LoopbackHttpLive } {
-        let r0 = host_loopback_http_poll(0)
-        let r1 = host_loopback_http_poll(999_999)
-        assert r0 is AsyncHttpPoll.Failed
-        assert r1 is AsyncHttpPoll.Failed
-    }
 }
 
 test "dictation machine: next_deadline_ns tracks ReleaseTail, Finalizing, and Error" {

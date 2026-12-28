@@ -2,7 +2,6 @@
 /// - Bundle metadata (`hex_mac_bundle_{short_version,id,path,executable_path}`)
 /// - Workspace & pasteboard (`hex_mac_frontmost_app_name`, `hex_mac_activate_bundle`, `hex_mac_pb_read_text`)
 /// - Coalesced async `SMAppService` login item (`hex_mac_login_item_{status,set}`)
-/// - Exclusive file write (`hex_mac_write_file_excl` via `std.sys.Fs` `OpenHow.CreateNew`)
 ///
 /// Every entry is `@target(os: "macos") @export("hex_mac_...")` with no `needs`, so `std.Unsafe`
 /// and `pkg/objc` layers stay sealed inside `hex_host`, `src/` service signatures stay unchanged,
@@ -599,16 +598,6 @@ pub fn mac_login_item_set(enable: u64) -> u64 {
             }
         }
         1
-    }
-}
-
-// ---- Pilot #4: Exclusive file write (`file_drop_mac.m`) ----
-
-@target(os: "macos")
-@export("hex_mac_write_file_excl")
-pub fn mac_write_file_excl(path: [u8], data: [u8], max_bytes: u64) -> u64 {
-    provide { std.sys.SystemFs } {
-        write_file_excl_fs(path, data, max_bytes)
     }
 }
 

@@ -3,8 +3,7 @@
 namespace hex_net
 
 /// UI-thread wake hook invoked from `hex_net` background threads whenever a control-socket
-/// client becomes readable, a Local API request is queued, or an async loopback HTTP request
-/// finishes.
+/// client becomes readable.
 ///
 /// Providers must be **stateless** `shareable` layers (for example forwarding to a
 /// `shareable extern service` wrapping the OS run-loop wake), because Blood `0.0.23` forbids
@@ -18,10 +17,10 @@ pub layer WakeNoop: Wake {
     fn wake() {}
 }
 
-/// Combined live provider for every `hex_net` service (`Ctl`, `LocalApi`, and `LoopbackHttp`).
+/// Combined live provider for every `hex_net` service (`Ctl` and `LoopbackHttp`).
 /// Callers also provide `std.sys.Host` (or the individual `std.sys` layers),
 /// `std.sys.Threads.Live`, and a stateless `Wake` layer.
-pub layer Live = { CtlLive, LocalApiLive, LoopbackHttpLive }
+pub layer Live = { CtlLive, LoopbackHttpLive }
 
 /// Shared `Poll` token reserved for a poller's cross-thread `std.sys.Waker`.
 priv const WAKE_TOKEN_RAW: u64 = 0
@@ -51,18 +50,6 @@ priv fn load_u64(a: std.sync.Shared<std.sync.Atomic<u64>>) -> u64 {
 
 priv fn load_bool(a: std.sync.Shared<std.sync.Atomic<bool>>) -> bool {
     std.sync.Shared.with(a, { c => c.load(.Acquire) })
-}
-
-priv fn store_bool(a: std.sync.Shared<std.sync.Atomic<bool>>, v: bool) {
-    std.sync.Shared.with(a, { c => c.store(v, .Release) })
-}
-
-priv fn drop_atomic_bool(move a: std.sync.Shared<std.sync.Atomic<bool>>) {
-    std.sync.Shared.release_atomic(move a)
-}
-
-priv fn drop_atomic_u64(move a: std.sync.Shared<std.sync.Atomic<u64>>) {
-    std.sync.Shared.release_atomic(move a)
 }
 
 /// Saturating `a + b` on `u64` so deadline math never traps on overflow.
@@ -249,14 +236,6 @@ priv fn join_opt_thread(move opt: Option<std.sys.Thread<u64>>) {
     }
 }
 
-/// Must be called **outside** any tracked `Mutex` (enforced by `BLOOD_RT_LOCKDEP=1`).
-priv fn release_opt_waker(move opt: Option<std.sys.Waker>) {
-    match move opt {
-        .Some(w) => std.sys.Waker.release(move w)
-        .None => {}
-    }
-}
-
 /// Wakes and releases an optional `Waker`. Must be called **outside** any tracked `Mutex`.
 priv fn wake_and_release(move opt: Option<std.sys.Waker>) {
     match move opt {
@@ -270,23 +249,6 @@ priv fn wake_and_release(move opt: Option<std.sys.Waker>) {
 
 priv fn release_wait_flag(move f: std.sync.Shared<std.sync.WaitFlag>) {
     std.sync.Shared.release_with(move f, { move wf => std.sync.WaitFlag.close(move wf) })
-}
-
-priv fn release_opt_wait_flag(move opt: Option<std.sync.Shared<std.sync.WaitFlag>>) {
-    match move opt {
-        .Some(f) => release_wait_flag(move f)
-        .None => {}
-    }
-}
-
-priv fn notify_and_release_opt_flag(move opt: Option<std.sync.Shared<std.sync.WaitFlag>>) {
-    match move opt {
-        .Some(f) => {
-            std.sync.Shared.with(f, { wf => wf.notify_all() })
-            release_wait_flag(move f)
-        }
-        .None => {}
-    }
 }
 
 @derive(Copy, Eq)

@@ -5,36 +5,6 @@ priv fn host_loopback_http(method: str, host: str, port: u64, path: str, auth_he
     hex_net.loopback_http_str(method, host, port, path, auth_header, body, timeout_ms)
 }
 
-/// Outcome of polling a non-blocking loopback HTTP request started with `host_loopback_http_submit`.
-priv enum AsyncHttpPoll {
-    Pending
-    Done { status: u64, body: str }
-    Failed
-}
-
-/// Queues a loopback-only HTTP request on `hex_net`'s serial worker ring. Returns `0` on invalid input, else a nonzero token.
-priv fn host_loopback_http_submit(method: str, host: str, port: u64, path: str, auth_header: str, body: str, timeout_ms: u64) -> u64 needs { hex_net.LoopbackHttp } {
-    hex_net.loopback_http_submit_str(method, host, port, path, auth_header, body, timeout_ms)
-}
-
-/// Polls a non-blocking loopback HTTP request without allocating a response buffer while pending.
-priv fn host_loopback_http_poll(token: u64) -> AsyncHttpPoll needs { hex_net.LoopbackHttp } {
-    if token == 0 {
-        return AsyncHttpPoll.Failed
-    }
-    match hex_net.loopback_http_poll_all(token) {
-        .Pending => AsyncHttpPoll.Pending
-        .Failed { .. } => AsyncHttpPoll.Failed
-        .Done { status, body } => {
-            if body.is_empty() {
-                return AsyncHttpPoll.Done { status, body: "" }
-            }
-            let text = try { std.text.from_utf8_slice(body.view_of())? } catch { std.Malformed { .. } => return AsyncHttpPoll.Failed }
-            AsyncHttpPoll.Done { status, body: text }
-        }
-    }
-}
-
 priv fn host_paste_picker_open(rows_tsv: str, selected_idx: u64) -> bool needs { hex_host.StatusHost } {
     let rb = std.bytes.of_str(rows_tsv)
     hex_host.StatusHost.paste_picker_open(rb.view_of(), selected_idx) != 0
@@ -56,14 +26,6 @@ priv fn host_paste_picker_poll() -> (u64, u64) needs { hex_host.StatusHost } {
     }
 }
 
-priv fn host_local_api_start(discovery_path: str) -> u64 needs { hex_net.LocalApi } {
-    hex_net.LocalApi.start(discovery_path)
-}
-
-priv fn host_local_api_poll() -> Option<(u64, str, str, bool)> needs { hex_net.LocalApi } {
-    hex_net.local_api_poll_utf8()
-}
-
 /// Bounded regular-file read via `hex_net.read_file_small` (refuses symlinks on the immediate
 /// parent directory or leaf, FIFOs, sockets, directories, and files exceeding `max_bytes`).
 /// Returns `.Ok(.None)` when missing, `.Ok(.Some(text))` on success, `.Err(msg)` otherwise.
@@ -76,14 +38,6 @@ priv fn host_read_file_small_utf8(path: str, max_bytes: u64) -> Result<Option<st
             try { .Ok(.Some(std.text.from_utf8_slice(bytes.view_of())?)) } catch { std.Malformed { .. } => .Err("invalid utf-8") }
         }
     }
-}
-
-priv fn host_local_api_respond(req_id: u64, status: u64, content_type: str, body: str) -> bool needs { hex_net.LocalApi } {
-    hex_net.local_api_respond_str(req_id, status, content_type, body)
-}
-
-priv fn host_local_api_stop() needs { hex_net.LocalApi } {
-    let _ = hex_net.LocalApi.stop()
 }
 
 priv fn host_system_is_dark() -> bool needs { hex_host.StatusHost } {
@@ -132,12 +86,6 @@ priv fn host_pick_save_file(title: str, default_name: str, exts_csv: str) -> Opt
         let n = hex_host.StatusHost.pick_save_file(tb.view_of(), nb.view_of(), eb.view_of(), mut buf)
         hex_host.slice_to_str_exact(buf, n)
     }
-}
-
-priv fn host_write_file_excl(path: str, content: str, max_bytes: u64) -> u64 needs { hex_host.StatusHost } {
-    let pb = std.bytes.of_str(path)
-    let cb = std.bytes.of_str(content)
-    hex_host.StatusHost.write_file_excl(pb.view_of(), cb.view_of(), max_bytes)
 }
 
 priv fn host_download_start(
@@ -242,120 +190,6 @@ priv fn host_slack_speakers_poll() -> str needs { hex_host.AudioHost } {
         let n = hex_host.AudioHost.slack_speakers_poll(mut buf)
         hex_host.slice_to_str_exact(buf, n) ?? ""
     }
-}
-
-priv struct HostJscLoadReq {
-    bundle_json: str
-    entry_name: str
-    config_dir: str
-    trust_path: str
-    timeout_ms: u64 = 2000
-}
-
-priv const HOST_JSC_STATUS_INIT_BYTES: u64 = 262_144
-priv const HOST_JSC_STATUS_MAX_BYTES: u64 = 4_194_304
-priv const HOST_JSC_OUT_BYTES: u64 = 65_536
-
-priv fn host_jsc_load_bundle(req: HostJscLoadReq) -> (bool, str)
-    needs { hex_host.StatusHost }
-{
-    let (ok, truncated, inline_st) = provide { Arena } {
-        let bb = std.bytes.of_str(req.bundle_json)
-        let eb = std.bytes.of_str(req.entry_name)
-        let db = std.bytes.of_str(req.config_dir)
-        let tb = std.bytes.of_str(req.trust_path)
-        let buf: [u8] = std.slice.new<u8>(HOST_JSC_STATUS_INIT_BYTES, 0u8)
-        let lens: [u64] = std.slice.new<u64>(2, 0u64)
-        let loaded = hex_host.StatusHost.jsc_load_bundle(bb.view_of(), eb.view_of(), db.view_of(), tb.view_of(), req.timeout_ms, mut buf, mut lens) != 0
-        let over = lens[0] > buf.len() || lens[1] > buf.len()
-        let txt = if over { "" } else { hex_host.slice_to_str_exact(buf, lens[0]) ?? "" }
-        (loaded, over, txt)
-    }
-    if truncated {
-        return (ok, host_jsc_status_json())
-    }
-    (ok, inline_st)
-}
-
-priv fn host_jsc_unload() needs { hex_host.StatusHost } {
-    hex_host.StatusHost.jsc_unload()
-}
-
-priv fn host_jsc_set_error(err: str) needs { hex_host.StatusHost } {
-    let eb = std.bytes.of_str(err)
-    hex_host.StatusHost.jsc_set_error(eb.view_of())
-}
-
-priv fn host_jsc_status_json() -> str needs { hex_host.StatusHost } {
-    provide { Arena } {
-        let buf: [u8] = std.slice.new<u8>(HOST_JSC_STATUS_INIT_BYTES, 0u8)
-        let raw_n = hex_host.StatusHost.jsc_status_json(mut buf)
-        if raw_n <= buf.len() {
-            return hex_host.slice_to_str_exact(buf, raw_n) ?? ""
-        }
-        if raw_n > HOST_JSC_STATUS_MAX_BYTES {
-            return ""
-        }
-        let big: [u8] = std.slice.new<u8>(raw_n, 0u8)
-        let got = hex_host.StatusHost.jsc_status_json(mut big)
-        if got > big.len() { return "" }
-        hex_host.slice_to_str_exact(big, got) ?? ""
-    }
-}
-
-/// Decodes a JSC call output buffer without ever returning `.Ok` on truncated or invalid UTF-8 text.
-priv fn host_jsc_decode_result(ok: bool, buf: [u8], copied: u64, required: u64) -> Result<str, str> {
-    let cap = buf.len()
-    if ok {
-        if copied > cap || required > cap {
-            let need = if required > copied { required } else { copied }
-            return .Err("Error: script output (${need} bytes) exceeded ${cap}-byte buffer")
-        }
-        if copied == 0 { return .Ok("") }
-        return match hex_host.slice_to_str_exact(buf, copied) {
-            .Some(s) => .Ok(s)
-            .None => .Err("Error: script output was not valid UTF-8")
-        }
-    }
-    if required > cap {
-        return .Err("Error: script output (${required} bytes) exceeded ${cap}-byte buffer")
-    }
-    let n = if copied > cap { cap } else { copied }
-    let msg = hex_host.slice_to_str_exact(buf, n) ?? ""
-    if msg.is_empty() { .Err("Error: script call failed") } else { .Err(msg) }
-}
-
-priv fn host_jsc_transform(id: str, text: str, ctx_json: str, timeout_ms: u64) -> Result<str, str>
-    needs { hex_host.StatusHost }
-{
-    provide { Arena } {
-        let ib = std.bytes.of_str(id)
-        let tb = std.bytes.of_str(text)
-        let cb = std.bytes.of_str(ctx_json)
-        let buf: [u8] = std.slice.new<u8>(HOST_JSC_OUT_BYTES, 0u8)
-        let lens: [u64] = std.slice.new<u64>(2, 0u64)
-        let ok = hex_host.StatusHost.jsc_transform(ib.view_of(), tb.view_of(), cb.view_of(), timeout_ms, mut buf, mut lens) != 0
-        host_jsc_decode_result(ok, buf, lens[0], lens[1])
-    }
-}
-
-priv fn host_jsc_match_command(phrase: str, ctx_json: str, timeout_ms: u64) -> Result<str, str>
-    needs { hex_host.StatusHost }
-{
-    provide { Arena } {
-        let pb = std.bytes.of_str(phrase)
-        let cb = std.bytes.of_str(ctx_json)
-        let buf: [u8] = std.slice.new<u8>(HOST_JSC_OUT_BYTES, 0u8)
-        let lens: [u64] = std.slice.new<u64>(2, 0u64)
-        let ok = hex_host.StatusHost.jsc_match_command(pb.view_of(), cb.view_of(), timeout_ms, mut buf, mut lens) != 0
-        host_jsc_decode_result(ok, buf, lens[0], lens[1])
-    }
-}
-
-priv fn host_jsc_dir_fingerprint(dir_path: str) -> u64 needs { hex_host.StatusHost } {
-    if dir_path.len() == 0 { return 0 }
-    let db = std.bytes.of_str(dir_path)
-    hex_host.StatusHost.jsc_dir_fingerprint(db.view_of())
 }
 
 /// Runs a short system command (2 s timeout), returning stdout or `.None` on failure.

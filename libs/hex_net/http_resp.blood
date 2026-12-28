@@ -2,7 +2,7 @@
 /// response-header parser, and streaming chunked transfer-encoding decoder.
 namespace hex_net
 
-/// Maximum synchronous loopback HTTP response body: 4 MiB.
+/// Maximum loopback HTTP response body: 4 MiB.
 pub const LOOPBACK_MAX_RESP: u64 = 4 * 1024 * 1024
 
 /// Maximum loopback HTTP request body: 16 MiB.
@@ -17,16 +17,23 @@ pub const LOOPBACK_MAX_AUTH: u64 = 8192
 /// Maximum loopback HTTP request path length: 4 KiB.
 pub const LOOPBACK_MAX_PATH: u64 = 4096
 
-/// Number of slots in the async loopback HTTP ring buffer.
-pub const LOOPBACK_ASYNC_SLOTS: u64 = 4
-
-/// Maximum response body stored by an async loopback HTTP request: 1 MiB.
-pub const LOOPBACK_ASYNC_RESP_CAP: u64 = 1024 * 1024
+/// Maximum response body `loopback_http_str` accepts: 1 MiB.
+priv const LOOPBACK_STR_RESP_CAP: u64 = 1024 * 1024
 
 /// Maximum consecutive `1xx` (non-`101`) informational responses skipped by `LoopbackHttp`.
 priv const LOOPBACK_MAX_INFO_RESPONSES: u64 = 8
 
-/// Validates a loopback HTTP request (shared by sync `request` and async `submit`).
+priv fn has_bare_crlf_or_nul(b: [u8]) -> bool {
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 0 || c == '\r' || c == '\n' {
+            return true
+        }
+    }
+    false
+}
+
+/// Validates a loopback HTTP request.
 /// Returns `.Some(true)` for IPv6 (`::1`), `.Some(false)` for IPv4 (`127.0.0.1` / `localhost`),
 /// or `.None` on any invalid argument. Never performs DNS resolution.
 priv fn validate_loopback_req(

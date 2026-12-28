@@ -17,7 +17,6 @@ priv struct DictationMode {
     model_override: str = "",
     lang_override: str = "",
     replacements: Vec<Replacement> = [],
-    transform: str = "",
 }
 
 priv fn dmd_has_scheme_marker(s: str) -> bool {
@@ -300,11 +299,6 @@ priv fn serialize_dictation_modes(modes: [DictationMode]) -> str {
         let reps_raw = serialize_replacements_setting(modes[mi].replacements.view_of())
         let reps_enc = dmd_escape_field(reps_raw)
         out.push(reps_enc)
-        // Only emit the 13th column when a transform is set so existing 12-column rows stay byte-identical.
-        if modes[mi].transform.len() > 0 {
-            out.push("\t")
-            out.push(dmd_escape_field(modes[mi].transform))
-        }
     }
     out
 }
@@ -332,6 +326,7 @@ priv fn parse_dictation_modes(raw: str) -> Vec<DictationMode> {
                 field_start = k + 1
             }
         }
+        // Rows saved by older versions can end in a 13th column, which is ignored.
         if fields.len() != 12 && fields.len() != 13 { continue }
         let style_raw = dmd_unescape_field(fields[5])
         let style_opt: Option<DictationStyle> = DictationStyle.from_slug(style_raw)
@@ -358,7 +353,6 @@ priv fn parse_dictation_modes(raw: str) -> Vec<DictationMode> {
                 model_override: dmd_unescape_field(fields[9]),
                 lang_override: dmd_unescape_field(fields[10]),
                 replacements,
-                transform: if fields.len() == 13 { dmd_unescape_field(fields[12]) } else { "" },
             })
         }
     }

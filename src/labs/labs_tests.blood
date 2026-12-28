@@ -306,7 +306,7 @@ test "hide_menu_bar_icon defaults false, validates, gates to macOS, wires ctl, a
         defer std.r#test.TempDir.close_quiet(move tmp)
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        let app = lapi_new_live_app(mut db, tmp.path())
+        let app = new_test_app(mut db, tmp.path())
         assert !app.settings.labs.hide_menu_bar_icon
         assert ctl_get_setting(app, "hide_menu_bar_icon", mut db) == "0\n"
         assert ctl_format_state_or_settings_json(app, 0, 0, false).contains("\"hide_menu_bar_icon\":false")
