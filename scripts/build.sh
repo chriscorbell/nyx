@@ -831,7 +831,9 @@ plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null
 if [ "$UNSIGNED" != "1" ]; then
   SIGN_ID="${NYX_CODESIGN_ID:-${NYX_SIGN_IDENTITY:-${CODESIGN_IDENTITY:-}}}"
   if [ -z "$SIGN_ID" ]; then
-    IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+    # A certificate made in Keychain Access isn't trusted at first. -v leaves it out, but it signs all the same.
+    IDENTITIES="$(security find-identity -p codesigning 2>/dev/null | grep -F '"Nyx Local Dev"' || true
+      security find-identity -v -p codesigning 2>/dev/null || true)"
     for cand in \
       "Nyx Local Dev" \
       "Developer ID Application:"; do
