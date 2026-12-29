@@ -548,11 +548,65 @@ test "the key a desktop lends Nyx cancels a hands-free dictation, once the user 
             ls.matcher.lock_hands_free()
             let tr = HotkeyTriggers {}
             let evs: Vec<Event> = []
-            let said: Vec<PolledHotkeyEvent> = [.Desktop { which: .Cancel, pressed: true, t_ns: 600 * NS_PER_MS }]
+            let said: Vec<PolledHotkeyEvent> = [.Desktop { which: .Cancel, said: DesktopSaid { pressed: true, t_ns: 600 * NS_PER_MS } }]
             let _ = drain_hotkeys_with(0, move said, mut ls, m, 600 * NS_PER_MS, false, mut tr, mut pg, mut evs)
             assert evs.len() == 1 && (evs[0] is Event.CancelRequested) == (answer is .Allowed)
             // It says nothing about the keys for dictating.
             assert !ls.desktop.heard
+        }
+    }
+}
+
+/// Holds a shortcut on GNOME, presses another key at 1 s and lets go at 2 s. Returns what the
+/// dictation was told, with times in ms.
+priv fn th_stray(mut ls: LiveSettings, from_ms: u64) -> str needs { hex_host.HotkeyHost, hex_host.PasteHost } {
+    let m = DictationMachine.new(DictationConfig.default())
+    let pg = PasteLastGesture {}
+    let tr = HotkeyTriggers {}
+    let out = ""
+    for tick in 0..250u64 {
+        let at = tick * 10
+        let now = (from_ms + at) * NS_PER_MS
+        let said: Vec<PolledHotkeyEvent> = []
+        if at == 0 || (at >= 500 && at < 1000 && at % 30 == 20) { said.push(.Desktop { which: .Dictate, said: DesktopSaid { pressed: true, t_ns: now, stamp_ms: from_ms + at } }) }
+        if at == 2000 { said.push(.Desktop { which: .Dictate, said: DesktopSaid { t_ns: now, stamp_ms: from_ms + at } }) }
+        said.push(.Desktop { which: .Awake, said: DesktopSaid { t_ns: now } })
+        let evs: Vec<Event> = []
+        let _ = drain_hotkeys_with(0, move said, mut ls, m, now, false, mut tr, mut pg, mut evs)
+        for ev in evs {
+            match ev {
+                .StartRequested => out.push("start@${at} ")
+                .StopRequested => {
+                    // The key going up after a cancel has nothing left to stop.
+                    if m.phase is .Recording { out.push("stop@${at} ") }
+                }
+                .CancelRequested => out.push("cancel@${at} ")
+                _ => continue
+            }
+            let _ = m.step(ev)
+        }
+    }
+    out.trim()
+}
+
+test "another key pressed while GNOME holds the shortcut cancels, if Esc may" {
+    provide { hex_host.HotkeyHost, hex_host.PasteHost } {
+        let cases: Vec<(DesktopHold, DesktopAnswer, str, str)> = [
+            (.Chord, .Allowed, "start@0 stop@1230 cancel@2000", "start@0 stop@1230 cancel@2000"),
+            (.Single, .Allowed, "start@0 stop@1230 cancel@2000", "start@0 cancel@1230"),
+            (.Single, .Refused, "start@0 stop@1230", "start@0 stop@1230"),
+            // Next to a key by itself Esc is heard as Esc, so any other key means nothing.
+            (.Plain, .Allowed, "start@0 stop@1230", "start@0 stop@1230"),
+        ]
+        for (hold, cancel, first, second) in cases {
+            let ls = test_hk_settings(HotkeyBinding { cmd: .Any, key_code: .Some(7), mode: .HoldOrDoubleTap })
+            ls.desktop.grant = DesktopGrant { watches: true, keys: .Allowed, cancel }
+            ls.desktop.rep = DesktopRepeat { delay_ns: 500 * NS_PER_MS, gap_ns: 30 * NS_PER_MS }
+            ls.desktop.hold = hold
+            sync_matcher_flags(mut ls)
+            assert th_stray(mut ls, 1000) == first
+            // A canceled dictation leaves nothing behind that would get in the way of the next.
+            assert th_stray(mut ls, 11_000) == second
         }
     }
 }

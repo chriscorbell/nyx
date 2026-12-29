@@ -21,19 +21,25 @@ typedef struct {
 } MockKeysPortal;
 
 typedef struct {
-    atomic_int  downs, ups, readies, cancels;
+    atomic_int  downs, ups, readies, cancels, awakes;
+    atomic_ullong stamps; // of the last press and release, added up
     atomic_bool stop;
     int         stop_pipe[2];
 } KeysSeen;
 
-static void keys_seen_fn(void *ud, uint64_t which, bool down) {
+static void keys_seen_fn(void *ud, uint64_t which, bool down, uint64_t stamp_ms) {
     KeysSeen *k = (KeysSeen *)ud;
     if (which == HX_KEY_CANCEL) {
         assert(down);
         atomic_fetch_add(&k->cancels, 1);
         return;
     }
+    if (which == HX_KEY_AWAKE) {
+        atomic_fetch_add(&k->awakes, 1);
+        return;
+    }
     assert(which == HX_KEY_DICTATE);
+    atomic_fetch_add(&k->stamps, stamp_ms);
     atomic_fetch_add(down ? &k->downs : &k->ups, 1);
 }
 
@@ -77,7 +83,7 @@ static void mock_bind_response(const MockDbus *m, void *conn, const char *req, u
     db->conn_flush(conn);
 }
 
-static void mock_key_signal(const MockDbus *m, void *conn, const char *sess, const char *id, const char *name) {
+static void mock_key_signal(const MockDbus *m, void *conn, const char *sess, const char *id, const char *name, uint64_t stamp_ms) {
     const HxPortalDbus *db = &m->db;
     HxPortalDbusIter it;
     void *sig = m->msg_new_sig(HX_PORTAL_OBJ_PATH, HX_PORTAL_KEYS_IFACE, name);
@@ -85,6 +91,7 @@ static void mock_key_signal(const MockDbus *m, void *conn, const char *sess, con
     assert(db->iter_append_basic(&it, HX_DBUS_TYPE_OBJPATH, &sess));
     if (strcmp(name, "ShortcutsChanged") == 0) mock_put_shortcuts(db, &it, id, "Super+C");
     else assert(db->iter_append_basic(&it, HX_DBUS_TYPE_STRING, &id));
+    if (stamp_ms) assert(db->iter_append_basic(&it, HX_DBUS_TYPE_UINT64, &stamp_ms));
     assert(m->conn_send(conn, sig, NULL));
     db->msg_unref(sig);
     db->conn_flush(conn);
@@ -188,14 +195,14 @@ static void *mock_keys_thread(void *arg) {
             m.db.msg_unref(msg);
         }
         if (atomic_exchange(&mp->press, false)) {
-            mock_key_signal(&m, conn, "/org/freedesktop/portal/desktop/session/other/k", "dictate", "Activated");
-            mock_key_signal(&m, conn, mp->sess, "dictate", "Activated");
-            mock_key_signal(&m, conn, mp->sess, "dictate", "Deactivated");
-            mock_key_signal(&m, conn, mp->sess, "dictate", "ShortcutsChanged");
+            mock_key_signal(&m, conn, "/org/freedesktop/portal/desktop/session/other/k", "dictate", "Activated", 5);
+            mock_key_signal(&m, conn, mp->sess, "dictate", "Activated", 7000000000ull);
+            mock_key_signal(&m, conn, mp->sess, "dictate", "Deactivated", 40);
+            mock_key_signal(&m, conn, mp->sess, "dictate", "ShortcutsChanged", 0);
         }
         if (atomic_exchange(&mp->press_cancel, false)) {
-            mock_key_signal(&m, conn, mp->cancel_sess, "cancel", "Activated");
-            mock_key_signal(&m, conn, mp->cancel_sess, "cancel", "Deactivated");
+            mock_key_signal(&m, conn, mp->cancel_sess, "cancel", "Activated", 0);
+            mock_key_signal(&m, conn, mp->cancel_sess, "cancel", "Deactivated", 0);
         }
     }
     m.db.conn_close(conn);
@@ -309,8 +316,16 @@ static void test_shortcuts_mock_live_dbus(void) {
     atomic_store(&mp.press, true);
     for (int i = 0; i < 400 && hex_mac_linux_shortcuts_changes() == changes; i++) mock_sleep_ms(5);
     assert(atomic_load(&seen.downs) == 1 && atomic_load(&seen.ups) == 1);
+    assert(atomic_load(&seen.stamps) == 7000000040ull);
     assert(hex_mac_linux_shortcuts_keys(HX_KEY_DICTATE, (uint8_t *)keys, sizeof(keys)) == strlen("Super+C"));
     assert(memcmp(keys, "Super+C", strlen("Super+C")) == 0);
+
+    // Here the bus answers that there's no GNOME Shell. One question, one answer.
+    for (int n = 1; n <= 2; n++) {
+        assert(hex_mac_linux_shortcuts_ping() == 1);
+        for (int i = 0; i < 400 && atomic_load(&seen.awakes) < n; i++) mock_sleep_ms(5);
+        assert(atomic_load(&seen.awakes) == n);
+    }
 
     atomic_store(&seen.stop, true);
     assert(write(seen.stop_pipe[1], "x", 1) == 1);

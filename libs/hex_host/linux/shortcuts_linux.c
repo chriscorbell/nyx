@@ -32,6 +32,7 @@ static char            g_wanted[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]; // what Nyx s
 static char            g_given[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP];  // what the user settled on
 static atomic_bool     g_asked = false;
 static atomic_bool     g_configure = false;
+static atomic_bool     g_ping = false;
 static atomic_uint     g_state = HX_KEYS_OFF;
 static atomic_uint     g_changes = 0; // counts every time the desktop names the keys
 static atomic_int      g_poke_fd = -1;
@@ -175,9 +176,11 @@ bool hx_keys_signal(HxPortalSession *s, HxKeysSet set, void *msg, HxKeysFn fn, v
         return true;
     }
     const char *id = NULL;
+    uint64_t stamp_ms = 0;
     if (db->iter_arg_type(&it) == HX_DBUS_TYPE_STRING) db->iter_get_basic(&it, &id);
+    if (db->iter_next(&it) && db->iter_arg_type(&it) == HX_DBUS_TYPE_UINT64) db->iter_get_basic(&it, &stamp_ms);
     int which = hx_shortcut_index(id);
-    if (which >= 0) fn(ud, (uint64_t)which, down);
+    if (which >= 0) fn(ud, (uint64_t)which, down, stamp_ms);
     return true;
 }
 
@@ -193,15 +196,38 @@ static void hx_keys_open_settings(HxPortalSession *s) {
     if (reply) s->db->msg_unref(reply);
 }
 
+// Asks GNOME Shell for a property, which it only answers between two frames, unlike a plain ping.
+// Any answer will do, even that there's no such thing. 0 when it couldn't be sent.
+static uint32_t hx_keys_ping(HxPortalSession *s) {
+    const HxPortalDbus *db = s->db;
+    const char *iface = "org.gnome.Shell", *prop = "ShellVersion";
+    uint32_t serial = 0;
+    HxPortalDbusIter it;
+    void *msg = db->msg_new_call(iface, "/org/gnome/Shell", "org.freedesktop.DBus.Properties", "Get");
+    if (!msg) return 0;
+    db->iter_init_append(msg, &it);
+    bool ok = db->iter_append_basic(&it, HX_DBUS_TYPE_STRING, &iface) &&
+              db->iter_append_basic(&it, HX_DBUS_TYPE_STRING, &prop) && db->conn_send(s->conn, msg, &serial);
+    db->msg_unref(msg);
+    if (ok) db->conn_flush(s->conn);
+    return ok ? serial : 0;
+}
+
 // Listens until `stop_fd` is readable (true) or the desktop lets go of the session (false).
 static bool hx_keys_listen(HxPortalSession *s, int stop_fd, HxKeysFn fn, void *ud) {
     int fd = -1;
+    uint32_t pinged = 0;
     if (!s->db->conn_get_fd(s->conn, &fd) || fd < 0) return false;
+    atomic_store_explicit(&g_ping, false, memory_order_release);
     for (;;) {
         void *msg;
         if (!s->db->conn_rw(s->conn, 0)) return false;
         while ((msg = s->db->conn_pop(s->conn)) != NULL) {
             bool here = hx_keys_signal(s, k_main, msg, fn, ud);
+            if (pinged && s->db->msg_reply_serial(msg) == pinged) {
+                pinged = 0;
+                fn(ud, HX_KEY_AWAKE, true, 0);
+            }
             s->db->msg_unref(msg);
             if (!here) return false;
         }
@@ -209,8 +235,13 @@ static bool hx_keys_listen(HxPortalSession *s, int stop_fd, HxKeysFn fn, void *u
             hx_keys_open_settings(s);
             continue; // what arrived meanwhile is queued already, so don't wait for more first
         }
+        if (!pinged && atomic_exchange_explicit(&g_ping, false, memory_order_acq_rel)) {
+            pinged = hx_keys_ping(s);
+            if (!pinged) fn(ud, HX_KEY_AWAKE, true, 0);
+            continue;
+        }
         // Passed on from here, because only one thread may add to the listener's events.
-        if (hx_cancel_pressed()) fn(ud, HX_KEY_CANCEL, true);
+        if (hx_cancel_pressed()) fn(ud, HX_KEY_CANCEL, true, 0);
         int poke = atomic_load_explicit(&g_poke_fd, memory_order_acquire);
         struct pollfd pfds[3] = { { stop_fd, POLLIN, 0 }, { fd, POLLIN, 0 }, { poke, POLLIN, 0 } };
         if (poll(pfds, 3, -1) < 0 && errno != EINTR) return false;
@@ -338,6 +369,13 @@ bool hx_keys_poke(void) {
     return poke >= 0 && write(poke, &one, sizeof(one)) == (ssize_t)sizeof(one);
 }
 
+// Has the listener report HX_KEY_AWAKE once the desktop is done with whatever keeps it busy.
+uint64_t hex_mac_linux_shortcuts_ping(void) {
+    if (hex_mac_linux_shortcuts_state() != HX_KEYS_BOUND) return 0;
+    atomic_store_explicit(&g_ping, true, memory_order_release);
+    return hx_keys_poke() ? 1u : 0u;
+}
+
 // Opens the desktop's own page for changing Nyx's shortcuts.
 uint64_t hex_mac_linux_shortcuts_configure(void) {
     if (hex_mac_linux_shortcuts_state() != HX_KEYS_BOUND) return 0;
@@ -352,6 +390,7 @@ void hx_keys_test_reset(void) {
     pthread_mutex_unlock(&g_keys_mu);
     atomic_store(&g_asked, false);
     atomic_store(&g_configure, false);
+    atomic_store(&g_ping, false);
     atomic_store(&g_state, HX_KEYS_OFF);
     atomic_store(&g_retry_ms, 20);
     hx_cancel_test_reset();

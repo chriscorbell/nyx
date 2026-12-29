@@ -25,7 +25,7 @@ priv fn host_desktop_ask_keys(dictate: str, paste_last: str) needs { hex_host.Ho
 
 /// The keys the user settled on, in the desktop's words.
 priv fn host_desktop_keys(which: DesktopShortcut) -> str needs { hex_host.HotkeyHost } {
-    hex_host.desktop_shortcut_keys(match which { .Dictate => 0, .PasteLast => 1, .Cancel => 2 })
+    hex_host.desktop_shortcut_keys(match which { .Dictate => 0, .PasteLast => 1, .Cancel => 2, .Awake => hex_host.DESKTOP_AWAKE.to_u64() })
 }
 
 /// Lets the desktop lend Nyx the key that cancels, or stops that.
@@ -36,6 +36,11 @@ priv fn host_desktop_cancel(on: bool) needs { hex_host.HotkeyHost } {
 /// Asks the user about it first.
 priv fn host_desktop_ask_cancel() needs { hex_host.HotkeyHost } {
     let _ = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_CANCEL_ASK)
+}
+
+/// Asks for a sign of life, which comes as `DesktopShortcut.Awake`. A frozen desktop takes its time.
+priv fn host_desktop_ping() needs { hex_host.HotkeyHost } {
+    let _ = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_PING)
 }
 
 priv fn host_desktop_ask_paste() -> bool needs { hex_host.HotkeyHost } {

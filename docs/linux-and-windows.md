@@ -67,7 +67,7 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 |---|---|---|---|
 | Hears the key | GNOME watches it, after one question | KDE watches it, after one question | Directly |
 | First suggestion | Super+X | Super+X | Right Alt, or left Alt where the right one is AltGr |
-| Cancels with Esc | After a question of its own | After a question of its own | Yes |
+| Cancels with Esc | After a question of its own | After a question of its own, and once the shortcut is let go | Yes |
 | Pastes with | Shift+Insert | Ctrl+V, or Ctrl+Shift+V in terminals | Ctrl+V, Ctrl+Shift+V in terminals, Shift+Insert in xterm and rxvt |
 | Asks to press keys | Once | Once, and says so at every start | Never |
 | Shows the pill through | X11 (Xwayland), and not at all without it | Layer shell | X11 |
@@ -78,8 +78,15 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
   desktop's own settings, and Nyx follows. Without the portal, Nyx reads `/dev/input`, which needs the `input` group.
 - **Esc.** Watching a shortcut takes the key away from every other app, so Nyx holds Esc only while there is a dictation to
   cancel (`libs/hex_host/linux/cancel_linux.c`). That needs a desktop entry of its own, `com.chriscorbell.nyx.cancel`:
-  GNOME keeps only the last list of shortcuts an app asked for, and would ask again for each new one. While the dictation
-  shortcut is held, the desktop sees Super+Esc instead, so Esc works after letting go and hands-free.
+  GNOME keeps only the last list of shortcuts an app asked for, and would ask again for each new one.
+- **Esc while the shortcut is held.** The desktop sees Super+Esc then, which GNOME keeps for itself. KDE says the shortcut
+  went up as soon as any other key goes down, so there Esc only works after letting go and hands-free. GNOME stops repeating
+  "pressed" when another key goes down, and still says when the shortcut's own key goes up. It says nothing when a
+  modifier goes up first. So a release that comes more than 100 ms after the last repeat, by GNOME's own time stamps,
+  cancels the dictation if it hasn't been pasted yet. For one key that presses several, like the Copilot key, the repeats
+  stopping is enough, once Nyx has seen that key report a release and never miss one.
+- **A frozen desktop** stops repeating too. Before Nyx believes the silence, it asks GNOME Shell for a property, which
+  only comes back once the shell is running again.
 - **At login** Nyx can start before the portal does. It keeps looking for two minutes, and **Re-check** in the setup looks
   again at any time.
 - **A key by itself.** The portals only take a key with a modifier, so a lone Alt works on X11 only: GNOME never reports that

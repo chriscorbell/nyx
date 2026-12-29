@@ -66,6 +66,7 @@
 #define HX_DBUS_TYPE_INVALID 0
 #define HX_DBUS_TYPE_INT32   ((int)'i')
 #define HX_DBUS_TYPE_UINT32  ((int)'u')
+#define HX_DBUS_TYPE_UINT64  ((int)'t')
 #define HX_DBUS_TYPE_STRING  ((int)'s')
 #define HX_DBUS_TYPE_OBJPATH ((int)'o')
 #define HX_DBUS_TYPE_ARRAY   ((int)'a')
@@ -101,6 +102,7 @@ typedef struct {
     void        (*conn_set_exit)(void *, uint32_t);
     uint32_t    (*conn_is_connected)(void *);
     void       *(*conn_send_block)(void *, void *, int, HxPortalDbusErr *);
+    uint32_t    (*conn_send)(void *, void *, uint32_t *);
     void        (*conn_flush)(void *);
     uint32_t    (*conn_rw)(void *, int);
     void       *(*conn_pop)(void *);
@@ -109,6 +111,7 @@ typedef struct {
     void       *(*msg_new_call)(const char *, const char *, const char *, const char *);
     uint32_t    (*msg_is_signal)(void *, const char *, const char *);
     const char *(*msg_get_path)(void *);
+    uint32_t    (*msg_reply_serial)(void *);
     uint32_t    (*conn_get_fd)(void *, int *);
     void        (*msg_unref)(void *);
     uint32_t    (*iter_init)(void *, HxPortalDbusIter *);
@@ -181,6 +184,7 @@ static inline bool hx_portal_dbus_bind(void *lib, HxPortalDbus *db) {
         HX_P_BIND(conn_set_exit,     "dbus_connection_set_exit_on_disconnect") &&
         HX_P_BIND(conn_is_connected, "dbus_connection_get_is_connected") &&
         HX_P_BIND(conn_send_block,   "dbus_connection_send_with_reply_and_block") &&
+        HX_P_BIND(conn_send,         "dbus_connection_send") &&
         HX_P_BIND(conn_flush,        "dbus_connection_flush") &&
         HX_P_BIND(conn_rw,           "dbus_connection_read_write") &&
         HX_P_BIND(conn_pop,          "dbus_connection_pop_message") &&
@@ -189,6 +193,7 @@ static inline bool hx_portal_dbus_bind(void *lib, HxPortalDbus *db) {
         HX_P_BIND(msg_new_call,      "dbus_message_new_method_call") &&
         HX_P_BIND(msg_is_signal,     "dbus_message_is_signal") &&
         HX_P_BIND(msg_get_path,      "dbus_message_get_path") &&
+        HX_P_BIND(msg_reply_serial,  "dbus_message_get_reply_serial") &&
         HX_P_BIND(conn_get_fd,       "dbus_connection_get_unix_fd") &&
         HX_P_BIND(msg_unref,         "dbus_message_unref") &&
         HX_P_BIND(iter_init,         "dbus_message_iter_init") &&
@@ -507,7 +512,11 @@ typedef enum {
     HX_KEYS_NO_KEYS,  // allowed, but the desktop has no key for it
 } HxKeysState;
 
-typedef void (*HxKeysFn)(void *ud, uint64_t which, bool down);
+// What comes with HX_KEY_AWAKE: no key, but the answer to hex_mac_linux_shortcuts_ping.
+#define HX_KEY_AWAKE HX_KEY_COUNT
+
+// `stamp_ms` is when the key moved by the desktop's own clock, or 0 when it didn't say.
+typedef void (*HxKeysFn)(void *ud, uint64_t which, bool down, uint64_t stamp_ms);
 typedef void (*HxKeysReadyFn)(void *ud, bool ready);
 
 // Holds the session and reports its shortcuts until `stop` is set and `stop_fd` is readable, or

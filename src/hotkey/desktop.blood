@@ -62,6 +62,7 @@ pub fn DesktopGrant.cancel_note(g: DesktopGrant) -> str {
         .Refused => "Your desktop turned this down. Switch it on to ask again"
         .NoKeys => "It has no key yet. Choose one in your desktop's settings"
         .NoEntry | .Failed => "Your desktop couldn't do this. Switch it on to try again"
+        .Unasked | .Allowed if g.gnome => "Stops a dictation and throws it away"
         .Unasked | .Allowed => "Let go of your shortcut first, then press it"
     }
 }
@@ -72,11 +73,13 @@ priv enum DesktopShortcut {
     Dictate
     PasteLast
     Cancel
+    /// None of them: the desktop's answer when Nyx wanted to know whether it's awake.
+    Awake
 }
 
 @budget(max_heap_allocs: 0)
 priv fn desktop_shortcut(code: u16) -> DesktopShortcut {
-    match code { 0 => .Dictate, 1 => .PasteLast, _ => .Cancel }
+    match code { 0 => .Dictate, 1 => .PasteLast, 2 => .Cancel, _ => .Awake }
 }
 
 /// Stands for keys Nyx has no name for. The desktop still says when they are pressed.
@@ -171,6 +174,25 @@ priv fn desktop_key_code(name: str) -> Option<u16> {
     .None
 }
 
+/// What holding the shortcut looks like to the user, which decides what a silent desktop means.
+@derive(Copy, Eq, Show)
+pub enum DesktopHold {
+    /// A key by itself. Escape is heard as Escape next to it.
+    Plain
+    /// Several keys, which can go up in any order.
+    Chord
+    /// One key that presses several, like the Copilot key. They always go up in the same order.
+    Single
+}
+
+/// Reads that from the keys GNOME names ("Press <Shift><Super>TouchpadOff" is the Copilot key).
+priv fn desktop_hold(raw: str) -> DesktopHold {
+    let text = std.text.lower(raw.trim())
+    if !text.contains("<") { return .Plain }
+    if !text.contains("<shift>") || !text.contains("<super>") { return .Chord }
+    if text.ends_with(">touchpadoff") || text.ends_with(">f23") || text.ends_with(">assistant") { .Single } else { .Chord }
+}
+
 /// The modifiers down while `b` is held.
 @budget(max_heap_allocs: 0)
 priv fn desktop_mask(b: HotkeyBinding) -> u32 {
@@ -187,6 +209,9 @@ priv fn desktop_side(side: ModSide, left: u32, right: u32) -> u32 {
 ///
 /// GNOME (seen in 50.1) repeats "pressed" as long as the keys are down, but says nothing at all
 /// when a modifier goes up before the key. The repeats stopping is then the only sign.
+///
+/// They also stop when another key is pressed, Escape included, and GNOME doesn't say which one.
+/// It does say when the shortcut's own key goes up after that, long after the last repeat.
 @derive(Copy, Eq, Show)
 pub struct DesktopRepeat {
     delay_ns: u64 = 0
@@ -196,6 +221,26 @@ pub struct DesktopRepeat {
 /// Stopped repeats are believed after this long: a busy desktop is late now and then, and taking
 /// that for a release would cut the dictation short.
 priv const DESKTOP_QUIET_NS: u64 = 250_000_000
+/// A frozen desktop goes quiet too. So Nyx asks it for a sign of life after this much silence, and
+/// waits for the answer and for whatever was held up behind it.
+priv const DESKTOP_PING_NS: u64 = 120_000_000
+priv const DESKTOP_CATCH_UP_NS: u64 = 100_000_000
+/// How long the answer may take.
+priv const DESKTOP_FROZEN_NS: u64 = 3_000_000_000
+
+/// How long after the next repeat was due a release has to come before it means that another key
+/// was pressed. Goes by the desktop's clock, so a desktop that freezes for a second changes nothing.
+priv const DESKTOP_MUTE_MS: u64 = 70
+
+/// One "pressed" or "released" from the desktop.
+@derive(Copy, Eq, Show)
+pub struct DesktopSaid {
+    pressed: bool = false
+    /// When Nyx heard of it.
+    t_ns: u64 = 0
+    /// When it happened, on a clock of the desktop's own. 0 when it didn't say.
+    stamp_ms: u64 = 0
+}
 
 @derive(Copy, Eq, Show)
 priv enum DesktopEdge {
@@ -206,6 +251,10 @@ priv enum DesktopEdge {
     Again { up_ns: u64 }
     /// Went up some time before it would have repeated, by `by_ns` at the latest.
     Lost { by_ns: u64 }
+    /// Went up at `t_ns` or is about to, but another key was pressed before that.
+    Stray { t_ns: u64 }
+    /// The same, noticed after its release had already been taken for granted.
+    Late { t_ns: u64 }
 }
 
 /// One shortcut's state, made of what the desktop says about it.
@@ -215,8 +264,20 @@ pub struct DesktopKey {
     repeating: bool = false
     /// The press was passed on already.
     told: bool = false
+    /// Taken for released, without the desktop having said so.
+    owed: bool = false
+    /// The desktop has said when it went up, and never failed to.
+    reports: bool = false
+    missed: bool = false
+    /// What it's made of, or `.Plain` while other keys pressed with it mean nothing.
+    hold: DesktopHold = .Plain
     since_ns: u64 = 0
     last_ns: u64 = 0
+    /// When it was last pressed or repeated, by the desktop's clock.
+    stamp_ms: u64 = 0
+    /// Nyx wondered about the silence since then, and the desktop answered at `awake_ns`.
+    asked: bool = false
+    awake_ns: u64 = 0
 }
 
 /// Nyx can't see typing or clicks on such a desktop. A dictation this long after the one before is
@@ -229,27 +290,58 @@ pub fn DesktopKey.carries_on(k: DesktopKey, t_ns: u64) -> bool {
     k.down || t_ns < k.last_ns + DESKTOP_SAME_PLACE_NS
 }
 
-/// Takes in one "pressed" or "released" from the desktop.
+/// Whether it had stopped repeating well before `stamp_ms`, although it was still down.
 @budget(max_heap_allocs: 0)
-pub fn DesktopKey.hear(mut k: DesktopKey, pressed: bool, t_ns: u64, rep: DesktopRepeat) -> DesktopEdge {
-    if !pressed {
-        if !k.down { return .None }
+priv fn DesktopKey.went_mute(k: DesktopKey, stamp_ms: u64, rep: DesktopRepeat) -> bool {
+    if rep.delay_ns == 0 || k.stamp_ms == 0 || stamp_ms == 0 { return false }
+    let gap_ms = rep.gap_ns / NS_PER_MS
+    let wait_ms = if k.repeating { gap_ms } else { rep.delay_ns / NS_PER_MS }
+    let slack_ms = if gap_ms * 2 > DESKTOP_MUTE_MS { gap_ms * 2 } else { DESKTOP_MUTE_MS }
+    stamp_ms > k.stamp_ms + wait_ms + slack_ms
+}
+
+/// Takes in what the desktop said.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.hear(mut k: DesktopKey, said: DesktopSaid, rep: DesktopRepeat) -> DesktopEdge {
+    let t_ns = said.t_ns
+    let mute = k.went_mute(said.stamp_ms, rep)
+    if !said.pressed {
+        let (was_down, owed) = (k.down, k.owed)
         k.down = false
+        k.owed = false
+        if !was_down && !owed { return .None }
+        k.reports = true
         k.last_ns = t_ns
-        return .Up { t_ns }
+        let stray = mute && !(k.hold is .Plain)
+        if was_down { return if stray { .Stray { t_ns } } else { .Up { t_ns } } }
+        return if stray { .Late { t_ns } } else { .None }
     }
     if !k.down {
-        k = DesktopKey { down: true, since_ns: t_ns, last_ns: t_ns }
+        // After a very long freeze it can turn out that it was never let go of.
+        let still = k.owed && k.repeating && !mute && k.stamp_ms != 0
+        let missed = k.missed || (k.owed && !still)
+        k = DesktopKey {
+            down: true, repeating: still, reports: k.reports, missed, hold: k.hold, since_ns: t_ns, last_ns: t_ns,
+            stamp_ms: said.stamp_ms,
+        }
         return .Down
     }
+    k.asked = false
+    k.awake_ns = 0
+    // Several at once after a freeze were still pressed one after the other.
+    let held = if k.stamp_ms != 0 && said.stamp_ms > k.stamp_ms { (said.stamp_ms - k.stamp_ms) * NS_PER_MS }
+        else if t_ns > k.since_ns { t_ns - k.since_ns } else { 0 }
+    // Either a very late repeat, or let go without a word and pressed again right away. The next
+    // repeat may be half a second off then, so a release before it says nothing.
+    k.stamp_ms = if k.repeating && mute { 0 } else { said.stamp_ms }
     if rep.delay_ns == 0 {
         // Without repeats, a second press can only mean the first one ended.
         k.down = false
         return .Up { t_ns }
     }
-    let held = if t_ns > k.since_ns { t_ns - k.since_ns } else { 0 }
     if !k.repeating && held < rep.delay_ns / 4 * 3 {
         let up_ns = k.since_ns + held / 2
+        k.missed = true
         k.since_ns = t_ns
         k.last_ns = t_ns
         return .Again { up_ns }
@@ -259,20 +351,46 @@ pub fn DesktopKey.hear(mut k: DesktopKey, pressed: bool, t_ns: u64, rep: Desktop
     .None
 }
 
-/// When the key counts as let go if nothing more is heard of it.
+/// Whether silence can only mean another key. Every release has to have been reported so far: a
+/// keyboard that lets go of its keys in another order would lose every dictation otherwise.
+@budget(max_heap_allocs: 0)
+priv fn DesktopKey.tells_strays(k: DesktopKey) -> bool { k.hold is .Single && k.reports && !k.missed }
+
+/// When silence calls for the next step: asking the desktop whether it's awake, and then taking the
+/// key for let go.
 @budget(max_heap_allocs: 0)
 pub fn DesktopKey.due(k: DesktopKey, rep: DesktopRepeat) -> Option<u64> {
     if !k.down || rep.delay_ns == 0 { return .None }
-    let quiet = if rep.gap_ns * 6 > DESKTOP_QUIET_NS { rep.gap_ns * 6 } else { DESKTOP_QUIET_NS }
-    .Some(if k.repeating { k.last_ns + quiet } else { k.since_ns + rep.delay_ns + quiet })
+    let from_ns = if k.repeating { k.last_ns } else { k.since_ns + rep.delay_ns }
+    if !k.asked { return .Some(from_ns + (if rep.gap_ns * 4 > DESKTOP_PING_NS { rep.gap_ns * 4 } else { DESKTOP_PING_NS })) }
+    if k.awake_ns == 0 { return .Some(from_ns + DESKTOP_FROZEN_NS) }
+    let quiet_ns = from_ns + (if rep.gap_ns * 6 > DESKTOP_QUIET_NS { rep.gap_ns * 6 } else { DESKTOP_QUIET_NS })
+    .Some(if k.awake_ns + DESKTOP_CATCH_UP_NS > quiet_ns { k.awake_ns + DESKTOP_CATCH_UP_NS } else { quiet_ns })
+}
+
+/// Whether the desktop has to be asked for a sign of life now. True once for each silence.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.asks(mut k: DesktopKey, now_ns: u64, rep: DesktopRepeat) -> bool {
+    let .Some(due) = k.due(rep) else { return false }
+    if k.asked || now_ns < due { return false }
+    k.asked = true
+    true
+}
+
+/// Takes in the answer. Only the first one counts, or the wait would never end.
+@budget(max_heap_allocs: 0)
+pub fn DesktopKey.wake(mut k: DesktopKey, t_ns: u64) {
+    if k.asked && k.awake_ns == 0 { k.awake_ns = t_ns }
 }
 
 /// Notices a release the desktop didn't mention. Ask on every frame while the key is down.
 @budget(max_heap_allocs: 0)
 pub fn DesktopKey.settle(mut k: DesktopKey, now_ns: u64, rep: DesktopRepeat) -> DesktopEdge {
     let .Some(due) = k.due(rep) else { return .None }
-    if now_ns < due { return .None }
+    if !k.asked || now_ns < due { return .None }
     k.down = false
+    k.owed = true
+    if k.awake_ns != 0 && k.tells_strays() { return .Stray { t_ns: now_ns } }
     if k.repeating { .Up { t_ns: k.last_ns + rep.gap_ns } } else { .Lost { by_ns: k.since_ns + rep.delay_ns } }
 }
 
@@ -292,7 +410,7 @@ pub fn DesktopKey.tell(mut k: DesktopKey, edge: DesktopEdge, b: HotkeyBinding, u
             k.told = !unsure
             if k.told { desktop_press(mut out, b, k.since_ns) }
         }
-        .Up { t_ns } => {
+        .Up { t_ns } | .Stray { t_ns } => {
             if !k.told { desktop_press(mut out, b, k.since_ns) }
             k.told = false
             desktop_release(mut out, b, t_ns)
@@ -303,6 +421,8 @@ pub fn DesktopKey.tell(mut k: DesktopKey, edge: DesktopEdge, b: HotkeyBinding, u
             desktop_release(mut out, b, if k.told { by_ns } else { k.since_ns })
             k.told = false
         }
+        // The release was passed on when it was assumed.
+        .Late => ()
         .Again { up_ns } => {
             if !k.told { desktop_press(mut out, b, up_ns) }
             desktop_release(mut out, b, up_ns)
@@ -314,6 +434,11 @@ pub fn DesktopKey.tell(mut k: DesktopKey, edge: DesktopEdge, b: HotkeyBinding, u
 
 priv fn desktop_press(mut out: Vec<PolledHotkeyEvent>, b: HotkeyBinding, t_ns: u64) {
     if b.key_code is .Some(code) { out.push(.Key { ev: .KeyDown { code, mask: desktop_mask(b), is_repeat: false, t_ns } }) }
+}
+
+/// Escape, as if it had been pressed by itself.
+priv fn desktop_escape(mut out: Vec<PolledHotkeyEvent>, t_ns: u64) {
+    out.push(.Key { ev: .KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns } })
 }
 
 priv fn desktop_release(mut out: Vec<PolledHotkeyEvent>, b: HotkeyBinding, t_ns: u64) {

@@ -395,7 +395,7 @@ priv fn drain_hotkeys_with(
         for ev in more { polled.push(ev) }
         extra_batches += 1
     }
-    if ls.desktop.listens() { polled = desktop_events(mut ls, move polled, now_ns) }
+    if ls.desktop.listens() { polled = desktop_events(mut ls, move polled, if recording_keys { .Idle } else { machine.phase }, now_ns) }
     for pev in polled {
         if pev is PolledHotkeyEvent.Aux { ev: aev } {
             if aev is AuxTriggerEvent.Reset {

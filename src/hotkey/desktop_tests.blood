@@ -50,6 +50,9 @@ test "desktop: the keys it names become a shortcut again" {
     assert desktop_binding("  ", .Hold, KEY_DESKTOP) is .None
 }
 
+/// From a desktop that doesn't say when it happened.
+priv fn td_said(pressed: bool, at_ms: u64) -> DesktopSaid { DesktopSaid { pressed, t_ns: at_ms * TD_MS } }
+
 /// Runs what a desktop said through a key and the matcher behind it. `true` is pressed, `false`
 /// released; between them the clock ticks every 10 ms. Returns what dictation did, with times.
 priv fn td_run(said: Vec<(u64, bool)>, rep: DesktopRepeat, mode: HotkeyMode, until_ms: u64) -> str {
@@ -63,10 +66,11 @@ priv fn td_run(said: Vec<(u64, bool)>, rep: DesktopRepeat, mode: HotkeyMode, unt
         let now = tick * 10
         let evs: Vec<PolledHotkeyEvent> = []
         while next < said.len() && said[next].0 <= now {
-            let edge = key.hear(said[next].1, said[next].0 * TD_MS, rep)
+            let edge = key.hear(td_said(said[next].1, said[next].0), rep)
             key.tell(edge, b, false, mut evs)
             next += 1
         }
+        if key.asks(now * TD_MS, rep) { key.wake(now * TD_MS) }
         let up = key.settle(now * TD_MS, rep)
         if !(up is .None) { key.tell(up, b, false, mut evs) }
         for ev in evs {
@@ -135,15 +139,152 @@ test "desktop: a desktop that never repeats always says when the keys go up" {
     assert td_run([(100, true)], kde, .Hold, 60_000) == "start@100"
 }
 
+/// What a shortcut says over several presses, as "edge@time". GNOME repeats, and stops when another
+/// key goes down.
+priv fn td_edges(mut key: DesktopKey, said: Vec<(u64, bool)>, until_ms: u64) -> str {
+    let gnome = DesktopRepeat { delay_ns: 500 * TD_MS, gap_ns: 30 * TD_MS }
+    // The desktop's own clock started long before this.
+    let clock = key.stamp_ms + 7000
+    let out = ""
+    let next: u64 = 0
+    for tick in 0..=(until_ms / 10) {
+        let now = tick * 10
+        while next < said.len() && said[next].0 <= now {
+            let (at, pressed) = said[next]
+            td_edge(key.hear(DesktopSaid { pressed, t_ns: at * TD_MS, stamp_ms: clock + at }, gnome), now, mut out)
+            next += 1
+        }
+        if key.asks(now * TD_MS, gnome) { key.wake(now * TD_MS) }
+        td_edge(key.settle(now * TD_MS, gnome), now, mut out)
+    }
+    out.trim()
+}
+
+priv fn td_edge(edge: DesktopEdge, now: u64, mut out: str) {
+    match edge {
+        .None => ()
+        .Down => out.push("down@${now} ")
+        .Up => out.push("up@${now} ")
+        .Again => out.push("again@${now} ")
+        .Lost => out.push("lost@${now} ")
+        .Stray => out.push("stray@${now} ")
+        .Late => out.push("late@${now} ")
+    }
+}
+
+/// Held from `from`, another key at `other`, and let go at `to`.
+priv fn td_stray(from: u64, other: u64, to: u64) -> Vec<(u64, bool)> {
+    let out = td_gnome(from, other, false)
+    out.push((to, false))
+    out
+}
+
+test "desktop: another key pressed while the shortcut is held" {
+    // The release that still comes gives it away, however early the other key was.
+    assert td_edges(mut DesktopKey { hold: .Chord }, td_stray(100, 1000, 2000), 3000) == "down@100 up@1240 late@2000"
+    assert td_edges(mut DesktopKey { hold: .Chord }, td_stray(100, 300, 2000), 3000) == "down@100 lost@850 late@2000"
+    // Let go before the silence means anything by itself. A repeat or two can be late.
+    assert td_edges(mut DesktopKey { hold: .Chord }, td_stray(100, 1000, 1100), 3000) == "down@100 stray@1100"
+    assert td_edges(mut DesktopKey { hold: .Chord }, td_stray(100, 1000, 1080), 3000) == "down@100 up@1080"
+    assert td_edges(mut DesktopKey { hold: .Chord }, td_stray(100, 300, 720), 3000) == "down@100 stray@720"
+    assert td_edges(mut DesktopKey { hold: .Chord }, td_stray(100, 300, 590), 3000) == "down@100 up@590"
+    // Other keys mean nothing next to a key by itself.
+    assert td_edges(mut DesktopKey {}, td_stray(100, 1000, 2000), 3000) == "down@100 up@1240"
+    // Only once, and not after the next press.
+    let twice = td_stray(100, 1000, 2000)
+    twice.push((2100, false))
+    assert td_edges(mut DesktopKey { hold: .Chord }, twice, 3000) == "down@100 up@1240 late@2000"
+    let next = td_gnome(100, 1000, false)
+    next.push((2000, true))
+    next.push((2100, false))
+    assert td_edges(mut DesktopKey { hold: .Chord }, next, 3000) == "down@100 up@1240 down@2000 up@2100"
+
+    // Let go without a word and pressed again right away: that isn't another key either.
+    let soon = td_gnome(100, 1000, false)
+    soon.push((1180, true))
+    soon.push((1330, false))
+    assert td_edges(mut DesktopKey { hold: .Chord }, soon, 3000) == "down@100 up@1330"
+
+    // Nor is one very late repeat, and the next ones count as usual.
+    let slow = td_gnome(100, 1000, false)
+    slow.push((1180, true))
+    slow.push((1210, true))
+    slow.push((1500, false))
+    assert td_edges(mut DesktopKey { hold: .Chord }, slow, 3000) == "down@100 up@1460 late@1500"
+
+    // One key that presses several says so without waiting, once it's known to report its releases.
+    let one = DesktopKey { hold: .Single }
+    assert td_edges(mut one, td_stray(100, 1000, 2000), 3000) == "down@100 up@1240 late@2000"
+    assert td_edges(mut one, td_stray(100, 1000, 2000), 3000) == "down@100 stray@1240 late@2000"
+    assert td_edges(mut one, td_gnome(100, 1000, true), 3000) == "down@100 up@1000"
+    // A keyboard that once let go without a word isn't trusted again.
+    assert td_edges(mut one, td_gnome(100, 1000, false), 3000) == "down@100 stray@1240"
+    assert td_edges(mut one, td_gnome(100, 1000, false), 3000) == "down@100 up@1240"
+    assert td_edges(mut one, td_gnome(100, 1000, true), 3000) == "down@100 up@1000"
+    assert td_edges(mut one, td_gnome(100, 1000, false), 3000) == "down@100 up@1240"
+}
+
+/// Heard `t_ms` into the test, but pressed or let go of at `at_ms`.
+priv fn td_late(mut key: DesktopKey, pressed: bool, t_ms: u64, at_ms: u64) -> DesktopEdge {
+    key.hear(DesktopSaid { pressed, t_ns: t_ms * TD_MS, stamp_ms: at_ms }, DesktopRepeat { delay_ns: 500 * TD_MS, gap_ns: 30 * TD_MS })
+}
+
+test "desktop: a desktop that froze isn't a release, or another key" {
+    let gnome = DesktopRepeat { delay_ns: 500 * TD_MS, gap_ns: 30 * TD_MS }
+    for hold in [DesktopHold.Chord, .Single] {
+        // It freezes at 1 s. Nyx asks, gets no answer, and waits.
+        let key = DesktopKey { hold, reports: true }
+        assert td_late(mut key, true, 100, 100) is .Down
+        assert td_late(mut key, true, 1000, 1000) is .None
+        assert key.asks(1130 * TD_MS, gnome)
+        assert key.settle(2500 * TD_MS, gnome) is .None
+        // The answer can overtake the repeats that were held up.
+        key.wake(2500 * TD_MS)
+        assert key.settle(2550 * TD_MS, gnome) is .None
+        for at in [1030u64, 1060, 2520] { assert td_late(mut key, true, 2560, at) is .None }
+        assert key.settle(2600 * TD_MS, gnome) is .None
+        assert td_late(mut key, false, 2600, 2590) is .Up
+
+        // Frozen from the start: the press and its repeats come at once, and are still one hold.
+        assert td_late(mut key, true, 4000, 3000) is .Down
+        for at in [3500u64, 3530, 3560] { assert td_late(mut key, true, 4000, at) is .None }
+        assert td_late(mut key, false, 4000, 3570) is .Up
+
+        // Frozen for longer than Nyx waits: what was said is kept, and the rest is one more hold.
+        assert td_late(mut key, true, 5000, 5000) is .Down
+        assert td_late(mut key, true, 5500, 5500) is .None
+        assert key.asks(5700 * TD_MS, gnome) && key.settle(8500 * TD_MS, gnome) is .Up
+        assert td_late(mut key, true, 9000, 5530) is .Down
+        for at in [5560u64, 5590, 8990] { assert td_late(mut key, true, 9000, at) is .None }
+        assert td_late(mut key, false, 9010, 9000) is .Up
+        assert key.reports && !key.missed
+
+        // Without times there's nothing to go by.
+        assert td_late(mut key, true, 10_000, 0) is .Down
+        assert td_late(mut key, false, 10_700, 0) is .Up
+    }
+}
+
+test "desktop: which shortcuts are one key to the user" {
+    let named: Vec<(str, DesktopHold)> = [
+        ("Press <Shift><Super>TouchpadOff", .Single), ("<Super><Shift>XF86Assistant", .Chord),
+        ("Press <Shift><Super>F23", .Single), ("Press <Shift><Super>Assistant", .Single),
+        ("Press <Super>x", .Chord), ("Press <Super>F23", .Chord), ("Press <Shift><Super>x", .Chord),
+        ("Press F8", .Plain), ("", .Plain),
+    ]
+    for (raw, want) in named { assert desktop_hold(raw) == want }
+}
+
 /// What Paste Last sees of `said`, as "down@press-time" and "up@release-time".
 priv fn td_paste(said: Vec<(u64, bool)>, rep: DesktopRepeat) -> str {
     let b = HotkeyBinding.paste_last_default()
     let key = DesktopKey {}
     let evs: Vec<PolledHotkeyEvent> = []
     for (at, pressed) in said {
-        let edge = key.hear(pressed, at * TD_MS, rep)
+        let edge = key.hear(td_said(pressed, at), rep)
         key.tell(edge, b, rep.delay_ns != 0, mut evs)
     }
+    let _ = key.asks(9000 * TD_MS, rep)
     let up = key.settle(9000 * TD_MS, rep)
     if !(up is .None) { key.tell(up, b, rep.delay_ns != 0, mut evs) }
     let out = ""
@@ -165,18 +306,21 @@ test "desktop: Paste Last waits to know whether it was tapped or held" {
     // Nothing is known before the first repeat, so nothing is passed on.
     let key = DesktopKey {}
     let evs: Vec<PolledHotkeyEvent> = []
-    let edge = key.hear(true, 100 * TD_MS, gnome)
+    let edge = key.hear(td_said(true, 100), gnome)
     key.tell(edge, HotkeyBinding.paste_last_default(), true, mut evs)
     assert evs.is_empty()
+    assert key.due(gnome) == .Some(720 * TD_MS)
+    assert key.asks(720 * TD_MS, gnome) && !key.asks(720 * TD_MS, gnome)
+    key.wake(725 * TD_MS)
     assert key.due(gnome) == .Some(850 * TD_MS)
     assert td_paste([(100, true), (160, false)], DesktopRepeat {}) == "down@100 up@160"
 }
 
 test "desktop: only a dictation soon after the last one carries on from it" {
     let key = DesktopKey {}
-    let _ = key.hear(true, 100_000 * TD_MS, DesktopRepeat {})
+    let _ = key.hear(td_said(true, 100_000), DesktopRepeat {})
     assert key.carries_on(200_000 * TD_MS)
-    let _ = key.hear(false, 160_000 * TD_MS, DesktopRepeat {})
+    let _ = key.hear(td_said(false, 160_000), DesktopRepeat {})
     assert key.carries_on(170_000 * TD_MS) && !key.carries_on(190_000 * TD_MS)
 }
 
@@ -191,6 +335,10 @@ test "desktop: the key that cancels goes by what the user picked" {
     }
     // The list of shortcuts only has it once the user said yes.
     assert sc_desktop_cancel(snap) == "Super+C"
+    // Only GNOME says enough to notice it while the shortcut is held.
+    assert snap.perms.desktop.cancel_note().contains("Let go of your shortcut first")
+    snap.perms.desktop.gnome = true
+    assert !snap.perms.desktop.cancel_note().contains("Let go")
     snap.perms.desktop.cancel = .Refused
     assert sc_desktop_cancel(snap) == "" && snap.perms.desktop.cancel_note().contains("turned this down")
     snap.perms.desktop.cancel = .NoKeys

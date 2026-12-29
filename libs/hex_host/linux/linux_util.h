@@ -58,6 +58,7 @@ uint64_t hex_mac_linux_shortcuts_ask(const uint8_t *dictate, uint64_t dictate_le
                                      const uint8_t *paste, uint64_t paste_len);
 uint64_t hex_mac_linux_shortcuts_state(void);
 uint64_t hex_mac_linux_shortcuts_changes(void);
+uint64_t hex_mac_linux_shortcuts_ping(void);
 uint64_t hex_mac_linux_shortcuts_keys(uint64_t which, uint8_t *out, uint64_t cap);
 uint64_t hex_mac_linux_shortcuts_configure(void);
 uint64_t hex_mac_linux_cancel_key(uint64_t what);
