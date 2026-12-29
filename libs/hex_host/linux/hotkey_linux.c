@@ -497,7 +497,9 @@ static void run_evdev_loop(HexHotkey *h) {
     run_evdev_fds(h, fds, rdevs, ino_fd);
 }
 
-static void on_shortcut(void *ud, uint64_t which, bool down) { push_event((HexHotkey *)ud, 11u, which, down ? 1u : 0u); }
+static void on_shortcut(void *ud, uint64_t which, bool down, uint64_t stamp_ms) {
+    push_event((HexHotkey *)ud, 11u, which, stamp_ms << 1 | (down ? 1u : 0u));
+}
 static void on_shortcuts_ready(void *ud, bool ready) { hk_signal_ready((HexHotkey *)ud, ready); }
 
 static void *hotkey_main(void *arg) {

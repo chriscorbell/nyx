@@ -25,7 +25,8 @@ pub const HK_EV_CAPS_LOCK: u64 = 8
 pub const HK_EV_MIDDLE_MOUSE: u64 = 9
 pub const HK_EV_RESET: u64 = 10
 /// A shortcut the desktop watches for Nyx: `code` 0 dictates and 1 pastes the last dictation;
-/// `mods` is 1 when it went down and 0 when it went up.
+/// the lowest bit of `mods` is 1 when it went down and 0 when it went up, and the rest is when, in
+/// milliseconds on the desktop's own clock (0 when it didn't say).
 pub const HK_EV_DESKTOP: u64 = 11
 
 pub extern service AsrHost {
@@ -153,6 +154,10 @@ pub const DESKTOP_READING_OFF: u64 = 10
 pub const DESKTOP_CANCEL_OFF: u64 = 11
 pub const DESKTOP_CANCEL_ON: u64 = 12
 pub const DESKTOP_CANCEL_ASK: u64 = 13
+/// Asks for an `HK_EV_DESKTOP` with code `DESKTOP_AWAKE`, which comes once the desktop is done with
+/// whatever keeps it busy.
+pub const DESKTOP_PING: u64 = 14
+pub const DESKTOP_AWAKE: u16 = 3
 /// What `DESKTOP_READING` answers. 0 is a desktop without one, or another system.
 pub const DESKTOP_READING_IS_OFF: u64 = 1
 pub const DESKTOP_READING_IS_ON: u64 = 2

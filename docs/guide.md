@@ -67,7 +67,7 @@ To see it all again, choose **Settings → General → Run setup again**.
 |---|---|
 | Dictate | Hold the shortcut, talk, let go |
 | Dictate hands-free | Double-tap it. Press it once more when you're done |
-| Cancel | Press Esc. On GNOME and KDE Plasma, let go of the shortcut first |
+| Cancel | Press Esc. On KDE Plasma, let go of the shortcut first |
 | Paste the last text again | Option+Shift+V on a Mac, Alt+Shift+V elsewhere |
 
 The shortcut starts out as Option on a Mac, the right Alt key on Windows and on Linux with X11, and Super+X on GNOME and KDE Plasma. If your right Alt key types characters (AltGr), it's the left one instead. Change it under **Settings → General → Dictation shortcut**. On a Mac the Fn key works too.
@@ -134,7 +134,10 @@ The first line of the Nyx menu, in the menu bar or tray, says what Nyx is doing.
 
 ### Esc doesn't cancel on GNOME or KDE Plasma
 
-Turn on **Settings → General → More Shortcuts → Cancel with Esc** and say yes when your desktop asks. Let go of the shortcut before you press Esc.
+Turn on **Settings → General → More Shortcuts → Cancel with Esc** and say yes when your desktop asks.
+
+- **On GNOME** Esc also works while you hold the shortcut. GNOME only tells Nyx that *some* other key was pressed, so any key does it, and with a shortcut like Super+X it only does so when X goes up before Super. A dictation that was already typed out stays.
+- **On KDE Plasma** let go of the shortcut before you press Esc.
 
 ### The text gets copied, but not pasted
 

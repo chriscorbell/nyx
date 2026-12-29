@@ -61,8 +61,9 @@ static bool cancel_wait(int bus_fd, int timeout_ms) {
     return true;
 }
 
-static void on_cancel(void *ud, uint64_t which, bool down) {
+static void on_cancel(void *ud, uint64_t which, bool down, uint64_t stamp_ms) {
     (void)ud;
+    (void)stamp_ms;
     if (which != HX_KEY_CANCEL || !down) return;
     atomic_store_explicit(&g_pressed, true, memory_order_release);
     (void)hx_keys_poke();

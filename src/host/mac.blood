@@ -439,7 +439,9 @@ priv fn host_hotkey_poll_ordered(h: u64) -> Vec<PolledHotkeyEvent> needs { hex_h
             } else if kind == hex_host.HK_EV_RESET {
                 out.push(.Aux { ev: AuxTriggerEvent.Reset })
             } else if kind == hex_host.HK_EV_DESKTOP {
-                out.push(.Desktop { which: desktop_shortcut(code), pressed: mask != 0, t_ns })
+                let packed = words[i * 4 + 2]
+                let said = DesktopSaid { pressed: (packed & 1) != 0, t_ns, stamp_ms: packed >> 1 }
+                out.push(.Desktop { which: desktop_shortcut(code), said })
             }
         }
     }

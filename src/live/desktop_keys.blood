@@ -31,6 +31,12 @@ pub struct LiveDesktop {
     seen: u64 = 0
     rep: DesktopRepeat = DesktopRepeat {}
     dictate: DesktopKey = DesktopKey {}
+    /// What the dictation shortcut is made of.
+    hold: DesktopHold = .Plain
+    /// It stopped a recording by going quiet, so its release may still turn out to be a cancel.
+    cut: bool = false
+    /// Questions whether the desktop is awake that it hasn't answered yet.
+    asks: u32 = 0
     paste_last: DesktopKey = DesktopKey {}
 }
 
@@ -182,22 +188,38 @@ priv fn desktop_take_keys(mut ls: LiveSettings, active: bool) needs { hex_host.H
     sync_matcher_flags(mut ls)
     ls.paste_last_binding = desktop_binding(host_desktop_keys(.PasteLast), .Tap, KEY_DESKTOP_PASTE)
     ls.desktop.rep = host_desktop_key_repeat()
+    ls.desktop.hold = desktop_hold(keys)
+    ls.desktop.asks = 0
 }
 
 /// Puts plain key presses in the place of what the desktop reported, and adds the releases it
-/// never mentioned.
-priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>, now_ns: u64) -> Vec<PolledHotkeyEvent> {
+/// never mentioned. Another key pressed while the shortcut is held cancels, as it does for a held
+/// modifier elsewhere: that key may be Escape, and the desktop doesn't say.
+priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>, phase: DictationPhase, now_ns: u64) -> Vec<PolledHotkeyEvent>
+    needs { hex_host.HotkeyHost }
+{
     let out: Vec<PolledHotkeyEvent> = []
+    let holds = ls.binding.mode is .Hold | .HoldOrDoubleTap
+    ls.desktop.dictate.hold = if holds && live_escape_cancels(ls) { ls.desktop.hold } else { .Plain }
     let rep = ls.desktop.rep
     let unsure = rep.delay_ns != 0
     let pb = ls.paste_last_binding ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP_PASTE), mode: .Tap }
     for pev in polled {
-        let PolledHotkeyEvent.Desktop { which, pressed, t_ns } = pev else {
+        let PolledHotkeyEvent.Desktop { which, said } = pev else {
             out.push(pev)
             continue
         }
         if which is .Cancel {
-            if pressed { out.push(.Key { ev: .KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns } }) }
+            if said.pressed { desktop_escape(mut out, said.t_ns) }
+            continue
+        }
+        if which is .Awake {
+            if ls.desktop.asks > 0 { ls.desktop.asks -= 1 }
+            // The answer to an earlier question says nothing about now.
+            if ls.desktop.asks == 0 {
+                ls.desktop.dictate.wake(said.t_ns)
+                ls.desktop.paste_last.wake(said.t_ns)
+            }
             continue
         }
         if !ls.desktop.heard {
@@ -208,19 +230,36 @@ priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>
             }
         }
         if which is .Dictate {
-            if pressed && !ls.desktop.dictate.carries_on(t_ns) { out.push(.Key { ev: .PointerDown { t_ns } }) }
-            let edge = ls.desktop.dictate.hear(pressed, t_ns, rep)
-            ls.desktop.dictate.tell(edge, ls.binding, false, mut out)
+            if said.pressed && !ls.desktop.dictate.carries_on(said.t_ns) { out.push(.Key { ev: .PointerDown { t_ns: said.t_ns } }) }
+            let edge = ls.desktop.dictate.hear(said, rep)
+            desktop_dictate(mut ls, edge, phase, mut out)
         } else {
-            let edge = ls.desktop.paste_last.hear(pressed, t_ns, rep)
+            let edge = ls.desktop.paste_last.hear(said, rep)
             ls.desktop.paste_last.tell(edge, pb, unsure, mut out)
         }
     }
+    let (dictate_asks, paste_asks) = (ls.desktop.dictate.asks(now_ns, rep), ls.desktop.paste_last.asks(now_ns, rep))
+    if dictate_asks || paste_asks {
+        ls.desktop.asks += 1
+        host_desktop_ping()
+    }
     let up = ls.desktop.dictate.settle(now_ns, rep)
-    if !(up is .None) { ls.desktop.dictate.tell(up, ls.binding, false, mut out) }
+    if !(up is .None) { desktop_dictate(mut ls, up, phase, mut out) }
     let paste_up = ls.desktop.paste_last.settle(now_ns, rep)
     if !(paste_up is .None) { ls.desktop.paste_last.tell(paste_up, pb, unsure, mut out) }
     out
+}
+
+/// Passes on what happened to the dictation shortcut, with an Escape in front when another key was
+/// pressed during a dictation that it was held for.
+priv fn desktop_dictate(mut ls: LiveSettings, edge: DesktopEdge, phase: DictationPhase, mut out: Vec<PolledHotkeyEvent>) {
+    match edge {
+        .Stray { t_ns } => if phase is .Recording { desktop_escape(mut out, t_ns) }
+        .Late { t_ns } => if ls.desktop.cut && !(phase is .Idle) { desktop_escape(mut out, t_ns) }
+        _ => ()
+    }
+    if !(edge is .None) { ls.desktop.cut = edge is .Up | .Lost && phase is .Recording }
+    ls.desktop.dictate.tell(edge, ls.binding, false, mut out)
 }
 
 /// The keys are changed where they're kept.
