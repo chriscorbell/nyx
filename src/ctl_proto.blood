@@ -7,6 +7,8 @@ priv const CTL_HELP_ERR: str = "err unknown command (state|mode|level|scope|sett
 
 priv enum CtlCommand {
     Quit
+    /// Refused while a meeting is being recorded or written down.
+    QuitUnlessMeeting
     State
     StateJson
     SettingsJson
@@ -196,6 +198,7 @@ priv fn ctl_frame_reply(mode: CtlFrameMode, is_err: bool, body: str) -> str {
 priv fn parse_ctl_command(raw: str) -> CtlCommand {
     let req = raw.trim()
     if req == "quit" { return .Quit }
+    if req == "quit unless-meeting" { return .QuitUnlessMeeting }
     if req == "state" || req == "inspect" { return .State }
     if req == "state --json" || req == "state json" { return .StateJson }
     if req == "settings --json" || req == "settings json" { return .SettingsJson }

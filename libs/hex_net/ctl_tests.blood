@@ -329,6 +329,7 @@ test "ctl open, 0600 mode, single-instance lock, round-trip, and close" {
         assert CtlSendStatus.Unreachable.code() == 0
         assert CtlSendStatus.Replied.code() == 1
         assert CtlSendStatus.NoReply.code() == 2
+        assert ctl_reply_status(b"ok quit\n") == .Replied && ctl_reply_status(b"err a meeting\n") == .Refused
 
         let srv = Ctl.open(sock)
         assert srv != 0

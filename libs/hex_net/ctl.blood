@@ -44,6 +44,8 @@ pub enum CtlSendStatus {
     Replied
     /// Connected, but write/reply timed out, closed with EOF, or failed (code `2`).
     NoReply
+    /// The app answered with `err` (code `3`).
+    Refused
 }
 
 /// Converts a `CtlSendStatus` to the legacy `hex_mac_ctl_send` integer code (`0`, `1`, `2`).
@@ -52,6 +54,7 @@ pub fn CtlSendStatus.code(s: CtlSendStatus) -> u64 {
         .Unreachable => 0
         .Replied => 1
         .NoReply => 2
+        .Refused => 3
     }
 }
 
@@ -77,6 +80,11 @@ pub service Ctl {
     fn close(handle: u64) -> bool
     /// Total UI wakes emitted by the listener readiness watcher.
     fn wake_count() -> u64
+}
+
+/// What the start of a reply says about how the command went.
+priv fn ctl_reply_status(reply: [u8]) -> CtlSendStatus {
+    if reply.len() >= 3 && reply[0] == 'e' && reply[1] == 'r' && reply[2] == 'r' { .Refused } else { .Replied }
 }
 
 /// Convenience wrapper matching `hex_host.ctl_poll`: polls up to `CTL_RX_CAP` bytes and decodes
@@ -726,7 +734,7 @@ priv fn ctl_do_send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus
         false,
         no_stop,
     )
-    if got is .Bytes { .Replied } else { .NoReply }
+    if got is .Bytes { ctl_reply_status(buf.view_of()) } else { .NoReply }
 }
 
 /// Live `Ctl` provider using the standard 2 s client stall timeout.

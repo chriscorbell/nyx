@@ -572,11 +572,31 @@ jobs:
           trap - EXIT
           cat "$smoke/daemon.log"
 
+      - name: Build the installer, then install, update and remove Nyx with it
+        if: matrix.part == 'package'
+        run: |
+          set -euo pipefail
+          tmp_base="$(cygpath -u "$RUNNER_TEMP")"
+          pkg="$tmp_base/verify-pkg/nyx-windows-x86_64"
+          version="$("$pkg/nyx.com" --version | tr -d '\r')"
+          version="${version#nyx }"
+          bash scripts/windows-setup.sh "$pkg" "$version" "$tmp_base/nyx-windows-x64-setup.exe"
+          bash scripts/windows-setup-test.sh "$tmp_base/nyx-windows-x64-setup.exe" "$version"
+
       - name: Keep the package for testing on a real PC
         if: matrix.part == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ runner.temp }}/nyx-windows-x86_64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Keep the installer for testing on a real PC
+        if: matrix.part == 'package'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/nyx-windows-x64-setup.exe
           archive: false
           if-no-files-found: error
           retention-days: 3
