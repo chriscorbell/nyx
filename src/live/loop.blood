@@ -23,6 +23,7 @@ priv struct LiveLoopState {
     preview_sample: str = ""
     pill_ctrls: HudPillControls = HudPillControls {}
     last_hist_paint_ns: u64 = 0
+    settings_pace: SettingsPace = SettingsPace {}
     /// How many frames in a row the desktop didn't show.
     hist_refused: u64 = 0
     last_theme_poll_ns: u64 = 0
@@ -592,12 +593,18 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
     if meeting_next_deadline_ns(app.meetings, app.history.meetings) is .Some(mdl) && mdl <= now_ns {
         meeting_expire_copied_note(mut app.history, now_ns)
     }
-    if app.history.dirty || ((live_scope || st.anim_live) && now_ns >= st.last_hist_paint_ns + 8_000_000) {
+    let wanted = app.history.dirty || ((live_scope || st.anim_live) && now_ns >= st.last_hist_paint_ns + 8_000_000)
+    if wanted && std.os.linux() && !st.settings_pace.is_due(app.history.window_active, now_ns) {
+        // Drawn when its turn comes, even if the animation is over by then.
+        app.history.dirty = true
+    } else if wanted {
         st.last_hist_paint_ns = now_ns
+        let start_ns = host_now_ns()
         sync_companion_text_metrics(mut app.history, app.companion.host_handle(), fsnap, app.settings.model_label)
         app.history.sync_fields(mut app.companion)
         build_companion_frame(mut app.companion.core.fb, mut st.hist_tb, app.history, fsnap, st.preview_scope, app.settings.model_label, epoch_now)
         let shown_us = app.companion.flush(st.hist_tb.view_of(), ui.engine.FrameKind.Paint, live_scope || st.anim_live)
+        st.settings_pace.painted(start_ns, host_now_ns())
         // A Linux desktop can turn a frame down. Without another try, an animation would stop halfway.
         st.hist_refused = if std.os.linux() && shown_us == 0 { st.hist_refused + 1 } else { 0 }
         app.history.dirty = st.hist_refused > 0 && st.hist_refused <= HIST_REFUSED_MAX
