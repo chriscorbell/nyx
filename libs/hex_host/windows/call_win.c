@@ -166,6 +166,44 @@ static bool call_out_of_sight(HWND hwnd) {
     return IsIconic(hwnd) || (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked);
 }
 
+// What a window takes up on the screen, without its invisible borders.
+static HRGN call_area(HWND hwnd) {
+    RECT r;
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) && !GetWindowRect(hwnd, &r)) return NULL;
+    return CreateRectRgnIndirect(&r);
+}
+
+// Whether nothing shows through a window. Browsers leave out the same ones when they look for what covers them.
+static bool call_opaque(HWND hwnd) {
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    COLORREF key; BYTE alpha = 0; DWORD how = 0; RECT shape;
+    if (!IsWindowVisible(hwnd) || call_out_of_sight(hwnd) || (style & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW))) return false;
+    if ((style & WS_EX_LAYERED) && (!GetLayeredWindowAttributes(hwnd, &key, &alpha, &how) || (how & LWA_COLORKEY) || ((how & LWA_ALPHA) && alpha < 255u))) return false;
+    return GetWindowRgnBox(hwnd, &shape) == ERROR;
+}
+
+typedef struct { HWND hwnd; HRGN left; bool gone; } HxCallCover;
+
+// Windows come from the top down.
+static BOOL CALLBACK call_cover_cb(HWND hwnd, LPARAM lp) {
+    HxCallCover *c = (HxCallCover *)lp;
+    if (hwnd == c->hwnd) return FALSE;
+    HRGN area = call_opaque(hwnd) ? call_area(hwnd) : NULL;
+    if (!area) return TRUE;
+    c->gone = CombineRgn(c->left, c->left, area, RGN_DIFF) == NULLREGION;
+    (void)DeleteObject(area);
+    return !c->gone;
+}
+
+// Whether other windows hide all of this one. Its page stops changing then, as if it were minimized.
+static bool call_covered(HWND hwnd) {
+    HxCallCover c = { .hwnd = hwnd, .left = call_area(hwnd) };
+    if (!c.left) return false;
+    (void)EnumWindows(call_cover_cb, (LPARAM)&c);
+    (void)DeleteObject(c.left);
+    return c.gone;
+}
+
 static HxQuietWindow *call_quiet(HWND hwnd, uint64_t now) {
     HxQuietWindow *slot = &g_call.quiet[0];
     for (size_t i = 0; i < HX_CALL_MAX_WINDOWS; i++) {
@@ -236,7 +274,9 @@ uint64_t hex_mac_call_look(uint64_t teams, uint8_t *out, uint64_t cap) {
             if (quiet->hwnd == w.found[i]) *quiet = (HxQuietWindow){ 0 };
             // Teams keeps its small call window above the others.
             bool compact = w.teams && (GetWindowLongPtrW(w.found[i], GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-            call_print(&l, "W\t%u\t%u\t%u\n", win, call_out_of_sight(w.found[i]) ? 1u : 0u, compact ? 1u : 0u);
+            // In Teams a clock tells it better when a window is covered.
+            bool away = call_out_of_sight(w.found[i]) || (!w.teams && call_covered(w.found[i]));
+            call_print(&l, "W\t%u\t%u\t%u\n", win, away ? 1u : 0u, compact ? 1u : 0u);
         } else if (!l.incomplete) {
             uint64_t took = GetTickCount64() - now, rest = took * 50u;
             if (rest < HX_CALL_QUIET_MS) rest = HX_CALL_QUIET_MS;

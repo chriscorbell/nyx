@@ -1,0 +1,116 @@
+/// Tests for a Slack huddle whose window goes out of sight. The times are from real huddles: the outline
+/// goes off about a second after someone stops, and stands still while the window is minimized or covered.
+namespace hex
+
+priv const OUTLINE_PEOPLE: str = "T\t7\t0\thuddle-grid-gridcell-self_U1\tKit\t\t\nT\t7\t%1\thuddle-grid-gridcell-c1_U2\tMira\t\t\nT\t7\t%2\thuddle-grid-gridcell-c2_U3\tSam\t\t\n"
+
+priv fn outline_seen(raw: str) -> SpeakerObservation {
+    let snap = parse_slack_snapshot(raw) ?? return .NoCallWindow
+    observe_slack_snapshot(snap)
+}
+
+/// A look with the outline on U2, on U3 or on nobody.
+priv fn outline_look(at_ms: u64, lit: u64, hidden: bool) -> SpeakerObservation {
+    let people = OUTLINE_PEOPLE.replace("%1", if lit == 2 { "1" } else { "0" }).replace("%2", if lit == 3 { "1" } else { "0" })
+    outline_seen("S\t${at_ms}\t9\tok\n${people}W\t7\t${if hidden { "1" } else { "0" }}\tmain\t\n")
+}
+
+/// Who gets each line of a call where Mira talks from 1 to 5 s, Sam from 6 to 10 s and Mira from 13 to 17 s.
+/// The outline stands still from `frozen_ms` on, and moves again at 20 s, when Sam says something.
+priv fn outline_names(frozen_ms: u64, windows_tells: bool) -> Vec<str> {
+    let talk: [(u64, u64, u64); 4] = [(1_000, 5_000, 2), (6_000, 10_000, 3), (13_000, 17_000, 2), (20_000, 23_000, 3)]
+    let o = SlackOutline {}
+    let st = SpeakerPollState.new()
+    let ev: Vec<SpeakerEvidence> = []
+    let was: u64 = 0
+    for i in 0..500u64 {
+        let at = i * 50
+        let voice = false
+        let lit: u64 = 0
+        for (from, to, who) in talk {
+            if at >= from && at < to { voice = true }
+            if at >= from + 300 && at < to + 1_000 { lit = who }
+        }
+        o.heard(at, .Some(if voice { 0.5 } else { 0.002 }))
+        if i % 6 != 0 { continue }
+        let away = at >= frozen_ms && at < 20_000
+        if !away { was = lit }
+        for e in st.observe_timed(at, 9, o.checked(at, outline_look(at, was, away && windows_tells))) { ev.push(e.clone()) }
+    }
+    let lines: Vec<MeetingLine> = []
+    for (from, to, _) in talk { lines.push(MeetingLine.new(.System, from + 400, to, "words")) }
+    let speakers = MeetingSpeakers {}
+    let map: Vec<SpeakerKeyBinding> = []
+    let _ = resolve_meeting_speakers(ev.view_of(), mut speakers, mut lines, mut map)
+    let names: Vec<str> = []
+    for l in lines { names.push(if l.speaker is .Some(id) { speakers.name_of(id) ?? "?" } else { "Them" }) }
+    names
+}
+
+test "Slack outline: every line gets its name while the window is in view" {
+    assert outline_names(99_000, false) == ["Mira", "Sam", "Mira", "Sam"]
+}
+
+test "Slack outline: one that was left behind names nobody, whether or not the system says so" {
+    // Out of sight while Mira talks, so the outline stays on her until the window is back.
+    for told in [true, false] {
+        let got = outline_names(4_500, told)
+        assert got[1] == "Them" && got[2] == "Them" && got[3] == "Sam"
+    }
+    // It stood on nobody, which never named anyone.
+    assert outline_names(11_500, false) == ["Mira", "Sam", "Them", "Sam"]
+}
+
+test "Slack outline: two people keep their names out of sight, also when it was never in view" {
+    let st = SpeakerPollState.new()
+    let seen = outline_seen("S\t1\t9\tok\nT\t7\t0\thuddle-grid-gridcell-self_U1\tKit\t\t\nT\t7\t1\thuddle-grid-gridcell-c1_U2\tMira\t\t\nW\t7\t1\tmain\t\n")
+    let ev = st.observe_timed(100, 9, seen)
+    let lines: Vec<MeetingLine> = [MeetingLine.new(.System, 5_000, 8_000, "words")]
+    let speakers = MeetingSpeakers {}
+    let map: Vec<SpeakerKeyBinding> = []
+    let _ = resolve_meeting_speakers(ev.view_of(), mut speakers, mut lines, mut map)
+    assert lines[0].speaker is .Some(id) && speakers.name_of(id) == .Some("Mira")
+    // It may stay out of sight for hours, so not every look is noted.
+    let notes: u64 = 0
+    for i in 1..101u64 { notes += st.observe_timed(100 + i * 100, 9, seen).len() }
+    assert notes == 25
+}
+
+test "Slack outline: a line that began out of sight gets no name from its second half" {
+    let st = SpeakerPollState.new()
+    let tiles = "S\t1\t9\tok\nT\t7\t0\thuddle-grid-gridcell-c1_U2\tMira\t\t\nT\t7\t1\thuddle-grid-gridcell-c2_U3\tSam\t\t\n"
+    let ev: Vec<SpeakerEvidence> = []
+    for i in 0..200u64 {
+        let hidden = if i < 100 { "1" } else { "0" }
+        for e in st.observe_timed(i * 100, 9, outline_seen("${tiles}W\t7\t${hidden}\tmain\t\n")) { ev.push(e.clone()) }
+    }
+    let lines: Vec<MeetingLine> = [MeetingLine.new(.System, 8_000, 13_000, "words"), MeetingLine.new(.System, 14_000, 16_000, "words")]
+    let speakers = MeetingSpeakers {}
+    let map: Vec<SpeakerKeyBinding> = []
+    let _ = resolve_meeting_speakers(ev.view_of(), mut speakers, mut lines, mut map)
+    assert lines[0].speaker is .None
+    assert lines[1].speaker is .Some(id) && speakers.name_of(id) == .Some("Sam")
+}
+
+test "Slack outline: a window in view counts before one that isn't" {
+    let both = "S\t1\t9\tok\nT\t3\t1\thuddle-grid-gridcell-c1_U2\tMira\t\t\nT\t7\t1\thuddle-grid-gridcell-c2_U3\tSam\t\t\n"
+    assert outline_seen("${both}W\t3\t1\tmain\t\nW\t7\t0\tmain\t\n") is .Active { floor: .Some("U3"), .. }
+    assert outline_seen("${both}W\t3\t0\tmain\t\nW\t7\t0\tmain\t\n") == .Untrusted { reason: .TwoWindows }
+}
+
+test "Slack outline: standing still isn't taken for a call without sound" {
+    let o = SlackOutline {}
+    let silent = SilentCall {}
+    for i in 0..60u64 {
+        let at = i * 500
+        o.heard(at, .Some(0.0))
+        silent.looked(at, other_talks(o.checked(at, outline_look(at, 2, false))))
+    }
+    assert !silent.warns()
+    // A paused recording says nothing about the call.
+    let p = SlackOutline {}
+    for i in 0..60u64 {
+        p.heard(i * 500, .None)
+        assert p.checked(i * 500, outline_look(i * 500, 2, false)) is .Active
+    }
+}

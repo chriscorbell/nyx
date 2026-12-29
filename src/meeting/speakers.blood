@@ -128,6 +128,8 @@ priv enum SpeakerEvidence {
     Participant { participant: SpeakerParticipant }
     Floor { at_ms: u64, holder: Option<ParticipantKey>, local_speaking: bool, took_ms: u64 }
     Untrusted { at_ms: u64, reason: SpeakerUntrusted }
+    /// The outline had been left behind, so what it showed from `since_ms` to `at_ms` doesn't count.
+    Stale { since_ms: u64, at_ms: u64 }
     Correction { correction: SpeakerCorrection }
 }
 
@@ -202,6 +204,7 @@ priv fn serialize_speaker_evidence_json(ev: SpeakerEvidence) -> str {
         SpeakerEvidence.Untrusted { at_ms, reason } => {
             "{\"kind\":\"untrusted\",\"at_ms\":${at_ms},\"reason\":\"${reason.slug()}\"}"
         }
+        SpeakerEvidence.Stale { since_ms, at_ms } => "{\"kind\":\"stale\",\"since_ms\":${since_ms},\"at_ms\":${at_ms}}"
         SpeakerEvidence.Correction { correction } => match correction {
             SpeakerCorrection.Said { during, by } => {
                 let by_json = match by {
@@ -251,6 +254,7 @@ priv fn parse_speaker_evidence_json(raw_line: str) -> Option<SpeakerEvidence> {
         let reason = SpeakerUntrusted.from_slug(spk_json_str(obj, "reason")?)?
         return .Some(.Untrusted { at_ms, reason })
     }
+    if kind == "stale" { return .Some(.Stale { since_ms: spk_json_u64(obj, "since_ms")?, at_ms: spk_json_u64(obj, "at_ms")? }) }
     if kind == "correction" {
         let ckind = spk_json_str(obj, "correction")?
         if ckind == "said" {
@@ -348,6 +352,8 @@ priv struct SlackSnapshot {
     cut_short: bool
     no_windows: bool
     tiles: Vec<SlackTileRecord>
+    /// The numbers of the windows that are out of sight.
+    hidden: Vec<u64>
 }
 
 @derive(Eq, Show)
@@ -363,6 +369,8 @@ priv enum SpeakerObservation {
     Active { roster: Vec<ObservedParticipant>, floor: Option<str>, local_speaking: bool }
     NoCallWindow
     Untrusted { reason: SpeakerUntrusted }
+    /// The window is out of sight, so its outline stays where it is, and has since `since_ms` when that's known.
+    OutOfSight { roster: Vec<ObservedParticipant>, since_ms: Option<u64> }
 }
 
 priv fn split_byte(s: str, sep: u8) -> Vec<str> {
@@ -443,10 +451,12 @@ priv fn parse_slack_snapshot(raw: str) -> Option<SlackSnapshot> {
     let no_windows = status == "no_windows"
     if !cut_short && !no_windows && status != "ok" { return .None }
     let tiles: Vec<SlackTileRecord> = []
+    let hidden: Vec<u64> = []
     for i in 1..lines.len() {
         let ln = lines[i]
         if ln.len() == 0 { continue }
         let cols = split_byte(ln, '\t')
+        if cols.len() > 2 && cols[0] == "W" && cols[2] == "1" && spk_parse_u64(cols[1]) is .Some(win) { hidden.push(win) }
         if cols.len() < 7 || cols[0] != "T" { continue }
         let .Some(win_idx) = spk_parse_u64(cols[1]) else { continue }
         tiles.push(SlackTileRecord {
@@ -458,20 +468,23 @@ priv fn parse_slack_snapshot(raw: str) -> Option<SlackSnapshot> {
             desc: cols[6].clone(),
         })
     }
-    .Some(SlackSnapshot { sample_ns, took_ms, cut_short, no_windows, tiles })
+    .Some(SlackSnapshot { sample_ns, took_ms, cut_short, no_windows, tiles, hidden })
 }
 
 priv fn observe_slack_snapshot(snap: SlackSnapshot) -> SpeakerObservation {
     if snap.cut_short { return .Untrusted { reason: .CutShort } }
     if snap.no_windows || snap.tiles.len() == 0 { return .NoCallWindow }
-    let first_win = snap.tiles[0].win_idx
+    let shown: Option<u64> = .None
     for t in snap.tiles {
-        if t.win_idx != first_win { return .Untrusted { reason: .TwoWindows } }
+        if snap.hidden.contains(t.win_idx) { continue }
+        if shown is .Some(win) && win != t.win_idx { return .Untrusted { reason: .TwoWindows } }
+        shown = .Some(t.win_idx)
     }
     let roster: Vec<ObservedParticipant> = []
     let speaking: Vec<str> = []
     let unknown_speaker = false
     for tile in snap.tiles {
+        if shown.is_some() && snap.hidden.contains(tile.win_idx) { continue }
         let .Some((id, is_local)) = slack_person(tile.dom_id) else {
             if tile.speaking { unknown_speaker = true }
             continue
@@ -492,6 +505,7 @@ priv fn observe_slack_snapshot(snap: SlackSnapshot) -> SpeakerObservation {
             roster.push(ObservedParticipant { id, name: slack_tile_name(tile), is_local })
         }
     }
+    if shown is .None { return .OutOfSight { roster, since_ms: .None } }
     // Partition after building the roster so duplicate tiles have merged `is_local`.
     let local_speakers: Vec<str> = []
     let remote_speakers: Vec<str> = []
@@ -538,6 +552,8 @@ pub struct SpeakerPollState {
     priv next: ParticipantKey = ParticipantKey { num: 1u32 }
     priv people: Vec<KnownParticipant> = []
     priv last_floor: Option<LastFloorSample> = .None
+    /// The last look that couldn't be trusted, unless a better one came after it.
+    priv last_untrusted: Option<(u64, SpeakerUntrusted)> = .None
 }
 
 pub fn SpeakerPollState.new() -> SpeakerPollState {
@@ -546,6 +562,7 @@ pub fn SpeakerPollState.new() -> SpeakerPollState {
 
 pub fn SpeakerPollState.mark_unsaved(mut st: SpeakerPollState) {
     st.last_floor = .None
+    st.last_untrusted = .None
     for p in mut st.people { p.has_written = false }
 }
 
@@ -556,6 +573,57 @@ priv fn SpeakerPollState.key_for(st: SpeakerPollState, app_id: str) -> Option<Pa
     .None
 }
 
+/// Notes who is in the call, for everyone who is new or changed.
+priv fn SpeakerPollState.meet(mut st: SpeakerPollState, roster: [ObservedParticipant], at_ms: u64, mut out: Vec<SpeakerEvidence>) {
+    let met: Vec<ParticipantKey> = []
+    for p in roster {
+        let idx_opt: Option<u64> = .None
+        for i in 0..st.people.len() {
+            if st.people[i].app_id == p.id {
+                idx_opt = .Some(i)
+                break
+            }
+        }
+        let idx = match idx_opt {
+            .Some(i) => i
+            .None => {
+                let key = st.next
+                st.next = key.following()
+                st.people.push(KnownParticipant {
+                    app_id: p.id.clone(),
+                    key,
+                    has_written: false,
+                    written_name: .None,
+                    written_local: false,
+                })
+                st.people.len() - 1
+            }
+        }
+        let key = st.people[idx].key
+        if met.contains(key) { continue }
+        met.push(key)
+        let changed = !st.people[idx].has_written
+            || st.people[idx].written_local != p.is_local
+            || st.people[idx].written_name != p.name
+        if changed {
+            out.push(.Participant {
+                participant: SpeakerParticipant { key, name: p.name.clone(), is_local: p.is_local, at_ms },
+            })
+            st.people[idx].has_written = true
+            st.people[idx].written_name = p.name.clone()
+            st.people[idx].written_local = p.is_local
+        }
+    }
+}
+
+/// A window can stay out of sight for hours, so this is noted as rarely as an outline that stays put.
+priv fn SpeakerPollState.distrust(mut st: SpeakerPollState, at_ms: u64, reason: SpeakerUntrusted, mut out: Vec<SpeakerEvidence>) {
+    st.last_floor = .None
+    if st.last_untrusted is .Some((ms, why)) && why == reason && at_ms >= ms && at_ms < ms + SPEAKER_FLOOR_HEARTBEAT_MS { return }
+    st.last_untrusted = .Some((at_ms, reason))
+    out.push(.Untrusted { at_ms, reason })
+}
+
 pub fn SpeakerPollState.observe_timed(
     mut st: SpeakerPollState,
     at_ms: u64,
@@ -563,54 +631,21 @@ pub fn SpeakerPollState.observe_timed(
     obs: SpeakerObservation,
 ) -> Vec<SpeakerEvidence> {
     let out: Vec<SpeakerEvidence> = []
+    if obs is .Active || obs is .NoCallWindow { st.last_untrusted = .None }
     match obs {
         SpeakerObservation.NoCallWindow => {
             st.last_floor = .None
         }
         SpeakerObservation.Untrusted { reason } => {
-            st.last_floor = .None
-            out.push(.Untrusted { at_ms, reason })
+            st.distrust(at_ms, reason, mut out)
+        }
+        SpeakerObservation.OutOfSight { roster, since_ms } => {
+            st.meet(roster, at_ms, mut out)
+            if since_ms is .Some(from) { out.push(.Stale { since_ms: from, at_ms }) }
+            st.distrust(at_ms, .WindowHidden, mut out)
         }
         SpeakerObservation.Active { roster, floor, local_speaking } => {
-            let met: Vec<ParticipantKey> = []
-            for p in roster {
-                let idx_opt: Option<u64> = .None
-                for i in 0..st.people.len() {
-                    if st.people[i].app_id == p.id {
-                        idx_opt = .Some(i)
-                        break
-                    }
-                }
-                let idx = match idx_opt {
-                    .Some(i) => i
-                    .None => {
-                        let key = st.next
-                        st.next = key.following()
-                        st.people.push(KnownParticipant {
-                            app_id: p.id.clone(),
-                            key,
-                            has_written: false,
-                            written_name: .None,
-                            written_local: false,
-                        })
-                        st.people.len() - 1
-                    }
-                }
-                let key = st.people[idx].key
-                if met.contains(key) { continue }
-                met.push(key)
-                let changed = !st.people[idx].has_written
-                    || st.people[idx].written_local != p.is_local
-                    || st.people[idx].written_name != p.name
-                if changed {
-                    out.push(.Participant {
-                        participant: SpeakerParticipant { key, name: p.name.clone(), is_local: p.is_local, at_ms },
-                    })
-                    st.people[idx].has_written = true
-                    st.people[idx].written_name = p.name.clone()
-                    st.people[idx].written_local = p.is_local
-                }
-            }
+            st.meet(roster, at_ms, mut out)
             let introduced = out.len() > 0
             let holder: Option<ParticipantKey> = match floor {
                 .None => .None

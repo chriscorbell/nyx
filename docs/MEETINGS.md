@@ -30,7 +30,7 @@ When two people talk in quick turns, a line is split where the other side answer
 
 ## Who said what
 
-In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the outline around whoever is speaking from the call window, so the call has to stay open on screen. In Teams either the meeting window or the small floating one works. In a Slack huddle with three or more people on Windows or Linux, keep the huddle window in view: a hidden one can stop updating, and lines can then get the wrong name. While the call is out of sight, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
+In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the outline around whoever is speaking from the call window, so the call has to stay open on screen. In Teams either the meeting window or the small floating one works. In a Slack huddle with three or more people, keep the huddle window in view: a hidden one can stop updating. Nyx notices that and stops trusting it until it's back. While the call is out of sight, or when Nyx can't tell who spoke, the line stays **Them**. With only one other person in the huddle, their lines keep their name either way. Turn this off with **Use speaker names in turns**.
 
 | | Mac | Windows | Linux |
 |---|---|---|---|
@@ -39,7 +39,7 @@ In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's na
 
 On Linux, apps only show Nyx what's in their windows while the desktop's accessibility service is on. Press **Allow** next to **Read names in call windows** in the Meetings settings, then restart your browser and Slack once. Nyx can then also tell which site a browser call is on. The desktop remembers the choice, and **Turn Off** in the same place takes it back. Firefox doesn't show who is speaking, so its calls get no names.
 
-In real Teams calls, names were right in Chrome on Linux, in the Teams app on Windows and, apart from one line, in Edge on Windows. In real Slack huddles between two people, every name was right in the Slack app and Edge on Windows, and in Chrome on Linux. With only one other person there is just one name to choose, so those calls can't show how a bigger huddle does. The outline was on the right person for every line while the window was in view, but stood still in Edge on Windows once another window covered it. Bigger huddles and the Slack app on Linux haven't been tested yet.
+In real Teams calls, names were right in Chrome on Linux, in the Teams app on Windows and, apart from one line, in Edge on Windows. In real Slack huddles between two people, every name was right in the Slack app and Edge on Windows, and in Chrome on Linux. With only one other person there is just one name to choose, so those calls can't show how a bigger huddle does. The outline was on the right person for every line while the window was in view. It stood still once the window was covered in Edge on Windows or minimized in Chrome on Linux. With a third person added to the recorded calls, every line from that stretch said **Them** and none got a wrong name. A real huddle with three or more people and the Slack app on Linux haven't been tested yet.
 
 ## Summaries
 

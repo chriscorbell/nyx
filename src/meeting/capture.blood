@@ -89,7 +89,9 @@ priv fn capture_live_tracks(mut rt: LiveMeetingRuntime, mic: [f32], now_ns: u64)
             for ch in chunks { queue_live_chunk(mut rt, .System, ch) }
         }
     }
-    if rt.paused || hex_dsp.measure_chunk(rt.system_pcm.view_of()).peak >= CALL_SOUND_PEAK { rt.speakers.silent.heard(us / 1_000) }
+    let peak = hex_dsp.measure_chunk(rt.system_pcm.view_of()).peak
+    if rt.paused || peak >= CALL_SOUND_PEAK { rt.speakers.silent.heard(us / 1_000) }
+    rt.speakers.outline.heard(us / 1_000, if rt.paused { .None } else { .Some(peak) })
     if mic.len() > 0 {
         let chunks = if meeting_track_silences(.Microphone, MeetingMute { paused: rt.paused, mic_muted: rt.mic_muted }) {
             let silence: Vec<f32> = Vec.filled(mic.len(), 0.0f32)
