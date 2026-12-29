@@ -1,0 +1,227 @@
+/// Once the speech model has written an amount of money, it tends to write the numbers after it as money too:
+/// "it costs $40 and we open at $9". The words alone can't tell a time from a price, but the sound can: each
+/// later amount is heard again without the one before it, and loses its sign when nobody named a currency.
+namespace hex_asr
+
+/// The most amounts heard again in one go, so a long price list can't hold up the text.
+priv const MONEY_MAX_CHECKS: u64 = 8
+/// How many words around an amount are heard with it. "Dollars" comes right after the number.
+priv const MONEY_WORDS_BEFORE: u64 = 6
+priv const MONEY_WORDS_AFTER: u64 = 3
+/// The model reports a word 80 to 340 ms after it was said, and a piece that starts too late comes back empty
+/// or without the number. One that starts too early still has "dollars" from the amount before.
+priv const MONEY_LAGS_MS: [u64; 3] = [320, 400, 160]
+/// Shorter clips come back empty or cut off.
+priv const MONEY_MIN_SAMPLES: u64 = 24_000
+/// Silence after the last word, so it is heard to the end.
+priv const MONEY_TAIL_SAMPLES: u64 = 6_400
+priv const SAMPLES_PER_MS: u64 = 16
+
+/// Where the currency sign of an amount like "$9" or "(€4.50)" starts in `text` from `from` on, and its length.
+@budget(max_heap_allocs: 0)
+priv fn find_money(text: str, from: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i + 1 < text.len() {
+        let rest = text[i..text.len()]
+        let n: u64 = if rest.starts_with("$$") { 1 } else if rest.starts_with("£") { 2 } else if rest.starts_with("€") { 3 } else { 0 }
+        if n > 0 && i + n < text.len() && text.byte(i + n) >= '0' && text.byte(i + n) <= '9' { return .Some((i, n)) }
+        i += 1
+        while i < text.len() && text.byte(i) >= 0x80 && text.byte(i) < 0xc0 { i += 1 }
+    }
+    .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn has_money(text: str) -> bool { find_money(text, 0) is .Some }
+
+priv fn count_money(text: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while find_money(text, at) is .Some((i, len)) {
+        n += 1
+        at = i + len
+    }
+    n
+}
+
+/// Where the number that starts at `from` ends: "9.", "4,000 and" and "9.50" are 1, 5 and 4 long.
+@budget(max_heap_allocs: 0)
+priv fn number_end(text: str, from: u64) -> u64 {
+    let end = from
+    for i in from..text.len() {
+        let b = text.byte(i)
+        if is_digit(b) { end = i + 1 } else if (b != '.' && b != ',') || end < i { break }
+    }
+    end
+}
+
+@budget(max_heap_allocs: 0)
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn digits_of(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= '0' && b <= '9' { out.push_byte(b) }
+    }
+    out
+}
+
+/// What a second hearing says about an amount.
+@derive(Eq, Show)
+priv enum HeardAmount {
+    /// It came back with a currency.
+    Money
+    /// It came back as a plain number, which is how it should be written.
+    Plain { number: str }
+    /// It isn't in there.
+    Missing
+}
+
+/// Small numbers can come back as words.
+priv const NUMBER_WORDS: [str; 13] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+
+/// How the number `written` in the first hearing ("9", "4,000") was said in a piece heard on its own. After
+/// "$2,000" the model also turns a plain "four" into "$4,000", so a match without the thousands counts too.
+priv fn heard_amount(piece: str, written: str) -> HeardAmount {
+    let want = digits_of(written)
+    let words = std.text.split_whitespace(piece.lower())
+    let found = HeardAmount.Missing
+    for i in 0..words.len() {
+        let bare = words[i].trim_matches(".,?!;:")
+        let digits = digits_of(bare)
+        for n in 0..NUMBER_WORDS.len() { if bare == NUMBER_WORDS[n] { digits = "${n}" } }
+        let after = if i + 1 < words.len() { words[i + 1] } else { "" }
+        let short = digits.len() > 0 && want == "${digits}000" && !after.starts_with("thousand")
+        if digits.len() == 0 || !(digits == want || short) { continue }
+        let named = for c in ["dollar", "buck", "pound", "quid", "euro"] {
+            if after.starts_with(c) { break true }
+        } else {
+            false
+        }
+        found = if has_money(bare) || named { .Money } else { .Plain { number: if short { digits } else { written.clone() } } }
+    }
+    found
+}
+
+/// `text` with the amounts that turned out to be plain numbers written that way. `said` has them in order.
+priv fn with_amounts(text: str, said: [HeardAmount]) -> str {
+    let out = ""
+    let at: u64 = 0
+    let nth: u64 = 0
+    while find_money(text, at) is .Some((i, len)) {
+        out.push(text[at..i])
+        at = number_end(text, i + len)
+        if nth < said.len() && said[nth] is .Plain { number } { out.push(number) } else { out.push(text[i..at]) }
+        nth += 1
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// Where to start hearing the amount in word `at` again, never before the end of the amount in word `kept`.
+priv fn money_from(words: [Word], at: u64, kept: u64) -> u64 {
+    let from = kept + 1
+    for i in from..at {
+        let word = words[i].text.lower()
+        let scale = for big in ["hundred", "thousand", "million", "billion"] {
+            if word.starts_with(big) { break true }
+        } else {
+            false
+        }
+        if !scale { break }
+        from = i + 1
+    }
+    std.num.max(from, if at > MONEY_WORDS_BEFORE { at - MONEY_WORDS_BEFORE } else { 0 })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sample_at(words: [Word], i: u64, lag_ms: u64, n_samples: u64) -> u64 {
+    if i >= words.len() { return n_samples }
+    let ms = std.num.max(words[i].t0_ms, 0).to_u64()
+    std.num.min(if ms > lag_ms { (ms - lag_ms) * SAMPLES_PER_MS } else { 0 }, n_samples)
+}
+
+priv fn hear_piece(handle: u64, pcm: [f32], params: RunParams) -> OfflineOutcome needs { AsrEngine } {
+    let buf: Vec<f32> = Vec.with_capacity(std.num.max(pcm.len() + MONEY_TAIL_SAMPLES, MONEY_MIN_SAMPLES))
+    for s in pcm { buf.push(s) }
+    while buf.len() < pcm.len() + MONEY_TAIL_SAMPLES || buf.len() < MONEY_MIN_SAMPLES { buf.push(0.0) }
+    AsrEngine.stream_reset(handle)
+    AsrEngine.transcribe(handle, buf.view_of(), RunParams { language: params.language.clone(), timed: false, vocab_mode: params.vocab_mode, vocab: params.vocab.clone() })
+}
+
+/// Transcribes a whole clip, and takes the currency sign off numbers that weren't said as money.
+/// `free_times` says that word times cost this model nothing, so they come with the first hearing.
+priv fn transcribe_checked(handle: u64, pcm: [f32], params: RunParams, free_times: bool) -> OfflineOutcome needs { AsrEngine } {
+    let first = RunParams { language: params.language.clone(), timed: params.timed || free_times, vocab_mode: params.vocab_mode, vocab: params.vocab.clone() }
+    match AsrEngine.transcribe(handle, pcm, first) {
+        .Ok(out) => if count_money(out.text) < 2 { .Ok(out) } else { check_money(handle, pcm, params, move out) }
+        .Aborted => .Aborted
+        .Err(why) => .Err(move why)
+    }
+}
+
+priv fn check_money(handle: u64, pcm: [f32], params: RunParams, move out: OfflineOutput) -> OfflineOutcome needs { AsrEngine } {
+    let timings = out.timings.clone()
+    if timings is .None {
+        AsrEngine.stream_reset(handle)
+        match AsrEngine.transcribe(handle, pcm, RunParams { language: params.language.clone(), timed: true, vocab_mode: params.vocab_mode, vocab: params.vocab.clone() }) {
+            .Ok(again) => { timings = again.timings.clone() }
+            .Aborted => return .Aborted
+            .Err(_) => ()
+        }
+    }
+    let .Some(tm) = timings else { return .Ok(out) }
+    let words = tm.words.view_of()
+    let places: Vec<u64> = []
+    for i in 0..words.len() { if has_money(words[i].text) { places.push(i) } }
+    // Without a word for every amount there is no telling which is which.
+    if places.len() != count_money(out.text) { return .Ok(out) }
+    let said: Vec<HeardAmount> = [.Money]
+    let kept = places[0]
+    for n in 1..std.num.min(places.len(), MONEY_MAX_CHECKS + 1) {
+        let at = places[n]
+        match hear_amount(handle, pcm, params, words, at, kept) {
+            .Some(heard) => {
+                if !(heard is .Plain { .. }) { kept = at }
+                said.push(move heard)
+            }
+            .None => return .Aborted
+        }
+    }
+    out.text = with_amounts(out.text, said.view_of())
+    if std.mem.take(mut out.timings) is .Some(own) { out.timings = .Some(times_with_amounts(move own, places.view_of(), said.view_of())) }
+    .Ok(out)
+}
+
+/// Hears the amount in word `at` again, starting after the amount in word `kept`. `.None` when it was stopped.
+priv fn hear_amount(handle: u64, pcm: [f32], params: RunParams, words: [Word], at: u64, kept: u64) -> Option<HeardAmount> needs { AsrEngine } {
+    let .Some((i, len)) = find_money(words[at].text, 0) else { return .Some(.Missing) }
+    let written = words[at].text[(i + len)..number_end(words[at].text, i + len)].clone()
+    let from = money_from(words, at, kept)
+    let end = sample_at(words, at + MONEY_WORDS_AFTER + 1, 0, pcm.len())
+    for lag in MONEY_LAGS_MS {
+        match hear_piece(handle, pcm[sample_at(words, from, lag, end)..end], params) {
+            .Ok(piece) => {
+                let heard = heard_amount(piece.text, written)
+                if !(heard is .Missing) { return .Some(move heard) }
+            }
+            .Aborted => return .None
+            .Err(_) => ()
+        }
+    }
+    .Some(.Missing)
+}
+
+/// The word times with the same amounts changed as in the text.
+priv fn times_with_amounts(move tm: Timings, places: [u64], said: [HeardAmount]) -> Timings {
+    for n in 0..said.len() { tm.words[places[n]].text = with_amounts(tm.words[places[n]].text, said[n..(n + 1)]) }
+    let seen: u64 = 0
+    for seg in mut tm.segments {
+        let count = count_money(seg.text)
+        let from = std.num.min(seen, said.len())
+        seg.text = with_amounts(seg.text, said[from..std.num.min(seen + count, said.len())])
+        seen += count
+    }
+    tm
+}

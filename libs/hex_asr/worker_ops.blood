@@ -293,7 +293,7 @@ priv fn run_offline_clean(
         }
         AsrEngine.stream_reset(slot.handle)
         let params = snapshot_run_params(state, slot.caps.vocab_support, false, false)
-        let outcome = AsrEngine.transcribe(slot.handle, pcm, params)
+        let outcome = transcribe_checked(slot.handle, pcm, params, slot.caps.vocab_support is .Parakeet)
         end_active_job(state)
         match move outcome {
             .Ok(out) => .Ok(out.text)
