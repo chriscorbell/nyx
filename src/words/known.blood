@@ -95,7 +95,7 @@ priv fn known_without_s(word: str) -> str {
 
 /// Whether most English speakers know `word` as a word, not a name.
 priv fn known_is_plain(word: str) -> bool {
-    let low = std.text.lower(word)
+    let low = plain_letters(word)
     if low.len() == 1 || polish_digit(low.byte(0)) || low.ends_with("n't") { return true }
     known_in_list(COMMON_STEMS, polish_stem(low))
 }
@@ -122,7 +122,7 @@ priv fn known_split(text: str) -> Vec<HeardWord> {
         i = end
         let word = text[start..end].clone()
         let plain = known_is_plain(word)
-        out.push(HeardWord { start, end, plain, name: !plain && known_in_list(COMMON_NAMES, std.text.lower(known_without_s(word))), first, text: word })
+        out.push(HeardWord { start, end, plain, name: !plain && known_in_list(COMMON_NAMES, plain_letters(known_without_s(word))), first, text: word })
         first = false
     }
     out
@@ -212,6 +212,11 @@ priv fn known_limit(seg: [HeardWord], term: KnownTerm, shortest: u64) -> Option<
     if term.mine { .Some(20) } else if shortest > 3 { .Some(15) } else { .Some(0) }
 }
 
+/// `word` without its first letter.
+priv fn known_after_first(word: str) -> str {
+    if word.is_empty() { "" } else { word[std.text.decode_char(word, 0).len..word.len()].clone() }
+}
+
 /// What the words `seg` could be, if they are close to a known word.
 priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, mut hits: Vec<KnownHit>) {
     let n = seg.len()
@@ -232,7 +237,7 @@ priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, 
     let flat = sound_flat(base)
     for t in terms {
         if t.flat != flat { continue }
-        let capital = seg[0].first && t.text.len() == base.len() && base[1..base.len()] == t.text[1..t.text.len()]
+        let capital = seg[0].first && std.text.lower(t.text) == std.text.lower(base) && known_after_first(t.text) == known_after_first(base)
         if t.text == base || capital {
             hits.push(KnownHit { rank: 1, from, to, term: said.clone(), how: .Keep })
             return
@@ -350,7 +355,7 @@ priv fn known_swap(text: str, doubt: WordDoubt) -> str {
     let i: u64 = 0
     while i < text.len() {
         let n = doubt.said.len()
-        if text.byte(i) == doubt.said.byte(0) && i + n <= text.len() && text[i..(i + n)] == doubt.said && known_whole(text, i, n) {
+        if n > 0 && text[i..].starts_with(doubt.said) && known_whole(text, i, n) {
             out.push(doubt.term)
             i += n
         } else {
