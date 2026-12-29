@@ -1,0 +1,60 @@
+/// How often Settings may be drawn on Linux, so that it never holds up the pill.
+///
+/// The pill, the paste and Settings share one loop. A desktop shows about one frame a second of a window that is
+/// covered, and the next frame waits for that. The mic level under General asks for a frame at every sound, so with
+/// Settings behind another window the pill moved once a second and the paste came three seconds late.
+///
+/// No desktop says that a window is covered. A window with the keyboard isn't, and neither is one that just got a
+/// click or a scroll. In any other case a frame has to wait until the one before is surely gone.
+namespace hex
+
+/// Longer than the second a covered window's frame takes.
+priv const PACE_COVERED_NS: u64 = 1_250_000_000
+/// How long after its last event a window counts as seen.
+priv const PACE_SEEN_NS: u64 = 2_000_000_000
+/// A frame that takes this long waited for the desktop. Drawing itself takes a few milliseconds.
+priv const PACE_STALL_NS: u64 = 250_000_000
+
+@derive(Copy)
+pub struct SettingsPace {
+    /// Last event that only a visible window gets.
+    seen_ns: u64 = 0
+    /// When the last frame was handed over.
+    drawn_ns: u64 = 0
+    /// The last frame had to wait even though the window has the keyboard, for example with the display off.
+    stalled: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pace_shows_window(ev: ui.engine.HostEvent) -> bool {
+    // The mouse leaving a window is a move to a place outside it, and something may have covered the window.
+    if ev.kind == ui.engine.EV_MOVE { return ev.a >= 0 && ev.b >= 0 }
+    ev.kind == ui.engine.EV_FOCUS || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+        || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT
+}
+
+@budget(max_heap_allocs: 0)
+pub fn SettingsPace.take_events(mut p: SettingsPace, events: [ui.engine.HostEvent], count: u64, now_ns: u64) {
+    for i in 0..count {
+        if events[i].kind == ui.engine.EV_BLUR { p.seen_ns = 0 }
+        if pace_shows_window(events[i]) {
+            p.seen_ns = now_ns
+            p.stalled = false
+        }
+    }
+}
+
+/// Whether a frame can be drawn now without waiting. `active` is true while the window has the keyboard.
+@budget(max_heap_allocs: 0)
+pub fn SettingsPace.is_due(p: SettingsPace, active: bool, now_ns: u64) -> bool {
+    let seen = p.seen_ns > 0 && now_ns < p.seen_ns + PACE_SEEN_NS
+    if !p.stalled && (active || seen) { return true }
+    now_ns >= p.drawn_ns + PACE_COVERED_NS
+}
+
+@budget(max_heap_allocs: 0)
+pub fn SettingsPace.painted(mut p: SettingsPace, start_ns: u64, end_ns: u64) {
+    // Counted from the end: a frame that waited took its place in the queue only then.
+    p.drawn_ns = end_ns
+    if end_ns >= start_ns + PACE_STALL_NS { p.stalled = true }
+}

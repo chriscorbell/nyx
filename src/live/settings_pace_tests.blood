@@ -1,0 +1,67 @@
+/// When Settings may be drawn on Linux: at full speed while it can be seen, about once a second otherwise.
+namespace hex
+
+priv const PT_MS: u64 = 1_000_000
+
+priv fn pt_event(kind: u32, a: i32) -> ui.engine.HostEvent {
+    let ev = zero_host_event()
+    ev.kind = kind
+    ev.a = a
+    ev.b = a
+    ev
+}
+
+/// Draws whenever it may, every 8 ms for `ms`, and returns how many frames that were.
+priv fn pt_frames(mut p: SettingsPace, active: bool, from_ns: u64, ms: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..ms / 8 {
+        let now = from_ns + i * 8 * PT_MS
+        if p.is_due(active, now) {
+            p.painted(now, now + PT_MS)
+            n += 1
+        }
+    }
+    n
+}
+
+test "settings draws every frame while it has the keyboard, and waits its turn without it" {
+    let p = SettingsPace {}
+    let t0: u64 = 60_000 * PT_MS
+    assert pt_frames(mut p, true, t0, 800) == 100
+    // Behind another window: the mic level asks for a frame at every sound, and none of them may wait.
+    let covered = pt_frames(mut p, false, t0 + 800 * PT_MS, 8_000)
+    assert covered >= 5 && covered <= 6
+}
+
+test "a click or a scroll shows that settings is in view, the mouse leaving doesn't" {
+    let t0: u64 = 60_000 * PT_MS
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_SCROLL, ui.engine.EV_MOVE, ui.engine.EV_RESIZE] {
+        let p = SettingsPace { drawn_ns: t0 }
+        p.take_events([pt_event(kind, 40)], 1, t0)
+        assert p.is_due(false, t0 + PT_MS)
+        // Two quiet seconds later, a window may have opened on top.
+        p.painted(t0 + 1_500 * PT_MS, t0 + 1_501 * PT_MS)
+        assert !p.is_due(false, t0 + 2_001 * PT_MS)
+    }
+    let left = SettingsPace { drawn_ns: t0 }
+    left.take_events([pt_event(ui.engine.EV_MOVE, -16)], 1, t0)
+    assert !left.is_due(false, t0 + PT_MS)
+    // Another window took the keyboard right after a click.
+    let blurred = SettingsPace { drawn_ns: t0 }
+    blurred.take_events([pt_event(ui.engine.EV_DOWN, 40), pt_event(ui.engine.EV_BLUR, 0)], 2, t0)
+    assert !blurred.is_due(false, t0 + PT_MS)
+    assert blurred.is_due(false, t0 + 1_250 * PT_MS)
+}
+
+test "a frame that had to wait slows settings down until someone uses it" {
+    let t0: u64 = 60_000 * PT_MS
+    let p = SettingsPace {}
+    p.painted(t0, t0 + 990 * PT_MS)
+    let after = t0 + 990 * PT_MS
+    assert !p.is_due(true, after + PT_MS)
+    assert p.is_due(true, after + 1_250 * PT_MS)
+    p.painted(after + 1_250 * PT_MS, after + 1_251 * PT_MS)
+    assert !p.is_due(true, after + 1_300 * PT_MS)
+    p.take_events([pt_event(ui.engine.EV_KEY, 97)], 1, after + 1_310 * PT_MS)
+    assert p.is_due(true, after + 1_311 * PT_MS)
+}
