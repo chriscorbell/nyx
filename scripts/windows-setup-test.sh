@@ -3,8 +3,8 @@
 #
 #   scripts/windows-setup-test.sh SETUP.exe VERSION [NEXT]
 #
-# Runs in Git Bash, without a window. It needs a computer that has no Nyx installed. With NEXT, Nyx has to
-# update itself to that version. Then it needs a feed, which scripts/update-test.sh gives it.
+# Runs in Git Bash, without a window. It needs a computer that has no Nyx installed. With NEXT, Nyx opens and
+# has to update itself to that version. Then it needs a feed, which scripts/update-test.sh gives it.
 set -euo pipefail
 [ $# -ge 2 ] || { sed -n '4p' "$0" | sed 's/^# *//' >&2; exit 2; }
 SETUP="$1"
@@ -17,15 +17,23 @@ DATA="$(cygpath -u "$USERPROFILE")/.nyx"
 RUN_KEY='HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 export MSYS2_ARG_CONV_EXCL='*'
 
-fail() { echo "windows-setup-test.sh: $1" >&2; exit 1; }
+work="$(mktemp -d)"
+daemon=""
+fail() {
+  if [ -s "$work/nyx.log" ]; then tail -20 "$work/nyx.log" >&2; fi
+  echo "windows-setup-test.sh: $1" >&2
+  exit 1
+}
 quiet_setup() { "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "the installer exited with $?"; }
-wait_until() { for _ in $(seq 1 100); do if eval "$1"; then return 0; fi; sleep 0.2; done; fail "$2"; }
+wait_until() {
+  for _ in $(seq 1 100); do if eval "$1"; then return 0; fi; sleep 0.2; done
+  [ ! -s "$work/home/ctl.sock" ] || bash "$ROOT/scripts/ctl.sh" --socket "$work/home/ctl.sock" update status >&2 || true
+  fail "$2"
+}
 
 [ ! -e "$APP" ] || fail "Nyx is already installed in $APP"
 had_data=0; [ ! -e "$DATA" ] || had_data=1
 
-work="$(mktemp -d)"
-daemon=""
 trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null || true; rm -rf "$work"' EXIT
 export NYX_HOME="$(cygpath -w "$work/home")" HEX_APPLICATION_SUPPORT_DIR="$(cygpath -w "$work/hex")" GGML_DISABLE_VULKAN=1
 mkdir -p "$work/home" "$work/hex"
@@ -39,12 +47,13 @@ installed="$("$APP/nyx.com" --version | tr -d '\r')"
 
 echo "Updating a running copy"
 sock="$(cygpath -w "$work/home/ctl.sock")"
+db="$(cygpath -w "$work/home/history.sqlite")"
 start_nyx() {
-  "$APP/nyx.exe" --headless-daemon --no-model --socket "$sock" --db "$(cygpath -w "$work/home/history.sqlite")" >"$work/daemon.log" 2>&1 &
+  "$APP/nyx.exe" "$@" >"$work/nyx.log" 2>&1 &
   daemon=$!
   wait_until '[ -s "$work/home/ctl.sock" ]' "Nyx did not start"
 }
-start_nyx
+start_nyx --headless-daemon --no-model --socket "$sock" --db "$db"
 touch "$APP/resources/from-the-last-version"
 quiet_setup
 wait_until '! kill -0 "$daemon" 2>/dev/null' "Nyx was not closed for the update"
@@ -55,16 +64,20 @@ daemon=""
 
 if [ -n "$NEXT" ]; then
   echo "Updating itself"
-  start_nyx
+  # The real app, because the daemon doesn't look for updates. A finished setup keeps it from downloading a model.
+  for step in onboarding_done first_launch_done; do "$APP/nyx.com" --db "$db" --setting "$step" 1 >/dev/null; done
+  start_nyx --no-model
   updates() { bash "$ROOT/scripts/ctl.sh" --socket "$work/home/ctl.sock" update "$@"; }
   phase_is() { [[ "$(updates status 2>&1)" == "phase=$1 "* ]]; }
-  updates >/dev/null
-  wait_until 'phase_is available' "no update was offered: $(updates status 2>&1)"
-  updates >/dev/null
-  wait_until 'phase_is ready' "the update was not downloaded: $(updates status 2>&1)"
+  wait_until 'phase_is idle' "Nyx doesn't look for updates"
+  next_step() {
+    updates >/dev/null || fail "Nyx won't update: $(updates 2>&1)"
+    wait_until "$1" "$2"
+  }
+  next_step 'phase_is available' "no update was offered"
+  next_step 'phase_is ready' "the update was not downloaded"
   touch "$APP/resources/from-the-last-version"
-  updates >/dev/null
-  wait_until '! kill -0 "$daemon" 2>/dev/null' "Nyx did not close for its update: $(updates status 2>&1)"
+  next_step '! kill -0 "$daemon" 2>/dev/null' "Nyx did not close for its update"
   wait "$daemon" || fail "Nyx did not quit cleanly"
   daemon=""
   wait_until '[ "$("$APP/nyx.com" --version 2>/dev/null | tr -d "\r")" = "nyx $NEXT" ]' "the update did not install"
