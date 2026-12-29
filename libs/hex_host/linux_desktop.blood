@@ -5,6 +5,8 @@ namespace hex_host
 
 /// `com.chriscorbell.nyx` is `HX_PORTAL_APP_ID` in `linux/portal_linux.h`.
 priv const LINUX_ENTRY_FILE: str = "applications/com.chriscorbell.nyx.desktop"
+/// The app Nyx is while it asks for the key that cancels, `HX_CANCEL_APP_ID`.
+priv const LINUX_CANCEL_ENTRY_FILE: str = "applications/com.chriscorbell.nyx.cancel.desktop"
 /// KDE looks up a title bar's icon by the name the window goes by, which is `nyx`.
 priv const LINUX_WINDOW_ENTRY_FILE: str = "applications/nyx.desktop"
 
@@ -21,8 +23,8 @@ priv fn linux_wtype_works() -> bool needs { std.sys.Env, std.sys.Fs } {
     !linux_on_gnome() && !linux_on_kde() && linux_has_cmd("wtype")
 }
 
-/// The body of Nyx's own entry, which also puts it in the app menu, or of the hidden one that only
-/// lends its icon to the window.
+/// The body of Nyx's own entry, which also puts it in the app menu, or of a hidden one that only
+/// tells the desktop who a window or a question belongs to.
 priv fn linux_entry_text(exe: str, icon: str, in_menu: bool) -> str {
     let esc = linux_escape_desktop_exec(exe)
     let tail = if in_menu { "Categories=Utility;Accessibility;\nStartupWMClass=nyx" } else { "NoDisplay=true" }
@@ -44,7 +46,7 @@ priv fn linux_add_entry() -> bool
     let .Some(data) = linux_xdg_data_home() else { return linux_entry_in_system() }
     if linux_entry_in_system() {
         // One from an earlier copy would hide the package's, and may start a Nyx that is gone.
-        for file in [LINUX_WINDOW_ENTRY_FILE, LINUX_ENTRY_FILE] { linux_drop_entry("${data}/${file}") }
+        for file in [LINUX_WINDOW_ENTRY_FILE, LINUX_CANCEL_ENTRY_FILE, LINUX_ENTRY_FILE] { linux_drop_entry("${data}/${file}") }
         return true
     }
     let .Some(exe) = linux_self_exe() else { return false }
@@ -53,7 +55,9 @@ priv fn linux_add_entry() -> bool
         .Some(res) => "${res}/icons/ruby.png"
         .None => "nyx"
     }
-    let _ = linux_write_entry("${data}/${LINUX_WINDOW_ENTRY_FILE}", linux_entry_text(exe, icon, false))
+    for file in [LINUX_WINDOW_ENTRY_FILE, LINUX_CANCEL_ENTRY_FILE] {
+        let _ = linux_write_entry("${data}/${file}", linux_entry_text(exe, icon, false))
+    }
     linux_write_entry("${data}/${LINUX_ENTRY_FILE}", linux_entry_text(exe, icon, true))
 }
 
@@ -120,7 +124,7 @@ priv fn linux_key_repeat() -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 @export("hex_mac_desktop_state")
 pub fn linux_desktop_state() -> u64 {
     provide { LinuxShim } {
-        LinuxShim.shortcuts_state() | (LinuxShim.shortcuts_changes() << 16)
+        LinuxShim.shortcuts_state() | (LinuxShim.cancel_state() << 8) | (LinuxShim.shortcuts_changes() << 16)
     }
 }
 
@@ -141,6 +145,9 @@ pub fn linux_desktop_act(what: u64) -> u64 {
             DESKTOP_READING => LinuxShim.screen_reading(0)
             DESKTOP_READING_ON => LinuxShim.screen_reading(1)
             DESKTOP_READING_OFF => LinuxShim.screen_reading(2)
+            DESKTOP_CANCEL_OFF => LinuxShim.cancel_key(0)
+            DESKTOP_CANCEL_ON => LinuxShim.cancel_key(1)
+            DESKTOP_CANCEL_ASK => LinuxShim.cancel_key(2)
             _ => 0
         }
     }

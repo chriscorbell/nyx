@@ -180,14 +180,31 @@ test "desktop: only a dictation soon after the last one carries on from it" {
     assert key.carries_on(170_000 * TD_MS) && !key.carries_on(190_000 * TD_MS)
 }
 
+test "desktop: the key that cancels goes by what the user picked" {
+    let snap = SettingsSnap {}
+    snap.perms.desktop = DesktopGrant { keys: .Allowed, cancel: .Allowed }
+    assert sc_desktop_cancel(snap) == "Esc"
+    let named: Vec<(str, str)> = [("Press Escape", "Esc"), ("Esc", "Esc"), ("Press <Control>Escape", "Ctrl+Esc"), ("Meta+C", "Super+C")]
+    for (raw, want) in named {
+        snap.desktop_cancel_keys = desktop_binding(raw, .Tap, KEY_DESKTOP_CANCEL)
+        assert desktop_cancel_label(snap.desktop_cancel_keys) == want
+    }
+    // The list of shortcuts only has it once the user said yes.
+    assert sc_desktop_cancel(snap) == "Super+C"
+    snap.perms.desktop.cancel = .Refused
+    assert sc_desktop_cancel(snap) == "" && snap.perms.desktop.cancel_note().contains("turned this down")
+    snap.perms.desktop.cancel = .NoKeys
+    assert snap.perms.desktop.cancel_note().contains("no key yet")
+}
+
 test "desktop: what each missing permission says, and its button" {
     let p = PermissionsSnap { ax_ok: false, input_ok: false }
     let cases: Vec<(PrivacyPane, DesktopGrant, str, str)> = [
         (.InputMonitoring, DesktopGrant {}, "input group", ""),
-        (.InputMonitoring, DesktopGrant { watches: true }, "Your desktop asks first", "Allow"),
+        (.InputMonitoring, DesktopGrant { watches: true }, "Your desktop asks twice", "Allow"),
         (.InputMonitoring, DesktopGrant { watches: true, keys: .Asking }, "window your desktop opened", "Ask Again"),
         (.InputMonitoring, DesktopGrant { watches: true, keys: .Refused }, "turned the shortcut down", "Ask Again"),
-        (.InputMonitoring, DesktopGrant { watches: true, keys: .Allowed, no_keys: true }, "No keys are set", "Open Settings"),
+        (.InputMonitoring, DesktopGrant { watches: true, keys: .NoKeys }, "No keys are set", "Open Settings"),
         (.Accessibility, DesktopGrant {}, "wtype or ydotool", ""),
         (.Accessibility, DesktopGrant { pastes: true }, "paste for you", "Allow"),
         (.Accessibility, DesktopGrant { pastes: true, gnome: true }, "Remote Desktop", "Allow"),

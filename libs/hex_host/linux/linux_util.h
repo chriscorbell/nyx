@@ -60,6 +60,8 @@ uint64_t hex_mac_linux_shortcuts_state(void);
 uint64_t hex_mac_linux_shortcuts_changes(void);
 uint64_t hex_mac_linux_shortcuts_keys(uint64_t which, uint8_t *out, uint64_t cap);
 uint64_t hex_mac_linux_shortcuts_configure(void);
+uint64_t hex_mac_linux_cancel_key(uint64_t what);
+uint64_t hex_mac_linux_cancel_state(void);
 uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_len);
 // Puts Nyx's windows on X11 where Wayland can't place them, and returns 1 when that's where they
 // go. Call once, before any window or thread.
@@ -104,6 +106,7 @@ typedef struct {
 
 bool      hx_mask_wanted(uint64_t mods);
 // The highest key code with no symbol in an X keyboard map of `count` codes from `first`, `per` symbols each.
+bool      hx_right_alt_is_plain(const unsigned long *syms, int count);
 uint8_t   hx_spare_keycode(const unsigned long *syms, int first, int count, int per);
 HxMaskTap hx_mask_open(void *x11, void *xtst, void *dpy);
 void      hx_mask_tap(const HxMaskTap *m);

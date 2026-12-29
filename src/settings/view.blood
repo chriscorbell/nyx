@@ -91,7 +91,7 @@ priv fn desktop_ask(p: PrivacyPane, perms: PermissionsSnap, app_name: str) -> Pe
     if keys && !g.watches {
         return PermissionAsk { why: "Add your user to the input group, then log out and back in.", button: "" }
     }
-    if keys && g.no_keys {
+    if keys && g.keys is .NoKeys {
         return PermissionAsk { why: "No keys are set yet. Choose them in your desktop's settings.", button: "Open Settings" }
     }
     if !keys && !g.pastes {
@@ -103,13 +103,13 @@ priv fn desktop_ask(p: PrivacyPane, perms: PermissionsSnap, app_name: str) -> Pe
             why: if gnome { "Turn on Allow Remote Interaction, then press Share." } else { "Answer in the window your desktop opened." }
             button: "Ask Again"
         }
-        .Refused | .NoEntry | .Failed => PermissionAsk {
+        .Refused | .NoEntry | .Failed | .NoKeys => PermissionAsk {
             why: if keys { "Your desktop turned the shortcut down." } else { "Your desktop turned this down, so text goes to the clipboard." }
             button: "Ask Again"
         }
         .Unasked | .Allowed => PermissionAsk {
             why: if keys {
-                "Your desktop asks first. Keep the keys it shows or pick your own."
+                "Your desktop asks twice: for your shortcuts, then for Esc to cancel. Keep its keys or pick your own."
             } else if gnome {
                 "To paste for you, ${app_name} needs what GNOME calls Remote Desktop: turn on its switch, then press Share."
             } else {
@@ -145,6 +145,10 @@ priv struct SettingsSnap {
     paste_last_hotkey: Option<HotkeyBinding> = Option<HotkeyBinding>.None
     cancel_hotkey: Option<HotkeyBinding> = Option<HotkeyBinding>.None
     cancel_uses_escape: bool = true
+    /// The key a Wayland desktop lends Nyx to cancel with, when that isn't Escape.
+    desktop_cancel_keys: Option<HotkeyBinding> = Option<HotkeyBinding>.None
+    /// Right Alt is AltGr on this keyboard, so it isn't the default for dictation.
+    right_alt_types: bool = false
     paste_mode: PasteMode = PasteMode.Paste
     ax_continuation_enabled: bool = true
     screen_vocab_enabled: bool = true

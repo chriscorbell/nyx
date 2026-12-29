@@ -610,6 +610,7 @@ uint64_t hex_mac_hotkey_set_active(uint64_t handle, uint64_t active) {
     HexHotkey *h = (HexHotkey *)(uintptr_t)handle;
     if (!h) return 0;
     atomic_store_explicit(&h->session_active, active != 0, memory_order_release);
+    hx_cancel_hold(active != 0);
     return 1u;
 }
 

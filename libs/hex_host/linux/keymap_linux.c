@@ -133,6 +133,37 @@ int hx_evdev_to_ansi_keycode(uint32_t code) {
     }
 }
 
+// ---- Right Alt ----
+
+bool hx_right_alt_is_plain(const unsigned long *syms, int count) {
+    for (int i = 0; syms && i < count; i++) {
+        if (syms[i] != 0 && syms[i] != 0xFFEAuL && syms[i] != 0xFFE8uL) return false; // Alt_R, Meta_R
+    }
+    return true;
+}
+
+// 1 when Right Alt is AltGr or Compose on a layout in use. Wayland doesn't say, so it counts as one there.
+uint64_t hex_mac_right_alt_types(void) {
+    if (hx_is_wayland()) return 1u;
+    void *x11 = hx_is_x11() ? dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL) : NULL;
+    if (!x11) return 0u;
+    void *(*xopen)(const char *) = dlsym(x11, "XOpenDisplay");
+    int (*xclose)(void *) = dlsym(x11, "XCloseDisplay");
+    unsigned long *(*mapping)(void *, uint8_t, int, int *) = dlsym(x11, "XGetKeyboardMapping");
+    int (*xfree)(void *) = dlsym(x11, "XFree");
+    void *dpy = xopen && xclose && mapping && xfree ? xopen(NULL) : NULL;
+    bool plain = true;
+    if (dpy) {
+        int per = 0;
+        unsigned long *syms = mapping(dpy, KEY_RIGHTALT + 8, 1, &per);
+        plain = hx_right_alt_is_plain(syms, per);
+        if (syms) xfree(syms);
+        xclose(dpy);
+    }
+    dlclose(x11);
+    return plain ? 0u : 1u;
+}
+
 // ---- A lone Alt or Super on X11 ----
 //
 // Letting go of an Alt that no other key interrupted puts the focus in an app's menu bar, and a lone Super opens

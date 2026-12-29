@@ -23,6 +23,7 @@
 
 // Nyx's desktop entry id: GNOME and KDE only offer global shortcuts to an app they can name.
 #define HX_PORTAL_APP_ID        "com.chriscorbell.nyx"
+#define HX_CANCEL_APP_ID        HX_PORTAL_APP_ID ".cancel"
 
 #define HX_PORTAL_DEV_KEYBOARD          1u
 #define HX_PORTAL_PERSIST_UNTIL_REVOKED 2u
@@ -123,13 +124,14 @@ typedef struct {
 } HxPortalDbus;
 
 // The shortcuts Nyx asks a desktop for, and the ids they go by.
-enum { HX_KEY_DICTATE = 0, HX_KEY_PASTE_LAST = 1, HX_KEY_COUNT = 2 };
+enum { HX_KEY_DICTATE = 0, HX_KEY_PASTE_LAST, HX_KEY_CANCEL, HX_KEY_COUNT };
 #define HX_KEY_TRIGGER_CAP 128u
 
 static inline int hx_shortcut_index(const char *id) {
     if (!id) return -1;
     if (strcmp(id, "dictate") == 0) return HX_KEY_DICTATE;
-    return strcmp(id, "paste-last") == 0 ? HX_KEY_PASTE_LAST : -1;
+    if (strcmp(id, "paste-last") == 0) return HX_KEY_PASTE_LAST;
+    return strcmp(id, "cancel") == 0 ? HX_KEY_CANCEL : -1;
 }
 
 typedef struct {
@@ -502,6 +504,7 @@ typedef enum {
     HX_KEYS_REFUSED,  // the user said no
     HX_KEYS_NO_ENTRY, // the desktop finds no entry for Nyx
     HX_KEYS_FAILED,
+    HX_KEYS_NO_KEYS,  // allowed, but the desktop has no key for it
 } HxKeysState;
 
 typedef void (*HxKeysFn)(void *ud, uint64_t which, bool down);
@@ -511,6 +514,38 @@ typedef void (*HxKeysReadyFn)(void *ud, bool ready);
 // until the desktop turns Nyx away. Returns at once unless hex_mac_linux_shortcuts_ask was called.
 void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyFn ready, void *ud);
 void hx_keys_test_reset(void);
+
+// Shortcuts Nyx asks for together, and the app it is to the desktop while it does. GNOME keeps only
+// the last list an app asked for, so shortcuts that come and go need an app of their own.
+typedef struct {
+    const char *app_id;
+    int         first;
+    int         count;
+} HxKeysSet;
+
+// Connects to the portal as `app_id`. HX_KEYS_OFF when that worked, or how it failed; `named` says
+// whether the desktop has an entry for the app.
+HxKeysState hx_keys_connect(HxPortalSession *s, const char *app_id, bool *named);
+// Opens a session on `s` and asks for `set`, which may bring up the desktop's question.
+HxKeysState hx_keys_bind(HxPortalSession *s, HxKeysSet set, bool named, int timeout_ms);
+// Handles one message; false once the session or the portal behind it is gone.
+bool hx_keys_signal(HxPortalSession *s, HxKeysSet set, void *msg, HxKeysFn fn, void *ud);
+void hx_keys_close(HxPortalSession *s);
+// The keys shortcut `which` has, in the desktop's words; "" for none.
+void hx_keys_given(int which, char out[HX_KEY_TRIGGER_CAP]);
+// Wakes the listener in hx_keys_run.
+bool hx_keys_poke(void);
+
+// ---- The key that cancels a dictation (cancel_linux.c) ----
+
+// Its thread runs from the first yes to the shortcuts until the listener ends.
+void hx_cancel_start(void);
+void hx_cancel_stop(void);
+// Holds the key while a dictation can be canceled, if the user allowed that.
+void hx_cancel_hold(bool on);
+// True once for a press.
+bool hx_cancel_pressed(void);
+void hx_cancel_test_reset(void);
 
 // Stops the lazy worker thread (if started) and clears cached probe/cooldown state (for tests).
 void   hx_portal_test_shutdown(void);

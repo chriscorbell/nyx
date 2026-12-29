@@ -4,6 +4,10 @@ namespace hex
 
 /// Saved once the user said yes, so later launches only pick the shortcuts up again.
 priv const DESKTOP_SETTING: str = "desktop_shortcuts"
+/// The same for the key that cancels a dictation. Not saved until the user has answered.
+priv const DESKTOP_CANCEL_SETTING: str = "desktop_cancel"
+/// Where `host_desktop_state` has the answer about that key.
+priv const DESKTOP_CANCEL_BITS: u64 = 0xFF00
 /// A desktop that was only just told about Nyx may need a moment to notice.
 priv const DESKTOP_ENTRY_TRIES: u64 = 4
 priv const DESKTOP_ENTRY_WAIT_NS: u64 = 700_000_000
@@ -13,7 +17,11 @@ priv const DESKTOP_PROBES: u64 = 5
 pub struct LiveDesktop {
     /// The user said yes once.
     on: bool = false
+    /// The user's answer about the key that cancels, if there was one.
+    cancel_on: Option<bool> = .None
     grant: DesktopGrant = DesktopGrant {}
+    /// What the user settled on for it, when that isn't Escape.
+    cancel_keys: Option<HotkeyBinding> = .None
     /// Start a new listener from this time on, which is what asks.
     ask_at_ns: Option<u64> = .None
     entry_tries: u64 = 0
@@ -28,7 +36,7 @@ pub struct LiveDesktop {
 
 /// The desktop's listener looks after itself while it asks and once it's bound.
 @budget(max_heap_allocs: 0)
-pub fn LiveDesktop.listens(d: LiveDesktop) -> bool { d.grant.keys is .Asking || d.grant.keys is .Allowed }
+pub fn LiveDesktop.listens(d: LiveDesktop) -> bool { d.grant.keys is .Asking || d.grant.owns_keys() }
 
 /// When a key counts as let go if the desktop stays quiet.
 pub fn LiveDesktop.next_deadline_ns(d: LiveDesktop) -> Option<u64> {
@@ -36,6 +44,19 @@ pub fn LiveDesktop.next_deadline_ns(d: LiveDesktop) -> Option<u64> {
     let b = d.paste_last.due(d.rep)
     if a is .Some(x) && b is .Some(y) { return .Some(if x < y { x } else { y }) }
     if a is .Some { a } else { b }
+}
+
+/// Picks up the shortcuts the user said yes to before. The listener that starts next binds them.
+priv fn desktop_resume(ls: LiveSettings) needs { hex_host.HotkeyHost } {
+    if !ls.desktop.on { return }
+    desktop_suggest(ls)
+    if ls.desktop.cancel_on == .Some(true) { host_desktop_cancel(true) }
+}
+
+/// Whether Escape cancels. On a desktop that has the keys, only once it lends Nyx that one.
+@budget(max_heap_allocs: 0)
+priv fn live_escape_cancels(ls: LiveSettings) -> bool {
+    if ls.desktop.grant.owns_keys() { ls.desktop.grant.cancel is .Allowed } else { ls.cancel_uses_escape }
 }
 
 /// Suggests the shortcuts in use, or ones a desktop can watch.
@@ -54,7 +75,7 @@ priv fn desktop_allow(mut ls: LiveSettings, now_ns: u64) needs { hex_host.Hotkey
     // The desktop may have been too slow to answer when Nyx started.
     if !g.watches || !g.pastes { ls.desktop.probes = 0 }
     if !ls.perms.input_ok && g.watches {
-        if g.no_keys {
+        if g.keys is .NoKeys {
             let _ = host_desktop_open_settings()
             return
         }
@@ -87,8 +108,11 @@ priv fn desktop_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database
     needs { hex_host.HotkeyHost, std.sys.Fs }
 {
     let raw = host_desktop_state()
-    if raw == app.settings.desktop.seen { return }
+    let changed = raw ^ app.settings.desktop.seen
+    if changed == 0 { return }
     app.settings.desktop.seen = raw
+    if (changed & DESKTOP_CANCEL_BITS) != 0 { desktop_take_cancel(mut app, desktop_answer((raw >> 8) & 0xF), mut db) }
+    if (changed & (DESKTOP_CANCEL_BITS ^ 0xFFFF_FFFF)) == 0 { return }
     let answer = desktop_answer(raw & 0xFF)
     if answer is .NoEntry && app.settings.desktop.entry_tries < DESKTOP_ENTRY_TRIES {
         app.settings.desktop.entry_tries += 1
@@ -100,6 +124,10 @@ priv fn desktop_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database
     if answer is .Allowed {
         desktop_take_keys(mut app.settings, app.machine.is_active())
         desktop_remember(mut app.settings, true, mut db)
+        // Right after the yes to the shortcuts, while the user is answering questions anyway.
+        if app.settings.desktop.entry_tries > 0 && app.settings.desktop.cancel_on is .None && app.settings.desktop.grant.cancel is .Unasked {
+            host_desktop_ask_cancel()
+        }
     } else if answer is .Refused {
         // Asking again at the next start would be nagging.
         desktop_remember(mut app.settings, false, mut db)
@@ -114,11 +142,41 @@ priv fn desktop_remember(mut ls: LiveSettings, yes: bool, mut db: bsqlite.Databa
     save_bool_setting(mut db, DESKTOP_SETTING, yes)
 }
 
+/// Takes in the answer about the key that cancels.
+priv fn desktop_take_cancel(mut app: LiveRuntime, answer: DesktopAnswer, mut db: bsqlite.Database)
+    needs { hex_host.HotkeyHost, std.sys.Fs }
+{
+    app.settings.desktop.grant.cancel = answer
+    app.settings.desktop.cancel_keys = desktop_binding(host_desktop_keys(.Cancel), .Tap, KEY_DESKTOP_CANCEL)
+    if answer is .Allowed { desktop_remember_cancel(mut app.settings, true, mut db) }
+    if answer is .Refused | .NoKeys { desktop_remember_cancel(mut app.settings, false, mut db) }
+    sync_matcher_flags(mut app.settings)
+    app.settings.perms_checked_ns = 0
+    app.history.dirty = true
+}
+
+priv fn desktop_remember_cancel(mut ls: LiveSettings, yes: bool, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    if ls.desktop.cancel_on == .Some(yes) { return }
+    ls.desktop.cancel_on = .Some(yes)
+    save_bool_setting(mut db, DESKTOP_CANCEL_SETTING, yes)
+}
+
+/// The switch in Settings.
+priv fn desktop_toggle_cancel(mut app: LiveRuntime, mut db: bsqlite.Database) needs { hex_host.HotkeyHost, std.sys.Fs } {
+    if app.settings.desktop.grant.cancel is .Allowed | .Asking {
+        host_desktop_cancel(false)
+        desktop_remember_cancel(mut app.settings, false, mut db)
+    } else {
+        let _ = host_desktop_add_entry()
+        host_desktop_ask_cancel()
+    }
+}
+
 /// Shows and matches the keys the user settled on. They aren't saved: the desktop keeps them.
 priv fn desktop_take_keys(mut ls: LiveSettings, active: bool) needs { hex_host.HotkeyHost } {
     let keys = host_desktop_keys(.Dictate)
     let named = desktop_binding(keys, ls.binding.mode, KEY_DESKTOP)
-    ls.desktop.grant.no_keys = named is .None && !ls.desktop.heard
+    ls.desktop.grant.keys = if named is .None && !ls.desktop.heard { .NoKeys } else { .Allowed }
     ls.binding = named ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP), mode: ls.binding.mode }
     ls.matcher = HotkeyMatcher.synced(ls.binding, active)
     sync_matcher_flags(mut ls)
@@ -138,10 +196,16 @@ priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>
             out.push(pev)
             continue
         }
+        if which is .Cancel {
+            if pressed { out.push(.Key { ev: .KeyDown { code: KEY_ESCAPE, mask: 0, is_repeat: false, t_ns } }) }
+            continue
+        }
         if !ls.desktop.heard {
             ls.desktop.heard = true
-            if ls.desktop.grant.no_keys { ls.perms_checked_ns = 0 }
-            ls.desktop.grant.no_keys = false
+            if ls.desktop.grant.keys is .NoKeys {
+                ls.perms_checked_ns = 0
+                ls.desktop.grant.keys = .Allowed
+            }
         }
         if which is .Dictate {
             if pressed && !ls.desktop.dictate.carries_on(t_ns) { out.push(.Key { ev: .PointerDown { t_ns } }) }

@@ -115,7 +115,7 @@ update_package() {
 
 put >>"$log" 2>&1 || fail "the package doesn't install"
 for tool in curl wl-copy xclip; do command -v "$tool" >/dev/null || fail "$tool did not come with the package"; done
-for file in applications/com.chriscorbell.nyx.desktop applications/nyx.desktop icons/hicolor/512x512/apps/nyx.png; do
+for file in applications/com.chriscorbell.nyx.desktop applications/com.chriscorbell.nyx.cancel.desktop applications/nyx.desktop icons/hicolor/512x512/apps/nyx.png; do
   [ -f "/usr/share/$file" ] || fail "no /usr/share/$file"
 done
 # The distributions have another program called `nyx`.
@@ -130,6 +130,7 @@ as_user "/home/someone/$name/install.sh" >>"$log" 2>&1 || fail "install.sh faile
 app=/home/someone/.local/lib/nyx
 check /home/someone/.local/bin/nyx-dictation "$app"
 grep -qx "Exec=\"$app/bin/nyx\"" /home/someone/.local/share/applications/com.chriscorbell.nyx.desktop || fail "the menu entry starts something else"
+[ -f /home/someone/.local/share/applications/com.chriscorbell.nyx.cancel.desktop ] || fail "no entry for the key that cancels"
 touch "$app/from-the-last-version"
 as_user "/home/someone/$name/install.sh" >>"$log" 2>&1 || fail "install.sh can't update a running Nyx"
 wait "$daemon" || fail "Nyx did not quit cleanly for the update"

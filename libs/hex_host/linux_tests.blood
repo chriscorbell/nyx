@@ -322,10 +322,12 @@ test "linux host: a package's app menu entry replaces the one Nyx wrote" {
         provide { std.sys.Env.Overlay(move patch) } {
             assert linux_add_entry()
             assert std.sys.Fs.read_text(own)?.contains("Name=Nyx")
+            let cancel = "${td.path()}/own/${LINUX_CANCEL_ENTRY_FILE}"
+            assert std.sys.Fs.read_text(cancel)?.contains("NoDisplay=true")
 
             assert linux_write_entry(packaged, linux_entry_text("/opt/nyx/bin/nyx", "nyx", true))
             assert linux_add_entry()
-            assert !std.sys.Fs.exists(own)?
+            assert !std.sys.Fs.exists(own)? && !std.sys.Fs.exists(cancel)?
 
             std.sys.write_text(own, "[Desktop Entry]\nName=Mine\n")?
             assert linux_add_entry()

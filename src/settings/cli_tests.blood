@@ -536,6 +536,27 @@ test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-fr
     }
 }
 
+test "the key a desktop lends Nyx cancels a hands-free dictation, once the user said yes to it" {
+    provide { hex_host.HotkeyHost, hex_host.PasteHost } {
+        let m = DictationMachine.new(DictationConfig.default())
+        let _ = m.step(Event.StartRequested { is_tap_mode: true, app_bundle: "org.example.app", t_ns: 10 * NS_PER_MS })
+        let pg = PasteLastGesture {}
+        for answer in [DesktopAnswer.Refused, DesktopAnswer.Allowed] {
+            let ls = test_hk_settings(HotkeyBinding { cmd: .Any, key_code: .Some(7), mode: .HoldOrDoubleTap })
+            ls.desktop.grant = DesktopGrant { watches: true, keys: .Allowed, cancel: answer }
+            sync_matcher_flags(mut ls)
+            ls.matcher.lock_hands_free()
+            let tr = HotkeyTriggers {}
+            let evs: Vec<Event> = []
+            let said: Vec<PolledHotkeyEvent> = [.Desktop { which: .Cancel, pressed: true, t_ns: 600 * NS_PER_MS }]
+            let _ = drain_hotkeys_with(0, move said, mut ls, m, 600 * NS_PER_MS, false, mut tr, mut pg, mut evs)
+            assert evs.len() == 1 && (evs[0] is Event.CancelRequested) == (answer is .Allowed)
+            // It says nothing about the keys for dictating.
+            assert !ls.desktop.heard
+        }
+    }
+}
+
 test "Linux paste picker, onboarding keyboard, demo history copy, and header/footer bounds" {
     // Onboarding bottom row uses PC order on Linux with Super labels and 14.5 total units.
     let lx_ids: Vec<u8> = []

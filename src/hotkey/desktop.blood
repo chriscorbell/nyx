@@ -14,6 +14,8 @@ priv enum DesktopAnswer {
     /// The desktop only watches shortcuts for an app it has an entry for.
     NoEntry
     Failed
+    /// Allowed, but the desktop has no key for it.
+    NoKeys
 }
 
 @budget(max_heap_allocs: 0)
@@ -24,6 +26,7 @@ priv fn desktop_answer(code: u64) -> DesktopAnswer {
         3 => .Refused
         4 => .NoEntry
         5 => .Failed
+        6 => .NoKeys
         _ => .Unasked
     }
 }
@@ -36,26 +39,50 @@ pub struct DesktopGrant {
     priv pastes: bool = false
     priv keys: DesktopAnswer = DesktopAnswer.Unasked
     priv paste: DesktopAnswer = DesktopAnswer.Unasked
-    /// Allowed, but no keys are set for dictation.
-    priv no_keys: bool = false
     /// GNOME asks about pasting in words that don't say what it is about.
     priv gnome: bool = false
+    /// The desktop lends Nyx a key to cancel with for as long as a dictation lasts. A question of
+    /// its own, because every other app needs Escape the rest of the time.
+    priv cancel: DesktopAnswer = DesktopAnswer.Unasked
 }
 
 /// The keys are the desktop's to change, not Nyx's.
 @budget(max_heap_allocs: 0)
-pub fn DesktopGrant.owns_keys(g: DesktopGrant) -> bool { g.keys is .Allowed }
+pub fn DesktopGrant.owns_keys(g: DesktopGrant) -> bool { g.keys is .Allowed | .NoKeys }
+
+/// The key that cancels, as Nyx shows it: Escape unless the user picked another.
+priv fn desktop_cancel_label(keys: Option<HotkeyBinding>) -> str {
+    if keys is .Some(b) { sc_bare_keys(b, .Linux) } else { "Esc" }
+}
+
+/// The line below the switch for it.
+pub fn DesktopGrant.cancel_note(g: DesktopGrant) -> str {
+    match g.cancel {
+        .Asking => "Answer in the window your desktop opened"
+        .Refused => "Your desktop turned this down. Switch it on to ask again"
+        .NoKeys => "It has no key yet. Choose one in your desktop's settings"
+        .NoEntry | .Failed => "Your desktop couldn't do this. Switch it on to try again"
+        .Unasked | .Allowed => "Let go of your shortcut first, then press it"
+    }
+}
 
 /// The shortcuts, by the number the desktop's listener gives them.
 @derive(Copy, Eq, Show)
 priv enum DesktopShortcut {
     Dictate
     PasteLast
+    Cancel
+}
+
+@budget(max_heap_allocs: 0)
+priv fn desktop_shortcut(code: u16) -> DesktopShortcut {
+    match code { 0 => .Dictate, 1 => .PasteLast, _ => .Cancel }
 }
 
 /// Stands for keys Nyx has no name for. The desktop still says when they are pressed.
 priv const KEY_DESKTOP: u16 = 0xF0
 priv const KEY_DESKTOP_PASTE: u16 = 0xF1
+priv const KEY_DESKTOP_CANCEL: u16 = 0xF2
 /// Suggested for dictation when the shortcut in use can't be asked for: a desktop never watches a
 /// lone modifier such as Alt.
 priv const DESKTOP_DICTATE: str = "LOGO+x"
@@ -133,7 +160,7 @@ priv fn desktop_modifier(mut b: HotkeyBinding, name: str) -> bool {
 priv fn desktop_key_code(name: str) -> Option<u16> {
     let n = std.text.lower(name)
     if n.is_empty() { return .None }
-    if n == "esc" { return .Some(KEY_ESCAPE) }
+    if n == "esc" || n == "escape" { return .Some(KEY_ESCAPE) }
     if n == "enter" { return .Some(36) }
     if n == "backspace" { return .Some(KEY_BACKSPACE) }
     for code in 0..127u16 {

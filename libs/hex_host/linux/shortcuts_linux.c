@@ -23,8 +23,9 @@
 #define HX_KEYS_START_PROBE_MS   1000
 #define HX_KEYS_START_TRIES      40 // two minutes
 
-static const char *const k_ids[HX_KEY_COUNT]   = { "dictate", "paste-last" };
-static const char *const k_names[HX_KEY_COUNT] = { "Dictate", "Paste the last dictation" };
+static const char *const k_ids[HX_KEY_COUNT]   = { "dictate", "paste-last", "cancel" };
+static const char *const k_names[HX_KEY_COUNT] = { "Dictate", "Paste the last dictation", "Cancel while dictating" };
+static const HxKeysSet   k_main                = { HX_PORTAL_APP_ID, HX_KEY_DICTATE, 2 };
 
 static pthread_mutex_t g_keys_mu = PTHREAD_MUTEX_INITIALIZER;
 static char            g_wanted[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]; // what Nyx suggests
@@ -42,12 +43,19 @@ static void hx_keys_set_state(HxKeysState st) {
     }
 }
 
-static void hx_keys_take(char given[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]) {
+static void hx_keys_take(HxKeysSet set, char given[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]) {
     pthread_mutex_lock(&g_keys_mu);
-    memcpy(g_given, given, sizeof(g_given));
+    memcpy(g_given[set.first], given[set.first], (size_t)set.count * HX_KEY_TRIGGER_CAP);
     pthread_mutex_unlock(&g_keys_mu);
+    if (set.first != k_main.first) return;
     atomic_fetch_add_explicit(&g_changes, 1u, memory_order_release);
     hex_mac_wake_ui();
+}
+
+void hx_keys_given(int which, char out[HX_KEY_TRIGGER_CAP]) {
+    pthread_mutex_lock(&g_keys_mu);
+    memcpy(out, g_given[which], HX_KEY_TRIGGER_CAP);
+    pthread_mutex_unlock(&g_keys_mu);
 }
 
 static void hx_keys_add_match(HxPortalSession *s, const char *rule) {
@@ -58,7 +66,7 @@ static void hx_keys_add_match(HxPortalSession *s, const char *rule) {
 }
 
 // BindShortcuts(o session, a(sa{sv}) shortcuts, s parent_window, a{sv} options)
-static void *hx_keys_build_bind(const HxPortalDbus *db, const char *sess, const char *htok,
+static void *hx_keys_build_bind(const HxPortalDbus *db, const char *sess, const char *htok, HxKeysSet set,
                                 char wanted[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]) {
     void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, HX_PORTAL_OBJ_PATH, HX_PORTAL_KEYS_IFACE, "BindShortcuts");
     if (!msg) return NULL;
@@ -68,7 +76,7 @@ static void *hx_keys_build_bind(const HxPortalDbus *db, const char *sess, const 
     bool ok = db->iter_append_basic(&root, HX_DBUS_TYPE_OBJPATH, &sess) &&
               db->iter_open(&root, HX_DBUS_TYPE_ARRAY, "(sa{sv})", &list);
     if (!ok) { db->msg_unref(msg); return NULL; }
-    for (int i = 0; ok && i < HX_KEY_COUNT; i++) {
+    for (int i = set.first; ok && i < set.first + set.count; i++) {
         HxPortalOpt opts[2] = {
             { "description", k_names[i], 0, false },
             { "preferred_trigger", wanted[i], 0, false },
@@ -95,18 +103,21 @@ static void *hx_keys_build_bind(const HxPortalDbus *db, const char *sess, const 
     return msg;
 }
 
-static HxKeysState hx_keys_open(HxPortalSession *s) {
+HxKeysState hx_keys_connect(HxPortalSession *s, const char *app_id, bool *named) {
     s->db = hx_portal_dbus();
     if (!s->db) return HX_KEYS_FAILED;
     s->conn = hx_portal_open_bus(s->db);
     if (!s->conn) return HX_KEYS_FAILED;
     if (!hx_portal_sanitize_sender(s->db->bus_unique_name(s->conn), s->sender, sizeof(s->sender))) return HX_KEYS_FAILED;
-    bool named = hx_portal_register(s->db, s->conn, HX_PORTAL_APP_ID, HX_PORTAL_CALL_TIMEOUT_MS);
+    *named = hx_portal_register(s->db, s->conn, app_id, HX_PORTAL_CALL_TIMEOUT_MS);
     hx_keys_add_match(s, "type='signal',sender='" HX_PORTAL_BUS_NAME "',interface='" HX_PORTAL_KEYS_IFACE "'");
     hx_keys_add_match(s, "type='signal',sender='" HX_PORTAL_BUS_NAME "',interface='" HX_PORTAL_SESS_IFACE "',member='Closed'");
     hx_keys_add_match(s, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
                          "member='NameOwnerChanged',arg0='" HX_PORTAL_BUS_NAME "'");
+    return HX_KEYS_OFF;
+}
 
+HxKeysState hx_keys_bind(HxPortalSession *s, HxKeysSet set, bool named, int timeout_ms) {
     char htok[64], stok[64];
     HxPortalResponse resp;
     hx_portal_next_token(s, htok, sizeof(htok));
@@ -128,15 +139,20 @@ static HxKeysState hx_keys_open(HxPortalSession *s) {
     memcpy(wanted, g_wanted, sizeof(wanted));
     pthread_mutex_unlock(&g_keys_mu);
     hx_portal_next_token(s, htok, sizeof(htok));
-    msg = hx_keys_build_bind(s->db, s->handle, htok, wanted);
-    if (!hx_portal_request(s, "BindShortcuts", msg, htok, HX_KEYS_ASK_TIMEOUT_MS, &resp)) return HX_KEYS_FAILED;
+    msg = hx_keys_build_bind(s->db, s->handle, htok, set, wanted);
+    if (!hx_portal_request(s, "BindShortcuts", msg, htok, timeout_ms, &resp)) return HX_KEYS_FAILED;
     if (resp.code != 0) return resp.code == 1u ? HX_KEYS_REFUSED : HX_KEYS_FAILED;
-    hx_keys_take(resp.triggers);
+    hx_keys_take(set, resp.triggers);
     return HX_KEYS_BOUND;
 }
 
-// Handles one message; false once the session or the portal behind it is gone.
-static bool hx_keys_signal(HxPortalSession *s, void *msg, HxKeysFn fn, void *ud) {
+static HxKeysState hx_keys_open(HxPortalSession *s) {
+    bool named = false;
+    HxKeysState st = hx_keys_connect(s, k_main.app_id, &named);
+    return st == HX_KEYS_OFF ? hx_keys_bind(s, k_main, named, HX_KEYS_ASK_TIMEOUT_MS) : st;
+}
+
+bool hx_keys_signal(HxPortalSession *s, HxKeysSet set, void *msg, HxKeysFn fn, void *ud) {
     const HxPortalDbus *db = s->db;
     if (db->msg_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged") ||
         db->msg_is_signal(msg, "org.freedesktop.DBus.Local", "Disconnected")) return false;
@@ -155,7 +171,7 @@ static bool hx_keys_signal(HxPortalSession *s, void *msg, HxKeysFn fn, void *ud)
     if (changed) {
         char given[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP];
         hx_portal_parse_shortcuts(db, &it, given);
-        hx_keys_take(given);
+        hx_keys_take(set, given);
         return true;
     }
     const char *id = NULL;
@@ -185,7 +201,7 @@ static bool hx_keys_listen(HxPortalSession *s, int stop_fd, HxKeysFn fn, void *u
         void *msg;
         if (!s->db->conn_rw(s->conn, 0)) return false;
         while ((msg = s->db->conn_pop(s->conn)) != NULL) {
-            bool here = hx_keys_signal(s, msg, fn, ud);
+            bool here = hx_keys_signal(s, k_main, msg, fn, ud);
             s->db->msg_unref(msg);
             if (!here) return false;
         }
@@ -193,6 +209,8 @@ static bool hx_keys_listen(HxPortalSession *s, int stop_fd, HxKeysFn fn, void *u
             hx_keys_open_settings(s);
             continue; // what arrived meanwhile is queued already, so don't wait for more first
         }
+        // Passed on from here, because only one thread may add to the listener's events.
+        if (hx_cancel_pressed()) fn(ud, HX_KEY_CANCEL, true);
         int poke = atomic_load_explicit(&g_poke_fd, memory_order_acquire);
         struct pollfd pfds[3] = { { stop_fd, POLLIN, 0 }, { fd, POLLIN, 0 }, { poke, POLLIN, 0 } };
         if (poll(pfds, 3, -1) < 0 && errno != EINTR) return false;
@@ -205,7 +223,7 @@ static bool hx_keys_listen(HxPortalSession *s, int stop_fd, HxKeysFn fn, void *u
     }
 }
 
-static void hx_keys_close(HxPortalSession *s) {
+void hx_keys_close(HxPortalSession *s) {
     if (!s->conn) return;
     if (s->handle[0]) hx_portal_close_handle(s->db, s->conn, s->handle);
     s->db->conn_close(s->conn);
@@ -251,6 +269,7 @@ void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyF
         HxKeysState st = hx_keys_open(&s);
         bool stopped = false;
         if (st == HX_KEYS_BOUND) {
+            if (!was_bound) hx_cancel_start();
             was_bound = true;
             ready(ud, true);
             hx_keys_set_state(HX_KEYS_BOUND);
@@ -262,12 +281,14 @@ void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyF
         if (!was_bound || st == HX_KEYS_REFUSED) {
             fprintf(stderr, "nyx: shortcuts: not bound state=%d\n", (int)st);
             atomic_store_explicit(&g_asked, false, memory_order_release); // never nag
+            hx_cancel_stop();
             hx_keys_set_state(st);
             return;
         }
         // The portal restarted, after an update for example. It remembers the yes, so bind again.
         if (!hx_keys_pause(stop_fd)) break;
     }
+    hx_cancel_stop();
     hx_keys_set_state(HX_KEYS_OFF);
 }
 
@@ -289,6 +310,7 @@ uint64_t hex_mac_linux_shortcuts_ask(const uint8_t *dictate, uint64_t dictate_le
     pthread_mutex_lock(&g_keys_mu);
     if (!hx_copy_cstr(dictate, dictate_len, g_wanted[HX_KEY_DICTATE], HX_KEY_TRIGGER_CAP)) g_wanted[HX_KEY_DICTATE][0] = '\0';
     if (!hx_copy_cstr(paste, paste_len, g_wanted[HX_KEY_PASTE_LAST], HX_KEY_TRIGGER_CAP)) g_wanted[HX_KEY_PASTE_LAST][0] = '\0';
+    hx_strlcpy(g_wanted[HX_KEY_CANCEL], "Escape", HX_KEY_TRIGGER_CAP);
     pthread_mutex_unlock(&g_keys_mu);
     atomic_store_explicit(&g_asked, true, memory_order_release);
     return 1u;
@@ -306,19 +328,21 @@ uint64_t hex_mac_linux_shortcuts_changes(void) {
 uint64_t hex_mac_linux_shortcuts_keys(uint64_t which, uint8_t *out, uint64_t cap) {
     if (which >= HX_KEY_COUNT || !out || cap == 0) return 0;
     char keys[HX_KEY_TRIGGER_CAP];
-    pthread_mutex_lock(&g_keys_mu);
-    memcpy(keys, g_given[which], sizeof(keys));
-    pthread_mutex_unlock(&g_keys_mu);
+    hx_keys_given((int)which, keys);
     return hx_write_utf8(keys, out, cap);
+}
+
+bool hx_keys_poke(void) {
+    int poke = atomic_load_explicit(&g_poke_fd, memory_order_acquire);
+    uint64_t one = 1;
+    return poke >= 0 && write(poke, &one, sizeof(one)) == (ssize_t)sizeof(one);
 }
 
 // Opens the desktop's own page for changing Nyx's shortcuts.
 uint64_t hex_mac_linux_shortcuts_configure(void) {
-    int poke = atomic_load_explicit(&g_poke_fd, memory_order_acquire);
-    if (poke < 0 || hex_mac_linux_shortcuts_state() != HX_KEYS_BOUND) return 0;
+    if (hex_mac_linux_shortcuts_state() != HX_KEYS_BOUND) return 0;
     atomic_store_explicit(&g_configure, true, memory_order_release);
-    uint64_t one = 1;
-    return write(poke, &one, sizeof(one)) == (ssize_t)sizeof(one) ? 1u : 0u;
+    return hx_keys_poke() ? 1u : 0u;
 }
 
 void hx_keys_test_reset(void) {
@@ -330,4 +354,5 @@ void hx_keys_test_reset(void) {
     atomic_store(&g_configure, false);
     atomic_store(&g_state, HX_KEYS_OFF);
     atomic_store(&g_retry_ms, 20);
+    hx_cancel_test_reset();
 }

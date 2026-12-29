@@ -37,7 +37,7 @@ priv fn apply_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut db: b
         RecorderResult.None => ()
         RecorderResult.Changed => app.history.dirty = true
         RecorderResult.Cancelled => app.history.dirty = true
-        RecorderResult.ResetDefault => set_binding(hotkey_default_like(app.settings.binding), active, mut app.settings, mut app.history, mut db)
+        RecorderResult.ResetDefault => set_binding(hotkey_default_like(app.settings.binding, app.settings.right_alt_types), active, mut app.settings, mut app.history, mut db)
         RecorderResult.Committed { binding } => {
             let down = app.settings.shortcut_key_down
             set_binding(binding, active, mut app.settings, mut app.history, mut db)
@@ -269,7 +269,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             }
         }
         HistoryUiAction.CancelRecordHotkey => cancel_hotkey_recording(mut app)
-        HistoryUiAction.ResetHotkey => set_binding(hotkey_default_like(app.settings.binding), active, mut app.settings, mut app.history, mut db)
+        HistoryUiAction.ResetHotkey => set_binding(hotkey_default_like(app.settings.binding, app.settings.right_alt_types), active, mut app.settings, mut app.history, mut db)
         HistoryUiAction.SetMotion { preset } => {
             app.hud.motion_preset = preset
             save_setting_quiet(mut db, "hud_motion", preset.slug())
