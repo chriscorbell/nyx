@@ -1,19 +1,29 @@
 name: CI
 
 # Credential-free PR CI gate (lint, Linux x86_64, and Windows x86_64). No secrets, no id-token, and no Actions caches.
+# With a version, `scripts/release.sh build` gets that release's files for Windows and Linux from the same jobs. It
+# finds the run by its name, and signs the files itself.
+run-name: ${{ inputs.version && format('Nyx {0}', inputs.version) || '' }}
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Build the files of this release, such as 0.2.0
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: true
+
+env:
+  RELEASE: ${{ inputs.version }}
+  BUILD_VERSION: ${{ inputs.version || format('0.0.0-dev.{0}', github.run_number) }}
 
 jobs:
   lint:
@@ -176,14 +186,30 @@ jobs:
         if: matrix.part == 'package'
         run: |
           set -euo pipefail
-          bash scripts/build.sh --release --fast --version "0.0.0-dev.$GITHUB_RUN_NUMBER"
+          updates=()
+          if [ -n "$RELEASE" ]; then updates=(--update-feed "$(cat packaging/update-feed)"); fi
+          bash scripts/build.sh --release --fast --version "$BUILD_VERSION" "${updates[@]}"
 
-      - name: Make the packages, then install, use, update and remove them on Debian and Fedora
+      - name: Make the packages
+        if: matrix.part == 'package'
+        run: bash scripts/linux-packages.sh "$BUILD_VERSION" "$RUNNER_TEMP/packages"
+
+      # Test packages are packed in a hurry, so a release tries the real ones too, and on every distribution.
+      - name: Install, use, update and remove them
         if: matrix.part == 'package'
         run: |
           set -euo pipefail
-          bash scripts/linux-packages.sh "0.0.0-dev.$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/packages"
-          bash scripts/update-test.sh debian:13 fedora:43
+          images=(debian:13 fedora:43)
+          if [ -n "$RELEASE" ]; then
+            images+=(ubuntu:24.04 archlinux:latest opensuse/leap:16.0 opensuse/tumbleweed:latest)
+            jobs=()
+            for image in "${images[@]}"; do
+              docker run --rm -v "$RUNNER_TEMP/packages:/packages:ro" -v "$PWD/scripts:/scripts:ro" "$image" bash /scripts/linux-packages-test.sh &
+              jobs+=("$!")
+            done
+            for job in "${jobs[@]}"; do wait "$job"; done
+          fi
+          bash scripts/update-test.sh "${images[@]}"
 
       - name: Keep the packages for testing on a real PC
         if: matrix.part == 'package'
@@ -303,7 +329,9 @@ jobs:
         run: |
           set -euo pipefail
           zip_out="$(cygpath -u "$RUNNER_TEMP")/nyx-windows-x86_64.zip"
-          bash scripts/build.sh --release --unsigned --fast --zip "$zip_out"
+          updates=()
+          if [ -n "$RELEASE" ]; then updates=(--update-feed "$(cat packaging/update-feed)"); fi
+          bash scripts/build.sh --release --unsigned --fast --version "$BUILD_VERSION" --build-number "$GITHUB_RUN_NUMBER" "${updates[@]}" --zip "$zip_out"
           test -s "$zip_out"
           sha256sum "$zip_out"
 
@@ -447,14 +475,18 @@ jobs:
         run: |
           set -euo pipefail
           tmp_base="$(cygpath -u "$RUNNER_TEMP")"
-          pkg="$tmp_base/verify-pkg/nyx-windows-x86_64"
-          version="$("$pkg/nyx.com" --version | tr -d '\r')"
-          version="${version#nyx }"
-          bash scripts/windows-setup.sh "$pkg" "$version" "$tmp_base/nyx-windows-x64-setup.exe"
+          bash scripts/windows-setup.sh "$tmp_base/verify-pkg/nyx-windows-x86_64" "$BUILD_VERSION" "$tmp_base/setup/Nyx-$BUILD_VERSION-windows-x64-setup.exe"
 
+      # Test installers are packed in a hurry, so a release tries the real one too.
       - name: Install, update and remove Nyx with its installer
         if: matrix.part == 'package'
-        run: bash scripts/update-test.sh
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          if [ -n "$RELEASE" ]; then
+            bash scripts/windows-setup-test.sh "$(cygpath -u "$RUNNER_TEMP")/setup/Nyx-$RELEASE-windows-x64-setup.exe" "$RELEASE"
+          fi
+          bash scripts/update-test.sh
 
       - name: Keep the package for testing on a real PC
         if: matrix.part == 'package'
@@ -469,7 +501,8 @@ jobs:
         if: matrix.part == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ runner.temp }}/nyx-windows-x64-setup.exe
-          archive: false
+          name: nyx-windows-x64
+          path: ${{ runner.temp }}/setup
+          compression-level: 0
           if-no-files-found: error
           retention-days: 3

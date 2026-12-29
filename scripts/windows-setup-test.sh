@@ -20,11 +20,14 @@ export MSYS2_ARG_CONV_EXCL='*'
 work="$(mktemp -d)"
 daemon=""
 fail() {
-  if [ -s "$work/nyx.log" ]; then tail -20 "$work/nyx.log" >&2; fi
+  for log in setup nyx; do if [ -s "$work/$log.log" ]; then tail -20 "$work/$log.log" >&2; fi; done
+  tasklist /FO CSV /NH | grep -i 'nyx\|setup\|unins' >&2 || true
   echo "windows-setup-test.sh: $1" >&2
   exit 1
 }
-quiet_setup() { "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "the installer exited with $?"; }
+# Nothing here takes this long. What hangs has to end while it can still be asked what it was doing (124 is too long).
+limit() { timeout --kill-after=5 90 "$@"; }
+quiet_setup() { limit "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$work/setup.log")" || fail "the installer exited with $?"; }
 wait_until() {
   for _ in $(seq 1 100); do if eval "$1"; then return 0; fi; sleep 0.2; done
   [ ! -s "$work/home/ctl.sock" ] || bash "$ROOT/scripts/ctl.sh" --socket "$work/home/ctl.sock" update status >&2 || true
@@ -36,14 +39,14 @@ had_data=0; [ ! -e "$DATA" ] || had_data=1
 
 trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null || true; rm -rf "$work"' EXIT
 export NYX_HOME="$(cygpath -w "$work/home")" HEX_APPLICATION_SUPPORT_DIR="$(cygpath -w "$work/hex")" GGML_DISABLE_VULKAN=1
-mkdir -p "$work/home" "$work/hex"
+mkdir -p "$work/home" "$work/hex" "$work/slow"
 
 echo "Installing"
 quiet_setup
-installed="$("$APP/nyx.com" --version | tr -d '\r')"
+installed="$(limit "$APP/nyx.com" --version | tr -d '\r')"
 [ "$installed" = "nyx $VERSION" ] || fail "installed $installed, not $VERSION"
 [ -f "$LINK" ] || fail "no Start menu entry"
-"$APP/nyx.com" --quit || fail "--quit with no Nyx running exited with $?"
+limit "$APP/nyx.com" --quit || fail "--quit with no Nyx running exited with $?"
 
 echo "Updating a running copy"
 sock="$(cygpath -w "$work/home/ctl.sock")"
@@ -55,7 +58,13 @@ start_nyx() {
 }
 start_nyx --headless-daemon --no-model --socket "$sock" --db "$db"
 touch "$APP/resources/from-the-last-version"
+# A second one that --quit doesn't know stands for a Nyx that takes a while to end. The installer has to wait for it.
+"$APP/nyx.exe" --headless-daemon --no-model --socket "$(cygpath -w "$work/slow/ctl.sock")" --db "$(cygpath -w "$work/slow/history.sqlite")" >"$work/slow.log" 2>&1 &
+slow=$!
+wait_until '[ -s "$work/slow/ctl.sock" ]' "the second Nyx did not start"
+(sleep 3; bash "$ROOT/scripts/ctl.sh" --socket "$work/slow/ctl.sock" quit >/dev/null) &
 quiet_setup
+wait "$slow" || fail "the installer did not let a slow Nyx end by itself"
 wait_until '! kill -0 "$daemon" 2>/dev/null' "Nyx was not closed for the update"
 wait "$daemon" || fail "Nyx did not quit cleanly"
 daemon=""
@@ -65,7 +74,7 @@ daemon=""
 if [ -n "$NEXT" ]; then
   echo "Updating itself"
   # The real app, because the daemon doesn't look for updates. A finished setup keeps it from downloading a model.
-  for step in onboarding_done first_launch_done; do "$APP/nyx.com" --db "$db" --setting "$step" 1 >/dev/null; done
+  for step in onboarding_done first_launch_done; do limit "$APP/nyx.com" --db "$db" --setting "$step" 1 >/dev/null; done
   start_nyx --no-model
   updates() { bash "$ROOT/scripts/ctl.sh" --socket "$work/home/ctl.sock" update "$@"; }
   phase_is() { [[ "$(updates status 2>&1)" == "phase=$1 "* ]]; }
@@ -80,15 +89,15 @@ if [ -n "$NEXT" ]; then
   next_step '! kill -0 "$daemon" 2>/dev/null' "Nyx did not close for its update"
   wait "$daemon" || fail "Nyx did not quit cleanly"
   daemon=""
-  wait_until '[ "$("$APP/nyx.com" --version 2>/dev/null | tr -d "\r")" = "nyx $NEXT" ]' "the update did not install"
+  wait_until '[ "$(limit "$APP/nyx.com" --version 2>/dev/null | tr -d "\r")" = "nyx $NEXT" ]' "the update did not install"
   wait_until '[ -s "$work/home/ctl.sock" ] && updates status 2>/dev/null | grep -q "current=$NEXT "' "the new Nyx did not open"
   [ ! -e "$APP/resources/from-the-last-version" ] || fail "a file of the last version is still there"
-  "$APP/nyx.com" --quit || fail "the new Nyx did not quit"
+  limit "$APP/nyx.com" --quit || fail "the new Nyx did not quit"
 fi
 
 echo "Removing"
 reg add "$RUN_KEY" /v Nyx /t REG_SZ /d "\"$(cygpath -w "$APP/nyx.exe")\"" /f >/dev/null
-"$APP/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES || fail "the uninstaller exited with $?"
+limit "$APP/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES || fail "the uninstaller exited with $?"
 wait_until '[ ! -e "$APP" ]' "files are still in $APP"
 [ ! -e "$LINK" ] || fail "the Start menu entry is still there"
 if reg query "$RUN_KEY" /v Nyx >/dev/null 2>&1; then fail "Nyx would still open at login"; fi
