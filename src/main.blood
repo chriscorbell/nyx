@@ -81,27 +81,33 @@ priv fn exe_path() -> str needs { std.os.Libc } {
     std.os.self_path() ?? ""
 }
 
-/// Resolves and creates the default DB directory lazily (never runs for `--help` / `--version`).
-priv fn resolve_db_path(explicit: Option<str>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+/// Where this Nyx keeps its database, without touching the disk.
+priv fn find_db_path(explicit: Option<str>) -> Result<str, str> needs { std.sys.Env, std.os.Libc } {
     if explicit is .Some(p) {
         return .Ok(p.clone())
     }
     let env_home = env_or("NYX_HOME", "")
-    let dir = if env_home.len() > 0 {
-        env_home
-    } else {
-        let home = std.sys.home_dir() ?? ""
-        if home.len() == 0 {
-            return .Err("home directory (HOME/USERPROFILE) and NYX_HOME are unset; pass --db PATH explicitly")
-        }
-        default_home_dir_for_exe_channel(home, exe_path(), env_or("NYX_CHANNEL", ""))
+    if env_home.len() > 0 { return .Ok(path_join(env_home, "history.sqlite")) }
+    let home = std.sys.home_dir() ?? ""
+    if home.len() == 0 {
+        return .Err("home directory (HOME/USERPROFILE) and NYX_HOME are unset; pass --db PATH explicitly")
     }
+    let dir = default_home_dir_for_exe_channel(home, exe_path(), env_or("NYX_CHANNEL", ""))
+    .Ok(path_join(dir, "history.sqlite"))
+}
+
+/// Resolves and creates the default DB directory lazily (never runs for `--help` / `--version`).
+priv fn resolve_db_path(explicit: Option<str>) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let given = explicit is .Some(_)
+    let path = find_db_path(explicit)?
+    if given { return .Ok(path) }
+    let dir = path_dirname(path)
     try {
         std.sys.Fs.make_dir_all(dir)?
     } catch {
         std.sys.IoError { .. } => return .Err("failed to create state directory: ${dir}")
     }
-    .Ok(path_join(dir, "history.sqlite"))
+    .Ok(path)
 }
 
 priv fn path_basename(path: str) -> str {
@@ -156,6 +162,7 @@ priv struct CliOptions {
     mcp_meetings_dir: Option<str> = Option<str>.None
     run_vocab_cli: u8 = 0
     vocab_args: Vec<str> = []
+    run_quit: bool = false
     run_updater_cli: u8 = 0
     updater_args: Vec<str> = []
 }
@@ -274,6 +281,8 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
             }
         } else if a == "--open-settings" {
             o.open_settings = true
+        } else if a == "--quit" {
+            o.run_quit = true
         } else if a == "--headless-daemon" {
             o.daemon = true
         } else if a == "--transcribe-wav" {
@@ -453,7 +462,9 @@ pub fn run_main() -> u8
         return cmd_headless_record(rd, opts.record_scene, opts.record_frames, opts.record_fps, st, model_path, hk, opts.demo)
     }
 
-    let db_path = match resolve_db_path(opts.explicit_db) {
+    // Quitting must not leave an empty folder behind for an uninstall that just removed it.
+    let found = if opts.run_quit { find_db_path(opts.explicit_db) } else { resolve_db_path(opts.explicit_db) }
+    let db_path = match found {
         .Ok(p) => p
         .Err(msg) => {
             eprintln("error: ${msg}")
@@ -469,6 +480,8 @@ pub fn run_main() -> u8
             }
         }
         cmd_headless_daemon(sp, model_path, db_path, opts.preload, opts.use_gpu)
+    } else if opts.run_quit {
+        cmd_quit(opts.sock_path ?? path_join(path_dirname(db_path), "ctl.sock"))
     } else if opts.run_vocab_cli > 0 {
         cmd_vocab_modes_cli(opts.vocab_args.view_of(), db_path, opts.run_vocab_cli == 2u8)
     } else if opts.run_mcp {

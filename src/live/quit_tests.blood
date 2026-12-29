@@ -269,6 +269,26 @@ test "an idle quit stops at once, and a deferred one refuses new dictations unti
     assert !shut2.running
 }
 
+test "quitting for an installer waits for dictation and refuses during a meeting" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-quit-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let ask = "quit unless-meeting"
+        let events: Vec<Event> = []
+
+        let app = new_test_app(mut db, tmp.path())
+        app.meetings.menu_state = .Starting { stopping: false }
+        let refused = eval_live_ctl_raw(mut app, ask, 0, 300 * NS_PER_MS, mut db, mut events) ?? ""
+        assert refused.starts_with("err ") && app.running && !app.quit_requested
+
+        app.meetings.menu_state = .Idle
+        assert eval_live_ctl_raw(mut app, ask, 0, 300 * NS_PER_MS, mut db, mut events) == .Some("ok quitting-after-idle\n")
+        assert app.running && app.quit_requested
+    }
+}
+
 test "Stop + Quit is deferred through actual paste and clipboard restore" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-quit-")?

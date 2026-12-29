@@ -271,6 +271,11 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && bash scripts/b
 bash scripts/build.sh --dev --fast
 bash scripts/build.sh --release --fast --zip .build/nyx-windows-x86_64.zip
 
+# The installer, from a staged release (downloads a pinned Inno Setup into .toolchain/ the first time)
+bash scripts/windows-setup.sh .build/unsigned/nyx-windows-x86_64 0.2.0 .build/setup/nyx-setup.exe
+# Install, update and remove Nyx with it, on a PC that has no Nyx installed
+bash scripts/windows-setup-test.sh .build/setup/nyx-setup.exe 0.2.0
+
 # Optional: rebuild transcribe.cpp from source (kept by install-toolchain.sh unless --force is passed)
 ./scripts/build-transcribe.sh windows-x86_64 --vulkan --install
 
@@ -290,6 +295,19 @@ Notes on the Windows build:
 - **GUI binary + console shim:** `cmd/hex/package.blood` sets `ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]` (kept out of `libs/hex_host` so `blood test` binaries stay console subsystem). `build.sh` compiles `tools/win/cli_shim.c` (`/MT`, `KERNEL32.dll` only) to `nyx.com` beside `nyx.exe` so terminal calls resolve `.COM` first via `PATHEXT`, and stamps `resources/windows/nyx.rc` (`IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`) post-link with `tools/win/stamp_res.c --verify`.
 - **Staged directory:** contains `nyx.exe`, `nyx.com`, `hex_dsp.dll`, `resources/{icons,sounds,windows/*.ico,shaders/*.hlsl,LICENSE,THIRD_PARTY_NOTICES.md}`, and on `--release` copies app-local `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` from `VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/` when present (matching Blood 0.0.23's `/MD` runtime).
 - **Reproducible C-probe cache:** `build.sh`, `test.sh`, and `verify-dsp.sh` default `SOURCE_DATE_EPOCH=1700000000` on Windows to avoid Blood 0.0.23's `corecrt.h`/`wincrypt.h` C-probe cache poisoning.
+
+### The installer
+
+`packaging/windows/nyx.iss` installs Nyx for one person in `%LOCALAPPDATA%\Programs\Nyx`, so it never asks for an
+administrator. It has one page with one button, and Nyx opens when it's done. A newer installer updates Nyx in place.
+
+- **A running Nyx is asked to quit** with `nyx.com --quit`, which lets a dictation finish first. It exits with 0 once Nyx
+  is gone, 3 while a meeting is being recorded, and 1 if Nyx is still there after a minute. The installer never ends Nyx
+  by force, so it can't cut off a recording.
+- **Without a window:** `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /RELAUNCH=1` updates Nyx and opens it again. It changes
+  nothing and exits with 8 during a meeting.
+- **Removing Nyx** also takes away its "Launch at Login" entry, then asks whether to keep the transcripts and recordings in
+  `~\.nyx`. With `/VERYSILENT` it keeps them.
 
 ## The small cleanup model
 
@@ -315,4 +333,4 @@ its answers with saved ones.
 - **Upstream `pkg/ui/win` snapshot bump:** pinned `f3fc22cb0b` renders unmapped icons as `•` placeholders and leaves `CAP_SHADER_RELOAD` off (so staged `resources/shaders/*.hlsl` and `guide.hlsl` are not yet compiled at runtime). Bumping `pkg/` brings Fluent icons, HLSL shader reload, and DirectComposition fixes.
 - **Upstream Blood & `pkg/bsqlite` items:** allowlist `-Wl,/DELAYLOAD:<name>.dll` (and custom `.rc`/`.res` resources) in `windows: Link` so `_LINK_` and post-link `stamp_res.exe` can retire; raise or bypass the 16 MiB test verdict cache limit triggered by `ggml-vulkan.lib` (56 MB) and `transcribe.lib` (47 MB); support concurrent non-exclusive WAL readers on Windows (`pkg/bsqlite/storage/snapshot_guard.blood:544` currently returns `Error.Busy` while a writer holds `-shm`, so `nyx.com router` falls back to the default router dir while the live app holds `history.sqlite` open).
 - **Windows UI & feature parity:** the native Paste Picker is wired into `nyx.exe`, leaving the 12 stubs above. The Blood Paste Picker (`NYX_BLOOD_PASTE_PICKER=1`) opens on Windows but gets no keyboard focus yet. Remaining work: Slack speaker detection, calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
-- **Packaging, signing, and CI:** installer/auto-updater, Authenticode signing, and a Windows CI workflow (separate `.github/` PR).
+- **Signing and updates:** Authenticode signing and automatic updates. CI builds the [installer](#the-installer) and tries it, but nothing is released yet.

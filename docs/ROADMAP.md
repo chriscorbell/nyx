@@ -78,7 +78,7 @@ All of these have to work on both.
 ### 5. Release
 
 - [ ] Sign and notarize with an Apple Developer ID. The choice is final, because [updates must be signed the same way](releasing.md).
-- [ ] Installers and updates for Windows and Linux. The updater only covers the Mac today.
+- [ ] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) is done. The updater only covers the Mac today.
 - [ ] User docs: setup, tips and answers to common problems.
 - [ ] A contributor guide that starts with how to build Nyx.
 

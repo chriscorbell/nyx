@@ -246,6 +246,11 @@ priv fn eval_live_ctl_outcome(
     let reply_explicit_err = false
     let resp = match cmd {
         CtlCommand.Quit => ctl_quit_reply(!request_live_quit(mut app, events.view_of()))
+        CtlCommand.QuitUnlessMeeting => if app.meetings.menu_state is .Idle {
+            ctl_quit_reply(!request_live_quit(mut app, events.view_of()))
+        } else {
+            "err a meeting is being recorded\n"
+        }
         CtlCommand.State => ctl_format_state_line(app, asr, audio_sr)
         CtlCommand.StateJson => ctl_format_state_or_settings_json(app, asr, audio_sr, true)
         CtlCommand.SettingsJson => ctl_format_state_or_settings_json(app, asr, audio_sr, false)
