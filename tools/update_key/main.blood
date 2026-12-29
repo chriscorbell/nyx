@@ -1,0 +1,158 @@
+/// The key that Windows and Linux updates are signed with. Installed copies carry the public half in
+/// `update-key` and refuse any download it didn't sign (`src/update_package.blood`).
+///
+///     update-key create KEY                  Make a new private key in the file KEY and print its public half.
+///     update-key public KEY                  Print the public half again.
+///     update-key sign KEY VERSION FILE...    Write FILE.sig next to each download of VERSION.
+///     update-key check PUBLIC VERSION FILE...    Say whether each FILE.sig is right, by the public half in PUBLIC.
+///
+/// KEY holds 64 hexadecimal digits. Whoever has it can make updates that every installed copy accepts, and
+/// without it no installed copy can ever be updated again. So it stays out of the repository and has a backup.
+namespace update_key
+
+priv const CHUNK: u64 = 1024 * 1024
+priv const KEY_FILE_MAX: u64 = 256
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let _ = try {
+        std.sys.Stdio.write_out("${line}\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// What a download is for, by its name: `linux-x64-deb` for `Nyx-0.2.0-linux-x64.deb`. The name has to
+/// be the one `version` gets, so no file is signed as another version than it is.
+priv fn target_of(file: str, version: str) -> Option<str> {
+    let name = std.path.file_name(file) ?? return .None
+    let start = "Nyx-${version}-"
+    if version.is_empty() || !name.starts_with(start) { return .None }
+    let rest = name[start.len()..name.len()]
+    let kinds: [(str, str); 5] = [
+        ("-setup.exe", ""), (".deb", "-deb"), (".rpm", "-rpm"), (".pkg.tar.zst", "-arch"), (".tar.gz", "-tar"),
+    ]
+    for (ending, kind) in kinds {
+        if !rest.ends_with(ending) { continue }
+        let system = rest[0..rest.len() - ending.len()]
+        let known = if kind.is_empty() { system == "windows-x64" } else { system == "linux-x64" || system == "linux-arm64" }
+        if known { return .Some("${system}${kind}") }
+    }
+    .None
+}
+
+/// The same text as `update_signed_text` in the app. Both have a test with the same signature.
+priv fn signed_text(target: str, version: str, size: u64, sha256: str) -> str {
+    "nyx update 1\ntarget ${target}\nversion ${version}\nsize ${size}\nsha256 ${sha256}\n"
+}
+
+priv fn text_for(file: str, version: str) -> Result<str, str> needs { std.sys.Fs } {
+    let target = target_of(file, version) ?? return .Err("${file} is not a download of ${version}")
+    let (size, sha256) = measure(file) ?? return .Err("${file} can't be read")
+    .Ok(signed_text(target, version, size, sha256))
+}
+
+priv fn measure(path: str) -> Option<(u64, str)> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let hasher = std.crypto.Sha256.new()
+        let buf = std.bytes.Bytes.with_capacity(CHUNK)
+        let size: u64 = 0
+        loop {
+            buf.clear()
+            let n = std.sys.Fs.read_some_max(fd, mut buf, CHUNK)?
+            if n == 0 { break }
+            size += n
+            hasher.update(buf.view_of())
+        }
+        .Some((size, hex_of(hasher.finish())))
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn hex_of(bytes: [u8]) -> str {
+    let all = Vec.with_capacity<u8>(bytes.len())
+    for b in bytes { all.push(b) }
+    std.text.to_hex(all)
+}
+
+/// Fills `out` with the hexadecimal digits in the file, or says no.
+priv fn read_hex(path: str, mut out: [u8]) -> bool needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false
+    }
+    let digits = text.trim()
+    digits.len() == out.len() * 2 && (try std.enc.hex_decode(digits, mut out)) is .Ok
+}
+
+/// Only this user may read it, and a key that's already there is never replaced.
+priv fn write_new(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn create(path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Random } {
+    let made = std.sys.Random.bytes(32) ?? return .Err("this computer gave no random numbers")
+    let seed: [u8; 32] = [0u8; 32]
+    if made.len() != 32 { return .Err("this computer gave no random numbers") }
+    for i in 0..32 { seed[i] = made[i] }
+    if !write_new(path, "${hex_of(seed)}\n") { return .Err("${path} is already there, or can't be written") }
+    .Ok(hex_of(std.crypto.ed25519_public(seed)))
+}
+
+priv fn sign(key: str, version: str, files: [str]) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let seed: [u8; 32] = [0u8; 32]
+    if !read_hex(key, mut seed) { return .Err("${key} is not a key made by `update-key create`") }
+    for file in files {
+        let text = text_for(file, version)?
+        let signature = hex_of(std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str(text).view_of()))
+        if (try std.sys.write_text("${file}.sig", "${signature}\n")) is .Err { return .Err("${file}.sig can't be written") }
+        say("${file}.sig")
+    }
+    .Ok("Signed ${files.len()} for ${hex_of(std.crypto.ed25519_public(seed))}")
+}
+
+priv fn check(public: str, version: str, files: [str]) -> Result<str, str> needs { std.sys.Fs } {
+    let key: [u8; 32] = [0u8; 32]
+    if !read_hex(public, mut key) { return .Err("${public} is not a public key") }
+    for file in files {
+        let text = text_for(file, version)?
+        let signature: [u8; 64] = [0u8; 64]
+        let right = read_hex("${file}.sig", mut signature)
+            && std.crypto.ed25519_verify_bytes(key, std.bytes.of_str(text).view_of(), signature) is .Valid
+        if !right { return .Err("${file}.sig is missing or wrong") }
+    }
+    .Ok("${files.len()} signed right")
+}
+
+priv fn run(args: [str]) -> Result<str, str> needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let usage = "usage: update-key create KEY | public KEY | sign KEY VERSION FILE... | check PUBLIC VERSION FILE..."
+    if args.len() == 2 && args[0] == "create" { return create(args[1]) }
+    if args.len() == 2 && args[0] == "public" {
+        let seed: [u8; 32] = [0u8; 32]
+        if !read_hex(args[1], mut seed) { return .Err("${args[1]} is not a key made by `update-key create`") }
+        return .Ok(hex_of(std.crypto.ed25519_public(seed)))
+    }
+    if args.len() < 4 { return .Err(usage) }
+    if args[0] == "sign" { return sign(args[1], args[2], args[3..args.len()]) }
+    if args[0] == "check" { return check(args[1], args[2], args[3..args.len()]) }
+    .Err(usage)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Argv } {
+        match run(std.os.args().view_of()) {
+            .Ok(said) => {
+                say(said)
+                0u8
+            }
+            .Err(why) => {
+                std.sys.Stdio.eprintln("update-key: ${why}")
+                1u8
+            }
+        }
+    }
+}

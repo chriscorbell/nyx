@@ -3,7 +3,7 @@
 ; It installs for one person under %LOCALAPPDATA%\Programs\Nyx, so it never asks for an administrator. There is
 ; one page with one button, and Nyx opens when it's done. Running a newer one updates Nyx in place.
 ; `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /RELAUNCH=1` does that without a window and opens Nyx again afterward.
-; It changes nothing and exits with 8 while Nyx records a meeting.
+; It changes nothing and exits with 8 while Nyx records a meeting. Nyx updates itself that way.
 
 #ifndef Version
   #error Pass /DVersion=0.2.0
@@ -42,7 +42,11 @@ SetupIconFile={#SourcePath}\..\..\resources\windows\Nyx.ico
 UninstallDisplayIcon={app}\nyx.exe
 UninstallDisplayName=Nyx
 
+#ifdef Quick
+Compression=zip/1
+#else
 Compression=lzma2/max
+#endif
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
@@ -64,6 +68,8 @@ Type: filesandordirs; Name: "{app}\polish"
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Says how this copy was installed. A folder that was only unpacked has none and never updates itself.
+Source: "package"; DestDir: "{app}\resources"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Nyx"; Filename: "{app}\nyx.exe"; Comment: "Local voice dictation and meeting notes"
@@ -75,6 +81,9 @@ Filename: "{app}\nyx.exe"; Flags: nowait; Check: ShouldOpen
 const
   // What `nyx --quit` exits with while a meeting is being recorded.
   QuitMeeting = 3;
+
+var
+  Closed, Finished: Boolean;
 
 function ShouldOpen: Boolean;
 begin
@@ -170,6 +179,21 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := CloseNyxOrAsk(ExpandConstant('{app}'), WizardSilent);
+  Closed := Result = '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then Finished := True;
+end;
+
+// An update that failed after closing Nyx leaves the person with the Nyx they had.
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if Closed and not Finished and (ExpandConstant('{param:RELAUNCH|0}') = '1') then
+    Exec(ExpandConstant('{app}\nyx.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

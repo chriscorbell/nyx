@@ -182,9 +182,18 @@ pub fn linux_bundle_path(mut _out: [u8]) -> u64 { 0 }
 @export("hex_mac_bundle_replaceable")
 pub fn linux_bundle_replaceable(_path: [u8]) -> u64 { 0 }
 
+/// Starts the program at `path` again as soon as this one has ended: two at once would share a control
+/// socket and a database.
 @target(os: "linux")
 @export("hex_mac_relaunch_bundle")
-pub fn linux_relaunch_bundle(_path: [u8]) -> u64 { 0 }
+pub fn linux_relaunch_bundle(path: [u8]) -> u64 {
+    let .Some(exe) = linux_decode_cstr(path, LINUX_PATH_MAX) else { return 0 }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let wait = "i=0; while kill -0 \"$$1\" 2>/dev/null && [ $$i -lt 300 ]; do i=$$((i+1)); sleep 0.1; done; exec \"$$2\""
+        let args: [str] = ["-c", wait, "nyx-restart", "${std.sys.Process.pid()}", exe]
+        if linux_spawn_detached("/bin/sh", args) { 1 } else { 0 }
+    }
+}
 
 // ---- XDG autostart (~/.config/autostart/nyx.desktop, X-Hex-Managed=true) ----
 

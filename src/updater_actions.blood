@@ -1,6 +1,6 @@
-/// Runtime auto-updater coordinator and `--internal-update-{check,stage}` subprocess entrypoint.
-/// Keeps `release` network, archive, `codesign`, and `renamex_np` work off the UI loop
-/// while holding `release.StagedBundle` in a short-lived helper until the user restarts or quits.
+/// Runtime auto-updater coordinator. The network, the checks and the installing happen in a helper
+/// process (`--internal-update-{check,stage}`), off the UI loop. It holds a finished download until the user
+/// restarts Nyx: `src/host/parity_mac.blood` on the Mac, `src/host/update_files.blood` elsewhere.
 namespace hex
 
 priv const UPD_CHILD_NONE: u8 = 0
@@ -9,7 +9,9 @@ priv const UPD_CHILD_STAGE: u8 = 2
 
 priv struct UpdaterRuntime {
     enabled: bool = false
+    /// What gets replaced: the app on the Mac, the resources folder that says how to elsewhere.
     bundle_path: str = ""
+    /// Read when Nyx starts, because the file is another one after an update.
     exe_path: str = ""
     version: str = ""
     scratch_dir: str = ""
@@ -21,6 +23,10 @@ priv struct UpdaterRuntime {
     staged: bool = false
     applying: bool = false
     apply_start_ns: u64 = 0
+    /// Installed, and waiting for a moment to restart.
+    installed: bool = false
+    /// The Windows installer is running. It closes this Nyx and opens the new one.
+    handed_over: bool = false
     relaunch_on_exit: bool = false
     out_buf: str = ""
 }
@@ -40,13 +46,17 @@ priv fn updater_load_bucket(mut db: bsqlite.Database) -> u8 needs { std.sys.Fs, 
 priv fn init_updater(mut app: LiveRuntime, mut db: bsqlite.Database, db_path: str, now_ns: u64)
     needs { hex_host.PasteHost, std.sys.Fs, std.sys.Random }
 {
-    let bid = host_bundle_id()
-    let bpath = host_bundle_path()
     let exe = host_bundle_executable_path()
     let ver = host_app_version()
-    let rep = bpath.len() > 0 && host_bundle_replaceable(bpath)
-    let ok = exe.len() > 0 && updater_is_eligible(bid, bpath, ver, rep, updater_read_feed(bpath))
-    if !ok { return }
+    let on_mac = std.os.target_os() == 1u8
+    let bpath = if on_mac { host_bundle_path() } else { host_bundle_resources_dir() ?? "" }
+    let can = if on_mac {
+        let rep = bpath.len() > 0 && host_bundle_replaceable(bpath)
+        updater_is_eligible(host_bundle_id(), bpath, ver, rep, updater_read_feed(bpath))
+    } else {
+        update_look_here(bpath, ver) is .Some
+    }
+    if !can || exe.is_empty() { return }
     let bucket = updater_load_bucket(mut db)
     app.updater.enabled = true
     app.updater.bundle_path = bpath
@@ -116,7 +126,7 @@ priv fn updater_set_error(mut app: LiveRuntime, msg: str) needs { std.sys.Stdio 
     app.history.dirty = true
 }
 
-priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std.sys.Stdio } {
+priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std.sys.Process, std.sys.Stdio } {
     match ev {
         UpdaterEvent.UpToDate => {
             app.settings.updater.phase = .UpToDate
@@ -143,10 +153,13 @@ priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std
             std.sys.Stdio.eprintln("[nyx] updater applied version=${version}")
             app.updater.staged = false
             app.updater.applying = false
-            if app.settings.updater.pending_restart {
-                app.settings.updater.pending_restart = false
-                app.updater.relaunch_on_exit = true
-                app.quit_requested = true
+            if !std.os.windows() {
+                app.updater.installed = true
+            } else if host_update_run_setup(app.updater.scratch_dir) {
+                app.updater.handed_over = true
+            } else {
+                updater_set_error(mut app, "Windows didn't start it")
+                return
             }
         }
         UpdaterEvent.SwitchChannel { channel } => {
@@ -169,7 +182,7 @@ priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std
     app.history.dirty = true
 }
 
-priv fn updater_drain_lines(mut app: LiveRuntime) -> bool needs { std.sys.Stdio } {
+priv fn updater_drain_lines(mut app: LiveRuntime) -> bool needs { std.sys.Process, std.sys.Stdio } {
     let saw_event = false
     loop {
         let nl = app.updater.out_buf.find("\n") ?? break
@@ -264,8 +277,8 @@ priv fn step_updater(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
         } catch { std.sys.IoError { .. } => 0u64 }
         let _ = updater_drain_lines(mut app)
 
-        let timed_out = app.updater.applying
-            && now_ns >= app.updater.apply_start_ns + UPDATER_APPLY_TIMEOUT_NS
+        let patience = if std.os.linux() { UPDATE_ADMIN_TIMEOUT_NS + UPDATER_APPLY_TIMEOUT_NS } else { UPDATER_APPLY_TIMEOUT_NS }
+        let timed_out = app.updater.applying && now_ns >= app.updater.apply_start_ns + patience
         if timed_out {
             ch.abort()
             app.updater.child_mode = UPD_CHILD_NONE
@@ -280,7 +293,8 @@ priv fn step_updater(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
                 }
                 let saw = updater_drain_lines(mut app)
                 app.updater.child_mode = UPD_CHILD_NONE
-                if !saw && (app.settings.updater.phase is .Checking || app.settings.updater.phase is .Downloading || app.settings.updater.phase is .Applying || app.updater.staged) {
+                let finished = app.updater.installed || app.updater.handed_over
+                if !saw && !finished && (app.settings.updater.phase is .Checking || app.settings.updater.phase is .Downloading || app.settings.updater.phase is .Applying || app.updater.staged) {
                     updater_set_error(mut app, "Update check failed")
                 } else if app.updater.staged {
                     app.updater.staged = false
@@ -338,7 +352,22 @@ priv fn step_updater(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
         child = updater_send_apply(mut app, move child, now_ns)
     }
 
-    // 4. Periodic silent check when idle and no helper is active.
+    // 4. Restart into the new version. A dictation or a meeting may have started while it was installing.
+    // The helper cleans up the download before it ends.
+    let may_restart = app.updater.installed && app.updater.child_mode == UPD_CHILD_NONE && app.settings.updater.pending_restart
+    if may_restart && updater_is_idle_for_apply(app) {
+        app.updater.installed = false
+        app.settings.updater.pending_restart = false
+        app.updater.relaunch_on_exit = true
+        app.quit_requested = true
+    }
+    if app.updater.handed_over && now_ns >= app.updater.apply_start_ns + UPDATER_SETUP_TIMEOUT_NS {
+        app.updater.handed_over = false
+        app.updater.manual_check = true
+        updater_set_error(mut app, "The installer didn't finish")
+    }
+
+    // 5. Periodic silent check when idle and no helper is active.
     let can_auto = app.updater.child_mode == UPD_CHILD_NONE
         && now_ns >= app.updater.next_check_ns
         && updater_is_idle_for_apply(app)
@@ -356,12 +385,14 @@ priv fn step_updater(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
     }
     child
 }
-/// Applies a staged update on graceful quit (when idle) and consumes the linear child handle.
+/// Consumes the linear child handle. On the Mac a staged update is applied on a graceful quit (when idle).
+/// Elsewhere installing takes too long for that, or a password.
 priv fn finish_updater_on_exit(mut app: LiveRuntime, move child: Option<std.sys.IoChild>)
     needs { hex_host.PasteHost, std.sys.Process }
 {
     if move child is .Some(ch) {
-        if app.updater.staged && !app.updater.applying && app.quit_requested && updater_is_idle_for_apply(app) {
+        let may_apply = std.os.target_os() == 1u8 && app.updater.staged && !app.updater.applying && app.quit_requested
+        if may_apply && updater_is_idle_for_apply(app) {
             let sent = try {
                 ch.write_all(b"APPLY\n")?
                 true
@@ -385,8 +416,8 @@ priv fn finish_updater_on_exit(mut app: LiveRuntime, move child: Option<std.sys.
             ch.abort()
         }
     }
-    if app.updater.relaunch_on_exit && app.updater.bundle_path.len() > 0 {
-        let _ = host_relaunch_bundle(app.updater.bundle_path)
+    if app.updater.relaunch_on_exit {
+        let _ = host_relaunch_bundle(if std.os.target_os() == 1u8 { app.updater.bundle_path } else { app.updater.exe_path })
     }
 }
 
@@ -406,5 +437,3 @@ priv fn sanitize_upd_msg(s: str) -> str {
     }
     std.text.from_utf8(out) ?? "Update failed"
 }
-
-// `cmd_updater_internal` (using `std.os.Libc` and `release.Darwin`) lives in `src/host/parity_mac.blood`.

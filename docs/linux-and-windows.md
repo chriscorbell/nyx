@@ -264,8 +264,9 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/buil
 - **Build on Ubuntu 24.04.** A build needs at least the C library it was made with.
 - **An installed Nyx keeps its data in `~/.nyx`,** and a build started from this folder in `~/.nyx-dev`. Removing Nyx
   leaves the data alone.
-- **`scripts/linux-packages-test.sh`** installs, starts, updates and removes Nyx in a container. CI runs it on Debian 13
-  and Fedora 43. Before a release, also run it on Ubuntu 24.04, openSUSE Leap 16 and Tumbleweed, and Arch.
+- **`scripts/update-test.sh IMAGE...`** installs, starts, updates and removes Nyx in a container of each distribution. CI
+  runs it on Debian 13 and Fedora 43. Before a release, also run it on Ubuntu 24.04, openSUSE Leap 16 and Tumbleweed, and
+  Arch. [How updates work](releasing.md#on-windows-and-linux) is described with the releases.
 
 ## Building and testing on Windows
 
@@ -299,6 +300,8 @@ bash scripts/build.sh --release --fast --zip .build/nyx-windows-x86_64.zip
 bash scripts/windows-setup.sh .build/unsigned/nyx-windows-x86_64 0.2.0 .build/setup/nyx-setup.exe
 # Install, update and remove Nyx with it, on a PC that has no Nyx installed
 bash scripts/windows-setup-test.sh .build/setup/nyx-setup.exe 0.2.0
+# The same with two versions made for the test, where Nyx also updates itself
+bash scripts/update-test.sh
 
 # Optional: rebuild transcribe.cpp from source (kept by install-toolchain.sh unless --force is passed)
 ./scripts/build-transcribe.sh windows-x86_64 --vulkan --install

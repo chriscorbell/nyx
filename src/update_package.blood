@@ -1,0 +1,194 @@
+/// Updates on Windows and Linux: which download fits this copy of Nyx, and whether it's really ours.
+///
+/// Neither system can tell on its own that two builds come from the same people, the way macOS can
+/// (`updater_feed.blood`). So every download is signed with Nyx's own key. The signature covers what the
+/// file is for, its version, its size and its SHA-256. The public key sits in the installed app's
+/// resources, which are as safe there as the program itself. The private one never leaves the computer
+/// that publishes, so whoever controls the feed can hide an update but can't make one.
+/// Zero `hex_host` imports.
+namespace hex
+
+/// How this copy got onto the computer, which decides what an update looks like. It's in the
+/// `package` file in the resources, put there by whatever installed it. A build that was only unpacked
+/// has none and never updates.
+@derive(Copy, Eq, Show)
+priv enum UpdatePackage {
+    WindowsSetup
+    Deb
+    Rpm
+    Arch
+    Tar
+}
+
+priv const UPDATE_FEED_FILE: str = "update-feed"
+priv const UPDATE_KEY_FILE: str = "update-key"
+priv const UPDATE_PACKAGE_FILE: str = "package"
+/// Nyx is 40 MB. Anything far beyond that isn't Nyx.
+priv const UPDATE_MAX_BYTES: u64 = 200 * 1024 * 1024
+/// Where the Linux packages put it.
+priv const UPDATE_SYSTEM_EXE: str = "/opt/nyx/bin/nyx"
+priv const UPDATE_SYSTEM_RESOURCES: str = "/opt/nyx/share/nyx"
+/// Time to find the password and for a slow package manager.
+priv const UPDATE_ADMIN_TIMEOUT_NS: u64 = 600_000_000_000
+
+priv fn update_package_of(said: str) -> Option<UpdatePackage> {
+    let name = said.trim()
+    if name == "setup" { return .Some(.WindowsSetup) }
+    if name == "deb" { return .Some(.Deb) }
+    if name == "rpm" { return .Some(.Rpm) }
+    if name == "arch" { return .Some(.Arch) }
+    if name == "tar" { return .Some(.Tar) }
+    .None
+}
+
+/// Its name in the feed. `system` is what the program was built for, such as `linux-x64`.
+priv fn update_target(package: UpdatePackage, system: str) -> str {
+    match package {
+        .WindowsSetup => system.clone()
+        .Deb => "${system}-deb"
+        .Rpm => "${system}-rpm"
+        .Arch => "${system}-arch"
+        .Tar => "${system}-tar"
+    }
+}
+
+/// Installing for every user takes an administrator, who has to be asked.
+priv fn update_needs_admin(package: UpdatePackage) -> bool {
+    package is .Deb || package is .Rpm || package is .Arch
+}
+
+/// The name to keep the download under. Installers go by the ending.
+priv fn update_file_name(package: UpdatePackage) -> str {
+    match package {
+        .WindowsSetup => "nyx-setup.exe"
+        .Deb => "nyx.deb"
+        .Rpm => "nyx.rpm"
+        .Arch => "nyx.pkg.tar.zst"
+        .Tar => "nyx.tar.gz"
+    }
+}
+
+/// A download the feed names, before anything about it is believed.
+@derive(Eq, Show)
+priv struct UpdateOffer {
+    target: str
+    version: str
+    size: u64
+    sha256: str
+    signature: str
+    url: str = ""
+}
+
+/// What the key signs. `tools/update_key` writes the same text.
+priv fn update_signed_text(o: UpdateOffer) -> str {
+    "nyx update 1\ntarget ${o.target}\nversion ${o.version}\nsize ${o.size}\nsha256 ${o.sha256}\n"
+}
+
+/// Hexadecimal text as bytes, only when it fills `out` exactly.
+priv fn update_unhex(text: str, mut out: [u8]) -> bool {
+    text.len() == out.len() * 2 && (try std.enc.hex_decode(text, mut out)) is .Ok
+}
+
+/// Whether the holder of Nyx's private key said exactly this about the download.
+priv fn update_is_signed(o: UpdateOffer, public_key: str) -> bool {
+    let key: [u8; 32] = [0u8; 32]
+    let signature: [u8; 64] = [0u8; 64]
+    if !update_unhex(public_key.trim(), mut key) || !update_unhex(o.signature, mut signature) { return false }
+    let text = update_signed_text(o)
+    std.crypto.ed25519_verify_bytes(key, std.bytes.of_str(text).view_of(), signature) is .Valid
+}
+
+/// The installed copy never goes back to an older version, whoever signed it and whenever.
+priv fn update_may_install(o: UpdateOffer, public_key: str, installed: str) -> bool {
+    o.size > 0 && o.size <= UPDATE_MAX_BYTES && updater_is_newer(o.version, installed) && update_is_signed(o, public_key)
+}
+
+@derive(Eq, Show)
+priv enum UpdateFind {
+    Current
+    Offer(UpdateOffer)
+    Refused { reason: str }
+}
+
+/// Reads the signature the feed gives for `target`. Release v1 has no place for one, so the parser in
+/// `vendor/release` passes over it.
+priv fn update_feed_signature(source: str, target: str) -> str {
+    let feed = std.json.decode<std.json.Value>(source) ?? return ""
+    let nothing = std.json.Value.Null
+    let release_part = feed.get("release") ?? nothing
+    let targets = release_part.get("targets") ?? nothing
+    let entry = targets.get(target) ?? nothing
+    match entry.get("signature") ?? nothing {
+        .Str(s) => s.clone()
+        _ => ""
+    }
+}
+
+/// What the feed has for this copy.
+priv fn update_find(source: str, base_path: str, install: release.Install, public_key: str) -> UpdateFind {
+    match release.decide_at(base_path, UPDATER_APP, UPDATER_ARTIFACT, UPDATER_CHANNEL, source, install) {
+        .Reject { reason } => .Refused { reason }
+        .None => .Current
+        .Notify => .Current
+        .Install { download, .. } => {
+            let file = download.target()
+            let offer = UpdateOffer {
+                target: install.target.clone(),
+                version: download.version(),
+                size: file.size,
+                sha256: file.sha256.clone(),
+                signature: update_feed_signature(source, install.target),
+                url: file.url.clone(),
+            }
+            if !updater_is_newer(offer.version, install.version) { return .Current }
+            if !update_may_install(offer, public_key, install.version) {
+                return .Refused { reason: "The update isn't signed by Nyx" }
+            }
+            .Offer(offer)
+        }
+    }
+}
+
+/// The copy that is running, as far as updates go.
+@derive(Eq, Show)
+priv struct UpdateHere {
+    package: UpdatePackage
+    version: str
+    feed: str
+    public_key: str
+}
+
+priv fn update_read_small(path: str) -> str needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return ""
+    }
+    text.trim().clone()
+}
+
+/// Reads what the installer left in the resources, or nothing when this copy can't be updated.
+priv fn update_look_here(resources: str, version: str) -> Option<UpdateHere> needs { std.sys.Fs } {
+    if resources.is_empty() || !release.is_version(version) { return .None }
+    let package = update_package_of(update_read_small("${resources}/${UPDATE_PACKAGE_FILE}")) ?? return .None
+    let feed = update_read_small("${resources}/${UPDATE_FEED_FILE}")
+    let public_key = update_read_small("${resources}/${UPDATE_KEY_FILE}")
+    let key: [u8; 32] = [0u8; 32]
+    if !updater_feed_allowed(feed) || !update_unhex(public_key, mut key) { return .None }
+    .Some(UpdateHere { package, version: version.clone(), feed, public_key })
+}
+
+/// How the system's own package manager installs a file. `has_zypper` tells openSUSE from Fedora.
+priv fn update_install_command(package: UpdatePackage, file: str, has_zypper: bool) -> Vec<str> {
+    match package {
+        // It waits for a background update to finish rather than giving up at once.
+        .Deb => ["/usr/bin/apt-get", "-y", "-o", "DPkg::Lock::Timeout=300", "install", file.clone()]
+        .Rpm => if has_zypper {
+            ["/usr/bin/zypper", "--non-interactive", "install", "--allow-unsigned-rpm", file.clone()]
+        } else {
+            ["/usr/bin/dnf", "-y", "install", file.clone()]
+        }
+        .Arch => ["/usr/bin/pacman", "-U", "--noconfirm", file.clone()]
+        .WindowsSetup => []
+        .Tar => []
+    }
+}

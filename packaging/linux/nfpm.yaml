@@ -33,6 +33,22 @@ contents:
   - src: /opt/nyx/bin/nyx
     dst: /usr/bin/nyx-dictation
     type: symlink
+  # What asks for the password when Nyx updates itself.
+  - src: packaging/linux/com.chriscorbell.nyx.policy
+    dst: /usr/share/polkit-1/actions/com.chriscorbell.nyx.policy
+  # How it was installed, so an update comes the same way.
+  - src: ${NYX_KINDS}/deb
+    dst: /opt/nyx/share/nyx/package
+    expand: true
+    packager: deb
+  - src: ${NYX_KINDS}/rpm
+    dst: /opt/nyx/share/nyx/package
+    expand: true
+    packager: rpm
+  - src: ${NYX_KINDS}/arch
+    dst: /opt/nyx/share/nyx/package
+    expand: true
+    packager: archlinux
   - src: LICENSE
     dst: /usr/share/doc/nyx-dictation/copyright
     packager: deb
@@ -67,6 +83,7 @@ overrides:
     recommends:
       - libxtst6
       - mesa-vulkan-drivers
+      - pkexec
       - playerctl
       - pulseaudio-utils
       - xdg-utils
@@ -97,6 +114,7 @@ overrides:
       # Vulkan without a graphics card, on Fedora and on openSUSE.
       - mesa-vulkan-drivers
       - libvulkan_lvp
+      - /usr/bin/pkexec
       - playerctl
       - pulseaudio-utils
       - xdg-utils
@@ -121,6 +139,7 @@ overrides:
       - curl
       - libxtst
       - playerctl
+      - polkit
       - wl-clipboard
       - xclip
       - xdg-utils

@@ -1,0 +1,39 @@
+/// What gets signed, for which download, and that nothing else passes the check.
+namespace update_key
+
+test "a download is signed as what its name says" {
+    assert target_of("/out/Nyx-0.2.0-windows-x64-setup.exe", "0.2.0") == .Some("windows-x64")
+    assert target_of("Nyx-0.2.0-linux-x64.deb", "0.2.0") == .Some("linux-x64-deb")
+    assert target_of("Nyx-0.2.0-linux-arm64.rpm", "0.2.0") == .Some("linux-arm64-rpm")
+    assert target_of("Nyx-0.2.0-linux-x64.pkg.tar.zst", "0.2.0") == .Some("linux-x64-arch")
+    assert target_of("Nyx-0.2.0-beta.1-linux-x64.tar.gz", "0.2.0-beta.1") == .Some("linux-x64-tar")
+    for name in ["Nyx-0.2.0-macos-arm64.zip", "Nyx-0.1.0-linux-x64.deb", "nyx.deb", "Nyx-0.2.0-linux-x64-setup.exe", "Nyx-0.2.0-windows-x64.deb", "Nyx-0.2.0-linux-x64"] {
+        assert target_of(name, "0.2.0") is .None
+    }
+}
+
+test "the signature is the one the app expects, and only for that file" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemStdio } {
+        let tmp = std.r#test.TempDir.with_prefix("nyx-key-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let key = "${tmp.path()}/key"
+        let public = "${tmp.path()}/public"
+        let file = "${tmp.path()}/Nyx-0.2.0-linux-x64.deb"
+        std.sys.write_text(key, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n")?
+        std.sys.write_text(public, "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8\n")?
+        std.sys.write_text(file, "not really a package")?
+        assert text_for(file, "0.2.0") == .Ok("nyx update 1\ntarget linux-x64-deb\nversion 0.2.0\nsize 20\nsha256 ad25bc0f144b930b9468833a0c80eaf41212e76ec10e170d7a7e16b6acff4078\n")
+        assert sign(key, "0.2.0", [file.clone()]) is .Ok
+        // `src/update_package_tests.blood` has the same one, and Python's `cryptography` makes it too.
+        assert std.sys.Fs.read_text("${file}.sig")? == "ff93bccfa3d984c2acea145c758e5cbb4b2f5acae6685c6cfa2f7f6a6a22436993d2bbdb83930d11151a4b5b9d2a22d9f555c2f30d068c1aec8fcc1c5adb1808\n"
+        assert check(public, "0.2.0", [file.clone()]) is .Ok
+
+        assert sign(key, "0.3.0", [file.clone()]) is .Err && check(public, "0.3.0", [file.clone()]) is .Err
+        std.sys.write_text(file, "not really a packagE")?
+        assert check(public, "0.2.0", [file.clone()]) is .Err
+        assert create(key) is .Err
+        assert create("${tmp.path()}/new") is .Ok
+        assert sign("${tmp.path()}/new", "0.2.0", [file.clone()]) is .Ok
+        assert check(public, "0.2.0", [file]) is .Err
+    }
+}

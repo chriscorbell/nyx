@@ -5,7 +5,8 @@
 #   scripts/linux-packages.sh VERSION OUT_DIR
 #
 # Build on Ubuntu 24.04, the oldest one that should run it: the program needs the C library it was built with.
-# It uses nFPM, pinned by version and SHA-256, and keeps it in .toolchain.
+# It uses nFPM, pinned by version and SHA-256, and keeps it in .toolchain. NYX_QUICK_PACK=1 packs larger files in
+# a fifth of the time, for tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NFPM_VERSION="2.49.2"
@@ -36,7 +37,7 @@ fi
 
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 umask 022
-export NYX_ARCH NYX_VERSION="$VERSION" NYX_STAGE="$work/stage" SOURCE_DATE_EPOCH
+export NYX_ARCH NYX_VERSION="$VERSION" NYX_STAGE="$work/stage" NYX_KINDS="$work/kinds" SOURCE_DATE_EPOCH
 name="Nyx-$VERSION-linux-$arch"
 
 # llama.cpp's build wants OpenSSL 3 to start, though Nyx never lets it use the network. Some distributions have
@@ -53,15 +54,23 @@ add_openssl() {
 
 PREFIX="$NYX_STAGE/opt/nyx" DATA_DIR="$NYX_STAGE/usr/share" ENTRY_EXEC=/usr/bin/nyx-dictation bash scripts/install.sh >/dev/null
 add_openssl "$NYX_STAGE/opt/nyx"
+cp packaging/linux/nfpm.yaml "$work/nfpm.yaml"
+squeeze=-9
+if [ -n "${NYX_QUICK_PACK:-}" ]; then
+  sed -i 's/^  compression: xz$/  compression: gzip:1/' "$work/nfpm.yaml"
+  squeeze=-1
+fi
+install -d -m 0755 "$NYX_KINDS"
+for kind in deb rpm arch; do echo "$kind" > "$NYX_KINDS/$kind"; done
 for kind in deb rpm archlinux; do
   case "$kind" in archlinux) file="$name.pkg.tar.zst" ;; *) file="$name.$kind" ;; esac
-  "$NFPM" package --config packaging/linux/nfpm.yaml --packager "$kind" --target "$OUT/$file" >/dev/null &
+  "$NFPM" package --config "$work/nfpm.yaml" --packager "$kind" --target "$OUT/$file" >/dev/null &
 done
 DATA_DIR="" PREFIX="$work/tar/$name" bash scripts/install.sh >/dev/null
 add_openssl "$work/tar/$name"
 install -d -m 0755 "$work/tar/$name/share/applications"
 install -m 0644 packaging/linux/*.desktop "$work/tar/$name/share/applications/"
 install -m 0755 packaging/linux/install.sh "$work/tar/$name/install.sh"
-tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - -C "$work/tar" "$name" | gzip -n -9 > "$OUT/$name.tar.gz"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - -C "$work/tar" "$name" | gzip -n "$squeeze" > "$OUT/$name.tar.gz"
 for job in $(jobs -p); do wait "$job"; done
 (cd "$OUT" && du -h "$name".*)

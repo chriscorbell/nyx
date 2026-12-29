@@ -4,6 +4,7 @@
 #   scripts/windows-setup.sh STAGE_DIR VERSION OUT.exe
 #
 # It uses Inno Setup, pinned by version and SHA-256, and keeps it in .toolchain without installing it.
+# NYX_QUICK_PACK=1 makes a larger file in much less time, for tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INNO_VERSION="7.1.1"
@@ -31,6 +32,6 @@ fi
 
 mkdir -p "$(dirname "$OUT")"
 name="$(basename "$OUT" .exe)"
-MSYS2_ARG_CONV_EXCL='*' "$INNO/ISCC.exe" /Qp "/DVersion=$VERSION" "/DFileVersion=$FILE_VERSION" "/DStage=$(cygpath -w "$(cd "$STAGE" && pwd)")" \
+MSYS2_ARG_CONV_EXCL='*' "$INNO/ISCC.exe" /Qp ${NYX_QUICK_PACK:+/DQuick=1} "/DVersion=$VERSION" "/DFileVersion=$FILE_VERSION" "/DStage=$(cygpath -w "$(cd "$STAGE" && pwd)")" \
   "/O$(cygpath -w "$(cd "$(dirname "$OUT")" && pwd)")" "/F$name" "$(cygpath -w "$ROOT/packaging/windows/nyx.iss")"
 echo "windows-setup.sh: $OUT ($(du -h "$OUT" | cut -f1))"
