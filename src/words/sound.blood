@@ -9,14 +9,32 @@ priv const VOWEL_COST: u64 = 35
 @budget(max_heap_allocs: 0)
 priv fn sound_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' }
 
-/// The letters and digits of `word`, in lowercase.
-priv fn sound_flat(word: str) -> str {
-    let out = std.text.with_capacity(word.len())
-    for i in 0..word.len() {
-        let b = sv_to_lower(word.byte(i))
-        if sv_is_alpha(b) || sv_is_digit(b) || b >= 0x80u8 { out.push(word[i..(i + 1)]) }
+/// The plain letter for each of "À" to "ÿ", in the order Unicode has them. A dash stands for a sign.
+priv const PLAIN_LETTERS: str = "aaaaaaaceeeeiiiidnooooo-ouuuuytsaaaaaaaceeeeiiiidnooooo-ouuuuyty"
+
+/// `word` in lowercase and without accents: "Café" is "cafe".
+priv fn plain_letters(word: str) -> str {
+    let low = std.text.lower(word)
+    if low.is_ascii() { return low }
+    let out = std.text.with_capacity(low.len())
+    let i: u64 = 0
+    while i < low.len() {
+        let len = std.num.max(std.text.decode_char(low, i).len, 1)
+        let at = if low.byte(i) == 0xc3u8 && len == 2 { (low.byte(i + 1) - 0x80u8).to_u64() } else { 23 }
+        out.push(if PLAIN_LETTERS.byte(at) == '-' { low[i..(i + len)] } else { PLAIN_LETTERS[at..(at + 1)] })
+        i += len
     }
-    std.text.lower(out)
+    out
+}
+
+/// The letters and digits of `word` in `plain_letters`, so each of them is one byte.
+priv fn sound_flat(word: str) -> str {
+    let low = plain_letters(word)
+    let out = std.text.with_capacity(low.len())
+    for i in 0..low.len() {
+        if sv_is_alpha(low.byte(i)) || sv_is_digit(low.byte(i)) { out.push(low[i..(i + 1)]) }
+    }
+    out
 }
 
 /// One word the way it's said. Short words in capitals or without a vowel are read out by letter: "SOW", "npm".

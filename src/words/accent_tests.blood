@@ -1,0 +1,46 @@
+/// Tests for text with accents, currency signs and other letters outside English. The speech model writes
+/// "café" and "£40", and names with accents turn up in vocabularies and on the screen.
+namespace hex
+
+test "accents: a word counts as its plain letters" {
+    assert plain_letters("Café ÉLODIE, naïve £5—日本") == "cafe elodie, naive £5—日本"
+    assert sound_flat("José's") == "joses" && sound_flat("£40") == "40" && sound_flat("—") == "" && sound_flat("Straße 5") == "strase5"
+    assert sound_key("José") == sound_key("Jose") && sound_key("日本") == ""
+    assert known_is_plain("Naïve")
+    assert !known_is_plain("Élodie")
+}
+
+test "accents: names keep theirs, and ordinary words stay as they were heard" {
+    let rules = [rule("José", "José"), rule("Élodie", "Élodie")]
+    let cases = [
+        ("Send it to Jose today.", "Send it to José today."),
+        ("Élodie paid £40 at the café.", "Élodie paid £40 at the café."),
+        ("Elodie's résumé — is it “done”?", "Élodie's résumé — is it “done”?"),
+    ]
+    for (heard, want) in cases {
+        let got = known_words(heard, rules, [])
+        assert got.text == want && got.doubts.len() == 0
+    }
+    assert known_swap("Ask the élan team, élan.", doubt("élan", "Elan")) == "Ask the Elan team, Elan."
+}
+
+test "accents: no letter or sign stops the steps between hearing and pasting" {
+    let rules: Vec<Replacement> = [rule("jose", "José"), rule("é", "è"), rule("£", "pounds"), rule("日本", "Japan")]
+    let last = "Élan costs £5 — José's café"
+    for odd in ["é", "É", "£40", "€60", "—", "’", "“quoted”", "日本", "😀", "½", "Élan", "İstanbul", "ẞ", "\u{a0}", "e\u{301}", "A—B", "it’s", "Łódź", "$$5–£10"] {
+        for text in ["${odd}", "${odd} hello", "Hello ${odd}.", "At ${odd}${odd}, ${odd}! Then ${odd} dot com"] {
+            let screen = extract_screen_terms(text)
+            let k = known_words(text, rules.view_of(), screen.view_of())
+            assert k.text.len() > 0
+            assert known_respell(k.text, [odd.clone(), "José"]).len() > 0
+            assert choose_question(text, [doubt(odd, "José")]).contains("José")
+            assert process_transcript(apply_screen_vocab(text, screen.view_of()), rules.view_of(), ContinuationState.new(), 0, "x").len() > 0
+            assert caret_continuation_join(last, text).len() > 0
+            // A sign alone has nothing to rewrite.
+            if text != odd { assert polish_check(text, text, false).len() == 0 }
+            assert polish_tidy(last, text).len() > 0
+            let _ = word_fixes(last, text)
+            assert summary_unsupported(text, text) == ""
+        }
+    }
+}
