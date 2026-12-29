@@ -62,9 +62,9 @@ build_mac() {
   [ "$(uname -s)" = Darwin ] || fail "this part needs a Mac (see scripts/mac-remote.sh)"
   [ "$(uname -m)" = arm64 ] || fail "releases are built on Apple silicon"
   APP="$ROOT/.build/Nyx.app"
-  local req url
+  local req url signature
   if [ -z "${NYX_CODESIGN_ID:-}" ]; then
-    NYX_CODESIGN_ID="$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ { print $2; exit }')"
+    NYX_CODESIGN_ID="$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ && !id { id = $2 } END { print id }')"
     [ -n "$NYX_CODESIGN_ID" ] || fail "this Mac has no Developer ID certificate"
     export NYX_CODESIGN_ID
   fi
@@ -83,7 +83,9 @@ build_mac() {
     echo "release.sh: signed the same way as the live release"
   fi
   pack_mac
-  if codesign -dvv "$APP" 2>&1 | grep -q '^Authority=Developer ID Application:'; then
+  # Read in full first: piped into `grep -q`, codesign dies when grep stops early, and pipefail calls that a no.
+  signature="$(codesign -dvv "$APP" 2>&1)"
+  if [[ "$signature" == *"Authority=Developer ID Application:"* ]]; then
     xcrun notarytool submit "$MAC_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait | tee "$TMP/notary.txt"
     # Apple's answer goes into the app, so a Mac that is offline can open it too.
     xcrun stapler staple "$APP" \

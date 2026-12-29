@@ -46,14 +46,17 @@ The rules are in `src/update_package.blood`, and the download, checks and instal
 
 ## Before the first release
 
-- **Choose the Mac's certificate, and keep it.** It has to be a Developer ID, because `publish` refuses an app that Apple hasn't
-  notarized. Installed copies refuse an update signed with a different one, so changing it later means every user
-  reinstalls by hand and grants the permissions again. The name in the certificate is public.
+- **Get the Mac's certificate, and stay with its team.** It has to be a "Developer ID Application" certificate, because
+  `publish` refuses an app that Apple hasn't notarized. Installed copies accept updates from the same Apple team only. A renewed
+  certificate is fine, but with another team every user reinstalls by hand and grants the permissions again. The name in the
+  certificate is public. If Xcode says "This operation can only be performed by the Account Holder" to the account holder, make
+  it on Apple's developer site with a certificate request instead.
 - **Let the Mac notarize.** Once, on that Mac: `xcrun notarytool store-credentials nyx`. It asks for the Apple account, its
   team and an app-specific password, and keeps them in the keychain.
 - **Make the key for Windows and Linux, and keep it.** `update-key create FILE` makes the private half and prints the public
   one, which goes into `packaging/update-key.pub`. Whoever has the private half can make updates that every installed copy
-  accepts, and without it no installed copy can be updated again. It stays off GitHub, and it needs a backup.
+  accepts, and without it no installed copy can be updated again. It stays off GitHub, and it needs a backup. The key in the
+  repository now is the real one: don't replace it.
 - In the repository's settings, under Pages, set the source to GitHub Actions.
 
 ## Each release
