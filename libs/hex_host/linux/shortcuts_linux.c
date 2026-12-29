@@ -20,6 +20,8 @@
 #define HX_KEYS_ASK_TIMEOUT_MS   (30 * 60 * 1000)
 #define HX_KEYS_PROBE_TIMEOUT_MS 400
 #define HX_KEYS_RETRY_MS         3000
+#define HX_KEYS_START_PROBE_MS   1000
+#define HX_KEYS_START_TRIES      40 // two minutes
 
 static const char *const k_ids[HX_KEY_COUNT]   = { "dictate", "paste-last" };
 static const char *const k_names[HX_KEY_COUNT] = { "Dictate", "Paste the last dictation" };
@@ -32,6 +34,7 @@ static atomic_bool     g_configure = false;
 static atomic_uint     g_state = HX_KEYS_OFF;
 static atomic_uint     g_changes = 0; // counts every time the desktop names the keys
 static atomic_int      g_poke_fd = -1;
+static atomic_int      g_retry_ms = HX_KEYS_RETRY_MS; // tests don't wait that long
 
 static void hx_keys_set_state(HxKeysState st) {
     if (atomic_exchange_explicit(&g_state, (unsigned)st, memory_order_acq_rel) != (unsigned)st) {
@@ -210,9 +213,36 @@ static void hx_keys_close(HxPortalSession *s) {
     memset(s, 0, sizeof(*s));
 }
 
+static bool hx_keys_offered(int timeout_ms) {
+    const HxPortalDbus *db = hx_portal_dbus();
+    void *conn = db ? hx_portal_open_bus(db) : NULL;
+    if (!conn) return false;
+    uint32_t version = 0;
+    bool ok = hx_portal_get_u32_prop_of(db, conn, HX_PORTAL_KEYS_IFACE, "version", timeout_ms, &version, NULL, 0);
+    db->conn_close(conn);
+    db->conn_unref(conn);
+    return ok && version > 0;
+}
+
+// False when Nyx should stop listening instead.
+static bool hx_keys_pause(int stop_fd) {
+    struct pollfd pfd = { stop_fd, POLLIN, 0 };
+    return poll(&pfd, 1, atomic_load_explicit(&g_retry_ms, memory_order_relaxed)) <= 0;
+}
+
+// When Nyx opens at login, the desktop's portal may still be starting. Giving up would leave the shortcuts dead
+// until the next login.
+static void hx_keys_await_portal(int stop_fd) {
+    for (int i = 0; i < HX_KEYS_START_TRIES && !hx_keys_offered(HX_KEYS_START_PROBE_MS); i++) {
+        if (!hx_keys_pause(stop_fd)) return;
+    }
+}
+
 void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyFn ready, void *ud) {
     if (!atomic_load_explicit(&g_asked, memory_order_acquire) || !hx_is_wayland()) return;
     bool was_bound = false;
+    hx_keys_set_state(HX_KEYS_ASKING);
+    hx_keys_await_portal(stop_fd);
     while (!atomic_load_explicit(stop, memory_order_acquire)) {
         HxPortalSession s;
         memset(&s, 0, sizeof(s));
@@ -236,8 +266,7 @@ void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyF
             return;
         }
         // The portal restarted, after an update for example. It remembers the yes, so bind again.
-        struct pollfd pfd = { stop_fd, POLLIN, 0 };
-        if (poll(&pfd, 1, HX_KEYS_RETRY_MS) > 0) break;
+        if (!hx_keys_pause(stop_fd)) break;
     }
     hx_keys_set_state(HX_KEYS_OFF);
 }
@@ -246,16 +275,7 @@ void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyF
 
 // Whether this desktop can watch shortcuts for Nyx.
 uint64_t hex_mac_linux_shortcuts_offered(void) {
-    if (!hx_is_wayland()) return 0;
-    const HxPortalDbus *db = hx_portal_dbus();
-    void *conn = db ? hx_portal_open_bus(db) : NULL;
-    if (!conn) return 0;
-    uint32_t version = 0;
-    bool ok = hx_portal_get_u32_prop_of(db, conn, HX_PORTAL_KEYS_IFACE, "version",
-                                        HX_KEYS_PROBE_TIMEOUT_MS, &version, NULL, 0);
-    db->conn_close(conn);
-    db->conn_unref(conn);
-    return ok && version > 0 ? 1u : 0u;
+    return hx_is_wayland() && hx_keys_offered(HX_KEYS_PROBE_TIMEOUT_MS) ? 1u : 0u;
 }
 
 // Lets the next hotkey listener ask the desktop, suggesting these keys.
@@ -309,4 +329,5 @@ void hx_keys_test_reset(void) {
     atomic_store(&g_asked, false);
     atomic_store(&g_configure, false);
     atomic_store(&g_state, HX_KEYS_OFF);
+    atomic_store(&g_retry_ms, 20);
 }

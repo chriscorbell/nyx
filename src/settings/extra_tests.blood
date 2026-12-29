@@ -238,6 +238,12 @@ test "hud_visible defaults true, Off collapses Appearance and preserves live_pre
     assert effective_hud_mode(.Hidden, false, true, 1, false) is .Processing
     assert effective_hud_mode(.Listening, true, false, 0, true) is .Listening
 
+    // A pill that would take the keyboard stays away: no overlay on X11 and no Wayland layer.
+    assert hud_may_show(true, LiveHudState { clicks: true })
+    assert hud_may_show(true, LiveHudState { clicks: false, layer_shell: true })
+    assert !hud_may_show(true, LiveHudState { clicks: false, layer_shell: false })
+    assert !hud_may_show(false, LiveHudState { clicks: true, layer_shell: true })
+
     let top = DS_HEADER_H
     let off = AppearancePillMode { visible: false, live_preview: true }
     let c = appearance_controls_rect(640.0, top, off)

@@ -105,7 +105,17 @@ static void mock_keys_msg(MockKeysPortal *mp, const MockDbus *m, void *conn, voi
     char sender[HX_PORTAL_SENDER_CAP], htok[64], req[HX_PORTAL_OBJPATH_CAP];
     HxPortalDbusIter it;
     bool create = m->msg_is_call(msg, HX_PORTAL_KEYS_IFACE, "CreateSession") != 0;
-    if (m->msg_is_call(msg, HX_PORTAL_HOST_IFACE, "Register") || (create && !atomic_load(&mp->knows_app))) {
+    if (m->msg_is_call(msg, HX_PORTAL_PROPS_IFACE, "Get")) {
+        HxPortalDbusIter r, v;
+        const uint32_t version = 1;
+        void *ret = m->msg_new_ret(msg);
+        db->iter_init_append(ret, &r);
+        assert(db->iter_open(&r, HX_DBUS_TYPE_VARIANT, "u", &v));
+        assert(db->iter_append_basic(&v, HX_DBUS_TYPE_UINT32, &version));
+        assert(db->iter_close(&r, &v) && m->conn_send(conn, ret, NULL));
+        db->msg_unref(ret);
+        db->conn_flush(conn);
+    } else if (m->msg_is_call(msg, HX_PORTAL_HOST_IFACE, "Register") || (create && !atomic_load(&mp->knows_app))) {
         void *ret = atomic_load(&mp->knows_app) ? m->msg_new_ret(msg)
                                                 : m->msg_new_err(msg, "org.freedesktop.portal.Error.NotAllowed", "no entry");
         assert(m->conn_send(conn, ret, NULL));
@@ -209,6 +219,23 @@ static void test_shortcuts_mock_live_dbus(void) {
     atomic_store(&seen.stop, true);
     assert(write(seen.stop_pipe[1], "x", 1) == 1);
     assert(pthread_join(listener, NULL) == 0 && hex_mac_linux_shortcuts_state() == HX_KEYS_OFF);
+    atomic_store(&mp.stop, true);
+    assert(pthread_join(portal, NULL) == 0);
+
+    // At login Nyx can be there before the portal is. It waits, and the shortcuts work once it's up.
+    char x;
+    assert(read(seen.stop_pipe[0], &x, 1) == 1);
+    atomic_store(&seen.stop, false);
+    assert(pthread_create(&listener, NULL, keys_listener_thread, &seen) == 0);
+    mock_sleep_ms(100);
+    assert(hex_mac_linux_shortcuts_state() == HX_KEYS_ASKING && atomic_load(&seen.readies) == 1);
+    atomic_store(&mp.stop, false);
+    assert(pthread_create(&portal, NULL, mock_keys_thread, &mp) == 0);
+    wait_for_state(HX_KEYS_BOUND);
+    assert(atomic_load(&seen.readies) == 2);
+    atomic_store(&seen.stop, true);
+    assert(write(seen.stop_pipe[1], "x", 1) == 1);
+    assert(pthread_join(listener, NULL) == 0);
     atomic_store(&mp.stop, true);
     assert(pthread_join(portal, NULL) == 0);
     close(seen.stop_pipe[0]);

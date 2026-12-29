@@ -22,6 +22,11 @@ priv fn default_model_path() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc
     if named.len() > 0 { named } else { find_in_model_dirs(model_dirs_env(), DEFAULT_MODEL_FILE) }
 }
 
+/// On Linux a package keeps the program in a `bin` folder and a build doesn't.
+priv fn is_linux_release_exe_path(exe_path: str) -> bool {
+    exe_path.ends_with("/bin/nyx") && !exe_path.contains("/.build/") && !exe_path.contains("/nyx-dev")
+}
+
 /// State directory for a run whose own executable is `exe_path`: an installed Release bundle
 /// (`/Applications/Nyx.app/Contents/MacOS/nyx`) keeps its SQLite history, recordings
 /// and `ctl.sock` in `~/.nyx`, while `Nyx Dev.app` and every CLI or test invocation
@@ -51,7 +56,7 @@ priv fn default_home_dir_for_exe_channel(home: str, exe_path: str, channel: str)
         false
     } else {
         let is_mac_release = exe_path.contains("/Nyx.app/Contents/MacOS/")
-        is_mac_release || is_windows_release_exe_path(exe_path)
+        is_mac_release || is_windows_release_exe_path(exe_path) || is_linux_release_exe_path(exe_path)
     }
     let leaf = if is_release { ".nyx" } else { ".nyx-dev" }
     let flavor: std.path.PathFlavor = if home.contains("\\") {

@@ -41,8 +41,12 @@ priv fn linux_entry_in_system() -> bool needs { std.sys.Env, std.sys.Fs } {
 priv fn linux_add_entry() -> bool
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc }
 {
-    if linux_entry_in_system() { return true }
-    let .Some(data) = linux_xdg_data_home() else { return false }
+    let .Some(data) = linux_xdg_data_home() else { return linux_entry_in_system() }
+    if linux_entry_in_system() {
+        // One from an earlier copy would hide the package's, and may start a Nyx that is gone.
+        for file in [LINUX_WINDOW_ENTRY_FILE, LINUX_ENTRY_FILE] { linux_drop_entry("${data}/${file}") }
+        return true
+    }
     let .Some(exe) = linux_self_exe() else { return false }
     if linux_has_control_byte(exe) { return false }
     let icon = match linux_find_resources_dir() {
@@ -51,6 +55,12 @@ priv fn linux_add_entry() -> bool
     }
     let _ = linux_write_entry("${data}/${LINUX_WINDOW_ENTRY_FILE}", linux_entry_text(exe, icon, false))
     linux_write_entry("${data}/${LINUX_ENTRY_FILE}", linux_entry_text(exe, icon, true))
+}
+
+/// Removes an entry Nyx wrote. One that isn't its own is never touched.
+priv fn linux_drop_entry(path: str) needs { std.sys.Fs } {
+    let (managed, _hidden) = linux_autostart_inspect(path)
+    if managed && (try std.sys.Fs.remove(path)) is .Err(_) { return }
 }
 
 /// True when `path` holds an entry afterwards. One that isn't Nyx's own is never touched.
