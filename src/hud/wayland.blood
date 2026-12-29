@@ -133,6 +133,13 @@ priv fn open_hud_surface(w: u32, h: u32, anchor_pref: Option<HudAnchor>, output:
     (ui.Window.open(w.to_f32(), h.to_f32(), "Nyx HUD", ui.tokens.Theme.Dark, mode), false)
 }
 
+/// Whether the pill may show while dictating. On a Wayland desktop with neither a layer shell nor
+/// X11 (GNOME without Xwayland) it would be an ordinary window: it would take the keyboard, and
+/// the text would be pasted into the pill.
+priv fn hud_may_show(wanted: bool, hud: LiveHudState) -> bool {
+    wanted && (hud.clicks || hud.layer_shell)
+}
+
 /// Recreates the HUD's Wayland layer surface when its vertical anchor or focused output changed,
 /// or when re-showing a previously hidden surface whose compositor refuses to re-configure a reused
 /// `zwlr_layer_surface_v1`. Also marks the surface visible before `live_step_hud_paint` flushes,

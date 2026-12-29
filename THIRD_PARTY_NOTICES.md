@@ -162,6 +162,15 @@ Its Windows build comes with the LLVM OpenMP runtime (`libomp.dll`), under the
 Apache License 2.0 with LLVM Exceptions. The text is included as
 `LICENSE-LLVM-OpenMP`.
 
+### OpenSSL (Linux packages)
+
+The Linux packages bring `libssl` and `libcrypto` from OpenSSL 3
+(https://www.openssl.org/), which llama.cpp's build needs to start.
+
+Copyright (c) 1998-2025 The OpenSSL Project Authors. Copyright (c) 1995-1998
+Eric A. Young, Tim J. Hudson. Apache License 2.0. The text is included as
+`lib/nyx/polish/LICENSE-OpenSSL`.
+
 ### ggml (via transcribe.cpp)
 
 ```text

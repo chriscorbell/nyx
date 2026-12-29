@@ -260,9 +260,10 @@ test "linux host: XDG autostart lifecycle and user-owned protection" {
             assert linux_login_item_status_impl() == 0
             assert linux_login_item_set_impl(true) == 1
             assert linux_login_item_status_impl() == 1
-            let desktop = "${dir}/autostart/hex.desktop"
+            let desktop = "${dir}/autostart/nyx.desktop"
             let body = std.sys.Fs.read_text(desktop)?
             assert body.contains("X-Hex-Managed=true")
+            assert body.contains("\nTryExec=/")
             assert linux_login_item_set_impl(false) == 1
             assert linux_login_item_status_impl() == 0
 
@@ -280,7 +281,7 @@ test "linux host: XDG autostart lifecycle and user-owned protection" {
             assert linux_login_item_set_impl(true) == 0
             assert linux_login_item_set_impl(false) == 0
 
-            // Symlink at hex.desktop must also be refused and reported as disabled.
+            // Symlink at nyx.desktop must also be refused and reported as disabled.
             std.sys.Fs.remove(desktop)?
             let other = "${dir}/other.desktop"
             std.sys.write_text(other, "[Desktop Entry]\nX-Hex-Managed=true\n")?
@@ -307,6 +308,29 @@ test "linux host: app menu entries are refreshed, but never the user's own" {
         std.sys.write_text(path, "[Desktop Entry]\nName=Mine\n")?
         assert linux_write_entry(path, linux_entry_text("/a/nyx", "nyx", false))
         assert std.sys.Fs.read_text(path)?.contains("Name=Mine")
+    }
+}
+
+test "linux host: a package's app menu entry replaces the one Nyx wrote" {
+    if !std.os.linux() { return }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Random.Live, std.sys.SystemProcess, std.os.Libc } {
+        let td = std.r#test.TempDir.with_prefix("bh-lin-pkg-entry")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let own = "${td.path()}/own/${LINUX_ENTRY_FILE}"
+        let packaged = "${td.path()}/system/${LINUX_ENTRY_FILE}"
+        let patch = std.sys.EnvPatch.new().set("XDG_DATA_HOME", "${td.path()}/own")?.set("XDG_DATA_DIRS", "${td.path()}/system")?
+        provide { std.sys.Env.Overlay(move patch) } {
+            assert linux_add_entry()
+            assert std.sys.Fs.read_text(own)?.contains("Name=Nyx")
+
+            assert linux_write_entry(packaged, linux_entry_text("/opt/nyx/bin/nyx", "nyx", true))
+            assert linux_add_entry()
+            assert !std.sys.Fs.exists(own)?
+
+            std.sys.write_text(own, "[Desktop Entry]\nName=Mine\n")?
+            assert linux_add_entry()
+            assert std.sys.Fs.read_text(own)?.contains("Name=Mine")
+        }
     }
 }
 

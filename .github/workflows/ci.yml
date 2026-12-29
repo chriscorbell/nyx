@@ -139,7 +139,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-upgrade \
             build-essential clang clang-19 cmake ninja-build pkg-config \
-            curl unzip jq dpkg-dev \
+            curl unzip jq \
             libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
             libfreetype-dev libharfbuzz-dev libfontconfig-dev \
             libvulkan-dev mesa-vulkan-drivers
@@ -176,154 +176,30 @@ jobs:
         if: matrix.part == 'package'
         run: |
           set -euo pipefail
-          bash scripts/build.sh --release --fast
+          bash scripts/build.sh --release --fast --version "0.0.0-dev.$GITHUB_RUN_NUMBER"
 
-      - name: Package and smoke test tar.gz and deb
+      - name: Make the packages, then install, use and remove them on Debian and Fedora
         if: matrix.part == 'package'
         run: |
           set -euo pipefail
-          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          export SOURCE_DATE_EPOCH
-          ver="0.0.0-dev-${GITHUB_RUN_NUMBER}"
-          deb_ver="${ver//-/\~}"
-          pkg_dir="Nyx-linux-x64"
-          tar_name="${pkg_dir}.tar.gz"
-          deb_name="${pkg_dir}.deb"
-          work="$RUNNER_TEMP/linux-pkg"
-          stage="$work/stage"
-          deb_root="$work/deb-root"
-          out_dir="$work/out"
-          rm -rf "$work"
-          mkdir -p "$stage" "$out_dir"
-
-          DATA_DIR="" PREFIX="$stage/$pkg_dir" bash scripts/install.sh
-          tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
-            -cf - -C "$stage" "$pkg_dir" | gzip -n -9 > "$out_dir/$tar_name"
-
-          DATA_DIR="$deb_root/usr/share" ENTRY_EXEC=/usr/bin/nyx PREFIX="$deb_root/opt/nyx" bash scripts/install.sh
-          install -d -m 0755 \
-            "$deb_root/usr/bin" \
-            "$deb_root/usr/share/doc/nyx" \
-            "$deb_root/DEBIAN"
-          ln -s /opt/nyx/bin/nyx "$deb_root/usr/bin/nyx"
-          install -m 0644 LICENSE "$deb_root/usr/share/doc/nyx/copyright"
-
-          installed_kb="$(/usr/bin/du -sk "$deb_root/opt" "$deb_root/usr" | awk '{ s += $1 } END { print s }')"
-          cat > "$deb_root/DEBIAN/control" <<CONTROL
-          Package: nyx
-          Version: ${deb_ver}
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Installed-Size: ${installed_kb}
-          Maintainer: Nyx contributors <chriscorbell@users.noreply.github.com>
-          Homepage: https://github.com/chriscorbell/nyx
-          Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libssl3t64 | libssl3, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1, libdbus-1-3, curl, ca-certificates
-          Recommends: mesa-vulkan-drivers, libasound2t64 | libasound2, libpulse0, pulseaudio-utils, wl-clipboard, xclip, wtype, libxtst6, xdg-utils
-          Description: Nyx voice dictation (beta)
-           Local voice dictation and transcription written in Blood.
-           Installs under /opt/nyx with a /usr/bin/nyx symlink so it can
-           coexist alongside the hex package.
-          CONTROL
-          chmod 0644 "$deb_root/DEBIAN/control"
-          dpkg-deb --root-owner-group --build "$deb_root" "$out_dir/$deb_name"
-          (cd "$out_dir" && sha256sum "$tar_name" "$deb_name")
-
-          unpack="$work/unpack"
-          mkdir -p "$unpack"
-          tar -xzf "$out_dir/$tar_name" -C "$unpack"
-          tar_bin="$unpack/$pkg_dir/bin/nyx"
-          tar_dsp="$unpack/$pkg_dir/lib/libhex_dsp.so"
-          test -x "$tar_bin"
-          test -f "$tar_dsp"
-          test -f "$unpack/$pkg_dir/lib/libwgpu_native.so"
-          test -f "$unpack/$pkg_dir/share/nyx/icons/ruby.png"
-          test -f "$unpack/$pkg_dir/share/nyx/icons/tray/nyx-symbolic.svg"
-          "$unpack/$pkg_dir/lib/nyx/polish/llama-server" --version
-          test -f "$unpack/$pkg_dir/share/nyx/shaders/hex_hud.wgsl"
-
-          tar_dyn="$(readelf -d "$tar_bin")"
-          grep -Fq '[libwgpu_native.so]' <<< "$tar_dyn"
-          for elf in "$tar_bin" "$tar_dsp"; do
-            rpath_lines="$(readelf -d "$elf" | grep -E 'RPATH|RUNPATH' || true)"
-            if grep -Fq '.toolchain' <<< "$rpath_lines"; then
-              echo "::error::$elf RUNPATH references .toolchain"
-              exit 1
-            fi
-            ldd_out="$(ldd "$elf")"
-            if grep -Fq 'not found' <<< "$ldd_out" || grep -Fq '.toolchain' <<< "$ldd_out"; then
-              echo "::error::Unexpected ldd output for $elf"
-              printf '%s\n' "$ldd_out"
-              exit 1
-            fi
+          out="$RUNNER_TEMP/packages"
+          bash scripts/linux-packages.sh "0.0.0-dev.$GITHUB_RUN_NUMBER" "$out"
+          jobs=()
+          for image in debian:13 fedora:43; do
+            docker run --rm -v "$out:/packages:ro" -v "$PWD/scripts:/scripts:ro" "$image" bash /scripts/linux-packages-test.sh &
+            jobs+=("$!")
           done
-          tar_ldd="$(ldd "$tar_bin")"
-          grep -Fq "${unpack}/${pkg_dir}/bin/../lib/libwgpu_native.so" <<< "$tar_ldd" || grep -Fq "${unpack}/${pkg_dir}/lib/libwgpu_native.so" <<< "$tar_ldd"
-          "$tar_bin" --version
-          "$tar_bin" --help >/dev/null
+          for job in "${jobs[@]}"; do wait "$job"; done
 
-          dpkg-deb --info "$out_dir/$deb_name"
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$out_dir/$deb_name"
-          test "$(readlink /usr/bin/nyx)" = "/opt/nyx/bin/nyx"
-          test -f /usr/share/applications/com.chriscorbell.nyx.desktop
-          test -f /usr/share/applications/nyx.desktop
-          test -f /usr/share/icons/hicolor/512x512/apps/nyx.png
-          test -f /opt/nyx/share/nyx/icons/ruby.png
-          test -f /opt/nyx/share/nyx/icons/tray/nyx-symbolic.svg
-          test -f /opt/nyx/share/nyx/shaders/hex_hud.wgsl
-          # ldd invokes ld.so directly (which does not follow symlinks for $ORIGIN);
-          # check both the resolved binary with ldd and real execve via LD_TRACE_LOADED_OBJECTS.
-          real_bin="$(readlink -f /usr/bin/nyx)"
-          real_ldd="$(ldd "$real_bin")"
-          if grep -Fq 'not found' <<< "$real_ldd" || grep -Fq '.toolchain' <<< "$real_ldd"; then
-            echo "::error::Unexpected ldd output for $real_bin"
-            printf '%s\n' "$real_ldd"
-            exit 1
-          fi
-          sym_ldd="$(LD_TRACE_LOADED_OBJECTS=1 /usr/bin/nyx)"
-          if grep -Fq 'not found' <<< "$sym_ldd" || grep -Fq '.toolchain' <<< "$sym_ldd"; then
-            echo "::error::Unexpected LD_TRACE_LOADED_OBJECTS output for /usr/bin/nyx"
-            printf '%s\n' "$sym_ldd"
-            exit 1
-          fi
-          grep -Fq '/opt/nyx/bin/../lib/libwgpu_native.so' <<< "$sym_ldd" || grep -Fq '/opt/nyx/lib/libwgpu_native.so' <<< "$sym_ldd"
-          /usr/bin/nyx --version
-
-          smoke="$work/smoke"
-          mkdir -p "$smoke/home" "$smoke/hex"
-          sock="$smoke/home/ctl.sock"
-          NYX_HOME="$smoke/home" HEX_APPLICATION_SUPPORT_DIR="$smoke/hex" \
-            /usr/bin/nyx --headless-daemon --no-model --socket "$sock" --db "$smoke/home/history.sqlite" >"$smoke/daemon.log" 2>&1 &
-          dpid=$!
-          trap 'kill "$dpid" 2>/dev/null || true; wait "$dpid" 2>/dev/null || true' EXIT
-          ready=0
-          for _ in $(seq 1 150); do
-            if [[ -S "$sock" ]]; then
-              ready=1
-              break
-            fi
-            if ! kill -0 "$dpid" 2>/dev/null; then
-              echo "::error::Headless daemon exited before creating $sock"
-              cat "$smoke/daemon.log"
-              exit 1
-            fi
-            sleep 0.1
-          done
-          if [[ "$ready" -ne 1 ]]; then
-            echo "::error::Timed out waiting for headless daemon socket $sock"
-            cat "$smoke/daemon.log"
-            exit 1
-          fi
-          test "$(readlink "/proc/$dpid/exe")" = "/opt/nyx/bin/nyx"
-          state_out="$(bash scripts/ctl.sh --socket "$sock" state)"
-          printf '%s\n' "$state_out"
-          [[ "$state_out" == *"display=headless"* && "$state_out" == *"model_loaded=false"* ]] || {
-            echo "::error::Unexpected ctl state output: $state_out"
-            exit 1
-          }
-          bash scripts/ctl.sh --socket "$sock" quit
-          wait "$dpid"
-          trap - EXIT
+      - name: Keep the packages for testing on a real PC
+        if: matrix.part == 'package'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nyx-linux-x64
+          path: ${{ runner.temp }}/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
 
   windows:
     # None of these need each other's output, so each gets its own runner.

@@ -51,6 +51,8 @@ priv fn desktop_suggest(ls: LiveSettings) needs { hex_host.HotkeyHost } {
 priv fn desktop_allow(mut ls: LiveSettings, now_ns: u64) needs { hex_host.HotkeyHost } {
     let g = ls.perms.desktop
     ls.perms_checked_ns = 0
+    // The desktop may have been too slow to answer when Nyx started.
+    if !g.watches || !g.pastes { ls.desktop.probes = 0 }
     if !ls.perms.input_ok && g.watches {
         if g.no_keys {
             let _ = host_desktop_open_settings()

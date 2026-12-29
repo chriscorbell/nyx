@@ -78,7 +78,7 @@ All of these have to work on both.
 ### 5. Release
 
 - [ ] Sign and notarize with an Apple Developer ID. The choice is final, because [updates must be signed the same way](releasing.md).
-- [ ] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) is done. The updater only covers the Mac today.
+- [ ] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) and the [Linux packages](linux-and-windows.md#the-linux-packages) are done. The updater only covers the Mac today.
 - [ ] User docs: setup, tips and answers to common problems.
 - [ ] A contributor guide that starts with how to build Nyx.
 
@@ -110,4 +110,4 @@ The script renames Hex to Nyx and leaves out the tests listed in `scripts/droppe
 - **Windows and Linux decide the date.** They need the most work before the first release, above all names in calls.
 - **The language.** Blood is at 0.0.25 and controlled by others. We pin the compiler and packages by checksum and upgrade on our own schedule. Few people know it, so the contributor guide matters.
 - **Rewriting more can shift meaning.** The benchmark and the meaning check have to get stricter along with it.
-- **The name.** Debian ships another program as the `nyx` package, so ours needs a different package and command name there.
+- **The name.** Most Linux distributions ship another program as the `nyx` package, so ours is called `nyx-dictation` there.

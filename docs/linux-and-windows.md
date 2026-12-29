@@ -12,7 +12,7 @@ churning `src/host/*.blood` while the ports stabilize).
 |---|---|---|
 | macOS `arm64` | Production / daily driver | Full feature set, Metal ASR, Liquid Glass HUD. |
 | macOS `x86_64` (Intel) | Host & build script ready | All 17 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
-| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the `.deb`. 16 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
+| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the [packages](#the-linux-packages) on Debian and Fedora. 16 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.23-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
 | Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.23 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 9 stubs remain in `libs/hex_host/win_stubs.blood` (4 calendar, and 5 for things only Linux needs). |
 
@@ -69,12 +69,14 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 | First suggestion | Super+X | Super+X | Left Alt |
 | Pastes with | Shift+Insert | Ctrl+V, or Ctrl+Shift+V in terminals | Ctrl+V, Ctrl+Shift+V in terminals, Shift+Insert in xterm and rxvt |
 | Asks to press keys | Once | Once, and says so at every start | Never |
-| Shows the pill through | X11 (Xwayland) | Layer shell | X11 |
+| Shows the pill through | X11 (Xwayland), and not at all without it | Layer shell | X11 |
 | Tray icon | Needs the AppIndicator extension, which Ubuntu has | Yes | Yes |
 
 - **Shortcuts.** A Wayland app can't see keys pressed in other apps. The desktop's `GlobalShortcuts` portal watches Nyx's
   for it (`libs/hex_host/linux/shortcuts_linux.c`, `src/hotkey/desktop.blood`). The user can change the keys later in the
   desktop's own settings, and Nyx follows. Without the portal, Nyx reads `/dev/input`, which needs the `input` group.
+- **At login** Nyx can start before the portal does. It keeps looking for two minutes, and **Re-check** in the setup looks
+  again at any time.
 - **A key by itself.** The portals only take a key with a modifier, so a lone Alt works on X11 only. There, letting go of Alt
   would open an app's menu and the text would be lost, so Nyx taps a key without a meaning while Alt is held
   (`libs/hex_host/linux/keymap_linux.c`).
@@ -86,9 +88,10 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
   history keeps every dictation.
 - **Windows and the pill.** GNOME has no layer shell, so a Wayland window can't stay on top or keep out of the way of the
   keyboard there. Nyx's windows use X11 on GNOME (`libs/hex_host/linux/windows_linux.c`). `NYX_WAYLAND_DISPLAY` keeps the
-  name of the Wayland display for everything else.
-- **Desktop entries.** The portals only listen to an app with a desktop entry. `scripts/install.sh` and the `.deb` install
-  the ones in `packaging/linux`, and Nyx adds its own when it finds none.
+  name of the Wayland display for everything else. When X11 doesn't answer there, Nyx leaves the pill out: it would take
+  the keyboard, and the text would be pasted into it.
+- **Desktop entries.** The portals only listen to an app with a desktop entry. `scripts/install.sh` and the packages
+  install the ones in `packaging/linux`, and Nyx adds its own when it finds none.
 - **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
   `com.canonical.dbusmenu` (`menu_linux.c`).
 
@@ -243,6 +246,27 @@ blood --db .blood/store test libs/hex_host/linux_tests.blood
 bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/build-transcribe.sh linux-x86_64 --install && ./scripts/build.sh --release --fast
 ```
 
+### The Linux packages
+
+`scripts/linux-packages.sh VERSION OUT_DIR` packs a build made with `scripts/build.sh --release --version VERSION`:
+
+| File | For |
+|---|---|
+| `.deb` | Ubuntu 24.04 and Debian 13, or newer |
+| `.rpm` | Fedora and openSUSE |
+| `.pkg.tar.zst` | Arch Linux |
+| `.tar.gz` | Everything else. Its `install.sh` needs no root: it puts Nyx in `~/.local/lib/nyx` and says which libraries are missing. `install.sh --remove` takes it away again. |
+
+- **The package and its command are called `nyx-dictation`.** Debian, Ubuntu, Fedora and Arch ship another program as
+  `nyx`, a Tor monitor at version 2.1, and their next update would replace a package with the same name.
+- **One definition for all three,** `packaging/linux/nfpm.yaml`. Nyx lives in `/opt/nyx`. It brings only the libraries
+  that distributions don't have, and OpenSSL 3 for `llama-server`, because Arch has moved on to OpenSSL 4.
+- **Build on Ubuntu 24.04.** A build needs at least the C library it was made with.
+- **An installed Nyx keeps its data in `~/.nyx`,** and a build started from this folder in `~/.nyx-dev`. Removing Nyx
+  leaves the data alone.
+- **`scripts/linux-packages-test.sh`** installs, starts, updates and removes Nyx in a container. CI runs it on Debian 13
+  and Fedora 43. Before a release, also run it on Ubuntu 24.04, openSUSE Leap 16 and Tumbleweed, and Arch.
+
 ## Building and testing on Windows
 
 The Windows host pairs pure-Blood `@target(os: "windows")` modules (`libs/hex_host/win_{util,runtime,paste,net,stubs}.blood`,
@@ -325,7 +349,7 @@ its answers with saved ones.
 - **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super. On X11 the window has no icon of its own in its title bar.
 - **Live-window `ctl screenshot`:** upstream `pkg/ui/linux` (`f3fc22cb0b`) only allocates a readback `target_tex` for headless surfaces (`pkg/ui/linux/wgpu_linux.c:448-468`), and `ui_gpu_save_png` (`:1899-1900`) / `ui_gpu_read_pixels` (`:1879-1880`) return false/`0` when `!g->headless` (and `UI_PRESENT_OFFSCREEN` returns `ENOSYS` on windowed surfaces at `pkg/ui/linux/shell_linux.c:1636-1642`). `--headless-render` and `--headless-daemon` `ctl screenshot` work; live Wayland/X11 window screenshots need upstream `pkg/ui/linux` readback support.
 - **AT-SPI context & wake hook:** names from the window being typed in, caret prefix and fixes after a paste through AT-SPI, which [call windows](#names-in-calls) already use (it could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
-- **Calendar and packaging:** calendar, AppImage and automatic updates. CI builds a `.deb` and a tarball, but nothing is released yet.
+- **Calendar and updates:** neither works on Linux yet. CI builds the [packages](#the-linux-packages), but nothing is released.
 - **Optional Vulkan link (custom `BLOOD_CC`):** `scripts/build.sh` now auto-links `-lggml-vulkan -lvulkan` via `.build/wgpu-cc` whenever `libs/hex_host/vendor/transcribe/lib/libggml-vulkan.a` exists (needs `libvulkan-dev` / `vulkan-icd-loader`); callers supplying a custom `BLOOD_CC` or invoking `blood build` directly still need upstream optional `linux: Link` support in `package.blood`.
 - **Linux `arm64`:** `scripts/install-toolchain.sh` and `scripts/build-transcribe.sh linux-arm64` are wired; verify `libs/hex_host/linux/` + `pkg/ui/linux` on `aarch64`.
 

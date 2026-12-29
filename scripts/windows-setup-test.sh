@@ -5,7 +5,6 @@
 #
 # Runs in Git Bash, without a window. It needs a computer that has no Nyx installed.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -eq 2 ] || { sed -n '4p' "$0" | sed 's/^# *//' >&2; exit 2; }
 SETUP="$1"
 VERSION="$2"

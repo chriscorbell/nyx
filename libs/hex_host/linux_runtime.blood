@@ -186,11 +186,11 @@ pub fn linux_bundle_replaceable(_path: [u8]) -> u64 { 0 }
 @export("hex_mac_relaunch_bundle")
 pub fn linux_relaunch_bundle(_path: [u8]) -> u64 { 0 }
 
-// ---- XDG autostart (~/.config/autostart/hex.desktop, X-Hex-Managed=true) ----
+// ---- XDG autostart (~/.config/autostart/nyx.desktop, X-Hex-Managed=true) ----
 
 priv fn linux_autostart_path() -> Option<str> needs { std.sys.Env } {
     let .Some(cfg) = linux_xdg_config_home() else { return .None }
-    let p = "${cfg}/autostart/hex.desktop"
+    let p = "${cfg}/autostart/nyx.desktop"
     if p.len() >= LINUX_PATH_MAX { .None } else { .Some(p) }
 }
 
@@ -298,7 +298,8 @@ priv fn linux_login_item_set_impl(enable: bool) -> u64
     let .Some((dir, _leaf)) = linux_split_parent_leaf(path) else { return 0 }
     if !linux_mkdir_p(dir, 0o700u32) { return 0 }
     let esc = linux_escape_desktop_exec(exe)
-    let body = "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Nyx\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-Hex-Managed=true\n"
+    // `TryExec` keeps the desktop from starting a Nyx that has been removed since.
+    let body = "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Nyx\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nTryExec=${exe.replace("\\", "\\\\")}\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-Hex-Managed=true\n"
     if linux_write_file_atomic_impl(path, body, LINUX_AUTOSTART_MAX, true) { 1 } else { 0 }
 }
 
