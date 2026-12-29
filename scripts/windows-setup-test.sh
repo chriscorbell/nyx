@@ -39,7 +39,7 @@ had_data=0; [ ! -e "$DATA" ] || had_data=1
 
 trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null || true; rm -rf "$work"' EXIT
 export NYX_HOME="$(cygpath -w "$work/home")" HEX_APPLICATION_SUPPORT_DIR="$(cygpath -w "$work/hex")" GGML_DISABLE_VULKAN=1
-mkdir -p "$work/home" "$work/hex"
+mkdir -p "$work/home" "$work/hex" "$work/slow"
 
 echo "Installing"
 quiet_setup
@@ -58,7 +58,13 @@ start_nyx() {
 }
 start_nyx --headless-daemon --no-model --socket "$sock" --db "$db"
 touch "$APP/resources/from-the-last-version"
+# A second one that --quit doesn't know stands for a Nyx that takes a while to end. The installer has to wait for it.
+"$APP/nyx.exe" --headless-daemon --no-model --socket "$(cygpath -w "$work/slow/ctl.sock")" --db "$(cygpath -w "$work/slow/history.sqlite")" >"$work/slow.log" 2>&1 &
+slow=$!
+wait_until '[ -s "$work/slow/ctl.sock" ]' "the second Nyx did not start"
+(sleep 3; bash "$ROOT/scripts/ctl.sh" --socket "$work/slow/ctl.sock" quit >/dev/null) &
 quiet_setup
+wait "$slow" || fail "the installer did not let a slow Nyx end by itself"
 wait_until '! kill -0 "$daemon" 2>/dev/null' "Nyx was not closed for the update"
 wait "$daemon" || fail "Nyx did not quit cleanly"
 daemon=""

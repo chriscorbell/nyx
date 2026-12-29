@@ -51,9 +51,9 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
 SetupLogging=yes
-; Nyx is asked to quit in PrepareToInstall, which waits for a dictation to finish.
-CloseApplications=yes
-RestartApplications=no
+; PrepareToInstall asks Nyx to quit and waits until it has. Windows' own way would close whatever uses these files
+; without asking, and with it everything in the same console.
+CloseApplications=no
 
 [Messages]
 SetupWindowTitle=Nyx Setup
@@ -90,18 +90,31 @@ begin
   Result := not WizardSilent or (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
-// Windows lets go of a program's files a moment after it has ended.
-function FilesAreFree(Folder: String): Boolean;
+// Windows lets nobody write to a program that runs. It does let them rename it, so that would prove nothing.
+function IsRunning(Name: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := False;
+  if not FileExists(Name) then Exit;
+  try
+    Stream := TFileStream.Create(Name, fmOpenReadWrite or fmShareDenyNone);
+    Stream.Free;
+  except
+    Result := True;
+  end;
+end;
+
+// Nyx stops answering a moment before it has ended, and so does the writing model it started.
+function HasEnded(Folder: String): Boolean;
 var
   Turn: Integer;
 begin
-  Result := False;
-  for Turn := 1 to 50 do begin
-    if RenameFile(Folder + '\nyx.exe', Folder + '\nyx.exe') then begin
-      Result := True;
-      Exit;
-    end;
-    Sleep(200);
+  for Turn := 1 to 300 do begin
+    Result := not IsRunning(Folder + '\nyx.exe') and not IsRunning(Folder + '\nyx.com')
+      and not IsRunning(Folder + '\polish\engine\llama-server.exe');
+    if Result then Exit;
+    Sleep(100);
   end;
 end;
 
@@ -113,9 +126,10 @@ begin
   Result := '';
   if not FileExists(Folder + '\nyx.com') then Exit;
   if not Exec(Folder + '\nyx.com', '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Exit;
+  Closed := Code = 0;
   if Code = QuitMeeting then
     Result := 'Nyx is recording a meeting. Stop the recording, then try again.'
-  else if (Code <> 0) or not FilesAreFree(Folder) then
+  else if not Closed or not HasEnded(Folder) then
     Result := 'Nyx is still running. Close it, then try again.';
 end;
 
@@ -179,7 +193,6 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := CloseNyxOrAsk(ExpandConstant('{app}'), WizardSilent);
-  Closed := Result = '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
