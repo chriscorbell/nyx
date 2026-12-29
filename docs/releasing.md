@@ -46,8 +46,11 @@ The rules are in `src/update_package.blood`, and the download, checks and instal
 
 ## Before the first release
 
-- **Choose the certificate, and keep it.** Installed copies refuse an update signed with a different one, so changing it later
-  means every user reinstalls by hand and grants the permissions again. The name in the certificate is public.
+- **Choose the Mac's certificate, and keep it.** It has to be a Developer ID, because `publish` refuses an app that Apple hasn't
+  notarized. Installed copies refuse an update signed with a different one, so changing it later means every user
+  reinstalls by hand and grants the permissions again. The name in the certificate is public.
+- **Let the Mac notarize.** Once, on that Mac: `xcrun notarytool store-credentials nyx`. It asks for the Apple account, its
+  team and an app-specific password, and keeps them in the keychain.
 - **Make the key for Windows and Linux, and keep it.** `update-key create FILE` makes the private half and prints the public
   one, which goes into `packaging/update-key.pub`. Whoever has the private half can make updates that every installed copy
   accepts, and without it no installed copy can be updated again. It stays off GitHub, and it needs a backup.
@@ -56,28 +59,39 @@ The rules are in `src/update_package.blood`, and the download, checks and instal
 ## Each release
 
 ```sh
-# On the Mac that has the certificate, or through scripts/mac-remote.sh:
-NYX_CODESIGN_ID="..." bash scripts/release.sh build 0.2.0
+export NYX_UPDATE_KEY=...   # the file with the private half of the key
+export NYX_MAC_HOST=...     # the Mac's SSH name, unless this is the Mac
 
-# From a clean checkout of main, with the archive in .build/release/:
-bash scripts/release.sh publish 0.2.0
+bash scripts/release.sh build 0.2.0               # makes everything, publishes nothing
+bash scripts/release.sh publish 0.2.0 notes.md    # makes it public
 ```
 
-`build` runs every test, signs and packs the app, and compares its signature with the release that is live. `publish` creates
-the GitHub release and starts the `Release feed` workflow, which puts the archive and `beta.json` on GitHub Pages. The signing
-key never leaves the Mac.
+`build` starts from a commit that is on GitHub and leaves six downloads in `.build/release/0.2.0`:
 
-The script covers only the Mac so far.
+1. GitHub runs every test in `ci.yml` and builds for Windows and Linux. It installs, uses and removes those exact files on
+   Windows and on six distributions, and has test versions update themselves.
+2. Meanwhile a Mac runs every test, then builds, signs and notarizes its own.
+3. This computer fetches both and signs the files for Windows and Linux.
+
+Both signatures have to match the release that is live, or `build` stops. After a failure, the same command goes on with what
+is already done. A new commit starts over.
+
+`publish` checks all of that again, creates the GitHub release and starts the `Release feed` workflow, which puts the downloads
+and `beta.json` on GitHub Pages. It's done once the live feed offers all six. It wants a commit that is on `main`.
+
+To rehearse `build`, push a branch with the public half of a throwaway key in `packaging/update-key.pub`, and build from that.
+`publish` refuses it.
 
 ## Trying an update without publishing
 
 `scripts/update-test.sh` does it on Windows, and on Linux in a container of each distribution it's given. It makes a key, packs
 two versions, serves the feed, installs the older one and has it update itself. CI runs it on every change.
 
-On the Mac, build the older version with `NYX_UPDATE_FEED=http://127.0.0.1:8790/nyx`, build the newer one, and serve it there:
+On the Mac, build the older version with `NYX_UPDATE_FEED=http://127.0.0.1:8790/nyx bash scripts/release.sh mac 0.1.0`, build the
+newer one, and serve it there:
 
 ```sh
-python3 scripts/release-feed.py --version 0.2.0 --out /tmp/feed/nyx .build/release/Nyx-0.2.0-macos-arm64.zip
+python3 scripts/release-feed.py --version 0.2.0 --out /tmp/feed/nyx .build/release/0.2.0/Nyx-0.2.0-macos-arm64.zip
 cd /tmp/feed && python3 -m http.server --bind 127.0.0.1 8790
 ```
 
