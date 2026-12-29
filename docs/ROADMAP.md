@@ -73,7 +73,7 @@ All of these have to work on both.
 - [x] **The writing model.** The first start finds out whether the processor or the graphics card runs it better.
 - [x] **The small cleanup model.** With it, basic cleanup gets 75% of our test dictations right, up from 57%.
 - [x] **Meetings** with recording, transcripts and summaries.
-- [ ] **Names in calls**, as in Teams and Slack on the Mac. Works in [real Teams calls and two-person Slack huddles](MEETINGS.md#who-said-what) on both. In a bigger huddle, a hidden window can still put the wrong name on a line.
+- [x] **Names in calls**, as in Teams and Slack on the Mac. Works in [real Teams calls and two-person Slack huddles](MEETINGS.md#who-said-what) on both. When a hidden Slack window stops showing who is talking, lines in a bigger huddle say **Them** instead of a wrong name.
 
 ### 5. Release
 

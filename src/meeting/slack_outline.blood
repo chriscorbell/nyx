@@ -1,0 +1,62 @@
+/// Notices when Slack's outline was left behind. A huddle window that's minimized or covered by others stops
+/// updating its page, so the outline stays on whoever talked last. Windows can tell that a window is out of
+/// sight. Everywhere else the call's own sound shows it: nobody is talking anymore and the outline stays on.
+namespace hex
+
+/// Slack takes the outline away 0.7 to 1.25 s after someone stops talking.
+priv const OUTLINE_LEFT_MS: u64 = 2_000
+/// A voice is louder than this, and than this share of the loudest one lately.
+priv const OUTLINE_QUIET_PEAK: f32 = 0.004
+priv const OUTLINE_QUIET_SHARE: f32 = 0.03
+/// How long the loudest voice counts.
+priv const OUTLINE_LOUD_MS: f32 = 20_000.0
+
+/// All times are on the meeting clock.
+pub struct SlackOutline {
+    priv heard_ms: u64 = 0
+    priv voice_ms: u64 = 0
+    priv loud: f32 = 0.0
+    /// What the last look showed, and since when.
+    priv shown: str = ""
+    priv since_ms: u64 = 0
+    priv left: bool = false
+}
+
+/// How loud the call was up to `at_ms`, or nothing while the recording is paused.
+pub fn SlackOutline.heard(mut o: SlackOutline, at_ms: u64, peak: Option<f32>) {
+    let passed = if at_ms > o.heard_ms { (at_ms - o.heard_ms).to_f32() } else { 0.0 }
+    o.heard_ms = at_ms
+    o.loud = o.loud * hex_dsp.f32_max(1.0 - passed / OUTLINE_LOUD_MS, 0.0)
+    let level = peak ?? {
+        o.voice_ms = at_ms
+        return
+    }
+    o.loud = hex_dsp.f32_max(o.loud, level)
+    if level > hex_dsp.f32_max(OUTLINE_QUIET_PEAK, o.loud * OUTLINE_QUIET_SHARE) { o.voice_ms = at_ms }
+}
+
+/// What a look at the huddle is worth. Once the outline was left behind, it counts again when it moves.
+pub fn SlackOutline.checked(mut o: SlackOutline, at_ms: u64, seen: SpeakerObservation) -> SpeakerObservation {
+    let SpeakerObservation.Active { roster, floor, local_speaking } = seen else {
+        o.shown = ""
+        o.left = false
+        return seen.clone()
+    }
+    let who = floor ?? ""
+    let shown = "${who} ${local_speaking}"
+    let other = false
+    for p in roster {
+        shown.push(" ${p.id}")
+        if p.id == who && !p.is_local { other = true }
+    }
+    if shown != o.shown {
+        o.shown = move shown
+        o.since_ms = at_ms
+        o.left = false
+    }
+    if o.left { return .OutOfSight { roster: roster.clone(), since_ms: .None } }
+    let quiet_from = std.num.max(o.voice_ms, o.since_ms)
+    if !other || std.num.min(o.heard_ms, at_ms) < quiet_from + OUTLINE_LEFT_MS { return seen.clone() }
+    o.left = true
+    .OutOfSight { roster: roster.clone(), since_ms: .Some(o.since_ms) }
+}

@@ -54,7 +54,7 @@ pub fn FloorTransitionTracker.observe(mut tr: FloorTransitionTracker, lines: [Sp
             SpeakerEvidence.Participant { participant } => {
                 tr.set_remote(participant.key, !participant.is_local)
             }
-            SpeakerEvidence.Untrusted => {
+            SpeakerEvidence.Untrusted | SpeakerEvidence.Stale => {
                 tr.candidate = .None
             }
             SpeakerEvidence.Floor { at_ms, holder, took_ms, .. } => {
@@ -212,6 +212,11 @@ priv fn build_floor_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) ->
             j -= 1
         }
         polls[j] = cur
+    }
+    for ev in evidence {
+        if ev is SpeakerEvidence.Stale { since_ms, at_ms } {
+            for p in mut polls { if p.at_ms >= since_ms && p.at_ms <= at_ms { p.look = .Untrusted } }
+        }
     }
     // Bridge brief mid-sentence breaths (<= 1,250 ms) between the same remote holder.
     let idx: u64 = 0
@@ -504,6 +509,7 @@ priv struct LiveMeetingSpeakers {
     timings_tsv: str = ""
     timed: Vec<TimedMeetingLine> = []
     silent: SilentCall = SilentCall {}
+    outline: SlackOutline = SlackOutline {}
 }
 
 pub fn LiveMeetingSpeakers.new() -> LiveMeetingSpeakers {
@@ -538,7 +544,8 @@ priv fn meeting_speakers_drain(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, h
             let looks = rt.speakers.teams.settled(false)
             meeting_speakers_keep_looks(mut rt, looks.view_of())
         } else {
-            meeting_speakers_keep(mut rt, at_ms, snap.took_ms, observe_slack_snapshot(snap))
+            let seen = rt.speakers.outline.checked(at_ms, observe_slack_snapshot(snap))
+            meeting_speakers_keep(mut rt, at_ms, snap.took_ms, seen)
         }
     }
 }
