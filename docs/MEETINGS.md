@@ -30,7 +30,7 @@ When two people talk in quick turns, a line is split where the other side answer
 
 ## Who said what
 
-In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the outline around whoever is speaking from the call window, so the call has to stay open on screen. In Teams either the meeting window or the small floating one works. While the call is out of sight, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
+In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's name instead of **Them**. Nyx reads the names and the outline around whoever is speaking from the call window, so the call has to stay open on screen. In Teams either the meeting window or the small floating one works. On Windows and Linux, a Slack huddle can sit behind another window, as long as it isn't minimized. While the call is out of sight, or when Nyx can't tell who spoke, the line stays **Them**. Turn this off with **Use speaker names in turns**.
 
 | | Mac | Windows | Linux |
 |---|---|---|---|
@@ -39,7 +39,7 @@ In a Slack huddle or a Microsoft Teams call, remote lines carry the speaker's na
 
 On Linux, apps only show Nyx what's in their windows while the desktop's accessibility service is on. Press **Allow** next to **Read names in call windows** in the Meetings settings, then restart your browser and Slack once. Nyx can then also tell which site a browser call is on. The desktop remembers the choice, and **Turn Off** in the same place takes it back. Firefox doesn't show who is speaking, so its calls get no names.
 
-In real Teams calls, names were right in Chrome on Linux, in the Teams app on Windows and, apart from one line, in Edge on Windows. Slack huddles haven't been tested on Windows or Linux yet.
+In real Teams calls, names were right in Chrome on Linux, in the Teams app on Windows and, apart from one line, in Edge on Windows. In real Slack huddles between two people, every name was right in the Slack app and Edge on Windows, and in Chrome on Linux. The Slack app on Linux and huddles with more people haven't been tested yet.
 
 ## Summaries
 
