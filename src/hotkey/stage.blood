@@ -269,19 +269,19 @@ priv fn hotkey_mode_detail(b: HotkeyBinding) -> str {
     hotkey_mode_detail_for(b, KeycapPlatform.current())
 }
 
-/// The default `⌥` chord in `b`'s activation mode (reset keeps the chosen mode).
+/// The default chord for this keyboard in `b`'s activation mode (reset keeps the chosen mode).
 @budget(max_heap_allocs: 0)
-priv fn hotkey_default_like(b: HotkeyBinding) -> HotkeyBinding {
-    let d = HotkeyBinding.default()
+priv fn hotkey_default_like(b: HotkeyBinding, right_alt_types: bool) -> HotkeyBinding {
+    let d = default_hotkey(right_alt_types)
     d.mode = b.mode
     d
 }
 
-/// Reset shows while recording (it cancels) or once the chord differs from `⌥`.
+/// Reset shows while recording (it cancels) or once the chord differs from the default.
 @budget(max_heap_allocs: 0)
 priv fn hotkey_reset_visible(snap: SettingsSnap) -> bool {
     if snap.perms.desktop.owns_keys() { return false }
-    (snap.recording_hotkey && snap.recording_slot is .Primary) || snap.hotkey != hotkey_default_like(snap.hotkey)
+    (snap.recording_hotkey && snap.recording_slot is .Primary) || snap.hotkey != hotkey_default_like(snap.hotkey, snap.right_alt_types)
 }
 
 /// Keep released modifiers in the row until the full chord commits.

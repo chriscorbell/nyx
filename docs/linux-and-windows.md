@@ -66,7 +66,8 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 | | GNOME (Wayland) | KDE Plasma (Wayland) | X11 |
 |---|---|---|---|
 | Hears the key | GNOME watches it, after one question | KDE watches it, after one question | Directly |
-| First suggestion | Super+X | Super+X | Left Alt |
+| First suggestion | Super+X | Super+X | Right Alt, or left Alt where the right one is AltGr |
+| Cancels with Esc | After a question of its own | After a question of its own | Yes |
 | Pastes with | Shift+Insert | Ctrl+V, or Ctrl+Shift+V in terminals | Ctrl+V, Ctrl+Shift+V in terminals, Shift+Insert in xterm and rxvt |
 | Asks to press keys | Once | Once, and says so at every start | Never |
 | Shows the pill through | X11 (Xwayland), and not at all without it | Layer shell | X11 |
@@ -75,11 +76,15 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 - **Shortcuts.** A Wayland app can't see keys pressed in other apps. The desktop's `GlobalShortcuts` portal watches Nyx's
   for it (`libs/hex_host/linux/shortcuts_linux.c`, `src/hotkey/desktop.blood`). The user can change the keys later in the
   desktop's own settings, and Nyx follows. Without the portal, Nyx reads `/dev/input`, which needs the `input` group.
+- **Esc.** Watching a shortcut takes the key away from every other app, so Nyx holds Esc only while there is a dictation to
+  cancel (`libs/hex_host/linux/cancel_linux.c`). That needs a desktop entry of its own, `com.chriscorbell.nyx.cancel`:
+  GNOME keeps only the last list of shortcuts an app asked for, and would ask again for each new one. While the dictation
+  shortcut is held, the desktop sees Super+Esc instead, so Esc works after letting go and hands-free.
 - **At login** Nyx can start before the portal does. It keeps looking for two minutes, and **Re-check** in the setup looks
   again at any time.
-- **A key by itself.** The portals only take a key with a modifier, so a lone Alt works on X11 only. There, letting go of Alt
-  would open an app's menu and the text would be lost, so Nyx taps a key without a meaning while Alt is held
-  (`libs/hex_host/linux/keymap_linux.c`).
+- **A key by itself.** The portals only take a key with a modifier, so a lone Alt works on X11 only: GNOME never reports that
+  the key went up, and KDE reports nothing until it does. On X11, letting go of Alt would open an app's menu and the text
+  would be lost, so Nyx taps a key without a meaning while Alt is held (`libs/hex_host/linux/keymap_linux.c`).
 - **Pasting.** `libs/hex_host/linux_paste.blood` puts the text on the clipboard, presses the keys through the
   `RemoteDesktop` portal or `XTest`, and puts the old clipboard back. GNOME doesn't say which app has the keyboard, and
   Shift+Insert is the one shortcut that also works in terminals. They paste the *selected* text with it, so the text goes
@@ -348,7 +353,7 @@ its answers with saved ones.
 ### Linux
 - **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All four custom shaders are ported to WGSL (`shaders/{hex_hud,keycap,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`), and `src/icon_fallback.blood` draws geometric vector fallbacks for SF Symbols. On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `nyx` builds and renders cleanly in fallback mode (without custom HUD optics, 3D keycap bevels, or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all four WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
 - **Remaining 16 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 4 calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
-- **Not tried yet:** a real microphone (the desktop tests feed a virtual one), Bluetooth headsets, Sway and Hyprland, and AMD or NVIDIA cards.
+- **Not tried yet:** Bluetooth headsets, Sway and Hyprland, and AMD or NVIDIA cards.
 - **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super. On X11 the window has no icon of its own in its title bar.
 - **Live-window `ctl screenshot`:** upstream `pkg/ui/linux` (`f3fc22cb0b`) only allocates a readback `target_tex` for headless surfaces (`pkg/ui/linux/wgpu_linux.c:448-468`), and `ui_gpu_save_png` (`:1899-1900`) / `ui_gpu_read_pixels` (`:1879-1880`) return false/`0` when `!g->headless` (and `UI_PRESENT_OFFSCREEN` returns `ENOSYS` on windowed surfaces at `pkg/ui/linux/shell_linux.c:1636-1642`). `--headless-render` and `--headless-daemon` `ctl screenshot` work; live Wayland/X11 window screenshots need upstream `pkg/ui/linux` readback support.
 - **AT-SPI context & wake hook:** names from the window being typed in, caret prefix and fixes after a paste through AT-SPI, which [call windows](#names-in-calls) already use (it could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.

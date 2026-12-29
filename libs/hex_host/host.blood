@@ -120,10 +120,12 @@ pub extern service HotkeyHost {
     fn post_chord_breaker(mod_bits: u64) -> u64 = "hex_mac_hotkey_post_chord_breaker"
     fn poll(handle: u64, mut out_words: [u64]) -> u64 = "hex_mac_hotkey_poll"
     fn secure_input_active() -> u64 = "hex_mac_hotkey_secure_input_active"
+    /// 1 when Right Alt does something of its own on a keyboard layout in use, as AltGr does.
+    fn right_alt_types() -> u64 = "hex_mac_right_alt_types"
     // A Wayland app may not watch the keyboard by itself, but the desktop does it for one the user
     // said yes to. All of these answer 0 where nobody has to be asked.
     /// How far the user's answer has come in bits 0-7, and in bits 16-31 a count that goes up when
-    /// the keys change.
+    /// the keys change. Bits 8-11 and 12-15 are the same for the key that cancels a dictation.
     fn desktop_state() -> u64 = "hex_mac_desktop_state"
     fn desktop_act(what: u64) -> u64 = "hex_mac_desktop_act"
     /// Lets the next listener ask, suggesting these keys in the portal's words.
@@ -146,7 +148,12 @@ pub const DESKTOP_CHOOSE_WINDOWS: u64 = 7
 pub const DESKTOP_READING: u64 = 8
 pub const DESKTOP_READING_ON: u64 = 9
 pub const DESKTOP_READING_OFF: u64 = 10
-/// 0 is a desktop without one, or another system.
+/// Holding the key that cancels a dictation while there is one: never, because the user said yes
+/// before, or after asking them.
+pub const DESKTOP_CANCEL_OFF: u64 = 11
+pub const DESKTOP_CANCEL_ON: u64 = 12
+pub const DESKTOP_CANCEL_ASK: u64 = 13
+/// What `DESKTOP_READING` answers. 0 is a desktop without one, or another system.
 pub const DESKTOP_READING_IS_OFF: u64 = 1
 pub const DESKTOP_READING_IS_ON: u64 = 2
 /// Bits of `desktop_act(DESKTOP_OFFERS)`.

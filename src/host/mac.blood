@@ -395,6 +395,9 @@ priv fn host_hotkey_set_swallow_chords(h: u64, s: HotkeySwallowChords) needs { h
     }
 }
 
+/// Whether Right Alt is AltGr, or has another job, on one of the user's keyboard layouts.
+priv fn host_right_alt_types() -> bool needs { hex_host.HotkeyHost } { hex_host.HotkeyHost.right_alt_types() != 0 }
+
 priv fn host_hotkey_reset_caps_lock(h: u64) -> bool needs { hex_host.HotkeyHost } {
     if h == 0 { return false }
     hex_host.HotkeyHost.reset_caps_lock(h) != 0
@@ -436,7 +439,7 @@ priv fn host_hotkey_poll_ordered(h: u64) -> Vec<PolledHotkeyEvent> needs { hex_h
             } else if kind == hex_host.HK_EV_RESET {
                 out.push(.Aux { ev: AuxTriggerEvent.Reset })
             } else if kind == hex_host.HK_EV_DESKTOP {
-                out.push(.Desktop { which: if code == 0u16 { DesktopShortcut.Dictate } else { DesktopShortcut.PasteLast }, pressed: mask != 0, t_ns })
+                out.push(.Desktop { which: desktop_shortcut(code), pressed: mask != 0, t_ns })
             }
         }
     }

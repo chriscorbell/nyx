@@ -1,6 +1,9 @@
 /// Cohesive per-tick step helpers extracted from `run_live_app` (pure Blood; calls only `host_*` wrappers).
 namespace hex
 
+/// After this many refused frames the window is hidden, not the desktop busy. Tries are at most 64 ms apart.
+priv const HIST_REFUSED_MAX: u64 = 60
+
 /// Tick-carried animation, caption, scratch-buffer, and correction-watch state for `run_live_app`.
 priv struct LiveLoopState {
     scope: DotScope
@@ -20,6 +23,8 @@ priv struct LiveLoopState {
     preview_sample: str = ""
     pill_ctrls: HudPillControls = HudPillControls {}
     last_hist_paint_ns: u64 = 0
+    /// How many frames in a row the desktop didn't show.
+    hist_refused: u64 = 0
     last_theme_poll_ns: u64 = 0
     anim_live: bool = false
 }
@@ -592,8 +597,10 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
         sync_companion_text_metrics(mut app.history, app.companion.host_handle(), fsnap, app.settings.model_label)
         app.history.sync_fields(mut app.companion)
         build_companion_frame(mut app.companion.core.fb, mut st.hist_tb, app.history, fsnap, st.preview_scope, app.settings.model_label, epoch_now)
-        { let _ = app.companion.flush(st.hist_tb.view_of(), ui.engine.FrameKind.Paint, live_scope || st.anim_live) }
-        app.history.dirty = false
+        let shown_us = app.companion.flush(st.hist_tb.view_of(), ui.engine.FrameKind.Paint, live_scope || st.anim_live)
+        // A Linux desktop can turn a frame down. Without another try, an animation would stop halfway.
+        st.hist_refused = if std.os.linux() && shown_us == 0 { st.hist_refused + 1 } else { 0 }
+        app.history.dirty = st.hist_refused > 0 && st.hist_refused <= HIST_REFUSED_MAX
     }
 }
 

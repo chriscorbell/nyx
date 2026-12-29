@@ -69,6 +69,7 @@ pub struct CompanionAnim {
     priv shortcuts_paused: Spring = Spring {}
     priv caps_lock: Spring = Spring {}
     priv middle_mouse: Spring = Spring {}
+    priv desktop_cancel: Spring = Spring {}
     /// Fractional segment indices: Pill position, Hotkey mode, Media Guard, Pill height, Motion, Theme.
     priv anchor: Spring = Spring {}
     priv mode: Spring = Spring {}
@@ -165,6 +166,7 @@ pub fn CompanionAnim.at_rest(snap: SettingsSnap, picker: GeneralPicker) -> Compa
         shortcuts_paused: Spring { x: on_f(snap.shortcuts_paused), v: 0.0 },
         caps_lock: Spring { x: on_f(snap.caps_lock_dictation), v: 0.0 },
         middle_mouse: Spring { x: on_f(snap.middle_mouse_dictation), v: 0.0 },
+        desktop_cancel: Spring { x: on_f(extra_desktop_cancel_on(snap)), v: 0.0 },
         anchor: Spring { x: anchor_index(snap.anchor).to_f32(), v: 0.0 },
         mode: Spring { x: hotkey_mode_index(snap.hotkey.mode).to_f32(), v: 0.0 },
         side: Spring { x: hotkey_side_index(hotkey_single_sided_mod(snap.hotkey) ?? .Any).to_f32(), v: 0.0 },
@@ -238,6 +240,7 @@ pub fn HistoryUiState.step_anim(mut st: HistoryUiState, dt_s: f32, snap: Setting
     if a.shortcuts_paused.step(goal.shortcuts_paused.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.caps_lock.step(goal.caps_lock.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.middle_mouse.step(goal.middle_mouse.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
+    if a.desktop_cancel.step(goal.desktop_cancel.x, DS_ANIM_SWITCH_OMEGA, dt) { live = true }
     if a.anchor.step(goal.anchor.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
     if a.mode.step(goal.mode.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }
     if a.side.step(goal.side.x, DS_ANIM_THUMB_OMEGA, dt) { live = true }

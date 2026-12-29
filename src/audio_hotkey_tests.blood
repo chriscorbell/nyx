@@ -521,10 +521,15 @@ test "custom:auto:opt with Option->Shift->V cancels or preempts cleanly without 
     assert m4.step(.ModifiersChanged { mask: MOD_L_OPT, t_ns: w1_ms(400) }, false) is .Start
 }
 
-test "default dictation hotkey uses Left Alt on Windows (AltGr-safe) and decouples option preset" {
+test "default dictation hotkey is Right Alt off the Mac, or Left Alt where the right one is AltGr" {
     let def = HotkeyBinding.default()
-    let want_side = if std.os.windows() { ModSide.Left } else { ModSide.Any }
-    let want_slug = if std.os.windows() { "custom:auto:lopt" } else { "option-auto" }
+    let mac = std.os.macos()
+    let want_side = if mac { ModSide.Any } else { ModSide.Right }
+    let want_slug = if mac { "option-auto" } else { "right-option-auto" }
+    let altgr = default_hotkey(true)
+    assert altgr == HotkeyBinding { opt: if mac { .Any } else { .Left }, mode: .HoldOrDoubleTap }
+    assert !hotkey_reset_visible(SettingsSnap { hotkey: altgr, right_alt_types: true })
+    assert hotkey_reset_visible(SettingsSnap { hotkey: altgr }) == !mac
     let any_opt = HotkeyBinding { opt: .Any, mode: .HoldOrDoubleTap }
     assert def == HotkeyBinding { opt: want_side, mode: .HoldOrDoubleTap }
     assert def.slug() == want_slug
@@ -534,8 +539,8 @@ test "default dictation hotkey uses Left Alt on Windows (AltGr-safe) and decoupl
     assert HotkeyBinding.from_preset("option-tap") == .Some(HotkeyBinding { opt: .Any, mode: .Tap })
     assert HotkeyBinding.from_preset("option-2x") == .Some(HotkeyBinding { opt: .Any, mode: .DoubleTap })
     assert SettingsSnap {}.hotkey == def && !hotkey_reset_visible(SettingsSnap {})
-    assert hotkey_default_like(HotkeyBinding.cmd_shift()) == HotkeyBinding { opt: want_side, mode: .Hold }
-    assert hotkey_default_like(HotkeyBinding { cmd: .Any, mode: .Tap }).slug() == (if std.os.windows() { "custom:tap:lopt" } else { "option-tap" })
+    assert hotkey_default_like(HotkeyBinding.cmd_shift(), false) == HotkeyBinding { opt: want_side, mode: .Hold }
+    assert hotkey_default_like(HotkeyBinding { cmd: .Any, mode: .Tap }, false).slug() == (if mac { "option-tap" } else { "right-option-tap" })
 
     // Left-Alt-only binding starts on Left Alt and ignores Right Alt and synthesized AltGr.
     let left_opt = HotkeyBinding { opt: .Left, mode: .HoldOrDoubleTap }
@@ -547,13 +552,13 @@ test "default dictation hotkey uses Left Alt on Windows (AltGr-safe) and decoupl
     assert lm.step(.ModifiersChanged { mask: 0, t_ns: w1_ms(500) }, true) == .Stop { swallow: false }
 }
 
-test "default dictation hotkey is either Option (hold or double-tap), saved setting wins, Option->Shift->V preempts" {
+test "default dictation hotkey holds or double-taps, saved setting wins, Option->Shift->V preempts" {
     let def = HotkeyBinding.default()
     let any_opt = HotkeyBinding { opt: .Any, mode: .HoldOrDoubleTap }
-    let want_side = if std.os.windows() { ModSide.Left } else { ModSide.Any }
-    let want_mask = if std.os.windows() { MOD_L_OPT } else { MOD_L_OPT | MOD_R_OPT }
+    let want_side = if std.os.macos() { ModSide.Any } else { ModSide.Right }
+    let want_mask = if std.os.macos() { MOD_L_OPT | MOD_R_OPT } else { MOD_R_OPT }
     let kp = KeycapPlatform.current()
-    let want_verb = if std.os.windows() { "Hold / 2x Left ${kp.opt()}" } else { "Hold / 2x ${kp.opt()}" }
+    let want_verb = if std.os.macos() { "Hold / 2x ${kp.opt()}" } else { "Hold / 2x Right ${kp.opt()}" }
     assert hotkey_verb_keys(def) == want_verb
     assert hotkey_verb_keys_for(any_opt, .Mac) == "Hold / 2x ⌥"
     assert hotkey_verb_keys_for(any_opt, .Linux) == "Hold / 2x Alt"
@@ -564,15 +569,15 @@ test "default dictation hotkey is either Option (hold or double-tap), saved sett
     provide { std.sys.Host } {
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
-        assert load_hotkey_binding(mut db, .None) == def
+        assert load_hotkey_binding(mut db, .None, false) == def && load_hotkey_binding(mut db, .None, true) == default_hotkey(true)
         save_setting_quiet(mut db, "hotkey", "cmd-shift")
-        assert load_hotkey_binding(mut db, .None) == HotkeyBinding.cmd_shift()
+        assert load_hotkey_binding(mut db, .None, true) == HotkeyBinding.cmd_shift()
         assert load_text_setting(mut db, "hotkey") == .Some("cmd-shift")
         save_setting_quiet(mut db, "hotkey", "custom:auto:opt")
-        assert load_hotkey_binding(mut db, .None) == any_opt
-        assert load_hotkey_binding(mut db, .Some(HotkeyBinding.cmd_shift())) == HotkeyBinding.cmd_shift()
+        assert load_hotkey_binding(mut db, .None, false) == any_opt
+        assert load_hotkey_binding(mut db, .Some(HotkeyBinding.cmd_shift()), false) == HotkeyBinding.cmd_shift()
         save_setting_quiet(mut db, "hotkey", "bogus")
-        assert load_hotkey_binding(mut db, .None) == def
+        assert load_hotkey_binding(mut db, .None, false) == def
     }
 
     // Either Left or Right Option starts dictation for option-auto, and Option -> Shift -> V preempts cleanly.

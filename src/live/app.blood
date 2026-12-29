@@ -182,7 +182,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         cli_hotkey,
         cli_scope,
         resources,
-        LiveStartupFlags { model_pinned: launch.model_pinned, no_model, shader_pending, cleanup_available: false, use_env_hex_dirs: true },
+        LiveStartupFlags { right_alt_types: host_right_alt_types(), model_pinned: launch.model_pinned, no_model, shader_pending, cleanup_available: false, use_env_hex_dirs: true },
     )
     hs.clicks = clicks
     hs.layer_shell = init_layer_shell
@@ -196,7 +196,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     if init_layer_shell { hs.caption_above = !hs.layer_top }
     let cleanup_loader = if no_model { CleanupLoader {} } else { cleanup_start(live_model_dirs(ls)) }
 
-    if ls.desktop.on { desktop_suggest(ls) }
+    desktop_resume(ls)
     let hk = host_hotkey_start()
     if hk == 0 {
         let hk_hint = if std.os.macos() {
@@ -322,7 +322,11 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let onb_open = init_live_onboarding(mut app, launch_policy, mut db)
     if onb_open || should_open_companion_on_launch(launch_policy) {
         open_companion_window(mut app, .General, mut db)
-        if first_launch { save_setting_quiet(mut db, "first_launch_done", "1") }
+        if first_launch {
+            save_setting_quiet(mut db, "first_launch_done", "1")
+            // Kept, so that a keyboard layout added later doesn't move it to another key.
+            save_setting_quiet(mut db, "hotkey", app.settings.binding.slug())
+        }
     }
     sync_live_dock_icon(mut app)
 
@@ -336,7 +340,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             app.hud.preview_sync_pending = false
             sync_live_preview_mode(mut app)
         }
-        let hk_swallow_esc = escape_should_swallow(EscapeEnv { phase: app.machine.phase, paused: app.settings.pause.is_suspended(), recording_hotkey: app.settings.recorder.active, escape_cancels: app.settings.cancel_uses_escape })
+        let hk_swallow_esc = escape_should_swallow(EscapeEnv { phase: app.machine.phase, paused: app.settings.pause.is_suspended(), recording_hotkey: app.settings.recorder.active, escape_cancels: live_escape_cancels(app.settings) })
         if hk_swallow_esc != last_hk_active {
             host_hotkey_set_active(hk, hk_swallow_esc)
             last_hk_active = hk_swallow_esc

@@ -56,11 +56,15 @@ pub struct HotkeyBinding {
     priv mode: HotkeyMode = HotkeyMode.Hold
 }
 
-/// Default dictation shortcut (matches Rust Hex): Left Alt on Windows (AltGr emits synthesized
-/// Left Ctrl + Right Alt), either Option/Alt elsewhere; hold or double-tap to lock.
+/// Default dictation shortcut, held or double-tapped: either Option on a Mac, and Right Alt on
+/// Windows and Linux, where Left Alt is busy with Alt+Tab and the menus.
 @budget(max_heap_allocs: 0)
-pub fn HotkeyBinding.default() -> HotkeyBinding {
-    let opt = if std.os.windows() { ModSide.Left } else { ModSide.Any }
+pub fn HotkeyBinding.default() -> HotkeyBinding { default_hotkey(false) }
+
+/// The default for a keyboard whose right Alt may be AltGr, which types characters such as @.
+@budget(max_heap_allocs: 0)
+priv fn default_hotkey(right_alt_types: bool) -> HotkeyBinding {
+    let opt = if std.os.macos() { ModSide.Any } else if right_alt_types { ModSide.Left } else { ModSide.Right }
     HotkeyBinding { opt, mode: .HoldOrDoubleTap }
 }
 
@@ -345,7 +349,8 @@ priv fn key_code_label(code: u16, p: KeycapPlatform) -> str {
     if code == 36 { return p.return_word() }
     if code == KEY_BACKSPACE { return p.backspace() }
     if code == KEY_MICROPHONE { return "Mic" }
-    if code == KEY_DESKTOP || code == KEY_DESKTOP_PASTE { return "your shortcut" }
+    if code == KEY_ESCAPE { return "Esc" }
+    if code == KEY_DESKTOP || code == KEY_DESKTOP_PASTE || code == KEY_DESKTOP_CANCEL { return "your shortcut" }
     key_code_name(code)
 }
 

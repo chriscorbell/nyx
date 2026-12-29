@@ -67,6 +67,9 @@ priv fn sc_binding_keys(b: Option<HotkeyBinding>, p: KeycapPlatform) -> str {
     }
 }
 
+/// "" while the desktop doesn't lend Nyx a key for it.
+priv fn sc_desktop_cancel(snap: SettingsSnap) -> str { if snap.perms.desktop.cancel is .Allowed { desktop_cancel_label(snap.desktop_cancel_keys) } else { "" } }
+
 priv fn sc_add_section(mut out: Vec<ShortcutEntry>, q_low: str, section: str, items: Vec<(str, str)>) {
     let sec_match = q_low.len() == 0 || std.text.lower(section).contains(q_low)
     let matched: Vec<(str, str)> = []
@@ -94,7 +97,7 @@ priv fn shortcuts_build_entries_for(snap: SettingsSnap, query: str, p: KeycapPla
     let global: Vec<(str, str)> = [
         ("Dictate (${if snap.hotkey.mode is .Hold { "hold" } else if snap.hotkey.mode is .Tap { "tap" } else if snap.hotkey.mode is .DoubleTap { "double-tap" } else { "auto" }})", sc_bare_keys(snap.hotkey, p)),
         ("Paste last transcript (hold for picker)", sc_binding_keys(snap.paste_last_hotkey, p)),
-        ("Cancel active dictation", if snap.cancel_hotkey is .Some { sc_binding_keys(snap.cancel_hotkey, p) } else if snap.cancel_uses_escape { "Esc" } else { sc_binding_keys(.None, p) }),
+        ("Cancel active dictation", if snap.perms.desktop.owns_keys() { sc_desktop_cancel(snap) } else if snap.cancel_hotkey is .Some { sc_binding_keys(snap.cancel_hotkey, p) } else if snap.cancel_uses_escape { "Esc" } else { sc_binding_keys(.None, p) }),
         ("Quit ${snap.app_name}", p.primary_chord("Q")),
     ]
     sc_add_section(mut out, q_low, "Global", global)

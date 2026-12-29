@@ -170,6 +170,7 @@ uint64_t hex_mac_win_send_paste(uint64_t shift);
 // ---- Pure hotkey helpers exposed for unit tests (hotkey_win.c) ----
 #define HX_MIDDLE_DRAG_DIST_SQ 16
 int      hx_vk_to_ansi_keycode(uint32_t vk);
+bool     hx_win_layout_uses_right_alt(HKL hkl);
 uint64_t hx_vk_mod_bit(uint32_t vk);
 bool     hx_win_is_altgr_fake_lctrl(uint32_t vk, uint32_t scan_code);
 bool     hx_win_bare_mod_matches(uint64_t spec, uint64_t mods);

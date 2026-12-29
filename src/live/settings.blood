@@ -7,7 +7,7 @@ priv const MAX_TYPING_WPM: u64 = 10_000
 /// Tells `ls.matcher` whether Escape cancels.
 @budget(max_heap_allocs: 0)
 priv fn sync_matcher_flags(mut ls: LiveSettings) {
-    ls.matcher.escape_cancels = ls.cancel_uses_escape
+    ls.matcher.escape_cancels = live_escape_cancels(ls)
 }
 
 /// Mutable live settings the companion window edits (persisted in SQLite).
@@ -59,6 +59,7 @@ priv struct LiveSettings {
     paste_last_binding: Option<HotkeyBinding> = .Some(HotkeyBinding.paste_last_default())
     cancel_binding: Option<HotkeyBinding> = .None
     cancel_uses_escape: bool = true
+    right_alt_types: bool = false
     sfx: SfxSet = SfxSet { preset: SfxPreset.Off }
     sfx_volume: f32 = 0.65f32
     sounds_dir: str = ""
@@ -107,12 +108,9 @@ priv fn load_bool_setting(mut db: bsqlite.Database, key: str, default_val: bool)
     }
 }
 
-priv fn load_hotkey_binding(mut db: bsqlite.Database, cli_hotkey: Option<HotkeyBinding>) -> HotkeyBinding needs { std.sys.Fs } {
+priv fn load_hotkey_binding(mut db: bsqlite.Database, cli_hotkey: Option<HotkeyBinding>, right_alt_types: bool) -> HotkeyBinding needs { std.sys.Fs } {
     if cli_hotkey is .Some(b) { return b }
-    match load_text_setting(mut db, "hotkey") {
-        .Some(name) => HotkeyBinding.from_preset(name) ?? HotkeyBinding.default()
-        .None => HotkeyBinding.default()
-    }
+    HotkeyBinding.from_preset(load_text_setting(mut db, "hotkey") ?? "") ?? default_hotkey(right_alt_types)
 }
 
 priv fn load_scope_style(mut db: bsqlite.Database, cli: Option<ScopeStyle>) -> ScopeStyle needs { std.sys.Fs } {
@@ -203,6 +201,7 @@ priv fn live_model_dirs(ls: LiveSettings) -> Vec<str> { [own_models_dir(ls.nyx_h
 
 @derive(Copy)
 priv struct LiveStartupFlags {
+    right_alt_types: bool = false
     model_pinned: bool
     no_model: bool
     shader_pending: bool
@@ -270,7 +269,8 @@ priv fn load_live_startup_settings(
             if !present { model_path = "" }
         }
     }
-    let binding = load_hotkey_binding(mut db, cli_hotkey)
+    let right_alt_types = flags.right_alt_types
+    let binding = load_hotkey_binding(mut db, cli_hotkey, right_alt_types)
     let recordings_dir = recordings_dir_for_db(db_path)
     let (cancel_binding, cancel_uses_escape) = parse_cancel_hotkey_setting(load_text_setting(mut db, "cancel_hotkey"))
     let ls = LiveSettings {
@@ -300,6 +300,7 @@ priv fn load_live_startup_settings(
         paste_last_binding: match load_text_setting(mut db, "paste_last_hotkey") { .Some(v) => parse_paste_last_setting(v), .None => .Some(HotkeyBinding.paste_last_default()) },
         cancel_binding,
         cancel_uses_escape,
+        right_alt_types,
         sfx_volume: 0.65f32,
         sounds_dir: sfx_resolve_sounds_dir(resources),
         media_policy: match load_text_setting(mut db, "while_dictating_media") {
@@ -312,7 +313,10 @@ priv fn load_live_startup_settings(
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto
             .None => ComputeDevice.Auto
         },
-        desktop: LiveDesktop { on: load_bool_setting(mut db, DESKTOP_SETTING, false) },
+        desktop: LiveDesktop {
+            on: load_bool_setting(mut db, DESKTOP_SETTING, false)
+            cancel_on: match load_text_setting(mut db, DESKTOP_CANCEL_SETTING) { .Some(v) => .Some(v == "1"), .None => .None }
+        },
         caps_lock_dictation: load_bool_setting(mut db, "caps_lock_dictation", false),
         middle_mouse_dictation: load_bool_setting(mut db, "middle_mouse_dictation", false),
         ax_continuation_enabled: load_bool_setting(mut db, "ax_continuation_enabled", true),

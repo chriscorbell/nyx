@@ -164,6 +164,28 @@ static void test_mods_and_altgr(void) {
     CHECK(hx_win_is_altgr_fake_lctrl('A',         0x21Eu) == false);
 }
 
+// Right Alt is the default for dictation, except where it types.
+static void test_right_alt_layouts(void) {
+    static const struct { const wchar_t *id; bool uses; } kLayouts[] = {
+        { L"00000409", false }, // US
+        { L"00000407", true },  // German
+        { L"00020409", true },  // US-International
+    };
+    HKL before[32];
+    int n = GetKeyboardLayoutList(32, before);
+    if (n == 0) {
+        printf("right alt layouts: skipped, this session has no keyboard layouts\n");
+        return;
+    }
+    for (size_t i = 0; i < sizeof(kLayouts) / sizeof(kLayouts[0]); i++) {
+        HKL hkl = LoadKeyboardLayoutW(kLayouts[i].id, KLF_NOTELLSHELL);
+        bool had = false;
+        for (int k = 0; k < n; k++) had = had || before[k] == hkl;
+        CHECK(hkl != NULL && hx_win_layout_uses_right_alt(hkl) == kLayouts[i].uses);
+        if (hkl && !had) UnloadKeyboardLayout(hkl);
+    }
+}
+
 static void test_bare_mod_and_swallow(void) {
     CHECK(!hx_win_bare_mod_matches(0u, 0u));
     CHECK(!hx_win_bare_mod_matches(0u, 0x1FFu));
@@ -526,6 +548,7 @@ int main(int argc, char **argv) {
     }
     test_vk_mapping();
     test_mods_and_altgr();
+    test_right_alt_layouts();
     test_bare_mod_and_swallow();
     test_bounds_and_guards();
     if (live_cb) test_live_clipboard();

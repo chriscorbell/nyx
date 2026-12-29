@@ -133,6 +133,8 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         paste_last_hotkey: ls.paste_last_binding,
         cancel_hotkey: ls.cancel_binding,
         cancel_uses_escape: ls.cancel_uses_escape,
+        desktop_cancel_keys: ls.desktop.cancel_keys,
+        right_alt_types: ls.right_alt_types,
         paste_mode: ls.paste_mode,
         ax_continuation_enabled: ls.ax_continuation_enabled,
         screen_vocab_enabled: ls.screen_vocab_enabled,
@@ -174,7 +176,7 @@ priv fn refresh_perms(mut ls: LiveSettings, now_ns: u64) -> bool needs { hex_hos
     } else {
         next.desktop = ls.desktop.grant
     }
-    if next.desktop.no_keys { next.input_ok = false }
+    if next.desktop.keys is .NoKeys { next.input_ok = false }
     let changed = next != ls.perms
     ls.perms = next
     changed

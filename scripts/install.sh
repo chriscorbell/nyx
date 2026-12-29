@@ -51,7 +51,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   if [ -n "$DATA_DIR" ]; then
     install -d -m 0755 "$DATA_DIR/applications" "$DATA_DIR/icons/hicolor/512x512/apps"
     install -m 0644 "$ROOT/resources/icons/ruby.png" "$DATA_DIR/icons/hicolor/512x512/apps/nyx.png"
-    for entry in com.chriscorbell.nyx.desktop nyx.desktop; do
+    for entry in com.chriscorbell.nyx.desktop com.chriscorbell.nyx.cancel.desktop nyx.desktop; do
       # The full path, because a desktop ignores an entry whose program isn't in its own PATH.
       sed "s|^Exec=nyx$|Exec=\"${ENTRY_EXEC:-$BIN_DIR/nyx}\"|" "$ROOT/packaging/linux/$entry" > "$DATA_DIR/applications/$entry"
       chmod 0644 "$DATA_DIR/applications/$entry"

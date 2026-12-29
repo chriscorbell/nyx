@@ -94,6 +94,26 @@ test "extra settings output clicks and labels follow host_ax_context_supported" 
     assert drawn.contains("Accented letters") && drawn.contains("App-specific modes") && drawn.contains("Pause shortcuts")
 }
 
+test "extra settings: a desktop that has the shortcuts gets a switch for the key that cancels" {
+    let stage = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
+    let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())
+    snap.perms.desktop = DesktopGrant { watches: true, keys: .Allowed, cancel: .Allowed }
+    let sc = extra_settings_shortcuts_card(stage, extra_shortcut_rows(snap))
+    let sw = row_switch_rect(group_row_rect(sc, 1, DS_DESC_ROW_H))
+    assert extra_settings_click(stage, snap, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5) == .Some(.ToggleDesktopCancel)
+    // The keyboard can't record it, so there is nothing else to press in that row.
+    let row = group_row_rect(sc, 1, DS_DESC_ROW_H)
+    assert extra_settings_click(stage, snap, row.x + row.w * 0.5, row.y + row.h * 0.5) is .None
+
+    let fb = ui.engine.FrameBuffers.new()
+    let tb: Vec<u8> = []
+    let anim = CompanionAnim.at_rest(snap, .Closed)
+    assert anim.desktop_cancel.x == 1.0
+    draw_extra_settings(mut fb, mut tb, stage, snap, anim, Pointer {}, "", ui.Rect.new(0.0, 0.0, 700.0, 1200.0), Palette.dark())
+    let drawn = std.text.from_utf8(tb) ?? ""
+    assert drawn.contains("Cancel with Esc") && !drawn.contains("Caps Lock")
+}
+
 test "extra settings shortcut rows record clear and reset" {
     let stage = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())

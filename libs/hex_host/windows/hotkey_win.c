@@ -665,6 +665,23 @@ uint64_t hex_mac_hotkey_poll(uint64_t handle, uint64_t *out_words, uint64_t word
     return n;
 }
 
+// Whether Right Alt is AltGr in this layout, or the key that switches to Hangul.
+bool hx_win_layout_uses_right_alt(HKL hkl) {
+    if (PRIMARYLANGID(LOWORD((ULONG_PTR)hkl)) == LANG_KOREAN) return true;
+    for (uint32_t c = 0x21u; c <= 0x250u; c++) {
+        SHORT key = VkKeyScanExW(c == 0x250u ? (WCHAR)0x20ACu : (WCHAR)c, hkl); // the euro sign last
+        if (key != -1 && ((uint16_t)key >> 8 & 6u) == 6u) return true;         // Ctrl+Alt
+    }
+    return false;
+}
+
+uint64_t hex_mac_right_alt_types(void) {
+    HKL all[32];
+    int n = GetKeyboardLayoutList(32, all);
+    for (int i = 0; i < n; i++) { if (hx_win_layout_uses_right_alt(all[i])) return 1u; }
+    return 0u;
+}
+
 uint64_t hex_mac_hotkey_secure_input_active(void) {
     if (hx_win_uia_is_password_focused() != 0u) return 1u;
     HDESK desk = OpenInputDesktop(0u, FALSE, DESKTOP_READOBJECTS);

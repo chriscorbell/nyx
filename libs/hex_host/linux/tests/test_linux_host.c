@@ -122,6 +122,12 @@ static void test_keycodes(void) {
     assert(hx_spare_keycode(syms, 8 + KEY_LEFTALT, 1, 2) == 0);
     assert(hx_spare_keycode(syms, 8 + KEY_A, 4, 2) == 0);
     assert(hx_spare_keycode(NULL, 8, 1, 1) == 0);
+
+    // Right Alt on a US keyboard, on a German one, on both, and as the Compose key.
+    const unsigned long us[4] = { 0xFFEA, 0xFFE8, 0xFFEA, 0xFFE8 }, de[4] = { 0xFE03, 0, 0xFE03, 0 };
+    const unsigned long both[4] = { 0xFFEA, 0xFFE8, 0xFE03, 0 }, compose[2] = { 0xFF20, 0xFF20 };
+    assert(hx_right_alt_is_plain(us, 4) && hx_right_alt_is_plain(NULL, 0));
+    assert(!hx_right_alt_is_plain(de, 4) && !hx_right_alt_is_plain(both, 4) && !hx_right_alt_is_plain(compose, 2));
     assert(hx_mask_wanted(1u << 2) && hx_mask_wanted(1u << 1) && !hx_mask_wanted(1u << 5));
     hx_mask_tap(&(HxMaskTap){ 0 });
     assert(hx_evdev_to_ansi_keycode(KEY_A) == 0);

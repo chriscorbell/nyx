@@ -47,7 +47,7 @@ Nyx looks for a new version every six hours and installs it only after you click
 
 The first start walks you through it. The speech model (516 MB) downloads while you go.
 
-1. **Permissions.** Nyx needs the microphone, and permission to notice its shortcut and type into other apps. On a Mac that's **Microphone** and **Accessibility**. GNOME and KDE Plasma ask with their own windows: keep the keys they suggest or pick others. GNOME calls typing for you **Remote Desktop**. Turn on its switch, then press **Share**.
+1. **Permissions.** Nyx needs the microphone, and permission to notice its shortcut and type into other apps. On a Mac that's **Microphone** and **Accessibility**. GNOME and KDE Plasma ask with their own windows, first for your shortcuts and then for Esc to cancel: keep the keys they suggest or pick others. GNOME calls typing for you **Remote Desktop**. Turn on its switch, then press **Share**.
 2. **The writing model.** This is what turns the way you talk into clear writing. Nyx suggests one that suits your computer:
 
    | | Download | Memory it uses | Dictations it got right in our tests |
@@ -67,10 +67,10 @@ To see it all again, choose **Settings → General → Run setup again**.
 |---|---|
 | Dictate | Hold the shortcut, talk, let go |
 | Dictate hands-free | Double-tap it. Press it once more when you're done |
-| Cancel | Press Esc. On GNOME and KDE Plasma with Wayland, point at the pill and click the X |
+| Cancel | Press Esc. On GNOME and KDE Plasma, let go of the shortcut first |
 | Paste the last text again | Option+Shift+V on a Mac, Alt+Shift+V elsewhere |
 
-The shortcut starts out as Option on a Mac, the left Alt key on Windows and on Linux with X11, and Super+X on GNOME and KDE Plasma. Change it under **Settings → General → Dictation shortcut**. On a Mac the Fn key works too.
+The shortcut starts out as Option on a Mac, the right Alt key on Windows and on Linux with X11, and Super+X on GNOME and KDE Plasma. If your right Alt key types characters (AltGr), it's the left one instead. Change it under **Settings → General → Dictation shortcut**. On a Mac the Fn key works too.
 
 A canceled dictation isn't stored anywhere.
 
@@ -131,6 +131,10 @@ The first line of the Nyx menu, in the menu bar or tray, says what Nyx is doing.
 - **"Secure Input active"** on a Mac: an app is protecting a password field, and macOS hides all keys from Nyx until it's done. Click out of the password field or close that app.
 - **On a Mac,** open System Settings → Privacy & Security → Accessibility and check that Nyx is on. If it is and nothing works, remove Nyx from the list with the minus button and add it again. An entry from an older copy can block the new one.
 - **On GNOME and KDE Plasma,** the desktop watches the keys for Nyx. Look for Nyx in its keyboard settings. Another shortcut may use the same keys.
+
+### Esc doesn't cancel on GNOME or KDE Plasma
+
+Turn on **Settings → General → More Shortcuts → Cancel with Esc** and say yes when your desktop asks. Let go of the shortcut before you press Esc.
 
 ### The text gets copied, but not pasted
 

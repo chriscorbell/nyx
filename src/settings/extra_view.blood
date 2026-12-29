@@ -28,6 +28,7 @@ priv enum ExtraSettingsAction {
     ToggleShortcutsPaused
     ToggleCapsLockDictation
     ToggleMiddleMouseDictation
+    ToggleDesktopCancel
     BeginRecordSlot { slot: ShortcutSlot }
     ClearSlot { slot: ShortcutSlot }
     ResetPasteLast
@@ -75,10 +76,14 @@ priv fn extra_settings_output_card(anchor: ui.Rect) -> ui.Rect {
     ui.Rect.new(anchor.x, anchor.y + anchor.h + DS_SECTION_GAP, anchor.w, (extra_settings_output_switch_count() + 1).to_f32() * DS_DESC_ROW_H)
 }
 
-/// A desktop that watches the shortcuts for Nyx only knows the ones it was asked for, so Escape,
-/// Caps Lock and the middle mouse button aren't offered then.
+/// A desktop that watches the shortcuts for Nyx only knows the ones it was asked for, so Caps Lock
+/// and the middle mouse button aren't offered then, and Escape is a switch.
 @budget(max_heap_allocs: 0)
-priv fn extra_shortcut_rows(snap: SettingsSnap) -> u64 { if snap.perms.desktop.owns_keys() { 1 } else { 4 } }
+priv fn extra_shortcut_rows(snap: SettingsSnap) -> u64 { if snap.perms.desktop.owns_keys() { 2 } else { 4 } }
+
+/// Whether the switch for the desktop's cancel key is on.
+@budget(max_heap_allocs: 0)
+priv fn extra_desktop_cancel_on(snap: SettingsSnap) -> bool { snap.perms.desktop.cancel is .Allowed | .Asking }
 
 @budget(max_heap_allocs: 0)
 priv fn extra_settings_shortcuts_card(anchor: ui.Rect, rows: u64) -> ui.Rect {
@@ -215,7 +220,9 @@ priv fn extra_settings_click(
 
     let rows = extra_shortcut_rows(snap)
     let sc = extra_settings_shortcuts_card(anchor, rows)
-    for i in 0..(if rows < 2 { rows } else { 2u64 }) {
+    let desktop = snap.perms.desktop.owns_keys()
+    if desktop && sex_switch_hit(group_row_rect(sc, 1, DS_DESC_ROW_H), x, y) { return .Some(.ToggleDesktopCancel) }
+    for i in 0..(if desktop { 1u64 } else { 2u64 }) {
         let slot = if i == 0u64 { ShortcutSlot.PasteLast } else { ShortcutSlot.Cancel }
         let row = group_row_rect(sc, i, DS_DESC_ROW_H)
         let sym = sex_shortcut_icon_symbol(snap, slot)
@@ -333,7 +340,9 @@ priv fn draw_extra_settings(
     draw_group(mut fb, sc, clip, pal)
     draw_group_separators(mut fb, sc, rows, DS_DESC_ROW_H, clip, pal)
     sex_draw_shortcut_row(mut fb, mut tb, sc, 0, ShortcutSlot.PasteLast, "doc.on.clipboard", "Paste last", "Paste your most recent transcript again", snap, ptr, clip, pal)
-    if rows > 1 {
+    if snap.perms.desktop.owns_keys() {
+        sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 1, DS_DESC_ROW_H), clip, "xmark.circle", "Cancel with ${desktop_cancel_label(snap.desktop_cancel_keys)}", snap.perms.desktop.cancel_note(), anim.desktop_cancel, ptr, pal)
+    } else {
         sex_draw_shortcut_row(mut fb, mut tb, sc, 1, ShortcutSlot.Cancel, "xmark.circle", "Cancel dictation", "Stop recording and discard what was said", snap, ptr, clip, pal)
         sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 2, DS_DESC_ROW_H), clip, "capslock", "Caps Lock dictation", "Use Caps Lock as a shortcut to dictate", anim.caps_lock, ptr, pal)
         sex_draw_toggle_row(mut fb, mut tb, group_row_rect(sc, 3, DS_DESC_ROW_H), clip, "computermouse", "Middle-click dictation", "Hold the middle mouse button to dictate", anim.middle_mouse, ptr, pal)

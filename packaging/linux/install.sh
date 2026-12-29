@@ -28,7 +28,8 @@ case "${1:-}" in
     close_nyx
     rm -rf "$APP"
     if [ "$(readlink "$LINK" 2>/dev/null)" = "$APP/bin/nyx" ]; then rm -f "$LINK"; fi
-    for entry in "$DATA/applications/com.chriscorbell.nyx.desktop" "$DATA/applications/nyx.desktop" "$LOGIN"; do
+    for entry in "$DATA"/applications/com.chriscorbell.nyx.desktop "$DATA"/applications/com.chriscorbell.nyx.cancel.desktop \
+      "$DATA"/applications/nyx.desktop "$LOGIN"; do
       if grep -qs '^X-Hex-Managed=true$' "$entry"; then rm -f "$entry"; fi
     done
     rm -f "$ICON"
@@ -59,7 +60,7 @@ rm -rf "$APP.old"
 
 if [ ! -e "$LINK" ] || [ -L "$LINK" ]; then ln -sfn "$APP/bin/nyx" "$LINK"; fi
 cp "$APP/share/nyx/icons/ruby.png" "$ICON"
-for entry in com.chriscorbell.nyx.desktop nyx.desktop; do
+for entry in com.chriscorbell.nyx.desktop com.chriscorbell.nyx.cancel.desktop nyx.desktop; do
   # The full path, because a desktop ignores an entry whose program isn't in its own PATH.
   { sed "s|^Exec=nyx$|Exec=\"$APP/bin/nyx\"|" "$APP/share/applications/$entry"; echo "X-Hex-Managed=true"; } > "$DATA/applications/$entry"
 done
