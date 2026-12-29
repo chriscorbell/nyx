@@ -4,7 +4,11 @@
 
 Private voice dictation. Hold a key, talk, let go, and clean text lands in whatever app you're using.
 
+<img src="docs/preview/settings.png" width="700" alt="The settings window of Nyx, with the dictation shortcut, the speech model, the writing model and the microphone">
+
 > **Status:** early development. There are no releases yet.
+
+[How to use Nyx](docs/guide.md) · [Meetings](docs/MEETINGS.md) · [Build it and help](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Local only, permanently
 
@@ -45,24 +49,8 @@ What comes next is in the [roadmap](docs/ROADMAP.md).
 
 ## Build from source
 
-### macOS
-
-You need Xcode and a code-signing certificate, so macOS remembers the permissions you grant.
-
-```sh
-bash scripts/install-toolchain.sh
-bash scripts/bootstrap.sh
-bash scripts/test.sh
-NYX_CODESIGN_ID="Your Certificate Name" bash scripts/build.sh --dev
-bash scripts/run.sh
-```
-
-The dev build keeps its data in `~/.nyx-dev`. To build on a Mac from another machine over SSH, see
-`scripts/mac-remote.sh`.
-
-### Linux and Windows
-
-See [docs/linux-and-windows.md](docs/linux-and-windows.md).
+[Working on Nyx](CONTRIBUTING.md#build-it) has the steps for macOS, Linux and Windows. The scripts download the right
+compiler, so there's nothing to set up for Blood itself.
 
 ## Credits
 
