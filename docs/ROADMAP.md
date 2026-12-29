@@ -78,7 +78,7 @@ All of these have to work on both.
 ### 5. Release
 
 - [ ] Sign and notarize with an Apple Developer ID. The choice is final, because [updates must be signed the same way](releasing.md).
-- [ ] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) and the [Linux packages](linux-and-windows.md#the-linux-packages) are done, both [update themselves](releasing.md#on-windows-and-linux), and [one script](releasing.md#each-release) makes a release for all three systems. Two things are left: making the key for updates, and choosing how to sign the Windows installer. Without a signature, [Windows warns about every new version](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). With one, it stops once enough people have installed Nyx.
+- [x] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) and the [Linux packages](linux-and-windows.md#the-linux-packages) are done, both [update themselves](releasing.md#on-windows-and-linux), and [one script](releasing.md#each-release) makes a release for all three systems. The Windows installer isn't signed with a certificate for now, so [Windows warns about every new version](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). With one, that would stop once enough people have installed Nyx.
 - [ ] User docs: setup, tips and answers to common problems.
 - [ ] A contributor guide that starts with how to build Nyx.
 
