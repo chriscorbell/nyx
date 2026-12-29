@@ -95,7 +95,12 @@ priv fn finish_history_decode(mut app: LiveRuntime, job: HistoryDecode, ok: bool
     app.retranscribe = .None
     let saved = false
     let response = if ok {
-        let processed = process_transcript(text, app.machine.replacements.view_of(), ContinuationState.new(), 0, "")
+        let own = app.machine.replacements.view_of()
+        let processed = if app.settings.accented_letters {
+            typed_accented(process_transcript(text, own, ContinuationState.new(), 0, ""), own)
+        } else {
+            process_transcript(typed_plain(text, own), own, ContinuationState.new(), 0, "")
+        }
         saved = (try history_update_retranscribed(mut db, job.row_id, text, processed, app.settings.model_label, ms)).ok() ?? false
         if saved {
             app.menu.recents_dirty = true

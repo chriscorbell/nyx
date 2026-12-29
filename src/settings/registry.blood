@@ -126,7 +126,7 @@ priv fn validate_setting_kv(key: str, val: str) -> Result<str, str> {
             .None => .Err("expected paste|paste_and_copy|copy")
         }
     }
-    if k == "streaming" || k == "live_preview" || k == "hud_visible" || k == "cleanup_enabled" || k == "caps_lock_dictation" || k == "middle_mouse_dictation" || k == "ax_continuation_enabled" || k == "save_audio" || k == "avoid_bt_hfp" || k == "keep_mic_open" || k == "show_dock_icon" || k == "show_menu_bar_icon" || k == "screen_vocab_enabled" || k == "ask_words_enabled" || k == "app_modes_enabled" || k == "meetings_enabled" || k == "meetings_indicator" || k == "meetings_menu_bar_timer" || k == "meetings_stop_on_end" || k == "meetings_speaker_names" || k == "meetings_descriptive_filenames" || k == "meetings_write_notes" {
+    if k == "streaming" || k == "live_preview" || k == "hud_visible" || k == "cleanup_enabled" || k == "caps_lock_dictation" || k == "middle_mouse_dictation" || k == "ax_continuation_enabled" || k == "save_audio" || k == "avoid_bt_hfp" || k == "keep_mic_open" || k == "show_dock_icon" || k == "show_menu_bar_icon" || k == "screen_vocab_enabled" || k == "ask_words_enabled" || k == "accented_letters" || k == "app_modes_enabled" || k == "meetings_enabled" || k == "meetings_indicator" || k == "meetings_menu_bar_timer" || k == "meetings_stop_on_end" || k == "meetings_speaker_names" || k == "meetings_descriptive_filenames" || k == "meetings_write_notes" {
         return match parse_bool_flag(v) {
             .Some(b) => .Ok(if b { "1" } else { "0" })
             .None => .Err("expected true|false|1|0")
@@ -172,6 +172,7 @@ priv struct RuntimeStateJsonInput {
     hud_visible: bool = true
     screen_vocab_enabled: bool = true
     ask_words_enabled: bool = true
+    accented_letters: bool = false
     app_modes_enabled: bool = true
     paste_mode: str = "paste"
 }
@@ -181,5 +182,5 @@ priv fn format_state_json(s: RuntimeStateJsonInput) -> str {
 }
 
 priv fn format_settings_json(s: RuntimeStateJsonInput) -> str {
-    "{\"hotkey\":\"${json_escape_str(s.hotkey)}\",\"paste_last_hotkey\":\"${json_escape_str(s.paste_last)}\",\"cancel_hotkey\":\"${json_escape_str(s.cancel_hotkey)}\",\"model\":\"${json_escape_str(s.model)}\",\"model_lang\":\"${json_escape_str(s.model_lang)}\",\"compute_device\":\"${json_escape_str(s.compute_device)}\",\"cleanup_enabled\":${s.cleanup_enabled},\"ax_continuation_enabled\":${s.ax_continuation_enabled},\"sfx_preset\":\"${json_escape_str(s.sfx)}\",\"while_dictating_media\":\"${json_escape_str(s.media)}\",\"scope_style\":\"${json_escape_str(s.scope)}\",\"hud_motion\":\"${json_escape_str(s.motion)}\",\"hud_height\":${s.height_pt},\"live_words_max_width\":${s.live_words_max_width},\"history_retention\":\"${json_escape_str(s.retention)}\",\"save_audio\":${s.save_audio},\"avoid_bt_hfp\":${s.avoid_bt_hfp},\"keep_mic_open\":${s.keep_mic_open},\"show_dock_icon\":${s.show_dock_icon},\"show_menu_bar_icon\":${s.show_menu_bar_icon},\"paste_mode\":\"${s.paste_mode}\",\"hud_visible\":${s.hud_visible},\"screen_vocab_enabled\":${s.screen_vocab_enabled},\"ask_words_enabled\":${s.ask_words_enabled},\"app_modes_enabled\":${s.app_modes_enabled}}\n"
+    "{\"hotkey\":\"${json_escape_str(s.hotkey)}\",\"paste_last_hotkey\":\"${json_escape_str(s.paste_last)}\",\"cancel_hotkey\":\"${json_escape_str(s.cancel_hotkey)}\",\"model\":\"${json_escape_str(s.model)}\",\"model_lang\":\"${json_escape_str(s.model_lang)}\",\"compute_device\":\"${json_escape_str(s.compute_device)}\",\"cleanup_enabled\":${s.cleanup_enabled},\"ax_continuation_enabled\":${s.ax_continuation_enabled},\"sfx_preset\":\"${json_escape_str(s.sfx)}\",\"while_dictating_media\":\"${json_escape_str(s.media)}\",\"scope_style\":\"${json_escape_str(s.scope)}\",\"hud_motion\":\"${json_escape_str(s.motion)}\",\"hud_height\":${s.height_pt},\"live_words_max_width\":${s.live_words_max_width},\"history_retention\":\"${json_escape_str(s.retention)}\",\"save_audio\":${s.save_audio},\"avoid_bt_hfp\":${s.avoid_bt_hfp},\"keep_mic_open\":${s.keep_mic_open},\"show_dock_icon\":${s.show_dock_icon},\"show_menu_bar_icon\":${s.show_menu_bar_icon},\"paste_mode\":\"${s.paste_mode}\",\"hud_visible\":${s.hud_visible},\"screen_vocab_enabled\":${s.screen_vocab_enabled},\"ask_words_enabled\":${s.ask_words_enabled},\"accented_letters\":${s.accented_letters},\"app_modes_enabled\":${s.app_modes_enabled}}\n"
 }

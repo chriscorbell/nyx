@@ -1,0 +1,144 @@
+/// Letters with accents and the plain ones for them: "é" is "e", "ł" is "l" and "ß" is "ss".
+namespace hex
+
+/// The plain letter for each one from U+00C0 to U+024F, in that order. A dash stands for anything else.
+priv const PLAIN_LATIN: str = "AAAAAA-CEEEEIIIIDNOOOOO-OUUUUY--aaaaaa-ceeeeiiiidnooooo-ouuuuy-yAaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi--JjKkkLlLlLlLlLlNnNnNnnNnOoOoOo--RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs--------------------------------Oo-------------Uu----------------------------AaIiOoUuUuUuUuUu-AaAa----GgKkOoOo--j---Gg--NnAa----AaAaEeEeIiIiOoOoRrRrUuUuSsTt--Hh------AaEeOoOoOoOoYy----------------------------"
+/// The same from U+1E00 to U+1EFF.
+priv const PLAIN_LATIN_MORE: str = "AaBbBbBbCcDdDdDdDdDdEeEeEeEeEeFfGgHhHhHhHhHhIiIiKkKkKkLlLlLlLlMmMmMmNnNnNnNnOoOoOoOoPpPpRrRrRrRrSsSsSsSsSsTtTtTtTtUuUuUuUuUuVvVvWwWwWwWwWwXxXxYyZzZzZzhtwy-s----AaAaAaAaAaAaAaAaAaAaAaAaEeEeEeEeEeEeEeEeIiIiOoOoOoOoOoOoOoOoOoOoOoOoUuUuUuUuUuUuUuYyYyYyYy------"
+
+/// English words that are often written with accents. The speech model leaves the accents out. Words that mean
+/// something else without them ("rose", "pate") aren't here, and `accents_fit` says when "resume" is "résumé".
+priv const ACCENTED_WORDS: str = "açaí|à la carte|à la mode|appliqué|attaché|blasé|café|canapé|cliché|clichéd|communiqué|consommé|cortège|coup d'état|crème brûlée|crème de la crème|crème de menthe|crème fraîche|crêpe|décor|déjà vu|doppelgänger|éclair|émigré|entrée|exposé|façade|fiancé|fiancée|flambé|jalapeño|matinée|mélange|naïve|naïvely|naïveté|papier-mâché|pièce de résistance|piña colada|piñata|protégé|protégée|purée|puréed|raison d'être|résumé|risqué|sauté|sautéed|sautéing|señor|señora|señorita|soirée|soufflé|tête-à-tête|touché|vis-à-vis|voilà"
+
+/// The plain spelling of the letter `code` stands for, or nothing when it isn't one with an accent.
+priv fn plain_letter(code: u32) -> str {
+    match code {
+        0xc6u32 => { return "Ae" }
+        0xe6u32 => { return "ae" }
+        0x152u32 => { return "Oe" }
+        0x153u32 => { return "oe" }
+        0xdfu32 => { return "ss" }
+        0x1e9eu32 => { return "SS" }
+        0xdeu32 => { return "Th" }
+        0xfeu32 => { return "th" }
+        _ => {}
+    }
+    let n = code.to_u64()
+    let plain = if n >= 0xc0 && n < 0x250 {
+        PLAIN_LATIN[(n - 0xc0)..(n - 0xbf)]
+    } else if n >= 0x1e00 && n < 0x1f00 {
+        PLAIN_LATIN_MORE[(n - 0x1e00)..(n - 0x1dff)]
+    } else {
+        "-"
+    }
+    if plain == "-" { "" } else { plain.clone() }
+}
+
+/// How much of `text` at `at` is one of the user's own words, or 0.
+priv fn own_word(text: str, at: u64, rules: [Replacement]) -> u64 {
+    let longest: u64 = 0
+    for r in rules {
+        let end = at + r.replace.len()
+        if r.replace.len() <= longest || end > text.len() || !text.is_char_boundary(end) { continue }
+        if end < text.len() && std.text.is_alphabetic(std.text.decode_char(text, end).c) { continue }
+        if std.text.lower(text[at..end]) == std.text.lower(r.replace) { longest = r.replace.len() }
+    }
+    longest
+}
+
+/// `text` as it's typed with accented letters turned off: "café" is "cafe". The user's own words keep theirs.
+priv fn typed_plain(text: str, rules: [Replacement]) -> str {
+    if text.is_ascii() { return text.clone() }
+    let out = std.text.with_capacity(text.len())
+    let i: u64 = 0
+    let inside = false
+    while i < text.len() {
+        let own = if inside { 0 } else { own_word(text, i, rules) }
+        if own > 0 {
+            out.push(text[i..(i + own)])
+            i += own
+            inside = true
+            continue
+        }
+        let ch = std.text.decode_char(text, i)
+        let len = std.num.max(ch.len, 1)
+        let code: u32 = ch.c
+        // An accent can also be a character of its own, after its letter.
+        let loose = code >= 0x300 && code < 0x370 && out.len() > 0 && sv_is_alpha(out.byte(out.len() - 1))
+        if !loose {
+            let plain = plain_letter(code)
+            if plain.len() > 0 { out.push(plain) } else { out.push(text[i..(i + len)]) }
+            inside = std.text.is_alphabetic(ch.c)
+        }
+        i += len
+    }
+    out
+}
+
+/// Whether `plain` after the word `before` is the one with accents: "his resume", not "please resume".
+priv fn accents_fit(plain: str, before: str) -> bool {
+    if plain == "expose" { return before == "an" }
+    plain != "resume" || polish_in(" a my your his her their our ", before)
+}
+
+/// Whether a word can end at `at`. The first part of "cafe.com" or "naive_bayes" isn't one.
+priv fn typed_word_ends(text: str, at: u64) -> bool {
+    if at >= text.len() { return true }
+    let b = text.byte(at)
+    if b == '_' || b == '/' || b == '@' || sv_is_digit(b) || (b == '.' && at + 1 < text.len() && known_word_byte(text.byte(at + 1))) { return false }
+    !std.text.is_alphabetic(std.text.decode_char(text, at).c)
+}
+
+/// The word or phrase from `words` that `text` has at `at` without its accents: how long it is there, and how
+/// it's spelled. `first` in a sentence it may have a capital. Elsewhere one means a name: "Hard Rock Cafe".
+priv fn accented_at(text: str, at: u64, words: [(str, str)], before: str, first: bool) -> Option<(u64, str)> {
+    for (plain, accented) in words {
+        let end = at + plain.len()
+        if end > text.len() || !text.is_char_boundary(end) { continue }
+        let said = text[at..end]
+        let capital = first && sv_is_upper(said.byte(0)) && said[1..said.len()] == plain[1..plain.len()] && std.text.eq_fold(said, plain)
+        if (said != plain && !capital) || !accents_fit(plain, before) { continue }
+        let many = end < text.len() && text.byte(end) == 's'
+        if !typed_word_ends(text, if many { end + 1 } else { end }) { continue }
+        if !capital { return .Some((plain.len(), accented.clone())) }
+        let letter = std.text.decode_char(accented, 0).len
+        return .Some((plain.len(), "${std.text.upper(accented[0..letter])}${accented[letter..accented.len()]}"))
+    }
+    .None
+}
+
+/// `text` as it's typed with accented letters turned on: "cafe" is "café". The user's own words stay as they are.
+priv fn typed_accented(text: str, rules: [Replacement]) -> str {
+    let words: Vec<(str, str)> = []
+    for w in ACCENTED_WORDS.split("|") { words.push((typed_plain(w, []), w.clone())) }
+    let out = std.text.with_capacity(text.len() + 16)
+    let (i, copied): (u64, u64) = (0, 0)
+    let first = true
+    let before = ""
+    while i < text.len() {
+        let ch = std.text.decode_char(text, i)
+        if !std.text.is_alphabetic(ch.c) {
+            let b = text.byte(i)
+            if b == '.' || b == '!' || b == '?' || b == '\n' { first = true }
+            i += std.num.max(ch.len, 1)
+            continue
+        }
+        let start = i
+        let last = if i > 0 { text.byte(i - 1) } else { ' ' }
+        let joined = last == '.' || last == '_' || last == '/' || last == '\\' || last == '@' || sv_is_digit(last)
+        if !joined && own_word(text, i, rules) == 0 && accented_at(text, i, words.view_of(), before, first) is .Some((len, accented)) {
+            out.push(text[copied..i])
+            out.push(accented)
+            i += len
+            copied = i
+        }
+        while i < text.len() && std.text.is_alphabetic(std.text.decode_char(text, i).c) { i += std.num.max(std.text.decode_char(text, i).len, 1) }
+        before = std.text.lower(text[start..i])
+        first = false
+    }
+    out.push(text[copied..text.len()])
+    out
+}
+
+/// `word` in lowercase and without accents: "Café" is "cafe".
+priv fn plain_letters(word: str) -> str { std.text.lower(typed_plain(word, [])) }

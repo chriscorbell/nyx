@@ -23,6 +23,7 @@ priv enum ExtraSettingsAction {
     ToggleContinuation
     ToggleScreenVocab
     ToggleAskWords
+    ToggleAccents
     ToggleAppModes
     ToggleShortcutsPaused
     ToggleCapsLockDictation
@@ -38,7 +39,7 @@ priv enum ExtraSettingsAction {
 
 @budget(max_heap_allocs: 0)
 priv fn extra_settings_output_switch_count() -> u64 {
-    if host_ax_context_supported() { 5 } else { 2 }
+    if host_ax_context_supported() { 6 } else { 3 }
 }
 
 /// Switch `i` of the Output card, below its first row (what happens to finished text).
@@ -55,14 +56,16 @@ priv fn extra_settings_output_switch_action(i: u64) -> Option<ExtraSettingsActio
             0 => .Some(.ToggleContinuation)
             1 => .Some(.ToggleScreenVocab)
             2 => .Some(.ToggleAskWords)
-            3 => .Some(.ToggleAppModes)
-            4 => .Some(.ToggleShortcutsPaused)
+            3 => .Some(.ToggleAccents)
+            4 => .Some(.ToggleAppModes)
+            5 => .Some(.ToggleShortcutsPaused)
             _ => .None
         }
     }
     match i {
-        0 => .Some(.ToggleAppModes)
-        1 => .Some(.ToggleShortcutsPaused)
+        0 => .Some(.ToggleAccents)
+        1 => .Some(.ToggleAppModes)
+        2 => .Some(.ToggleShortcutsPaused)
         _ => .None
     }
 }
@@ -319,6 +322,7 @@ priv fn draw_extra_settings(
             .Some(.ToggleContinuation) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "text.append", "Smart continuation", "Match spacing and capitalization at the cursor", anim.continuation, ptr, pal)
             .Some(.ToggleScreenVocab) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "eye", "Names on screen", "Read the window you're typing in to spell its names right", anim.screen_vocab, ptr, pal)
             .Some(.ToggleAskWords) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "pencil", "Learn from fixes", "When you correct a word, ask whether to remember it", anim.ask_words, ptr, pal)
+            .Some(.ToggleAccents) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "textformat", "Accented letters", "Type café and naïve instead of cafe and naive", anim.accents, ptr, pal)
             .Some(.ToggleAppModes) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "slider.horizontal.3", "App-specific modes", "Switch writing style automatically by active app", anim.app_modes, ptr, pal)
             .Some(.ToggleShortcutsPaused) => sex_draw_toggle_row(mut fb, mut tb, row, clip, "pause.circle", "Pause shortcuts", "Temporarily ignore all dictation shortcuts", anim.shortcuts_paused, ptr, pal)
             _ => {}

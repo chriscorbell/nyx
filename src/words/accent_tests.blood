@@ -4,8 +4,11 @@ namespace hex
 
 test "accents: a word counts as its plain letters" {
     assert plain_letters("Café ÉLODIE, naïve £5—日本") == "cafe elodie, naive £5—日本"
-    assert sound_flat("José's") == "joses" && sound_flat("£40") == "40" && sound_flat("—") == "" && sound_flat("Straße 5") == "strase5"
+    assert sound_flat("José's") == "joses" && sound_flat("£40") == "40" && sound_flat("—") == "" && sound_flat("Straße 5") == "strasse5"
     assert sound_key("José") == sound_key("Jose") && sound_key("日本") == ""
+    assert sound_flat("Żółw") == "zolw" && sound_flat("Đồng") == "dong" && sound_flat("e\u{301}lan") == "elan"
+    // Dropping only the letters without a plain one would make this "ow".
+    assert sound_flat("Яow") == ""
     assert known_is_plain("Naïve")
     assert !known_is_plain("Élodie")
 }
@@ -24,6 +27,30 @@ test "accents: names keep theirs, and ordinary words stay as they were heard" {
     assert known_swap("Ask the élan team, élan.", doubt("élan", "Elan")) == "Ask the Elan team, Elan."
 }
 
+test "accents: a name with letters from another alphabet never replaces a short word" {
+    let words = ["Żółw", "Łódź", "Őr", "Яow", "日本od"]
+    for heard in ["I said Ow when it hit me", "We met Od in the park", "Take the R train"] {
+        assert known_words(heard, [], words).text == heard
+        for w in words { assert known_words(heard, [rule(w, w)], []).text == heard }
+    }
+}
+
+test "accents: turned off, only the user's own words keep them" {
+    let rules = [rule("José", "José"), rule("sao paulo", "São Paulo"), rule("cafe", "Cafe")]
+    let cases = [
+        ("Plain text stays.", "Plain text stays."),
+        ("A naïve café résumé, cost: £40 — “déjà vu”", "A naive cafe resume, cost: £40 — “deja vu”"),
+        ("José's café in São Paulo", "José's cafe in São Paulo"),
+        ("“José” met Joséphine and JOSÉ", "“José” met Josephine and JOSÉ"),
+        ("Ærøskøbing, Œuvre, Straße, İzmir, Łódź, phở", "Aeroskobing, Oeuvre, Strasse, Izmir, Lodz, pho"),
+        ("e\u{301}lan 日本 😀 ½ e", "elan 日本 😀 ½ e"),
+    ]
+    for (text, want) in cases {
+        let got = typed_plain(text, rules)
+        assert got == want && typed_plain(got, rules) == want
+    }
+}
+
 test "accents: no letter or sign stops the steps between hearing and pasting" {
     let rules: Vec<Replacement> = [rule("jose", "José"), rule("é", "è"), rule("£", "pounds"), rule("日本", "Japan")]
     let last = "Élan costs £5 — José's café"
@@ -40,7 +67,42 @@ test "accents: no letter or sign stops the steps between hearing and pasting" {
             if text != odd { assert polish_check(text, text, false).len() == 0 }
             assert polish_tidy(last, text).len() > 0
             let _ = word_fixes(last, text)
+            assert typed_plain(text, rules.view_of()).len() > 0 && typed_accented(text, rules.view_of()).len() > 0
             assert summary_unsupported(text, text) == ""
+        }
+    }
+}
+
+test "accents: turned on, common words get theirs and look-alikes don't" {
+    let rules = [rule("cliche", "Cliche"), rule("José", "José")]
+    let cases = [
+        ("We met Jose at the cafe, and he was naive.", "We met Jose at the café, and he was naïve."),
+        ("Eclairs! Cafes: “decor”, the cafe's facade, a cafe-style entree", "Éclairs! Cafés: “décor”, the café's façade, a café-style entrée"),
+        ("Deja vu. We ate creme brulee a la carte.", "Déjà vu. We ate crème brûlée à la carte."),
+        ("Send me your resume, and his resumes", "Send me your résumé, and his résumés"),
+        ("Please resume. The resume button exposes it, an expose", "Please resume. The resume button exposes it, an exposé"),
+        ("The Hard Rock Cafe, cafe.com, naive_bayes, src/decor, me@cafe, CAFE, cafes1", "The Hard Rock Cafe, cafe.com, naive_bayes, src/decor, me@cafe, CAFE, cafes1"),
+        ("José's café has a cliche rose, a pate and a lame 日本 cafe", "José's café has a cliche rose, a pate and a lame 日本 café"),
+    ]
+    for (text, want) in cases {
+        let got = typed_accented(text, rules)
+        assert got == want && typed_accented(got, rules) == want
+    }
+}
+
+test "accents: a dictation is pasted without them unless the switch is on" {
+    assert !(SettingsSnap {}).accented_letters && validate_setting_kv("accented_letters", "on") == .Ok("1")
+    for (on, want) in [(false, "Ask José for a cafe menu."), (true, "Ask José for a café menu.")] {
+        for heard in ["Ask José for a café menu.", "Ask José for a cafe menu."] {
+            // What the speech model heard, and what the writing model made of it.
+            for formatted in [false, true] {
+                let m = DictationMachine.new(DictationConfig.default())
+                m.set_replacements([rule("José", "José")])
+                m.accented_letters = on
+                m.formatted = formatted
+                let pending = prepare_transcript(m, heard, 1000, false)
+                assert pending.text == want && pending.raw == heard
+            }
         }
     }
 }

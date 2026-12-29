@@ -86,6 +86,8 @@ priv struct LiveSettings {
     hex_import_available: bool = false
     screen_vocab_enabled: bool = true
     ask_words_enabled: bool = true
+    /// Whether "café" is typed with its accent. The user's own words always keep theirs.
+    accented_letters: bool = false
     app_modes_enabled: bool = true
     typing_wpm: u32 = DEFAULT_TYPING_WPM
     paste_mode: PasteMode = PasteMode.Paste
@@ -323,6 +325,7 @@ priv fn load_live_startup_settings(
         paste_mode: PasteMode.from_slug(load_text_setting(mut db, PASTE_MODE_KEY) ?? "") ?? PasteMode.Paste,
         screen_vocab_enabled: load_bool_setting(mut db, "screen_vocab_enabled", true),
         ask_words_enabled: load_bool_setting(mut db, "ask_words_enabled", true),
+        accented_letters: load_bool_setting(mut db, "accented_letters", false),
         app_modes_enabled: load_bool_setting(mut db, "app_modes_enabled", true),
         typing_wpm: load_typing_wpm(mut db),
     }
@@ -388,6 +391,7 @@ priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
     else if key == "show_menu_bar_icon" { .Some(ls.show_menu_bar_icon) }
     else if key == "screen_vocab_enabled" { .Some(ls.screen_vocab_enabled) }
     else if key == "ask_words_enabled" { .Some(ls.ask_words_enabled) }
+    else if key == "accented_letters" { .Some(ls.accented_letters) }
     else if key == "app_modes_enabled" { .Some(ls.app_modes_enabled) }
     else { .None }
 }
@@ -404,6 +408,7 @@ priv fn apply_live_bool_setting(mut ls: LiveSettings, key: str, enabled: bool) -
     else if key == "save_audio" { ls.save_audio_enabled = enabled }
     else if key == "screen_vocab_enabled" { ls.screen_vocab_enabled = enabled }
     else if key == "ask_words_enabled" { ls.ask_words_enabled = enabled }
+    else if key == "accented_letters" { ls.accented_letters = enabled }
     else if key == "app_modes_enabled" { ls.app_modes_enabled = enabled }
     else { return false }
     true
