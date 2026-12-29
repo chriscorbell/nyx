@@ -1,0 +1,72 @@
+/// Tests for amounts of money that were heard again: which ones lose their sign, and what is left alone.
+namespace hex_asr
+
+/// A first hearing with a word every 400 ms.
+priv fn heard_with_times(text: str) -> OfflineOutput {
+    let words: Vec<Word> = []
+    let at: i64 = 400
+    for w in std.text.split_whitespace(text) {
+        words.push(Word { t0_ms: at, t1_ms: at + 80, text: w.clone() })
+        at += 400
+    }
+    let segments: Vec<Segment> = [Segment { t0_ms: 400, t1_ms: at, text: text.clone() }]
+    OfflineOutput { text: text.clone(), timings: .Some(Timings { kind: .Word, segments, words }) }
+}
+
+/// What comes of `first` when the pieces heard after it are `pieces`, and how often the engine ran.
+priv fn checked(first: str, pieces: [str]) -> (OfflineOutput, u64) {
+    let st = std.sync.Shared.new_mutex(new_fake_state())
+    std.sync.Shared.with_mutex(st) { mut f =>
+        f.offline_script.push(heard_with_times(first))
+        for p in pieces { f.offline_script.push(OfflineOutput { text: p.clone(), timings: .None }) }
+    }
+    let gates = std.sync.Shared.new(new_fake_gates())
+    let pcm: Vec<f32> = Vec.filled(16_000 * 8, 0.1)
+    let params = RunParams { language: "", timed: true, vocab_mode: .Skip, vocab: PackedVocab.empty() }
+    let out = provide { FakeEngine(st.share(), gates.share()) } { transcribe_checked(1, pcm.view_of(), params, true) }
+    let runs = std.sync.Shared.with_mutex(st) { mut f => f.seen_offline_pcm.len() }
+    std.sync.Shared.release_mutex(move st)
+    std.sync.Shared.release(move gates)
+    match move out {
+        .Ok(o) => (o, runs)
+        _ => (OfflineOutput { text: "failed", timings: .None }, runs)
+    }
+}
+
+test "money: a time after a price loses its sign, in the text and in the word times" {
+    let (out, runs) = checked("It costs $$40 and we open at $$9.", ["dollars and we open at nine"])
+    assert out.text == "It costs $$40 and we open at 9." && runs == 2
+    let tm = out.timings ?? Timings { kind: .None }
+    assert tm.words[2].text == "$$40" && tm.words[7].text == "9."
+    assert tm.segments[0].text == "It costs $$40 and we open at 9."
+}
+
+test "money: prices keep their sign, and one amount is never heard again" {
+    let (kept, runs) = checked("Lunch is $$12, coffee is $$4 and parking is $$1,200.", ["coffee is $$4 and parking", "parking is 1,200 dollars"])
+    assert kept.text == "Lunch is $$12, coffee is $$4 and parking is $$1,200." && runs == 3
+    let (single, once) = checked("It costs $$40 and it's nice.", [])
+    assert single.text == "It costs $$40 and it's nice." && once == 1
+}
+
+test "money: a piece that comes back without the number is tried from elsewhere, then left alone" {
+    let (found, runs) = checked("Give me $$5 at $$5", ["", "at five"])
+    assert found.text == "Give me $$5 at 5" && runs == 3
+    let (lost, tries) = checked("Give me $$5 at $$5", ["", "me", "at"])
+    assert lost.text == "Give me $$5 at $$5" && tries == 4
+}
+
+test "money: other currencies, thousands that were made up, and numbers written out" {
+    let (pounds, _) = checked("It was £40 and we left at £9, not €3.50!", ["we left at 9 not", "not 3.50"])
+    assert pounds.text == "It was £40 and we left at 9, not 3.50!"
+    let (four, _) = checked("It cost $$2,000 and I finished at about $$4,000", ["finished at about four"])
+    assert four.text == "It cost $$2,000 and I finished at about 4"
+    assert heard_amount("about four thousand", "4,000") is .Missing
+    assert heard_amount("only eight bucks", "8") is .Money && heard_amount("the room from 2 to 5", "5") is .Plain { .. }
+    assert number_end("9.", 0) == 1 && number_end("4,000 and", 0) == 5 && number_end("9.50", 0) == 4
+}
+
+test "money: after an amount like \"$$2 million\" the next one is heard from the word behind it" {
+    let tm = heard_with_times("It was $$2 million and the call is at $$9").timings ?? Timings { kind: .None }
+    assert money_from(tm.words.view_of(), 9, 2) == 4
+    assert money_from(tm.words.view_of(), 3, 2) == 3
+}

@@ -416,7 +416,7 @@ priv fn run_active_job(
             let timed = job.kind is .OfflineTimed
             AsrEngine.stream_reset(handle)
             let params = snapshot_run_params(state, slot.caps.vocab_support, false, timed)
-            let outcome = AsrEngine.transcribe(handle, job.pcm.view_of(), params)
+            let outcome = transcribe_checked(handle, job.pcm.view_of(), params, slot.caps.vocab_support is .Parakeet)
             let us = elapsed_us_between(t0, std.sys.Clock.now())
             if !job_cancelled_sig(sig, false, job.job_id) {
                 match move outcome {

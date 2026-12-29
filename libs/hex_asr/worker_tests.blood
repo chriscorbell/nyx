@@ -73,6 +73,8 @@ priv struct FakeState {
     offline_error: Option<str>
     offline_abort: bool
     offline_timings: Option<Timings>
+    /// Answers for the next offline runs, in order. Empty for the usual one.
+    offline_script: Vec<OfflineOutput>
     feed_changed: bool
     feed_error: Option<str>
     finish_error: Option<str>
@@ -107,6 +109,7 @@ priv fn new_fake_state() -> FakeState {
         offline_error: .None,
         offline_abort: false,
         offline_timings: .None,
+        offline_script: [],
         feed_changed: true,
         feed_error: .None,
         finish_error: .None,
@@ -211,6 +214,8 @@ priv layer FakeEngine(
                 OfflineOutcome.Aborted
             } else if f.offline_error is .Some(msg) {
                 OfflineOutcome.Err(msg.clone())
+            } else if f.offline_script.len() > 0 {
+                OfflineOutcome.Ok(f.offline_script.remove(0) ?? OfflineOutput { text: "", timings: .None })
             } else {
                 let tm: Option<Timings> = if params.timed { f.offline_timings.clone() } else { .None }
                 OfflineOutcome.Ok(OfflineOutput { text: "off:${pcm.len()}", timings: move tm })
