@@ -6,10 +6,10 @@
 
 The app doesn't trust this folder. On macOS it only installs a download that is signed the way the installed
 app is. On Windows and Linux it goes by the signature `tools/update_key` left next to the file, in FILE.sig,
-which the feed passes on. release-feed.yml publishes the folder, and `python3 -m http.server --bind 127.0.0.1`
-is enough to try an update locally.
+which the feed passes on. `scripts/release.sh publish` makes the live feed with it, and to try an update locally,
+`python3 -m http.server --bind 127.0.0.1` is enough.
 
-Usage: release-feed.py --version 0.2.0 --out DIR [--base-path /nyx] [--published-at 2026-01-31T12:00:00Z] FILE...
+Usage: release-feed.py --version 0.2.0 --out DIR [--base-path /nyx] FILE...
 """
 
 import argparse
@@ -39,7 +39,6 @@ def main() -> None:
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", required=True, type=pathlib.Path)
     parser.add_argument("--base-path", default="/nyx", help="path of the site the feed is served from")
-    parser.add_argument("--published-at", help="UTC time, now by default")
     parser.add_argument("files", nargs="+", type=pathlib.Path, metavar="FILE")
     args = parser.parse_args()
 
@@ -70,15 +69,14 @@ def main() -> None:
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, folder / file.name)
 
-    now = datetime.datetime.now(datetime.timezone.utc)
-    published = datetime.datetime.fromisoformat(args.published_at.replace("Z", "+00:00")) if args.published_at else now
+    published = datetime.datetime.now(datetime.timezone.utc)
     manifest = {
         "schema": 1,
         "app": "nyx",
         "artifact": "desktop",
         "channel": "beta",
         "sequence": int(published.timestamp()),
-        "published_at": published.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "published_at": published.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "release": {
             "version": args.version,
             "rollout_percent": 100,
