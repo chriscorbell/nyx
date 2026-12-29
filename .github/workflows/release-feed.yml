@@ -38,8 +38,8 @@ jobs:
           read -r tag published < <(gh release list --exclude-drafts --limit 1 --json tagName,publishedAt --jq '.[0] | "\(.tagName) \(.publishedAt)"')
           version="${tag#v}"
           gh release download "$tag" --pattern "Nyx-$version-macos-arm64.zip" --dir "$RUNNER_TEMP/download"
-          python3 scripts/release-feed.py --version "$version" --published-at "$published" \
-            --zip "$RUNNER_TEMP/download/Nyx-$version-macos-arm64.zip" --out "$RUNNER_TEMP/site"
+          python3 scripts/release-feed.py --version "$version" --published-at "$published" --out "$RUNNER_TEMP/site" \
+            "$RUNNER_TEMP/download/Nyx-$version-macos-arm64.zip"
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 

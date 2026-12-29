@@ -1,0 +1,119 @@
+/// Which update a copy of Nyx takes: only one for its own kind of install, newer, and signed with the key
+/// it carries.
+namespace hex
+
+priv const TEST_KEY: str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"
+
+/// The same download that `tools/update_key/main_tests.blood` signs, with the same signature.
+priv fn test_offer() -> UpdateOffer {
+    UpdateOffer {
+        target: "linux-x64-deb", version: "0.2.0", size: 20,
+        sha256: "ad25bc0f144b930b9468833a0c80eaf41212e76ec10e170d7a7e16b6acff4078",
+        signature: "ff93bccfa3d984c2acea145c758e5cbb4b2f5acae6685c6cfa2f7f6a6a22436993d2bbdb83930d11151a4b5b9d2a22d9f555c2f30d068c1aec8fcc1c5adb1808",
+    }
+}
+
+priv fn test_feed(o: UpdateOffer) -> str {
+    let file = "Nyx-${o.version}-linux-x64.deb"
+    "{\"schema\":1,\"app\":\"nyx\",\"artifact\":\"desktop\",\"channel\":\"beta\",\"sequence\":1800000000,\"published_at\":\"2027-01-15T08:00:00Z\",\"release\":{\"version\":\"${o.version}\",\"rollout_percent\":100,\"targets\":{\"macos-arm64\":{\"url\":\"/nyx/nyx/files/${o.sha256}/Nyx-${o.version}-macos-arm64.zip\",\"size\":30,\"sha256\":\"${o.sha256}\"},\"${o.target}\":{\"url\":\"/nyx/nyx/files/${o.sha256}/${file}\",\"size\":${o.size},\"sha256\":\"${o.sha256}\",\"signature\":\"${o.signature}\"}},\"distributions\":[]}}"
+}
+
+priv fn test_install(version: str, target: str) -> release.Install {
+    release.Install { version: version.clone(), target: target.clone(), distribution: "direct", rollout_bucket: 0 }
+}
+
+test "an update needs Nyx's signature on exactly this file" {
+    assert update_may_install(test_offer(), TEST_KEY, "0.1.0")
+    assert update_may_install(test_offer(), "${TEST_KEY}\n", "0.2.0-beta.4")
+    assert !update_may_install(test_offer(), TEST_KEY, "0.2.0") && !update_may_install(test_offer(), TEST_KEY, "0.3.0")
+    assert !update_may_install(test_offer(), "", "0.1.0") && !update_may_install(test_offer(), "00${TEST_KEY[2..64]}", "0.1.0")
+
+    let changed: Vec<UpdateOffer> = [test_offer(), test_offer(), test_offer(), test_offer(), test_offer(), test_offer()]
+    changed[0].target = "linux-x64-rpm"
+    changed[1].version = "0.2.1"
+    changed[2].size = 21
+    changed[3].sha256 = "00${changed[3].sha256[2..64]}"
+    changed[4].signature = "00${changed[4].signature[2..128]}"
+    changed[5].signature = ""
+    for o in changed { assert !update_may_install(o, TEST_KEY, "0.1.0") }
+}
+
+test "the feed offers the download for this kind of install" {
+    let feed = test_feed(test_offer())
+    let .Offer(o) = update_find(feed, "/nyx", test_install("0.1.0", "linux-x64-deb"), TEST_KEY) else {
+        assert false
+        return
+    }
+    assert o.version == "0.2.0" && o.size == 20 && o.url == "/nyx/nyx/files/${o.sha256}/Nyx-0.2.0-linux-x64.deb"
+    assert update_find(feed, "/nyx", test_install("0.2.0", "linux-x64-deb"), TEST_KEY) is .Current
+    assert update_find(feed, "/nyx", test_install("0.3.0", "linux-x64-deb"), TEST_KEY) is .Current
+    // The feed has nothing for this one, or something it didn't get from us.
+    assert !(update_find(feed, "/nyx", test_install("0.1.0", "linux-x64-rpm"), TEST_KEY) is .Offer)
+    assert !(update_find(feed, "/nyx", test_install("0.1.0", "macos-arm64"), TEST_KEY) is .Offer)
+    let forged = test_offer()
+    forged.size = 21
+    assert update_find(test_feed(forged), "/nyx", test_install("0.1.0", "linux-x64-deb"), TEST_KEY) is .Refused
+    assert update_find("not a feed", "/nyx", test_install("0.1.0", "linux-x64-deb"), TEST_KEY) is .Refused
+}
+
+test "only a copy that was installed looks for updates" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("nyx-here-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        std.sys.write_text("${dir}/${UPDATE_FEED_FILE}", "${UPDATER_BASE_URL}\n")?
+        std.sys.write_text("${dir}/${UPDATE_KEY_FILE}", "${TEST_KEY}\n")?
+        assert update_look_here(dir, "0.1.0") is .None
+        std.sys.write_text("${dir}/${UPDATE_PACKAGE_FILE}", "deb\n")?
+        let .Some(here) = update_look_here(dir, "0.1.0") else {
+            assert false
+            return
+        }
+        assert here.package is .Deb && here.version == "0.1.0" && here.feed == UPDATER_BASE_URL
+        assert update_look_here(dir, "dev") is .None && update_look_here("", "0.1.0") is .None
+        std.sys.write_text("${dir}/${UPDATE_FEED_FILE}", "https://example.com/nyx\n")?
+        assert update_look_here(dir, "0.1.0") is .None
+        std.sys.write_text("${dir}/${UPDATE_FEED_FILE}", "${UPDATER_BASE_URL}\n")?
+        std.sys.write_text("${dir}/${UPDATE_KEY_FILE}", "short\n")?
+        assert update_look_here(dir, "0.1.0") is .None
+    }
+}
+
+test "each kind of install has its own download and its own way in" {
+    let kinds: [(str, str, str); 5] = [
+        ("setup", "windows-x64", "windows-x64"), ("deb", "linux-x64", "linux-x64-deb"), ("rpm\n", "linux-arm64", "linux-arm64-rpm"),
+        ("arch", "linux-x64", "linux-x64-arch"), ("tar", "linux-x64", "linux-x64-tar"),
+    ]
+    for (said, system, target) in kinds {
+        let .Some(package) = update_package_of(said) else {
+            assert false
+            return
+        }
+        assert update_target(package, system) == target
+        assert update_install_command(package, "/run/x/nyx", false).is_empty() == !update_needs_admin(package)
+    }
+    assert update_package_of("snap") is .None && update_package_of("") is .None
+    assert update_install_command(.Rpm, "/run/x/nyx.rpm", false)[0] == "/usr/bin/dnf"
+    assert update_install_command(.Rpm, "/run/x/nyx.rpm", true)[0] == "/usr/bin/zypper"
+}
+
+test "what gets installed is a copy of the file that was signed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("nyx-copy-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let file = "${tmp.path()}/nyx.deb"
+        let safe = "${tmp.path()}/safe.deb"
+        std.sys.write_text(file, "not really a package")?
+        assert host_update_matches(test_offer(), file, .None)
+        assert host_update_matches(test_offer(), file, .Some(safe.clone()))
+        assert std.sys.Fs.read_text(safe)? == "not really a package"
+        // It never writes over a file that is already there.
+        assert !host_update_matches(test_offer(), file, .Some(safe.clone()))
+        for other in ["not really a packagE", "not really a package!", "not really", ""] {
+            std.sys.write_text(file, other)?
+            assert !host_update_matches(test_offer(), file, .None)
+        }
+        assert !host_update_matches(test_offer(), "${tmp.path()}/nothing", .None)
+        assert !host_update_matches(test_offer(), tmp.path(), .None)
+    }
+}

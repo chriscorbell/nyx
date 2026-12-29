@@ -380,8 +380,8 @@ priv fn parse_cli_args(args: Vec<str>) -> Result<CliOptions, str> {
                 i += 1
                 o.hist_query = args[i].clone()
             }
-        } else if a == "--internal-update-check" || a == "--internal-update-stage" {
-            o.run_updater_cli = if a == "--internal-update-stage" { 2u8 } else { 1u8 }
+        } else if a == "--internal-update-check" || a == "--internal-update-stage" || a == "--internal-update-install" {
+            o.run_updater_cli = if a == "--internal-update-check" { 1u8 } else if a == "--internal-update-stage" { 2u8 } else { 3u8 }
             let k = i + 1
             while k < args.len() {
                 o.updater_args.push(args[k].clone())
@@ -423,11 +423,10 @@ pub fn run_main() -> u8
         return 0u8
     }
     if opts.run_updater_cli > 0 {
-        if std.os.target_os() == 1u8 {
-            return cmd_updater_internal(opts.run_updater_cli == 2u8, opts.updater_args.view_of())
-        }
-        write_upd_line("ERROR\tIn-app updater is only supported on macOS")
-        return 1u8
+        let args = opts.updater_args.view_of()
+        if opts.run_updater_cli == 3u8 { return cmd_update_install(args) }
+        if std.os.target_os() == 1u8 { return cmd_updater_internal(opts.run_updater_cli == 2u8, args) }
+        return cmd_update_files(opts.run_updater_cli == 2u8, args)
     }
     if opts.polish_engine.len() == 2 { return cmd_polish_engine(opts.polish_engine[0], opts.polish_engine[1]) }
     if opts.summary_engine.len() == 4 { return cmd_summary_engine(opts.summary_engine[0], opts.summary_engine[1], opts.summary_engine[2], opts.summary_engine[3] == "names") }

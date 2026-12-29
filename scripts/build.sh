@@ -16,6 +16,7 @@ VERSION_OVERRIDE=""
 BUILD_NUMBER="1"
 ZIP_OUT=""
 UPDATE_FEED=""
+UPDATE_KEY="$ROOT/packaging/update-key.pub"
 HOST_OS="$(uname -s)"
 ARCH="arm64"
 if [ "$HOST_OS" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
@@ -40,9 +41,10 @@ while [ $# -gt 0 ]; do
     --build-number)       BUILD_NUMBER="${2:?--build-number requires a value}"; shift 2 ;;
     --zip)                ZIP_OUT="${2:?--zip requires a value}"; shift 2 ;;
     --update-feed)        UPDATE_FEED="${2:?--update-feed requires a URL}"; shift 2 ;;
+    --update-key)         UPDATE_KEY="${2:?--update-key requires a file}"; shift 2 ;;
     --arch)               ARCH="${2:?--arch requires arm64 or x86_64}"; shift 2 ;;
     *)
-      echo "usage: scripts/build.sh [--dev|--release|--cdylib] [--arch arm64|x86_64] [--fast|--skip-tests] [--unsigned] [--name NAME] [--id BUNDLE_ID] [--version VER] [--build-number N] [--update-feed URL] [--zip PATH]" >&2
+      echo "usage: scripts/build.sh [--dev|--release|--cdylib] [--arch arm64|x86_64] [--fast|--skip-tests] [--unsigned] [--name NAME] [--id BUNDLE_ID] [--version VER] [--build-number N] [--update-feed URL] [--update-key PUBLIC_KEY_FILE] [--zip PATH]" >&2
       exit 2
       ;;
   esac
@@ -67,6 +69,18 @@ sha256_file() {
   else
     shasum -a 256 "$1" | awk '{print $1}'
   fi
+}
+
+# Windows and Linux can't tell by themselves who made an update, so a build that looks for them carries the
+# public half of the key they're signed with (tools/update_key). macOS goes by the app's own signature.
+if [ -n "$UPDATE_FEED" ] && [ "$HOST_OS" != "Darwin" ]; then
+  grep -qxE '[0-9a-f]{64}' "$UPDATE_KEY" 2>/dev/null \
+    || { echo "build.sh: --update-feed needs the public update key, and $UPDATE_KEY has none" >&2; exit 1; }
+fi
+stage_update_files() {
+  [ -n "$UPDATE_FEED" ] || return 0
+  printf '%s\n' "$UPDATE_FEED" > "$1/update-feed"
+  cp -f "$UPDATE_KEY" "$1/update-key"
 }
 
 # Verifies libs/hex_host/vendor/transcribe/.sha256 so an unstamped or stale transcribe.cpp
@@ -558,6 +572,7 @@ if [ "$HOST_OS" = "Linux" ]; then
   if [ -n "$VERSION_OVERRIDE" ]; then
     printf '%s\n' "$VERSION_OVERRIDE" > "$LIN_RES/VERSION"
   fi
+  stage_update_files "$LIN_RES"
   find "$LIN_RES" -type d -exec chmod 0755 {} +
   find "$LIN_RES" -type f -exec chmod 0644 {} +
   echo "build.sh: staged Linux binary $STAGED_BIN, $DSP_OUT, and $LIN_RES"
@@ -683,6 +698,7 @@ if hex_is_windows; then
   cp -f "$ROOT/pkg/ui/win/shaders.hlsl" "$STAGE_DIR/resources/shaders/shaders.hlsl"
   cp -f "$ROOT/shaders/hex_hud.hlsl" "$ROOT/shaders/keycap.hlsl" "$ROOT/shaders/app_icon.hlsl" "$STAGE_DIR/resources/shaders/"
   cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE_DIR/resources/"
+  stage_update_files "$STAGE_DIR/resources"
 
   POLISH_ENGINE="$ROOT/.build/polish/engine"
   STAGED_POLISH="$STAGE_DIR/polish/engine"

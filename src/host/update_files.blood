@@ -1,0 +1,261 @@
+/// Fetches, checks and installs updates on Windows and Linux. What fits and what counts as ours is
+/// decided in `src/update_package.blood`.
+///
+/// Windows runs the new installer, which closes this Nyx and opens the new one. The Linux `.tar.gz` runs
+/// its own `install.sh`. A Linux package goes to the system's package manager, which needs root: `pkexec`
+/// asks for the password and starts `nyx --internal-update-install`. That one believes nothing it's told.
+/// It copies the file to where only root can write and checks the signature on that copy.
+///
+/// The helper process does everything but start the Windows installer. Helpers end together with the Nyx
+/// that started them on Windows, and so would anything they start.
+namespace hex
+
+priv const UPDATE_CHUNK: u64 = 1024 * 1024
+priv const UPDATE_FEED_MAX: u64 = 1024 * 1024
+/// Where the helper keeps the download, inside the updates folder.
+priv const UPDATE_NEW_DIR: str = "new"
+/// What `pkexec` exits with when the question was closed, and when the system said no or couldn't ask.
+priv const PKEXEC_DISMISSED: i32 = 126
+priv const PKEXEC_REFUSED: i32 = 127
+
+priv fn host_update_curl() -> str needs { std.sys.Env } {
+    if !std.os.windows() { return "curl" }
+    let windows = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    "${windows}\\System32\\curl.exe"
+}
+
+/// Downloads `url` to `path`. Plain HTTP is only for a feed on this computer, and may not lead away from it.
+priv fn host_update_fetch(url: str, path: str, max_bytes: u64) -> bool needs { std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.command(host_update_curl())
+    cmd.args = [
+        "--disable", "--silent", "--fail", "--user-agent", "nyx", "--connect-timeout", "30",
+        "--speed-limit", "1024", "--speed-time", "60", "--max-filesize", "${max_bytes}", "--output", path.clone(),
+    ]
+    let more: Vec<str> = if url.starts_with("https://") {
+        ["--proto", "=https", "--proto-redir", "=https", "--location", "--max-redirs", "5"]
+    } else {
+        ["--proto", "=http", "--max-redirs", "0"]
+    }
+    for a in more { cmd.args.push(a.clone()) }
+    cmd.args.push("--")
+    cmd.args.push(url.clone())
+    cmd.timeout_ns = 3_600_000_000_000
+    // Windows opens a console for a program that shares even one stream with Nyx.
+    cmd.stderr = .Null
+    host_update_run(cmd) == 0
+}
+
+/// What the program exited with, or -1 when it didn't start or didn't finish.
+priv fn host_update_run(cmd: std.sys.Command) -> i32 needs { std.sys.Process } {
+    let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return -1i32 }
+    if out.timed_out { return -1i32 }
+    match out.status {
+        .Code { code } => code.to_i32()
+        _ => -1i32
+    }
+}
+
+/// Whether the file is the one that was signed. With `copy_to` it's copied there on the way, so what was
+/// checked and what gets used are the same bytes even if someone changes the original.
+priv fn host_update_matches(o: UpdateOffer, path: str, copy_to: Option<str>) -> bool needs { std.sys.Fs } {
+    try {
+        let from = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move from)
+        if !(std.sys.Fs.stat_fd(from)?.kind is .File) { return false }
+        let to: Option<std.os.Fd> = if copy_to is .Some(p) { .Some(std.sys.Fs.open(p, .CreateNew)?) } else { .None }
+        defer { if move to is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
+        let hasher = std.crypto.Sha256.new()
+        let buf = std.bytes.Bytes.with_capacity(UPDATE_CHUNK)
+        let total: u64 = 0
+        loop {
+            buf.clear()
+            let n = std.sys.Fs.read_some_max(from, mut buf, UPDATE_CHUNK)?
+            if n == 0 { break }
+            total += n
+            if total > o.size { return false }
+            hasher.update(buf.view_of())
+            if to is .Some(fd) { std.sys.Fs.write_all(fd, buf.view_of())? }
+        }
+        let digest = hasher.finish()
+        let sum: [u8; 32] = [0u8; 32]
+        total == o.size && update_unhex(o.sha256, mut sum) && digest == sum
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// An empty folder that only this user can read.
+priv fn host_update_fresh_dir(dir: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.remove_tree(dir)) is .Err && (try std.sys.Fs.exists(dir)) == .Ok(true) { return false }
+    (try std.sys.Fs.create_dir_mode(dir, 448)) is .Ok
+}
+
+/// Starts the Windows installer that the helper checked, and doesn't wait for it: it closes this Nyx first.
+priv fn host_update_run_setup(scratch: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(path_join(path_join(scratch, UPDATE_NEW_DIR), update_file_name(.WindowsSetup)))
+    cmd.args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"]
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true,
+    }
+    let .Ok(child) = try std.sys.spawn_io(cmd, opts) else { return false }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        .Err(e) => {
+            let std.sys.IoDetachError { child: stuck, .. } = move e
+            stuck.abort()
+            false
+        }
+    }
+}
+
+/// Unpacks the download and lets it install itself over this copy. `install.sh` leaves the running Nyx
+/// alone, because it quits by itself when the new one is in place.
+priv fn host_update_run_tar(file: str, dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let unpack = std.sys.command("tar")
+    unpack.args = ["-xzf", file.clone(), "-C", dir.clone()]
+    unpack.timeout_ns = 120_000_000_000
+    if host_update_run(unpack) != 0 { return .Some("The update didn't unpack") }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return .Some("The update didn't unpack") }
+    for e in entries {
+        let script = "${dir}/${e.name}/install.sh"
+        if !((try std.sys.Fs.exists(script)) == .Ok(true)) { continue }
+        let install = std.sys.command("/bin/sh")
+        install.args = [script, "--update"]
+        install.timeout_ns = 120_000_000_000
+        return if host_update_run(install) == 0 { .None } else { .Some("The update couldn't be installed") }
+    }
+    .Some("The update has no installer")
+}
+
+/// Has the system's package manager install it, after asking for the password.
+priv fn host_update_ask_admin(o: UpdateOffer, file: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("pkexec")
+    cmd.args = [
+        "--disable-internal-agent", UPDATE_SYSTEM_EXE, "--internal-update-install",
+        file.clone(), o.target.clone(), o.version.clone(), "${o.size}", o.sha256.clone(), o.signature.clone(),
+    ]
+    cmd.timeout_ns = UPDATE_ADMIN_TIMEOUT_NS
+    let code = host_update_run(cmd)
+    if code == 0 { return .None }
+    if code == PKEXEC_DISMISSED { return .Some("Needs your password") }
+    if code == PKEXEC_REFUSED { return .Some("The system didn't allow it") }
+    .Some(if code < 0 { "Needs pkexec to install" } else { "The system couldn't install it" })
+}
+
+/// `nyx --internal-update-install FILE TARGET VERSION SIZE SHA256 SIGNATURE`, as root.
+priv fn cmd_update_install(args: [str]) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
+{
+    if args.len() != 6 { return 2 }
+    let here = update_look_here(UPDATE_SYSTEM_RESOURCES, update_read_small("${UPDATE_SYSTEM_RESOURCES}/VERSION")) ?? {
+        eprintln("nyx: this Nyx doesn't update itself")
+        return 2
+    }
+    let offer = UpdateOffer {
+        target: args[1].clone(), version: args[2].clone(), size: parse_u64_opt(args[3]) ?? 0,
+        sha256: args[4].clone(), signature: args[5].clone(),
+    }
+    if !update_needs_admin(here.package) || offer.target != update_target(here.package, release.current_target()) {
+        eprintln("nyx: this update is for another kind of install")
+        return 2
+    }
+    if !update_may_install(offer, here.public_key, here.version) {
+        eprintln("nyx: this isn't a newer version signed by Nyx")
+        return 2
+    }
+    let name = std.sys.Random.bytes(12) ?? return 1
+    let dir = "/run/nyx-update-${std.text.to_hex(name)}"
+    if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err {
+        eprintln("nyx: installing an update takes root")
+        return 1
+    }
+    defer { let _ = try std.sys.Fs.remove_tree(dir) }
+    let file = "${dir}/${update_file_name(here.package)}"
+    if !host_update_matches(offer, args[0], .Some(file.clone())) {
+        eprintln("nyx: the file isn't the one that was signed")
+        return 1
+    }
+    let has_zypper = (try std.sys.Fs.exists("/usr/bin/zypper")) == .Ok(true)
+    let words = update_install_command(here.package, file, has_zypper)
+    if words.is_empty() { return 1 }
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { cmd.args.push(words[i].clone()) }
+    cmd.env = .Some(["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LC_ALL=C.UTF-8", "DEBIAN_FRONTEND=noninteractive"])
+    cmd.stderr = .MergeStdout
+    cmd.timeout_ns = UPDATE_ADMIN_TIMEOUT_NS
+    let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return 1 }
+    if !out.timed_out && out.status is .Code { code: 0 } { return 0 }
+    eprintln("nyx: ${words[0]} could not install the update:\n${out.stdout}")
+    1
+}
+
+/// The background helper: `--internal-update-check` and `--internal-update-stage`, each with
+/// VERSION BUCKET RESOURCES SCRATCH. It speaks the lines `updater_parse_event` reads.
+priv fn cmd_update_files(is_stage: bool, args: [str]) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio }
+{
+    if args.len() != 4 {
+        write_upd_line("ERROR\tInvalid updater arguments")
+        return 2
+    }
+    let bucket = parse_u64_opt(args[1]) ?? 100
+    let here = update_look_here(args[2], args[0]) ?? {
+        write_upd_line("ERROR\tThis copy of Nyx doesn't update itself")
+        return 2
+    }
+    let base = release.parse_base_url(here.feed, true) ?? return 2
+    let dir = path_join(args[3], UPDATE_NEW_DIR)
+    if bucket >= 100 || !host_update_fresh_dir(dir) {
+        write_upd_line("ERROR\tCould not prepare updates folder")
+        return 1
+    }
+    let keep = false
+    defer { if !keep { let _ = try std.sys.Fs.remove_tree(dir) } }
+    let feed = path_join(dir, "feed.json")
+    if !host_update_fetch("${base.normalized}/${UPDATER_APP}/${UPDATER_ARTIFACT}/${UPDATER_CHANNEL}.json", feed, UPDATE_FEED_MAX) {
+        write_upd_line("ERROR\tCouldn't reach the update server")
+        return 1
+    }
+    let install = release.Install {
+        version: here.version.clone(), target: update_target(here.package, release.current_target()),
+        distribution: "direct", rollout_bucket: bucket.to_u8(),
+    }
+    let offer = match update_find(update_read_small(feed), base.path, install, here.public_key) {
+        .Current => {
+            write_upd_line("UP_TO_DATE")
+            return 0
+        }
+        .Refused { reason } => {
+            write_upd_line("ERROR\t${sanitize_upd_msg(reason)}")
+            return 1
+        }
+        .Offer(o) => o
+    }
+    if !is_stage {
+        write_upd_line("AVAILABLE\t${offer.version}")
+        return 0
+    }
+    let file = path_join(dir, update_file_name(here.package))
+    if !host_update_fetch("${base.origin}${offer.url}", file, offer.size) {
+        write_upd_line("ERROR\tThe download failed")
+        return 1
+    }
+    if !host_update_matches(offer, file, .None) {
+        write_upd_line("ERROR\tThe download is damaged")
+        return 1
+    }
+    write_upd_line("STAGED\t${offer.version}")
+    let said = try { std.sys.Stdio.read_all_bytes(64)? } catch { std.sys.IoError { .. } => std.bytes.Bytes.new() }
+    if ((try said.to_str()).ok() ?? "").trim() != "APPLY" { return 0 }
+    let failed: Option<str> = match here.package {
+        // It may have been waiting for days.
+        .WindowsSetup => if host_update_matches(offer, file, .None) { .None } else { .Some("The download is damaged") }
+        .Tar => host_update_run_tar(file, dir)
+        _ => host_update_ask_admin(offer, file)
+    }
+    if failed is .Some(why) {
+        write_upd_line("ERROR\t${why}")
+        return 1
+    }
+    keep = here.package is .WindowsSetup
+    write_upd_line("APPLIED\t${offer.version}")
+    0
+}

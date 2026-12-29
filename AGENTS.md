@@ -12,6 +12,8 @@ Native, local-only dictation and meeting notes written in **Blood**, for Macs wi
 - **Pick from upstream, don't merge it.** Bring over single changes that help, through `scripts/sync-upstream.sh --no-merge` and `git cherry-pick -m 1 upstream-nyx` as the roadmap describes. Never merge or pick from `upstream/blood` directly, because the script renames its tree first.
 - **Updates come only from Nyx's own feed**, and only to builds made by `scripts/release.sh`. Never point the updater at
   upstream's. An update must satisfy the installed app's signing requirement, so every release uses the same certificate.
+  On Windows and Linux it must be signed with Nyx's own key (`tools/update_key`), whose private half never goes into the
+  repository or onto GitHub. After a change to updating or an installer, run `scripts/update-test.sh`.
   See [docs/releasing.md](docs/releasing.md).
 
 ## Quick Start

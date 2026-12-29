@@ -3,6 +3,8 @@
 #
 #   ./install.sh            Install or update Nyx in ~/.local/lib/nyx, with an app menu entry and ~/.local/bin/nyx-dictation.
 #   ./install.sh --remove   Remove it again. Your transcripts, recordings and settings in ~/.nyx stay.
+#
+# Nyx runs it with --update after it has downloaded and checked a new version. It closes itself after that.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HOME/.local/lib/nyx"
@@ -21,7 +23,7 @@ close_nyx() {
 }
 
 case "${1:-}" in
-  "") ;;
+  ""|--update) ;;
   --remove)
     close_nyx
     rm -rf "$APP"
@@ -42,12 +44,18 @@ missing="$(ldd "$HERE/bin/nyx" "$HERE"/lib/nyx/polish/llama-server 2>&1 | sed -n
 if [ -n "$missing" ]; then fail "Nyx needs these libraries, and this computer doesn't have them:
 $missing"; fi
 
-close_nyx
+[ "${1:-}" = --update ] || close_nyx
 mkdir -p "$(dirname "$APP")" "$(dirname "$LINK")" "$DATA/applications" "$(dirname "$ICON")"
-rm -rf "$APP.new"
+rm -rf "$APP.new" "$APP.old"
 cp -R "$HERE" "$APP.new"
-rm -rf "$APP"
-mv "$APP.new" "$APP"
+# Only a copy installed this way can be updated this way.
+echo tar > "$APP.new/share/nyx/package"
+if [ -d "$APP" ]; then mv "$APP" "$APP.old"; fi
+if ! mv "$APP.new" "$APP"; then
+  [ ! -d "$APP.old" ] || mv "$APP.old" "$APP"
+  fail "The new version couldn't be put in $APP."
+fi
+rm -rf "$APP.old"
 
 if [ ! -e "$LINK" ] || [ -L "$LINK" ]; then ln -sfn "$APP/bin/nyx" "$LINK"; fi
 cp "$APP/share/nyx/icons/ruby.png" "$ICON"

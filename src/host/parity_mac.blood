@@ -218,14 +218,15 @@ priv fn host_reset_accessibility(bundle_id: str) needs { std.sys.Process } {
     let _ = host_command_output("/usr/bin/tccutil", ["reset", "Accessibility", bundle_id.clone()])
 }
 
-/// Spawns the updater helper subprocess with a minimal clean environment and piped stdio.
+/// Spawns the updater helper subprocess with piped stdio. On the Mac its environment is minimal. Elsewhere
+/// it installs into the user's own folders and asks for a password on their desktop, so it needs theirs.
 priv fn host_spawn_updater_helper(exe_path: str, move args: Vec<str>) -> Option<std.sys.IoChild>
     needs { std.sys.Process }
 {
-    if std.os.target_os() != 1u8 || exe_path.is_empty() { return .None }
+    if exe_path.is_empty() { return .None }
     let cmd = std.sys.command(exe_path)
     cmd.args = move args
-    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"])
+    if std.os.target_os() == 1u8 { cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"]) }
     try {
         .Some(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
     } catch {
