@@ -349,7 +349,13 @@ priv fn meeting_retention_at(i: u64) -> MeetingRetention {
 
 @budget(max_heap_allocs: 0)
 priv fn meetings_is_setup_mode(st: HistoryUiState) -> bool {
-    !(st.meetings.subview is .Settings) && !st.meetings.settings.enabled && st.meetings.items.len() == 0 && (st.meetings.menu_state is .Idle)
+    !(st.meetings.subview is .Settings) && meetings_never_used(st) && (st.meetings.menu_state is .Idle)
+}
+
+/// Whether meetings are still to be set up: not turned on, and nothing recorded either.
+@budget(max_heap_allocs: 0)
+priv fn meetings_never_used(st: HistoryUiState) -> bool {
+    !st.meetings.settings.enabled && st.meetings.items.len() == 0
 }
 
 @budget(max_heap_allocs: 0)

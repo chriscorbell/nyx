@@ -54,17 +54,9 @@
 }
 @end
 
-static void apply_menu_symbol(NSMenuItem *mi, NSString * _Nullable symbol, NSString * _Nullable tint) {
-    if (!symbol || symbol.length == 0) { mi.image = nil; return; }
-    NSImage *img = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
-    if (!img) return;
-    if (tint && [tint isEqualToString:@"red"]) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithHierarchicalColor:[NSColor systemRedColor]];
-        NSImage *tinted = [img imageWithSymbolConfiguration:cfg];
-        if (tinted) { tinted.template = NO; mi.image = tinted; return; }
-    }
-    img.template = YES;
-    mi.image = img;
+// How to do the same without the menu, such as "hold Fn", which can't be a key equivalent.
+static void apply_menu_hint(NSMenuItem *mi, NSString *hint) {
+    mi.badge = [[NSMenuItemBadge alloc] initWithString:hint];
 }
 
 static NSMenuItem *make_item(HexStatusCtrl *ctrl, NSString *title, NSInteger tag,
@@ -91,16 +83,11 @@ static NSMenu *build_default_menu(HexStatusCtrl *ctrl) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:appName];
     menu.autoenablesItems = NO;
     menu.delegate = ctrl;
-    [menu addItem:make_item(ctrl, @"Toggle Dictation", 1, @"", 0, YES, NO)];
+    [menu addItem:make_item(ctrl, @"Start Dictation", 1, @"", 0, YES, NO)];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:make_item(ctrl, @"Paste Last Transcript", 5, @"V", NSEventModifierFlagOption | NSEventModifierFlagShift, YES, NO)];
-    [menu addItem:make_item(ctrl, @"Copy Last Transcript", 6, @"", 0, YES, NO)];
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:make_item(ctrl, @"History", 2, @"", 0, YES, NO)];
-    [menu addItem:make_item(ctrl, @"Vocabulary", 7, @"", 0, YES, NO)];
-    [menu addItem:make_item(ctrl, @"Appearance", 8, @"", 0, YES, NO)];
     [menu addItem:make_item(ctrl, @"Settings…", 3, @",", NSEventModifierFlagCommand, YES, NO)];
-    [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:make_item(ctrl, [@"Quit " stringByAppendingString:appName], 4, @"q", NSEventModifierFlagCommand, YES, NO)];
     return menu;
 }
@@ -274,8 +261,8 @@ uint64_t hex_mac_status_set_title(uint64_t handle, const uint8_t *title, uint64_
 // Declarative TSV menu protocol from pure Blood:
 //   S                                                                -> separator
 //   H\ttitle                                                         -> disabled status header
-//   I\ttag\tchecked\tenabled\tkey\tmods\ttitle[\tsym[\ttint]]        -> action item (mods: c/o/s, tint: ""|"red")
-//   B\ttitle[\tsym[\ttint]]                                          -> begin submenu
+//   I\ttag\tchecked\tenabled\tkey\tmods\ttitle[\thint]                -> action item (mods: c/o/s)
+//   B\ttitle                                                         -> begin submenu
 //   E                                                                -> end submenu
 uint64_t hex_mac_status_set_menu(uint64_t handle, const uint8_t *spec, uint64_t len) {
     if (!handle || !spec || len == 0 || memchr(spec, 0, (size_t)len) != NULL || ![NSThread isMainThread]) return 0;
@@ -298,7 +285,6 @@ uint64_t hex_mac_status_set_menu(uint64_t handle, const uint8_t *spec, uint64_t 
                 [cur addItem:make_item(ctrl, cols[1], 0, @"", 0, NO, NO)];
             } else if ([kind isEqualToString:@"B"] && cols.count >= 2) {
                 NSMenuItem *parent = [[NSMenuItem alloc] initWithTitle:cols[1] action:nil keyEquivalent:@""];
-                if (cols.count >= 3) apply_menu_symbol(parent, cols[2], cols.count >= 4 ? cols[3] : nil);
                 NSMenu *sub = [[NSMenu alloc] initWithTitle:cols[1]];
                 sub.autoenablesItems = NO;
                 parent.submenu = sub;
@@ -313,7 +299,7 @@ uint64_t hex_mac_status_set_menu(uint64_t handle, const uint8_t *spec, uint64_t 
                 if ([cols[5] containsString:@"o"]) mods |= NSEventModifierFlagOption;
                 if ([cols[5] containsString:@"s"]) mods |= NSEventModifierFlagShift;
                 NSMenuItem *mi = make_item(ctrl, cols[6], tag, cols[4], mods, [cols[3] isEqualToString:@"1"], [cols[2] isEqualToString:@"1"]);
-                if (cols.count >= 8) apply_menu_symbol(mi, cols[7], cols.count >= 9 ? cols[8] : nil);
+                if (cols.count >= 8 && cols[7].length > 0) apply_menu_hint(mi, cols[7]);
                 [cur addItem:mi];
             }
         }

@@ -383,6 +383,25 @@ pub fn HotkeyBinding.short_keys(b: HotkeyBinding) -> str {
     b.short_keys_for(KeycapPlatform.current())
 }
 
+/// The keys of a dictation shortcut in words where a sentence needs them: `"Right ⌥"`, `"⌘ + ⇧"`.
+priv fn HotkeyBinding.spoken_keys_for(b: HotkeyBinding, p: KeycapPlatform) -> str {
+    if b.key_code is .None {
+        if b.cmd is .Any && b.shift is .Any && b.opt is .Off && b.ctrl is .Off && !b.fn_key {
+            return "${p.cmd()} + ${p.shift()}"
+        }
+        if b.opt is .Both && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off && !b.fn_key {
+            return "${p.opt()} + ${p.opt()}"
+        }
+        if b.opt is .Right && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off && !b.fn_key {
+            return "Right ${p.opt()}"
+        }
+        if b.opt is .Left && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off && !b.fn_key {
+            return "Left ${p.opt()}"
+        }
+    }
+    b.short_keys_for(p)
+}
+
 /// Human-readable label shown in History and Settings for `p`.
 pub fn HotkeyBinding.label_for(b: HotkeyBinding, p: KeycapPlatform) -> str {
     let verb = match b.mode {
@@ -391,24 +410,19 @@ pub fn HotkeyBinding.label_for(b: HotkeyBinding, p: KeycapPlatform) -> str {
         HotkeyMode.HoldOrDoubleTap => "Hold / 2x"
         HotkeyMode.DoubleTap => "Double-tap"
     }
-    if b.key_code is .None {
-        if b.cmd is .Any && b.shift is .Any && b.opt is .Off && b.ctrl is .Off && !b.fn_key {
-            return "${verb} ${p.cmd()} + ${p.shift()} to dictate"
-        }
-        if b.fn_key && b.opt is .Off && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off {
-            return "${verb} Fn to dictate"
-        }
-        if b.opt is .Both && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off && !b.fn_key {
-            return "${verb} ${p.opt()} + ${p.opt()} to dictate"
-        }
-        if b.opt is .Right && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off && !b.fn_key {
-            return "${verb} Right ${p.opt()} to dictate"
-        }
-        if b.opt is .Left && b.cmd is .Off && b.ctrl is .Off && b.shift is .Off && !b.fn_key {
-            return "${verb} Left ${p.opt()} to dictate"
-        }
+    "${verb} ${b.spoken_keys_for(p)} to dictate"
+}
+
+/// The simplest way to dictate, short enough for beside a menu item: `"hold Fn"`. Nothing when the
+/// desktop doesn't say which keys it watches.
+pub fn HotkeyBinding.hint_for(b: HotkeyBinding, p: KeycapPlatform) -> str {
+    if b.key_code == .Some(KEY_DESKTOP) { return "" }
+    let verb = match b.mode {
+        HotkeyMode.Hold | HotkeyMode.HoldOrDoubleTap => "hold"
+        HotkeyMode.Tap => "tap"
+        HotkeyMode.DoubleTap => "double-tap"
     }
-    "${verb} ${b.short_keys_for(p)} to dictate"
+    "${verb} ${b.spoken_keys_for(p)}"
 }
 
 /// Human-readable label shown in History and Settings for the current platform.

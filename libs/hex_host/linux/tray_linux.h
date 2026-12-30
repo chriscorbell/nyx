@@ -59,5 +59,7 @@ void    hx_menu_free(HxMenu *menu);
 // Answers one call to the menu. Returns the reply to send, or NULL when it isn't a call the menu
 // knows. `clicked` gets the tag of an item the user chose.
 void   *hx_menu_answer(const HxDbusApi *db, const HxMenu *menu, uint32_t revision, void *msg, uint32_t *clicked);
+// The signal that says what every item looks like now. NULL when it can't be made.
+void   *hx_menu_changed(const HxDbusApi *db, const HxMenu *menu);
 
 #endif

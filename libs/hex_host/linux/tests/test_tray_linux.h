@@ -28,13 +28,13 @@ static bool menu_dbus_call(const char *dest, const char *method, const char *a1,
 // The menu a tray draws, and what comes back when something in it is clicked.
 static void check_tray_menu(uint64_t tray, const char *dest) {
     static const char spec[] =
-        "H\tReady\nS\nI\t1\t0\t1\t\t\tToggle Dictation\twaveform\n"
+        "H\tReady\nS\nI\t1\t0\t1\t\t\tStart Dictation\thold Right_Alt\n"
         "B\tMicrophone\nI\t301\t1\t1\t\t\tDesk_mic\nI\t302\t0\t1\t\t\tHeadset\nE\n"
         "I\t5\t0\t0\tv\tos\tPaste Last Dictation\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
     char buf[16384];
     assert(hex_mac_status_set_menu(tray, (const uint8_t *)spec, sizeof(spec) - 1) == 1u);
     assert(menu_dbus_call(dest, "GetLayout", "int32:0", "int32:-1", "array:string:", buf, sizeof(buf)));
-    assert(strstr(buf, "\"Ready\"") && strstr(buf, "\"Toggle Dictation\"") && strstr(buf, "\"separator\""));
+    assert(strstr(buf, "\"Ready\"") && strstr(buf, "\"Start Dictation (hold Right__Alt)\"") && strstr(buf, "\"separator\""));
     assert(strstr(buf, "\"Desk__mic\"") && strstr(buf, "\"checkmark\"") && strstr(buf, "\"submenu\""));
     // One level down has the submenu, but not what's in it.
     assert(menu_dbus_call(dest, "GetLayout", "int32:0", "int32:1", "array:string:", buf, sizeof(buf)));
@@ -48,6 +48,38 @@ static void check_tray_menu(uint64_t tray, const char *dest) {
     assert(hex_mac_status_poll(tray) == 0);
     assert(menu_dbus_call(dest, "Event", "int32:302", "string:clicked", "variant:int32:0", buf, sizeof(buf)));
     assert(hex_mac_status_poll(tray) == 302u && hex_mac_status_poll(tray) == 0);
+}
+
+// The id of the item whose label contains `label`, or 0. `buf` holds a printed GetGroupProperties.
+static int menu_id_of(const char *buf, const char *label) {
+    const char *at = strstr(buf, label), *id = NULL;
+    for (const char *p = buf; at && (p = strstr(p, "struct {")) != NULL && p < at; p++) id = strstr(p, "int32 ");
+    return id ? atoi(id + 6) : 0;
+}
+
+// A tray remembers items by id, so a line that comes and goes can't move the ids of the others.
+static void check_menu_ids(uint64_t tray, const char *dest) {
+    static const char idle[] =
+        "I\t1\t0\t1\t\t\tStart Dictation\nS\nB\tRecent\nI\t1000\t0\t1\t\t\tHello\nE\nS\n"
+        "B\tMicrophone\nI\t301\t1\t1\t\t\tDesk mic\nE\nI\t5\t0\t0\t\t\tPaste Last Dictation\n";
+    static const char busy[] =
+        "H\tRecording meeting\nS\nI\t1\t0\t1\t\t\tStart Dictation\nS\nB\tRecent\nI\t1000\t0\t1\t\t\tHello\nE\nS\n"
+        "B\tMicrophone\nI\t301\t0\t1\t\t\tDesk mic\nE\nI\t5\t0\t1\t\t\tPaste Last Dictation\n";
+    static const char *const rows[] = { "\"Start Dictation\"", "\"Recent\"", "\"Hello\"", "\"Microphone\"", "\"Paste Last Dictation\"" };
+    char before[16384], after[16384];
+    assert(hex_mac_status_set_menu(tray, (const uint8_t *)idle, sizeof(idle) - 1) == 1u);
+    assert(menu_dbus_call(dest, "GetGroupProperties", "array:int32:", "array:string:", NULL, before, sizeof(before)));
+    assert(hex_mac_status_set_menu(tray, (const uint8_t *)busy, sizeof(busy) - 1) == 1u);
+    assert(menu_dbus_call(dest, "GetGroupProperties", "array:int32:", "array:string:", NULL, after, sizeof(after)));
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        int id = menu_id_of(before, rows[i]);
+        assert(id != 0 && id == menu_id_of(after, rows[i]));
+    }
+    assert(menu_id_of(before, "\"Paste Last Dictation\"") == 5 && menu_id_of(before, "\"Recording meeting\"") == 0);
+    assert(strstr(before, "\"checkmark\"") && !strstr(after, "\"checkmark\""));
+    assert(menu_dbus_call(dest, "GetGroupProperties", "array:int32:301", "array:string:", NULL, after, sizeof(after)));
+    // A mark that's gone is said to be gone.
+    assert(strstr(after, "\"toggle-state\"") && strstr(after, "int32 0"));
 }
 
 static void test_sni_mode_mapping_and_dbus(void) {
@@ -136,6 +168,21 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(strstr(buf, "nyx-active-symbolic") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
     assert(strstr(buf, "IconThemePath") != NULL && strstr(buf, "/MenuBar") != NULL);
     check_tray_menu(tray, dest);
+    add_match(obs, "type='signal',interface='com.canonical.dbusmenu',path='/MenuBar'", &err);
+    assert(!err_is_set(&err));
+    conn_flush(obs);
+    check_menu_ids(tray, dest);
+    int layout = 0, props = 0;
+    for (int i = 0; i < 40 && (!layout || !props); i++) {
+        assert(conn_rw(obs, 50));
+        void *m;
+        while ((m = conn_pop(obs)) != NULL) {
+            layout += is_sig(m, "com.canonical.dbusmenu", "LayoutUpdated") != 0;
+            props += is_sig(m, "com.canonical.dbusmenu", "ItemsPropertiesUpdated") != 0;
+            msg_unref(m);
+        }
+    }
+    assert(layout > 0 && props > 0);
 
     // 1 -> 4 (Recording): same IconName, new Title -> only NewTitle fires.
     assert(hex_mac_status_set_mode(tray, 4u) == 1u);

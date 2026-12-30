@@ -5,16 +5,14 @@ priv struct LiveStatusState {
     last_spec: str = ""
     last_title: str = ""
     visible_applied: Option<bool> = .None
-    recording: bool = false
-    offer: bool = false
+    meeting: MenuMeeting = .Idle
     paused: bool = false
     last_timer_sec: Option<u64> = .None
     last_refresh_ns: u64 = 0
     recents_dirty: bool = false
     recent_texts: Vec<str> = []
-    model_names: Vec<str> = []
-    model_paths: Vec<str> = []
-    active_model_idx: Option<u64> = .None
+    model_count: u64 = 0
+    active_model: str = ""
     mic_names: Vec<str> = []
     mic_uids: Vec<str> = []
     active_mic_idx: Option<u64> = .None
@@ -27,7 +25,7 @@ pub fn LiveStatusState.new() -> LiveStatusState {
 
 /// Initializes Launch at Login at startup, reconciles async toggles once the worker finishes
 /// (even while the companion window is closed), and checks external System Settings changes every 30 s.
-priv fn reconcile_login_item(mut ls: LiveSettings, mut menu: LiveStatusState, mut hist: HistoryUiState, now_ns: u64) needs { hex_host.PasteHost } {
+priv fn reconcile_login_item(mut ls: LiveSettings, mut hist: HistoryUiState, now_ns: u64) needs { hex_host.PasteHost } {
     if !ls.login_init_done {
         ls.login_init_done = true
         ls.login_checked_ns = now_ns
@@ -36,7 +34,6 @@ priv fn reconcile_login_item(mut ls: LiveSettings, mut menu: LiveStatusState, mu
         let cur = raw == 1u64 || raw == 5u64
         if cur != ls.login_enabled {
             ls.login_enabled = cur
-            menu.last_refresh_ns = 0
             hist.dirty = true
         }
         return
@@ -49,7 +46,6 @@ priv fn reconcile_login_item(mut ls: LiveSettings, mut menu: LiveStatusState, mu
         let actual = raw == 1u64
         if actual != ls.login_enabled {
             ls.login_enabled = actual
-            menu.last_refresh_ns = 0
             hist.dirty = true
         }
         return
@@ -61,7 +57,6 @@ priv fn reconcile_login_item(mut ls: LiveSettings, mut menu: LiveStatusState, mu
             let actual = raw == 1u64
             if actual != ls.login_enabled {
                 ls.login_enabled = actual
-                menu.last_refresh_ns = 0
                 hist.dirty = true
             }
         }
@@ -107,7 +102,8 @@ priv fn sync_live_status_menu(
     // Never scan devices/FS/DB during active dictation or transcription frames.
     if mode is .Listening || mode is .Processing { return }
     let recording = meetings.menu_state is .Recording
-    let offer = meetings.active_offer is .Some && meetings.menu_state is .Idle
+    let meeting = menu_meeting(meetings.menu_state, meetings.active_offer is .Some)
+    let offer = meeting is .Offer
     let paused = ls.pause.is_suspended()
     let meeting_elapsed_ms: u64 = match meetings.menu_state {
         MeetingMenuState.Recording { started_at_ms, .. } => {
@@ -125,9 +121,7 @@ priv fn sync_live_status_menu(
     st.last_timer_sec = active_timer_sec
 
     let show_meeting_ind = recording && meetings.settings.show_recording_indicator && meetings.settings.menu_bar_timer
-    let changed = st.recording != recording
-        || st.offer != offer
-        || st.paused != paused
+    let changed = st.meeting != meeting || st.paused != paused
     if mode is .Hidden && (recording || offer || changed) {
         let indicator = if show_meeting_ind {
             MeetingIndicator.Recording
@@ -144,8 +138,7 @@ priv fn sync_live_status_menu(
         host_status_set_title(status, desired_title)
         st.last_title = move desired_title
     }
-    st.recording = recording
-    st.offer = offer
+    st.meeting = meeting
     st.paused = paused
     // Throttle filesystem/device scans to at most once per 30 s when idle; dictation saves only reload recents.
     let full_refresh = changed || st.last_refresh_ns == 0 || now_ns < st.last_refresh_ns || (now_ns - st.last_refresh_ns) >= 30_000_000_000
@@ -170,17 +163,11 @@ priv fn sync_live_status_menu(
     if full_refresh {
         st.last_refresh_ns = now_ns
         let models = discover_models_in(ls.model_path, live_hex_models_dir(ls), ls.nyx_home)
-        let model_names: Vec<str> = []
-        let model_paths: Vec<str> = []
-        let active_m: Option<u64> = .None
-        for i in 0..models.len() {
-            model_names.push(models[i].display_name.clone())
-            model_paths.push(models[i].path.clone())
-            if models[i].active { active_m = .Some(i) }
+        st.model_count = models.len()
+        st.active_model = ""
+        for m in models {
+            if m.active { st.active_model = m.display_name.clone() }
         }
-        st.model_names = move model_names
-        st.model_paths = move model_paths
-        st.active_model_idx = active_m
 
         let mics = host_audio_list_inputs()
         let mic_names: Vec<str> = []
@@ -216,8 +203,8 @@ priv fn sync_live_status_menu(
     } else {
         AsrReadyState.Failed
     }
-    let m_name = if st.active_model_idx is .Some(ai) && ai < st.model_names.len() {
-        st.model_names[ai].clone()
+    let m_name = if st.active_model.len() > 0 {
+        st.active_model.clone()
     } else if ls.model_label.len() > 0 {
         model_display_name(ls.model_label)
     } else {
@@ -230,10 +217,10 @@ priv fn sync_live_status_menu(
     } else {
         ""
     }
-    let hdr = if ls.secure_input_active || warming.len() > 0 {
-        build_status_header_line(mode, m_name, warming, ls.secure_input_active)
+    let ready_line = if ls.secure_input_active || warming.len() > 0 {
+        build_menu_notice(m_name, warming, ls.secure_input_active)
     } else if asr_state is .Failed {
-        if st.model_names.len() == 0 {
+        if st.model_count == 0 {
             "No speech model installed"
         } else if m_name.len() == 0 {
             "No speech model selected"
@@ -241,28 +228,26 @@ priv fn sync_live_status_menu(
             "Model unavailable"
         }
     } else {
-        build_status_header_line(mode, m_name, warming, ls.secure_input_active)
+        build_menu_notice(m_name, warming, ls.secure_input_active)
     }
-    let paused_line = if asr_state is .Failed || m_name.len() == 0 {
-        "Shortcuts paused · No speech model"
+    let notice = if recording {
+        "Recording meeting · ${meeting_elapsed_str}"
+    } else if paused {
+        if asr_state is .Failed || m_name.len() == 0 { "Shortcuts paused · No speech model" } else { "Shortcuts paused" }
+    } else if ready_line.len() == 0 && meetings.menu_state is .Transcribing {
+        "Transcribing meeting…"
     } else {
-        "Shortcuts paused · ${m_name}"
+        ready_line
     }
-    let meeting_line = "Recording meeting · ${meeting_elapsed_str}"
     let (upd_lbl, upd_en) = updater_menu_item(ls.updater)
     let snap = StatusMenuSnapshot {
-        status_line: if recording { meeting_line } else if paused { paused_line } else { hdr },
-        recording_meeting: recording,
-        call_offer: offer,
+        notice,
         is_dictating: mode is .Listening,
+        meeting,
         has_last_transcript: rec_texts.len() > 0,
-        hotkey_label: ls.binding.label(),
-        cleanup_enabled: ls.cleanup_enabled,
-        sfx_enabled: !(ls.sfx.preset is .Off),
-        launch_at_login: ls.login_enabled,
+        dictate_hint: ls.binding.hint_for(KeycapPlatform.current()),
+        paste_last: ls.paste_last_binding,
         recents: rec_texts.clone(),
-        model_names: st.model_names.clone(),
-        active_model_idx: st.active_model_idx,
         mic_names: st.mic_names.clone(),
         active_mic_idx: st.active_mic_idx,
         upcoming_meetings: up_labels,
@@ -279,6 +264,23 @@ priv fn sync_live_status_menu(
             st.last_spec = move spec
         }
     }
+}
+
+/// Records right away. Opens the Meetings page instead when there's something to set up first, or
+/// when it didn't work, because the page says why.
+priv fn record_meeting_from_menu(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database) needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
+    if !(app.meetings.menu_state is .Idle) { return }
+    if !app.history.meetings.loaded_once { refresh_meetings_ui_with_tz(mut app, host_epoch_ms().to_u64()) }
+    let _ = refresh_perms(mut app.settings, now_ns)
+    let ready = app.settings.perms.mic_ok && !meetings_never_used(app.history)
+    if ready {
+        let act = if app.meetings.active_offer is .Some { MeetingUiAction.AcceptOffer } else { MeetingUiAction.StartRecording }
+        apply_meeting_ui_action(mut app, act, now_ns, mut db)
+        if !(app.meetings.menu_state is .Idle) { return }
+    }
+    let why = if ready { app.history.status_note.clone() } else { "" }
+    open_companion_window(mut app, .Meetings, mut db)
+    app.history.status_note = why
 }
 
 /// Drains all queued `NSStatusItem` menu clicks cleanly.
@@ -303,44 +305,18 @@ priv fn drain_status_menu_events(mut app: LiveRuntime, now_ns: u64, mut db: bsql
                 let _ = ctl_step_dictation_guarded(CtlCommand.ToggleDictate, active, bundle, now_ns, shut, mut events)
             }
             MenuBarAction.PasteLast => events.push(Event.PasteLastRequested { app_bundle: host_frontmost_bundle(), t_ns: now_ns })
-            MenuBarAction.OpenPastePicker => { let _ = open_live_paste_picker(mut app, mut db, host_epoch_ms()) }
             MenuBarAction.TogglePause => toggle_live_shortcuts_pause(mut app, now_ns, mut events)
-            MenuBarAction.CopyLast => {
-                if app.machine.last_pasted.len() > 0 {
-                    let _ = host_paste_copy_user(app.machine.last_pasted)
-                } else {
-                    let saved: Option<str> = (try history_latest_text(mut db)).ok() ?? .None
-                    if saved is .Some(text) { let _ = host_paste_copy_user(text) }
-                }
-            }
-            MenuBarAction.OpenMeetings => open_companion_window(mut app, .Meetings, mut db)
+            MenuBarAction.RecordMeeting => record_meeting_from_menu(mut app, now_ns, mut db)
             MenuBarAction.StopMeeting => {
                 if app.meetings.menu_state is .Recording {
                     apply_meeting_ui_action(mut app, .StopRecording, now_ns, mut db)
                 }
             }
             MenuBarAction.OpenHistory => open_companion_window(mut app, .History, mut db)
-            MenuBarAction.OpenVocab => open_companion_window(mut app, .Vocabulary, mut db)
-            MenuBarAction.OpenScope => open_companion_window(mut app, .AppIcon, mut db)
             MenuBarAction.OpenSettings => open_companion_window(mut app, .General, mut db)
-            MenuBarAction.ToggleCleanup => {
-                let next = !app.settings.cleanup_enabled
-                set_live_bool_setting(mut app, "cleanup_enabled", next, mut db)
-            }
-            MenuBarAction.ToggleSfx => {
-                let preset = if app.settings.sfx.preset is .Off { SfxPreset.Thock } else { SfxPreset.Off }
-                apply_live_sfx_preset(mut app, preset, SfxApplyOptions { persist: true, preview_cue: false }, mut db)
-            }
-            MenuBarAction.ToggleLogin => toggle_live_login_item(mut app)
             MenuBarAction.CopyRecent { index } => {
                 if index < app.menu.recent_texts.len() {
                     let _ = host_paste_copy_user(app.menu.recent_texts[index])
-                }
-            }
-            MenuBarAction.SelectModel { index } => {
-                if index < app.menu.model_paths.len() {
-                    let _ = stage_model_swap(app.menu.model_paths[index], mut app.models, mut app.settings, mut app.history)
-                    app.menu.last_refresh_ns = 0
                 }
             }
             MenuBarAction.SelectMicDefault => select_live_mic(mut app, "", mut db)

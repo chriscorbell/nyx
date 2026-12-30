@@ -270,7 +270,7 @@ static void test_tsv_menu_parser(void) {
         L"H\tReady & Waiting\r\n"
         L"S\n"
         L"\n"
-        L"I\t1\t0\t1\t\t\tStart & Talk\twaveform\n"
+        L"I\t1\t0\t1\t\t\tStart & Talk\thold Right Alt\n"
         L"I\t5\t1\t1\tV\tos\tPaste Last\n"
         L"I\t3\t0\t0\t,\tc\tSettings\n"
         L"I\t4\t0\t1\tq\tc\tQuit\n"
@@ -279,7 +279,7 @@ static void test_tsv_menu_parser(void) {
         L"I\t70000\t0\t1\t\t\tBig Tag\n"
         L"I\t4294967295\t0\t1\t\t\tMax U32\n"
         L"I\t21\t0\t1\t\t\tDup A\n"
-        L"B\tMic & Audio\tmic\n"
+        L"B\tMic & Audio\n"
         L"I\t2999\t1\t1\t\t\tDefault\n"
         L"I\t21\t0\t1\t\t\tDup B\n"
         L"E\n"
@@ -298,9 +298,9 @@ static void test_tsv_menu_parser(void) {
     CHECK((GetMenuState(m, 0, MF_BYPOSITION) & (MF_DISABLED | MF_GRAYED)) != 0);
     // 1: Separator
     CHECK((GetMenuState(m, 1, MF_BYPOSITION) & MF_SEPARATOR) != 0);
-    // 2: & escaping, no shortcut
+    // 2: & escaping, and a hint where the shortcut goes
     (void)GetMenuStringW(m, 2, txt, 256, MF_BYPOSITION);
-    CHECK(wcscmp(txt, L"Start && Talk") == 0);
+    CHECK(wcscmp(txt, L"Start && Talk\thold Right Alt") == 0);
     CHECK(map.tags[GetMenuItemID(m, 2) - 1] == 1);
     // 3: checked + Alt+Shift+V
     (void)GetMenuStringW(m, 3, txt, 256, MF_BYPOSITION);
@@ -406,6 +406,10 @@ static void test_lifecycle_ring_and_app_icon(void) {
     CHECK(wcscmp(st->last_tip, L"Nyx - 01:23\nReady") == 0);
     CHECK(hex_mac_status_set_title(h, NULL, 0) == 1);
     CHECK(wcscmp(st->last_tip, L"Nyx\nReady") == 0);
+    // Only the first line is about Nyx.
+    const char *quiet = "I\t1\t0\t1\t\t\tGo\nH\tUpcoming\n";
+    CHECK(hex_mac_status_set_menu(h, (const uint8_t *)quiet, strlen(quiet)) == 1);
+    CHECK(wcscmp(st->last_tip, L"Nyx") == 0);
     const uint8_t bad_nul[4] = { 'S', 0, '\n', 0 };
     const uint8_t bad_utf8[3] = { 'H', '\t', 0xFF };
     CHECK(hex_mac_status_set_menu(h, bad_nul, 3) == 0);

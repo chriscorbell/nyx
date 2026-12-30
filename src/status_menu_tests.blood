@@ -1,63 +1,120 @@
-/// Pure-Blood unit tests for Wave 4 & Wave A3: dynamic NSStatusItem TSV spec builder,
-/// status headers, SF Symbol icons/tints, TSV sanitization, and tag round-trip decoding.
+/// Tests for the menu of the menu bar or tray icon: its rows, notices and shortcuts, and what a click means.
 namespace hex
 
-test "status menu tag decoder maps recents, models and microphones, and rejects unknown tags" {
-    assert decode_menu_bar_tag(0) == .None
-    assert decode_menu_bar_tag(MENU_TAG_RECENT_BASE + 2) == .CopyRecent { index: 2 }
-    assert decode_menu_bar_tag(MENU_TAG_MODEL_BASE + 1) == .SelectModel { index: 1 }
-    assert decode_menu_bar_tag(MENU_TAG_MIC_DEFAULT) == .SelectMicDefault
-    assert decode_menu_bar_tag(MENU_TAG_MIC_BASE + 3) == .SelectMic { index: 3 }
-    assert decode_menu_bar_tag(999_999) == .None
+/// The rows a menu shows, one a line: `-` is a separator, `>` starts a submenu and `<` ends it, and
+/// a row in parentheses can't be chosen.
+priv fn sm_rows(snap: StatusMenuSnapshot) -> str {
+    let out = ""
+    for line in std.text.split(build_status_menu_spec(snap), "\n") {
+        let cols = std.text.split(line, "\t")
+        if cols.len() == 0 || cols[0].len() == 0 { continue }
+        if out.len() > 0 { out.push("|") }
+        match cols[0] {
+            "S" => out.push("-")
+            "E" => out.push("<")
+            "B" => out.push(">${cols[1]}")
+            "H" => out.push("(${cols[1]})")
+            _ => {
+                let check = if cols[2] == "1" { "✓" } else { "" }
+                let row = "${check}${cols[6]}"
+                out.push(if cols[3] == "1" { row } else { "(${row})" })
+            }
+        }
+    }
+    out
 }
 
-test "status menu builder emits headers, recents/models/mic submenus, checkmarks & sanitizes tabs" {
-    assert build_status_header_line(.Hidden, "Parakeet 0.6B", "", false) == "Ready · Parakeet 0.6B"
-    assert build_status_header_line(.Listening, "Parakeet 0.6B", "", false) == "Listening… · Parakeet 0.6B"
-    assert build_status_header_line(.Hidden, "Parakeet 0.6B", "Cohere 2.0", false) == "Warming Cohere 2.0…"
-    let sec_line = build_status_header_line(.Hidden, "Parakeet 0.6B", "", true)
-    assert sec_line.contains("Hotkeys paused")
-    if std.os.macos() {
-        assert sec_line.contains("Secure Input") && sec_line.contains("macOS")
-    } else if std.os.windows() {
-        assert sec_line.contains("Protected input") && !sec_line.contains("macOS")
-    } else {
-        assert sec_line.contains("Secure input") && !sec_line.contains("macOS")
-    }
-    assert build_status_header_line(.Hidden, "", "", false) == "No speech model installed"
-
-    let snap = StatusMenuSnapshot {
-        status_line: "Ready · Parakeet 0.6B",
-        is_dictating: false,
+priv fn sm_snap() -> StatusMenuSnapshot {
+    StatusMenuSnapshot {
         has_last_transcript: true,
-        hotkey_label: "Hold ⌘⇧",
-        cleanup_enabled: true,
-        sfx_enabled: false,
-        launch_at_login: true,
+        dictate_hint: "hold Fn",
+        paste_last: .Some(HotkeyBinding.paste_last_default()),
         recents: ["First\tline\nwith newline", "Second transcript"],
-        model_names: ["Parakeet 0.6B", "Cohere 2.0"],
-        active_model_idx: .Some(0),
         mic_names: ["Studio Display Mic"],
-        active_mic_idx: .None,
     }
-    let spec = build_status_menu_spec(snap)
-    assert spec.contains("H\tReady · Parakeet 0.6B\n")
-    assert spec.contains("Meetings…") && !spec.contains("Stop Meeting Recording")
-    snap.recording_meeting = true
-    let active = build_status_menu_spec(snap)
-    assert active.contains("Stop Meeting Recording\tstop.circle\n")
+}
+
+priv const SM_REST: str = "-|Paste Last Transcript|>Recent Transcripts|First line with newline|Second transcript|-|Show All…|<|-|>Microphone|✓System Default|Studio Display Mic|<|Pause Shortcuts|-|Settings…|Quit Nyx"
+
+test "the menu holds what's done from anywhere, and nothing that belongs in Settings" {
+    assert sm_rows(sm_snap()) == "Start Dictation|Record Meeting|${SM_REST}"
+    // Before anything was dictated.
+    assert sm_rows(StatusMenuSnapshot {}) == "Start Dictation|Record Meeting|-|(Paste Last Transcript)|-|>Microphone|✓System Default|<|Pause Shortcuts|-|Settings…|Quit Nyx"
+}
+
+test "the menu's first rows say what's going on" {
+    let snap = sm_snap()
+    snap.meeting = .Offer
+    assert sm_rows(snap) == "Start Dictation|Record This Call|${SM_REST}"
+    snap.meeting = .Recording
+    snap.notice = "Recording meeting · 12:34"
+    assert sm_rows(snap) == "(Recording meeting · 12:34)|Stop Recording|Start Dictation|${SM_REST}"
+    snap.meeting = .Busy
+    snap.notice = "Transcribing meeting…"
+    assert sm_rows(snap) == "(Transcribing meeting…)|Start Dictation|(Record Meeting)|${SM_REST}"
+    snap.meeting = .Idle
+    snap.is_dictating = true
+    snap.notice = "No speech model installed"
+    assert sm_rows(snap) == "(No speech model installed)|Stop Dictation|Record Meeting|${SM_REST}"
+
+    let paused = StatusMenuSnapshot { shortcuts_paused: true, upcoming_meetings: ["Sync · in 5 min"], update_item_label: "Restart to Update…", update_item_enabled: true }
+    assert sm_rows(paused) == "Start Dictation|Record Meeting|-|(Upcoming)|Sync · in 5 min|-|(Paste Last Transcript)|-|>Microphone|✓System Default|<|Resume Shortcuts|-|Restart to Update…|Settings…|Quit Nyx"
+}
+
+test "a meeting's state decides what the menu offers for it" {
+    let rec = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None, stopping: false }
+    assert menu_meeting(.Idle, false) == .Idle && menu_meeting(.Idle, true) == .Offer
+    assert menu_meeting(rec, true) == .Recording
+    let stopping = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None, stopping: true }
+    assert menu_meeting(stopping, false) == .Busy
+    assert menu_meeting(.Starting { stopping: false }, true) == .Busy
+    assert menu_meeting(.Transcribing { id: .None }, true) == .Busy
+}
+
+test "the menu speaks up only when Nyx can't listen" {
+    assert build_menu_notice("Parakeet 0.6B", "", false) == ""
+    assert build_menu_notice("Parakeet 0.6B", "Cohere 2.0", false) == "Warming Cohere 2.0…"
+    assert build_menu_notice("", "", false) == "No speech model installed"
+    let secure = build_menu_notice("Parakeet 0.6B", "", true)
+    assert secure.contains("Hotkeys paused") && secure.contains("macOS") == std.os.macos()
+}
+
+test "the menu shows the shortcuts as they are set" {
+    let spec = build_status_menu_spec(sm_snap())
+    assert spec.contains("\tStart Dictation\thold Fn\n")
+    assert spec.contains("\tV\tos\tPaste Last Transcript\n")
+    let snap = sm_snap()
+    snap.paste_last = .None
+    assert build_status_menu_spec(snap).contains("\t1\t\t\tPaste Last Transcript\n")
+    snap.shortcuts_paused = true
+    assert build_status_menu_spec(snap).contains("\tStart Dictation\t\n")
+
+    let fn_key = HotkeyBinding.default()
+    fn_key.fn_key = true
+    fn_key.cmd = .Off
+    fn_key.shift = .Off
+    fn_key.opt = .Off
+    fn_key.ctrl = .Off
+    fn_key.key_code = .None
+    for (mode, want) in [(HotkeyMode.Hold, "hold Fn"), (HotkeyMode.HoldOrDoubleTap, "hold Fn"), (HotkeyMode.Tap, "tap Fn"), (HotkeyMode.DoubleTap, "double-tap Fn")] {
+        fn_key.mode = mode
+        assert fn_key.hint_for(.Mac) == want
+    }
+    assert menu_key_for(fn_key) is .None
+    // The desktop watches the keys and doesn't say which.
+    fn_key.key_code = .Some(KEY_DESKTOP)
+    assert fn_key.hint_for(.Linux) == ""
+}
+
+test "status menu tag decoder maps recents and microphones, and rejects unknown tags" {
+    assert decode_menu_bar_tag(0) == .None
+    assert decode_menu_bar_tag(MENU_TAG_RECENT_BASE + 2) == .CopyRecent { index: 2 }
+    assert decode_menu_bar_tag(MENU_TAG_HISTORY) == .OpenHistory
+    assert decode_menu_bar_tag(MENU_TAG_MIC_DEFAULT) == .SelectMicDefault
+    assert decode_menu_bar_tag(MENU_TAG_MIC_BASE + 3) == .SelectMic { index: 3 }
+    assert decode_menu_bar_tag(MENU_TAG_MEETING_RECORD) == .RecordMeeting
     assert decode_menu_bar_tag(MENU_TAG_MEETING_STOP) == .StopMeeting
-    assert decode_menu_bar_tag(MENU_TAG_MEETINGS) == .OpenMeetings
-    assert spec.contains("Start Dictation (Hold ⌘⇧)\twaveform\n")
-    assert spec.contains("B\tRecent Transcripts\tclock.arrow.circlepath\n")
-    assert spec.contains("I\t1000\t0\t1\t\t\tFirst line with newline\n")
-    assert spec.contains("B\tSpeech Model\twaveform.badge.mic\n")
-    assert spec.contains("I\t2000\t1\t1\t\t\tParakeet 0.6B\n")
-    assert spec.contains("I\t2001\t0\t1\t\t\tCohere 2.0\n")
-    assert spec.contains("I\t2999\t1\t1\t\t\tSystem Default\n")
-    assert spec.contains("I\t9\t1\t1\t\t\tSmart Cleanup\n")
-    assert spec.contains("I\t10\t0\t1\t\t\tSound Effects\n")
-    assert spec.contains("I\t11\t1\t1\t\t\tLaunch at Login\n")
+    assert decode_menu_bar_tag(999_999) == .None
 }
 
 test "discover_models omits a missing default active_path instead of adding a 0 MB entry" {
@@ -65,29 +122,6 @@ test "discover_models omits a missing default active_path instead of adding a 0 
         let found = discover_models_with_home("/tmp/bh-does-not-exist-987654/parakeet-unified-en-0.6b-Q8_0.gguf", "/tmp/bh-does-not-exist-987654", "")
         assert found.len() == 0
     }
-}
-
-test "status menu switches between pause and resume" {
-    let snap = StatusMenuSnapshot {
-        status_line: "Ready",
-        is_dictating: false,
-        has_last_transcript: false,
-        hotkey_label: "Hold ⌥",
-        cleanup_enabled: false,
-        sfx_enabled: false,
-        launch_at_login: false,
-        recents: [],
-        model_names: [],
-        active_model_idx: .None,
-        mic_names: [],
-        active_mic_idx: .None,
-    }
-    let spec = build_status_menu_spec(snap)
-    assert !spec.contains("View History")
-    assert spec.contains("Pause Shortcuts\tpause.circle\n")
-    snap.shortcuts_paused = true
-    let paused = build_status_menu_spec(snap)
-    assert paused.contains("Resume Shortcuts\tplay.circle\n")
 }
 
 test "status_icon_shown matrix matches Hex 3.9.1 and keeps active meetings visible" {

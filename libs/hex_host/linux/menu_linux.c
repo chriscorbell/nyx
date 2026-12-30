@@ -1,7 +1,7 @@
 // The tray icon's menu over D-Bus (com.canonical.dbusmenu), which KDE, Ubuntu and other trays
 // draw themselves. What's in it comes from `build_status_menu_spec` in Blood, the same lines the
 // Mac and Windows menus read:
-//   I<TAB>tag<TAB>checked<TAB>enabled<TAB>key<TAB>modifiers<TAB>label<TAB>Mac icon   an item
+//   I<TAB>tag<TAB>checked<TAB>enabled<TAB>key<TAB>modifiers<TAB>label<TAB>hint   an item
 //   H<TAB>label   a line of text      B<TAB>label ... E   a submenu      S   a separator
 #include "tray_linux.h"
 #include "hex_host.h"
@@ -10,8 +10,10 @@
 #include <string.h>
 
 #define HX_MENU_DEPTH 8
-// Ids of items without a tag start here, above every tag.
+// Ids of items without a tag start here, above every tag. Each kind has its own range and counts its
+// own lines: trays keep what they know about an id, so one must never turn into another kind of item.
 #define HX_MENU_PLAIN_ID 0x40000000
+#define HX_MENU_KIND_IDS 0x01000000
 
 typedef struct {
     int32_t     id;
@@ -49,19 +51,21 @@ HxMenu *hx_menu_parse(const uint8_t *spec, uint64_t len) {
     for (uint64_t i = 0; i < len; i++) lines += spec[i] == '\n';
     HxMenu *m = calloc(1, sizeof(*m) + lines * sizeof(HxMenuItem));
     // An underscore marks the next letter as the one to press, so a real one is written twice.
-    char *text = malloc(2u * (size_t)len + lines + 1u);
+    // A hint takes three characters more here: there's no column for it, so it goes in parentheses.
+    char *text = malloc(2u * (size_t)len + 4u * lines + 1u);
     if (!m || !text) { free(m); free(text); return NULL; }
     m->text = text;
 
-    int32_t stack[HX_MENU_DEPTH] = { 0 };
-    size_t depth = 0, skipped = 0, line = 0;
+    static const char kinds[] = "IHBS";
+    int32_t stack[HX_MENU_DEPTH] = { 0 }, plain[sizeof(kinds) - 1] = { 0 };
+    size_t depth = 0, skipped = 0;
     const char *p = (const char *)spec, *end = p + len;
-    for (; p < end; line++) {
+    while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         const char *stop = nl ? nl : end;
-        const char *col[7];
-        size_t cl[7], nc = 0;
-        for (const char *c = p; nc < 7; ) {
+        const char *col[8];
+        size_t cl[8], nc = 0;
+        for (const char *c = p; nc < 8; ) {
             const char *tab = memchr(c, '\t', (size_t)(stop - c));
             col[nc] = c;
             cl[nc++] = (size_t)((tab ? tab : stop) - c);
@@ -77,17 +81,22 @@ HxMenu *hx_menu_parse(const uint8_t *spec, uint64_t len) {
             continue;
         }
         size_t need = kind == 'I' ? 7 : kind == 'S' ? 1 : 2;
-        if (!strchr("IHBS", kind) || nc < need) continue;
+        const char *known = kind ? strchr(kinds, kind) : NULL;
+        if (!known || nc < need) continue;
         if (kind == 'B' && (skipped || depth + 1 >= HX_MENU_DEPTH)) { skipped++; continue; }
         if (skipped) continue;
 
         HxMenuItem *it = &m->items[m->count];
-        *it = (HxMenuItem){ .id = HX_MENU_PLAIN_ID + (int32_t)line, .parent = stack[depth], .kind = kind, .label = text };
+        *it = (HxMenuItem){ .parent = stack[depth], .kind = kind, .label = text };
         if (kind == 'I') {
+            uint32_t tag = menu_tag(col[1], cl[1]);
             it->checked = cl[2] == 1 && col[2][0] == '1';
-            if (cl[3] == 1 && col[3][0] == '1') it->tag = menu_tag(col[1], cl[1]);
-            // A tag stays the same when the menu changes while it's open; a line number doesn't.
-            if (it->tag && !menu_has_id(m, (int32_t)it->tag)) it->id = (int32_t)it->tag;
+            if (cl[3] == 1 && col[3][0] == '1') it->tag = tag;
+            if (tag && !menu_has_id(m, (int32_t)tag)) it->id = (int32_t)tag;
+        }
+        if (!it->id) {
+            size_t k = (size_t)(known - kinds);
+            it->id = HX_MENU_PLAIN_ID + (int32_t)k * HX_MENU_KIND_IDS + plain[k]++;
         }
         if (kind != 'S') {
             const char *src = col[need - 1];
@@ -95,6 +104,15 @@ HxMenu *hx_menu_parse(const uint8_t *spec, uint64_t len) {
             for (size_t i = 0; i < n; i++) {
                 if (src[i] == '_') *text++ = '_';
                 *text++ = src[i];
+            }
+            if (kind == 'I' && nc == 8 && cl[7] > 0) {
+                *text++ = ' ';
+                *text++ = '(';
+                for (size_t i = 0; i < cl[7]; i++) {
+                    if (col[7][i] == '_') *text++ = '_';
+                    *text++ = col[7][i];
+                }
+                *text++ = ')';
             }
         }
         *text++ = '\0';
@@ -115,23 +133,25 @@ static const HxMenuItem *menu_find(const HxMenu *m, int32_t id) {
     return NULL;
 }
 
-// The "a{sv}" of one item; NULL is the menu itself.
+// The "a{sv}" of one item; NULL is the menu itself. It spells out what's off as well, because a tray
+// that already knows the item only changes what it's told.
 static bool menu_props(const HxDbusApi *db, HxDbusIter *into, const HxMenuItem *it) {
     HxDbusIter arr = { 0 };
     if (!db->iter_open(into, 'a', "{sv}", &arr)) return false;
-    const char *submenu = "submenu", *separator = "separator", *checkmark = "checkmark";
-    uint32_t off = 0;
-    int32_t on = 1;
+    const char *submenu = "submenu", *separator = "separator";
     bool ok = true;
     if (!it || it->kind == 'B') ok = hx_dbus_entry(db, &arr, "children-display", 's', "s", &submenu);
     if (it && it->kind == 'S') ok = hx_dbus_entry(db, &arr, "type", 's', "s", &separator);
     if (it && it->kind != 'S') ok = ok && hx_dbus_entry(db, &arr, "label", 's', "s", &it->label);
-    if (it && (it->kind == 'H' || (it->kind == 'I' && !it->tag))) {
-        ok = ok && hx_dbus_entry(db, &arr, "enabled", 'b', "b", &off);
+    if (it && (it->kind == 'H' || it->kind == 'I')) {
+        uint32_t enabled = it->tag != 0;
+        ok = ok && hx_dbus_entry(db, &arr, "enabled", 'b', "b", &enabled);
     }
-    if (it && it->checked) {
-        ok = ok && hx_dbus_entry(db, &arr, "toggle-type", 's', "s", &checkmark) &&
-             hx_dbus_entry(db, &arr, "toggle-state", 'i', "i", &on);
+    if (it && it->kind == 'I') {
+        const char *toggle = it->checked ? "checkmark" : "";
+        int32_t state = it->checked;
+        ok = ok && hx_dbus_entry(db, &arr, "toggle-type", 's', "s", &toggle) &&
+             hx_dbus_entry(db, &arr, "toggle-state", 'i', "i", &state);
     }
     return db->iter_close(into, &arr) && ok;
 }
@@ -171,6 +191,17 @@ static bool menu_group_props(const HxDbusApi *db, HxDbusIter *into, const HxMenu
              menu_props(db, &st, it) && db->iter_close(&arr, &st);
     }
     return ok && db->iter_close(into, &arr);
+}
+
+void *hx_menu_changed(const HxDbusApi *db, const HxMenu *m) {
+    void *sig = db->msg_sig(HX_MENU_PATH, HX_MENU_IFACE, "ItemsPropertiesUpdated");
+    if (!sig) return NULL;
+    HxDbusIter out = { 0 }, removed = { 0 };
+    db->iter_init_append(sig, &out);
+    if (menu_group_props(db, &out, m, NULL, 0) && db->iter_open(&out, 'a', "(ias)", &removed) &&
+        db->iter_close(&out, &removed)) return sig;
+    db->msg_unref(sig);
+    return NULL;
 }
 
 static void menu_event(const HxMenu *m, int32_t id, const char *what, uint32_t *clicked) {

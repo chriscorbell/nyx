@@ -24,10 +24,8 @@
 #define HX_HUD_SUBCLASS_ID ((UINT_PTR)0x48584455u)
 
 static const wchar_t k_default_menu_tsv[] =
-    L"I\t1\t0\t1\t\t\tToggle Dictation\nS\nI\t5\t0\t1\tV\tos\tPaste Last Transcript\n"
-    L"I\t6\t0\t1\t\t\tCopy Last Transcript\nS\nI\t2\t0\t1\t\t\tHistory\n"
-    L"I\t7\t0\t1\t\t\tVocabulary\nI\t8\t0\t1\t\t\tAppearance\n"
-    L"I\t3\t0\t1\t,\tc\tSettings\u2026\nS\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
+    L"I\t1\t0\t1\t\t\tStart Dictation\nS\nI\t5\t0\t1\tV\tos\tPaste Last Transcript\nS\n"
+    L"I\t3\t0\t1\t,\tc\tSettings\u2026\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
 
 typedef struct { uint64_t tags[HX_CMD_MAP_MAX]; size_t count; } HxCmdMap;
 typedef struct { float hx, hy, hw, hh, end_w; uint64_t interactive; } HxHudHit;
@@ -261,8 +259,9 @@ static uint64_t hx_parse_u64(const wchar_t *s, size_t len) {
 }
 
 static void hx_fmt_label(wchar_t *d, size_t cap, const wchar_t *t, size_t tl,
-                         const wchar_t *k, size_t kl, const wchar_t *m, size_t ml) {
+                         const wchar_t *k, size_t kl, const wchar_t *m, size_t ml, const wchar_t *hint, size_t hl) {
     size_t p = hx_wpush(d, cap, 0, t, tl, true);
+    if (!kl && hl) (void)hx_wpush(d, cap, hx_wpush(d, cap, p, L"\t", 1, false), hint, hl, true);
     if (!kl) return;
     p = hx_wpush(d, cap, p, L"\t", 1, false);
     if (wmemchr(m, L'c', ml)) p = hx_wpush(d, cap, p, L"Ctrl+", 5, false);
@@ -306,7 +305,7 @@ static HMENU hx_build_menu_tsv(const wchar_t *spec, HxCmdMap *map) {
             bool chk = (cl[2] == 1 && col[2][0] == L'1'), en = (cl[3] == 1 && col[3][0] == L'1');
             UINT id = en ? hx_cmd_add(map, hx_parse_u64(col[1], cl[1])) : 0u;
             UINT fl = MF_STRING | (chk ? MF_CHECKED : 0u) | (id ? MF_ENABLED : (MF_DISABLED | MF_GRAYED));
-            hx_fmt_label(lbl, 512, col[6], cl[6], col[4], cl[4], col[5], cl[5]);
+            hx_fmt_label(lbl, 512, col[6], cl[6], col[4], cl[4], col[5], cl[5], nc >= 8 ? col[7] : NULL, nc >= 8 ? cl[7] : 0);
             (void)AppendMenuW(stack[depth], fl, id, lbl);
         }
     }
@@ -314,19 +313,10 @@ static HMENU hx_build_menu_tsv(const wchar_t *spec, HxCmdMap *map) {
 }
 
 // ---- Tray tooltip, DPI, Shell_NotifyIconW, and WndProc ----
+// The menu's first line, when it's a line of text: that's what Nyx has to say.
 static void hx_extract_header(const wchar_t *spec, wchar_t dst[128]) {
     dst[0] = L'\0';
-    for (const wchar_t *p = spec; p && *p; ) {
-        const wchar_t *nl = wcschr(p, L'\n');
-        size_t len = nl ? (size_t)(nl - p) : wcslen(p), raw = len;
-        if (len && p[len - 1u] == L'\r') len--;
-        if (len >= 2 && p[0] == L'H' && p[1] == L'\t') {
-            const wchar_t *tab = wmemchr(p + 2, L'\t', len - 2u);
-            (void)hx_wpush(dst, 128, 0, p + 2, tab ? (size_t)(tab - p - 2) : len - 2u, false);
-            return;
-        }
-        p = nl ? nl + 1 : p + raw;
-    }
+    if (spec && spec[0] == L'H' && spec[1] == L'\t') (void)hx_wpush(dst, 128, 0, spec + 2, wcscspn(spec + 2, L"\t\r\n"), false);
 }
 
 static void hx_format_tip(const HxStatus *st, wchar_t out[128]) {
