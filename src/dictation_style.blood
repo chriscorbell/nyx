@@ -65,22 +65,6 @@ priv fn dst_is_ws_byte(b: u8) -> bool {
     b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
-priv fn dst_is_cjk(cp: u32) -> bool {
-    (cp >= 0x3400u32 && cp <= 0x4dbfu32)
-        || (cp >= 0x4e00u32 && cp <= 0x9fffu32)
-        || (cp >= 0xf900u32 && cp <= 0xfaffu32)
-        || (cp >= 0x20000u32 && cp <= 0x323afu32)
-        || (cp >= 0x3040u32 && cp <= 0x309fu32)
-        || (cp >= 0x30a0u32 && cp <= 0x30ffu32)
-        || (cp >= 0x31f0u32 && cp <= 0x31ffu32)
-        || (cp >= 0xff66u32 && cp <= 0xff9du32)
-        || (cp >= 0x1100u32 && cp <= 0x11ffu32)
-        || (cp >= 0x3130u32 && cp <= 0x318fu32)
-        || (cp >= 0xa960u32 && cp <= 0xa97fu32)
-        || (cp >= 0xac00u32 && cp <= 0xd7afu32)
-        || (cp >= 0xd7b0u32 && cp <= 0xd7ffu32)
-}
-
 priv fn dst_match_ci(s: str, at: u64, needle: str) -> bool {
     if at > s.len() || needle.len() > s.len() - at { return false }
     let j: u64 = 0
@@ -89,58 +73,6 @@ priv fn dst_match_ci(s: str, at: u64, needle: str) -> bool {
         j += 1
     }
     true
-}
-
-priv fn dst_is_url_start(s: str, at: u64) -> bool {
-    if at > s.len() { return false }
-    if at > 0 && dst_is_ascii_alnum_byte(s.byte(at - 1)) { return false }
-    dst_match_ci(s, at, "https://")
-        || dst_match_ci(s, at, "http://")
-        || dst_match_ci(s, at, "ftp://")
-        || dst_match_ci(s, at, "www.")
-}
-
-priv fn apply_cjk_spacing(text: str) -> str {
-    if text.len() == 0 { return "" }
-    let out = std.text.with_capacity(text.len())
-    let i: u64 = 0
-    let prev_kind: u64 = 0
-    while i < text.len() {
-        if dst_is_url_start(text, i) {
-            let end: u64 = i
-            while end < text.len() && !dst_is_ws_byte(text.byte(end)) { end += 1 }
-            if prev_kind == 2 { out.push_byte(' ') }
-            out.push(text[i..end])
-            prev_kind = 1
-            i = end
-            continue
-        }
-        let b: u8 = text.byte(i)
-        if b < 128 {
-            if dst_is_ascii_alnum_byte(b) {
-                if prev_kind == 2 { out.push_byte(' ') }
-                out.push_byte(b)
-                prev_kind = 1
-            } else {
-                out.push_byte(b)
-                prev_kind = 0
-            }
-            i += 1
-        } else {
-            let step: u64 = std.text.scalar_len(b)
-            let cp: u32 = std.text.scalar_at(text, i)
-            if dst_is_cjk(cp) {
-                if prev_kind == 1 { out.push_byte(' ') }
-                out.push(text[i..i + step])
-                prev_kind = 2
-            } else {
-                out.push(text[i..i + step])
-                prev_kind = 0
-            }
-            i += step
-        }
-    }
-    out
 }
 
 priv fn dst_preserve_initial_upper(text: str) -> bool {
@@ -278,21 +210,13 @@ priv fn apply_notes_style(text: str) -> str {
     out
 }
 
-priv fn apply_dictation_style(text: str, style: DictationStyle, cjk_spacing: bool) -> str {
+priv fn apply_dictation_style(text: str, style: DictationStyle) -> str {
     let trimmed = text.trim()
     if trimmed.len() == 0 { return "" }
     match style {
         DictationStyle.Verbatim => trimmed.clone(),
-        DictationStyle.Polished => {
-            if cjk_spacing { apply_cjk_spacing(trimmed) } else { trimmed.clone() }
-        }
-        DictationStyle.Casual => {
-            let spaced: str = if cjk_spacing { apply_cjk_spacing(trimmed) } else { trimmed.clone() }
-            apply_casual_style(spaced)
-        }
-        DictationStyle.Notes => {
-            let spaced: str = if cjk_spacing { apply_cjk_spacing(trimmed) } else { trimmed.clone() }
-            apply_notes_style(spaced)
-        }
+        DictationStyle.Polished => trimmed.clone(),
+        DictationStyle.Casual => apply_casual_style(trimmed),
+        DictationStyle.Notes => apply_notes_style(trimmed),
     }
 }

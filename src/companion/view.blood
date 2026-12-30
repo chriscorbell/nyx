@@ -49,9 +49,13 @@ pub fn WindowTab.symbol(t: WindowTab) -> str {
     }
 }
 
+/// The line above the version, which sits halfway between it and the bottom of the window.
+@budget(max_heap_allocs: 0)
+priv fn sidebar_foot_y(h_pt: f32) -> f32 { h_pt - DS_FOOTER_CY * 2.0 }
+
 @budget(max_heap_allocs: 0)
 priv fn sidebar_shortcuts_rect(h_pt: f32) -> ui.Rect {
-    ui.Rect.new(DS_NAV_INSET, sidebar_icon_rect(h_pt).y - DS_SPACE_2 - 34.0, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, 28.0)
+    ui.Rect.new(DS_NAV_INSET, sidebar_foot_y(h_pt) - 34.0, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, 28.0)
 }
 
 @budget(max_heap_allocs: 0)
@@ -206,9 +210,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         push_text(mut fb, mut tb, text_line(skr.x + sk_tx, sk_cy, skr.w - sk_tx - 8.0 - sk_w - sk_gap, DS_FONT_BODY), full, "Shortcuts", DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, sk_ink)
         push_text(mut fb, mut tb, text_line(skr.x + skr.w - 8.0 - sk_w, sk_cy, sk_w, DS_FONT_MICRO), full, sk_hint, DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, pal.label_tertiary)
     }
-    let icon_r = sidebar_icon_rect(h_pt)
-    draw_hairline(mut fb, DS_NAV_INSET, icon_r.y - DS_SPACE_2, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, full, pal.split_divider)
-    draw_app_mark(mut fb, st, icon_r, full)
+    draw_hairline(mut fb, DS_NAV_INSET, sidebar_foot_y(h_pt), DS_SIDEBAR_W - DS_NAV_INSET * 2.0, full, pal.split_divider)
     let fx = DS_NAV_INSET + DS_NAV_TILE_X
     let fw = DS_SIDEBAR_W - fx * 2.0
     let cy = h_pt - DS_FOOTER_CY

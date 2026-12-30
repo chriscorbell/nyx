@@ -1,4 +1,4 @@
-/// The app's mark in the window, and the Appearance pane.
+/// The app's icon, and the Appearance pane.
 namespace hex
 
 /// The icon's basename in `resources/icons`, which the native hosts and packages also know.
@@ -9,24 +9,6 @@ priv const APP_ICON_SLUG: str = "ruby"
 /// rounded-clip slot). `ImageInst.with_clip_ix` masks with `0xFFDF`, so bit 7 stays intact and
 /// never aliases a draw band or clip slot.
 priv const IMAGE_ICON_THUMB: u32 = 128
-/// Twice the 40 pt sidebar icon on a 2x screen, so its thin rims come out smooth.
-priv const APP_MARK_PX: u64 = 160
-
-/// Textures belong to one window, so each new window uploads its own copy.
-priv fn load_app_mark(mut st: HistoryUiState, mut sh: ui.Window) needs { ui.WindowHost, hex_host.StatusHost } {
-    st.app_mark = host_load_app_icon(mut sh, APP_ICON_SLUG, APP_MARK_PX)
-}
-
-priv fn draw_app_mark(mut fb: ui.engine.FrameBuffers, st: HistoryUiState, r: ui.Rect, clip: ui.Rect) {
-    if !st.app_mark.is_none() {
-        fb.images.push(ui.engine.image_inst(r, clip, st.app_mark, IMAGE_ICON_THUMB, 1.0))
-    }
-}
-
-@budget(max_heap_allocs: 0)
-priv fn sidebar_icon_rect(h: f32) -> ui.Rect {
-    ui.Rect.new(DS_NAV_INSET + DS_NAV_TILE_X - 4.0, h - DS_FOOTER_CY - 52.0, 40.0, 40.0)
-}
 
 /// Top y of the pill section (the hero stage) inside the scrolled Appearance pane.
 @budget(max_heap_allocs: 0)
