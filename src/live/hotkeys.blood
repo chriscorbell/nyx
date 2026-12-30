@@ -134,6 +134,12 @@ priv struct HotkeyTriggers {
     url_refresh: bool = false
 }
 
+/// Whether a listener may start. One that starts before Accessibility is on makes macOS note down a
+/// refusal, which then keeps Esc and every other ordinary key from us.
+priv fn may_listen() -> bool needs { hex_host.HotkeyHost, hex_host.PasteHost } {
+    host_hotkey_trusted() || std.os.macos() && host_paste_ax_trusted()
+}
+
 /// Starts the global hotkey tap once macOS grants Input Monitoring or Accessibility, and
 /// upgrades a listen-only tap to an active tap once Accessibility is granted (for Esc swallowing).
 /// Throttled and only creates a tap after preflight trust succeeds (never spams prompts).
@@ -160,7 +166,7 @@ priv fn ensure_hotkey_running(
     }
     if handle == 0 {
         ls.next_hotkey_retry_ns = now_ns + 1_500_000_000
-        if !ls.desktop.listens() && !host_hotkey_trusted() { return HotkeyTapState { handle: 0, swallow_active: false } }
+        if !ls.desktop.listens() && !may_listen() { return HotkeyTapState { handle: 0, swallow_active: false } }
         let next = host_hotkey_start()
         if next != 0 {
             ls.held_keys.clear()
@@ -178,8 +184,10 @@ priv fn ensure_hotkey_running(
         ls.next_hotkey_retry_ns = now_ns + 30_000_000_000
         return state
     }
-    if (std.os.linux() || host_paste_ax_trusted()) && host_hotkey_trusted() {
-        ls.next_hotkey_retry_ns = now_ns + 500_000_000
+    let better = if std.os.linux() { host_hotkey_trusted() } else { host_paste_ax_trusted() }
+    if better {
+        // Still refused ordinary keys after this: look again now and then.
+        ls.next_hotkey_retry_ns = now_ns + 3_000_000_000
         let next = host_hotkey_start()
         if next != 0 && host_hotkey_is_active(next) {
             host_hotkey_stop(state.handle)

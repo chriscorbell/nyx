@@ -171,6 +171,8 @@ priv fn refresh_perms(mut ls: LiveSettings, now_ns: u64) -> bool needs { hex_hos
     if ls.perms_checked_ns != 0 && now_ns < ls.perms_checked_ns + gap { return false }
     ls.perms_checked_ns = now_ns
     let next = PermissionsSnap { mic_ok: host_mic_auth() is .Authorized, ax_ok: host_paste_ax_trusted(), input_ok: host_hotkey_trusted() }
+    // Accessibility covers the keys on the Mac, unless Input Monitoring was refused.
+    if std.os.macos() && !next.ax_ok { next.input_ok = true }
     if std.os.linux() && next.missing_count() > 0 {
         next.desktop = desktop_refresh(mut ls.desktop, next.ax_ok)
     } else {

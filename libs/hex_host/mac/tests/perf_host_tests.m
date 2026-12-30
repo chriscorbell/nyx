@@ -494,9 +494,23 @@ static void test_hotkey_layout_and_picker_intercept(void) {
     atomic_store_explicit(&g_hk_layout_initialized, false, memory_order_release);
 }
 
+// The masks are the ones macOS left with Input Monitoring refused and with it never asked for.
+static void test_tap_list_hears_keys(void) {
+    CGEventTapInformation taps[3] = {
+        { .tappingProcess = 7, .eventsOfInterest = 0xe001cdeuLL },
+        { .tappingProcess = 8, .eventsOfInterest = 0xe0010deuLL },
+        { .tappingProcess = 8, .eventsOfInterest = 0xe001cdeuLL },
+    };
+    assert(tap_list_hears_keys(taps, 3u, 7));
+    assert(!tap_list_hears_keys(taps, 2u, 8)); // modifiers and the mouse, no Esc
+    assert(tap_list_hears_keys(taps, 3u, 8));  // a new tap beside the old one
+    assert(tap_list_hears_keys(taps, 3u, 9));  // not in the list: can't tell
+}
+
 int main(void) {
     @autoreleasepool {
         test_hotkey_layout_and_picker_intercept();
+        test_tap_list_hears_keys();
         HexHotkey h;
         memset(&h, 0, sizeof(h));
         atomic_init(&h.wake_all, true);

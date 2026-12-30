@@ -199,10 +199,10 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let cleanup_loader = if no_model { CleanupLoader {} } else { cleanup_start(live_model_dirs(ls)) }
 
     desktop_resume(ls)
-    let hk = host_hotkey_start()
+    let hk = if std.os.macos() && !may_listen() { 0 } else { host_hotkey_start() }
     if hk == 0 {
         let hk_hint = if std.os.macos() {
-            " (grant Input Monitoring / Accessibility)"
+            " (turn on Accessibility)"
         } else if std.os.linux() {
             " (Wayland needs a yes from the desktop, or your user in the input group)"
         } else {
