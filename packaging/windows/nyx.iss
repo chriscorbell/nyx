@@ -41,6 +41,8 @@ WizardSmallImageFileDynamicDark={#SourcePath}\..\..\resources\icons\ruby.png
 SetupIconFile={#SourcePath}\..\..\resources\windows\Nyx.ico
 UninstallDisplayIcon={app}\nyx.exe
 UninstallDisplayName=Nyx
+; Windows remembers the icon of a program by its path. This makes it look again, so an update can change the icon.
+ChangesAssociations=yes
 
 #ifdef Quick
 Compression=zip/1
