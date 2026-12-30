@@ -132,14 +132,13 @@ test "dictation styles roundtrip slugs and labels and apply each style" {
     assert DictationStyle.from_slug("  CASUAL ") == .Some(.Casual)
     assert DictationStyle.from_slug("unknown") is .None
 
-    assert apply_dictation_style("  keep   me  ", .Verbatim, true) == "keep   me"
-    assert apply_dictation_style("hello中文", .Polished, true) == "hello 中文"
-    assert apply_dictation_style("hello中文", .Polished, false) == "hello中文"
-    assert apply_dictation_style("We should ship it.", .Casual, false) == "we should ship it"
-    assert apply_dictation_style("I am ready.", .Casual, false) == "I am ready"
-    assert apply_dictation_style("first; second\nthird", .Notes, false) == "- first\n- second\n- third"
-    assert apply_dictation_style("  plain notes  ", .Notes, false) == "plain notes"
-    assert apply_dictation_style("  \t ", .Polished, true) == ""
+    assert apply_dictation_style("  keep   me  ", .Verbatim) == "keep   me"
+    assert apply_dictation_style(" Ship it. ", .Polished) == "Ship it."
+    assert apply_dictation_style("We should ship it.", .Casual) == "we should ship it"
+    assert apply_dictation_style("I am ready.", .Casual) == "I am ready"
+    assert apply_dictation_style("first; second\nthird", .Notes) == "- first\n- second\n- third"
+    assert apply_dictation_style("  plain notes  ", .Notes) == "plain notes"
+    assert apply_dictation_style("  \t ", .Polished) == ""
 }
 
 test "dictation modes canonicalize URLs, match host/app/global precedence, and roundtrip TSV" {
@@ -170,13 +169,13 @@ test "dictation modes canonicalize URLs, match host/app/global precedence, and r
     let rich_reps: Vec<Replacement> = []
     rich_reps.push(Replacement { find: "open code", replace: "OpenCode", whole_word: true })
     rich_reps.push(Replacement { find: "hex", replace: "Hex", whole_word: false })
-    rich.push(DictationMode { id: "m\t1", name: "Line\nName | pipe", is_global: true, apps: ["Slack\tApp", "ExampleApp|Dev"], hosts: ["docs.example.com", ".example.org"], style: DictationStyle.Casual, cjk_spacing: false, cleanup_enabled: false, model_override: "parakeet\t0.6B", lang_override: "en-US", replacements: rich_reps })
+    rich.push(DictationMode { id: "m\t1", name: "Line\nName | pipe", is_global: true, apps: ["Slack\tApp", "ExampleApp|Dev"], hosts: ["docs.example.com", ".example.org"], style: DictationStyle.Casual, cleanup_enabled: false, model_override: "parakeet\t0.6B", lang_override: "en-US", replacements: rich_reps })
     rich.push(DictationMode { id: "notes", name: "Notes", hosts: [".example.org"], style: DictationStyle.Notes, lang_override: "ja-JP" })
     let serialized = serialize_dictation_modes(rich.view_of())
     let parsed = parse_dictation_modes(serialized)
     assert parsed.len() == 2
     assert parsed[0].id == "m\t1" && parsed[0].name == "Line\nName | pipe"
-    assert parsed[0].is_global && !parsed[0].cjk_spacing && !parsed[0].cleanup_enabled
+    assert parsed[0].is_global && !parsed[0].cleanup_enabled
     assert parsed[0].apps.len() == 2 && parsed[0].apps[0] == "Slack\tApp" && parsed[0].apps[1] == "ExampleApp|Dev"
     assert parsed[0].hosts.len() == 2 && parsed[0].hosts[0] == "docs.example.com" && parsed[0].hosts[1] == ".example.org"
     assert parsed[0].style == DictationStyle.Casual
@@ -186,14 +185,14 @@ test "dictation modes canonicalize URLs, match host/app/global precedence, and r
     assert parsed[0].replacements[1].find == "hex" && parsed[0].replacements[1].replace == "Hex" && !parsed[0].replacements[1].whole_word
     assert parsed[1].id == "notes" && parsed[1].name == "Notes" && !parsed[1].is_global
     assert parsed[1].hosts.len() == 1 && parsed[1].hosts[0] == ".example.org"
-    assert parsed[1].style == DictationStyle.Notes && parsed[1].cjk_spacing && parsed[1].cleanup_enabled
+    assert parsed[1].style == DictationStyle.Notes && parsed[1].cleanup_enabled
     assert parsed[1].lang_override == "ja-JP" && parsed[1].replacements.len() == 0
     assert parse_dictation_modes("malformed\n").len() == 0
 
     let defaults = default_dictation_modes()
     assert defaults.len() == 1
     assert defaults[0].id == "global" && defaults[0].name == "Global" && defaults[0].is_global
-    assert defaults[0].style == DictationStyle.Polished && defaults[0].cjk_spacing && defaults[0].cleanup_enabled
+    assert defaults[0].style == DictationStyle.Polished && defaults[0].cleanup_enabled
     assert defaults[0].apps.len() == 0 && defaults[0].hosts.len() == 0 && defaults[0].replacements.len() == 0
     assert defaults[0].model_override == "" && defaults[0].lang_override == ""
 }

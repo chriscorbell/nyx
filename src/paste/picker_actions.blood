@@ -100,7 +100,7 @@ priv fn apply_live_dictation_mode(rt: LivePastePickerRuntime, text: str, target:
         let replaced = apply_replacements(styled, m.replacements.view_of())
         if replaced != styled { styled = normalize_whitespace(replaced) }
     }
-    styled = apply_dictation_style(styled, m.style, m.cjk_spacing)
+    styled = apply_dictation_style(styled, m.style)
     if has_lead_space && styled.len() > 0 { " ${styled}" } else { styled }
 }
 
@@ -406,7 +406,7 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
             return 2u8
         }
         let .Some(st) = DictationStyle.from_slug(args[1]) else { return 2u8 }
-        println(apply_dictation_style(args[2], st, true))
+        println(apply_dictation_style(args[2], st))
         return 0u8
     }
     std.sys.Stdio.eprintln("usage: nyx modes <list|match|set-style|cycle-style|preview>")

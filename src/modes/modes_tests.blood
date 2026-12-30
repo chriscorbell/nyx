@@ -34,15 +34,9 @@ priv fn mdv_test_style_click(card: ui.Rect, idx: u64) -> (f32, f32) {
     (x, cy)
 }
 
-priv fn mdv_test_toggle_click(card: ui.Rect, which: u64) -> (f32, f32) {
-    let y = card.y + DS_ROW_H
-    let right = card.x + card.w - DS_ROW_PX
-    let w_cjk = push_button_w("", "CJK")
-    let w_clean = push_button_w("", "Clean")
-    let clean = ui.Rect.new(right - w_clean, y, w_clean, DS_BUTTON_H)
-    let cjk = ui.Rect.new(clean.x - DS_SPACE_1 - w_cjk, y, w_cjk, DS_BUTTON_H)
-    let picked = if which == 0u64 { cjk } else { clean }
-    mdv_test_center(picked)
+priv fn mdv_test_clean_click(card: ui.Rect) -> (f32, f32) {
+    let w = push_button_w("", "Clean")
+    mdv_test_center(ui.Rect.new(card.x + card.w - DS_ROW_PX - w, card.y + DS_ROW_H, w, DS_BUTTON_H))
 }
 
 test "modes parse scopes splits apps and hosts, canonicalizes hosts, dedupes case-insensitively" {
@@ -101,7 +95,7 @@ test "modes card clicks set style, toggle options, delete custom modes, and guar
     let h = DS_WINDOW_H
     let ms = ModesUiState {}
     ms.modes.push(DictationMode { id: "global", name: "Global", is_global: true })
-    ms.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"], style: DictationStyle.Casual, cjk_spacing: true, cleanup_enabled: false })
+    ms.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"], style: DictationStyle.Casual, cleanup_enabled: false })
     let card0 = mdv_test_mode_card(w, 0.0, 0)
     let card1 = mdv_test_mode_card(w, 0.0, 1)
     let (gtx, gty) = mdv_test_center(mdv_test_mode_trash(card0))
@@ -116,13 +110,11 @@ test "modes card clicks set style, toggle options, delete custom modes, and guar
     assert modes_pane_click(w, h, 0.0, ms, s2x, s2y) == .Some(ModesUiAction.SetModeStyle { index: 1, style: DictationStyle.Casual })
     let (s3x, s3y) = mdv_test_style_click(card1, 3)
     assert modes_pane_click(w, h, 0.0, ms, s3x, s3y) == .Some(ModesUiAction.SetModeStyle { index: 1, style: DictationStyle.Notes })
-    let (cjk_x, cjk_y) = mdv_test_toggle_click(card1, 0)
-    assert modes_pane_click(w, h, 0.0, ms, cjk_x, cjk_y) == .Some(ModesUiAction.ToggleModeCjk { index: 1 })
     let (g_sx, g_sy) = mdv_test_style_click(card0, 1)
     assert modes_pane_click(w, h, 0.0, ms, g_sx, g_sy) == .Some(ModesUiAction.SetModeStyle { index: 0, style: DictationStyle.Polished })
-    let (clean_x, clean_y) = mdv_test_toggle_click(card1, 1)
+    let (clean_x, clean_y) = mdv_test_clean_click(card1)
     assert modes_pane_click(w, h, 0.0, ms, clean_x, clean_y) == .Some(ModesUiAction.ToggleModeCleanup { index: 1 })
-    let (g_cx, g_cy) = mdv_test_toggle_click(card0, 1)
+    let (g_cx, g_cy) = mdv_test_clean_click(card0)
     assert modes_pane_click(w, h, 0.0, ms, g_cx, g_cy) == .Some(ModesUiAction.ToggleModeCleanup { index: 0 })
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []

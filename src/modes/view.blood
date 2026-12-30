@@ -12,7 +12,6 @@ priv enum ModesUiAction {
     DeleteMode { index: u64 }
     SetModeStyle { index: u64, style: DictationStyle }
     ToggleModeCleanup { index: u64 }
-    ToggleModeCjk { index: u64 }
 }
 priv struct ModesAddLayout {
     add: ui.Rect
@@ -23,7 +22,7 @@ priv struct ModesAddLayout {
 }
 /// A title row over one row of controls that sits a card's padding above the bottom edge.
 priv const mdv_card_h: f32 = DS_ROW_H + DS_SEG_H + DS_ROW_PX
-/// Narrow cards put the switches on a line of their own.
+/// Narrow cards put the switch on a line of its own.
 priv const mdv_wrap_h: f32 = DS_BUTTON_H + DS_SPACE_2
 priv fn mdv_style_labels() -> Vec<str> { ["Verbatim", "Polished", "Casual", "Notes"] }
 priv fn mdv_is_ws_byte(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0bu8 || b == 0x0cu8 }
@@ -116,11 +115,8 @@ priv fn mdv_style_at(i: u64) -> DictationStyle {
     else if i == 3u64 { DictationStyle.Notes }
     else { DictationStyle.Verbatim }
 }
-priv fn mdv_toggles_w() -> f32 {
-    push_button_w("", "CJK") + push_button_w("", "Clean") + DS_SPACE_1
-}
 priv fn mdv_card_wraps(card_w: f32) -> bool {
-    segmented_w(mdv_style_labels()) + mdv_toggles_w() + DS_ROW_PX * 2.0 + DS_SPACE_2 > card_w
+    segmented_w(mdv_style_labels()) + push_button_w("", "Clean") + DS_ROW_PX * 2.0 + DS_SPACE_2 > card_w
 }
 priv fn mdv_mode_card_h(card_w: f32) -> f32 {
     if mdv_card_wraps(card_w) { mdv_card_h + mdv_wrap_h } else { mdv_card_h }
@@ -136,18 +132,10 @@ priv fn mdv_mode_trash_rect(card: ui.Rect) -> ui.Rect {
 priv fn mdv_mode_seg_rect(card: ui.Rect) -> ui.Rect {
     ui.Rect.new(card.x + DS_ROW_PX, card.y + DS_ROW_H, segmented_w(mdv_style_labels()), DS_SEG_H)
 }
-priv fn mdv_toggle_rects(card: ui.Rect) -> (ui.Rect, ui.Rect) {
-    let wraps = mdv_card_wraps(card.w)
-    let y = card.y + DS_ROW_H + (if wraps { mdv_wrap_h } else { 0.0 })
-    let w_cjk = push_button_w("", "CJK")
-    let w_clean = push_button_w("", "Clean")
-    if wraps {
-        let cjk = ui.Rect.new(card.x + DS_ROW_PX, y, w_cjk, DS_BUTTON_H)
-        return (cjk, ui.Rect.new(cjk.x + w_cjk + DS_SPACE_1, y, w_clean, DS_BUTTON_H))
-    }
-    let right = card.x + card.w - DS_ROW_PX
-    let clean = ui.Rect.new(right - w_clean, y, w_clean, DS_BUTTON_H)
-    (ui.Rect.new(clean.x - DS_SPACE_1 - w_cjk, y, w_cjk, DS_BUTTON_H), clean)
+priv fn mdv_clean_rect(card: ui.Rect) -> ui.Rect {
+    let w = push_button_w("", "Clean")
+    if mdv_card_wraps(card.w) { return ui.Rect.new(card.x + DS_ROW_PX, card.y + DS_ROW_H + mdv_wrap_h, w, DS_BUTTON_H) }
+    ui.Rect.new(card.x + card.w - DS_ROW_PX - w, card.y + DS_ROW_H, w, DS_BUTTON_H)
 }
 priv fn mdv_draw_empty(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, card: ui.Rect, clip: ui.Rect, title: str, detail: str, pal: Palette) {
     draw_group(mut fb, card, clip, pal)
@@ -167,7 +155,6 @@ priv fn mdv_draw_mode_card(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, card
     let is_global = m.is_global
     let name = if m.name.len() > 0 { m.name.clone() } else { "Untitled" }
     let style_i = mdv_style_index(m.style)
-    let cjk_on = m.cjk_spacing
     let clean_on = m.cleanup_enabled
     let summary = modes_scope_summary(m)
     draw_group(mut fb, card, clip, pal)
@@ -193,8 +180,7 @@ priv fn mdv_draw_mode_card(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, card
     let seg = mdv_mode_seg_rect(card)
     let seg_hov: Option<u64> = if pointer.on(seg) is .Idle { .None } else { segment_at(seg, mdv_style_labels(), pointer.hover_x, pointer.hover_y) }
     draw_segmented(mut fb, mut tb, seg, clip, mdv_style_labels(), style_i.to_f32(), Option<u64>.None, seg_hov, pal.control_well, pal)
-    let (cjk, clean) = mdv_toggle_rects(card)
-    mdv_draw_chip(mut fb, mut tb, cjk, clip, "CJK", if cjk_on { 1u8 } else { 0u8 }, pointer.on(cjk), pal)
+    let clean = mdv_clean_rect(card)
     let clean_st: u8 = if m.style is .Verbatim { 2u8 } else if clean_on { 1u8 } else { 0u8 }
     mdv_draw_chip(mut fb, mut tb, clean, clip, "Clean", clean_st, pointer.on(clean), pal)
 }
@@ -251,9 +237,7 @@ priv fn modes_pane_click(width: f32, height: f32, scroll_y: f32, ms: ModesUiStat
         if !is_global && rect_contains(slop(mdv_mode_trash_rect(card), 4.0), x, y) {
             return .Some(ModesUiAction.DeleteMode { index: i })
         }
-        let (cjk, clean) = mdv_toggle_rects(card)
-        if rect_contains(slop(cjk, 2.0), x, y) { return .Some(ModesUiAction.ToggleModeCjk { index: i }) }
-        if rect_contains(slop(clean, 2.0), x, y) { return .Some(ModesUiAction.ToggleModeCleanup { index: i }) }
+        if rect_contains(slop(mdv_clean_rect(card), 2.0), x, y) { return .Some(ModesUiAction.ToggleModeCleanup { index: i }) }
         let style_r = mdv_mode_seg_rect(card)
         if segment_at(slop(style_r, 2.0), mdv_style_labels(), x, y) is .Some(si) {
             return .Some(ModesUiAction.SetModeStyle { index: i, style: mdv_style_at(si) })
