@@ -1,14 +1,14 @@
-/// Vercel's Geist typefaces for the settings window: loading them, and how wide they set.
+/// Vercel's Geist typefaces, for every window Nyx draws: loading them, and how wide they set.
 /// Views keep naming the system faces (`ui.FACE_REGULAR` and so on); `geist_set_faces` swaps in
 /// the bundled ones once a frame is built, so a missing font file simply leaves the system face.
-/// Geist's colors are `Palette.geist` in `theme.blood`; its sizes are in `design_system.blood`.
+/// The colors are in `theme.blood`, the sizes in `design_system.blood`.
 namespace hex
 
 /// Slots well clear of the first-run guide's own fonts, which count up from `ui.FACE_USER`.
 priv const GEIST_FACE: u8 = 240u8
 /// Regular, Medium and SemiBold sit in the order of `ui.FACE_REGULAR` to `ui.FACE_SEMIBOLD`; the
 /// last slot is Regular again with digits of equal width, for times that change in place.
-priv const GEIST_FILES: [str; 4] = ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Regular"]
+priv const GEIST_FILES: [str; 4] = ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "Geist-Tabular"]
 priv const GEIST_FACE_TABULAR: u8 = GEIST_FACE + 3u8
 
 /// Advances of printable ASCII in Geist Regular, in thousandths of an em, from the font itself.
@@ -33,13 +33,13 @@ pub struct GeistFonts {
     priv ready: bool = false
 }
 
-/// Loads the faces into `sh` unless it already holds them.
-pub fn GeistFonts.load(mut g: GeistFonts, mut sh: ui.Window) needs { ui.WindowHost, hex_host.PasteHost } {
+/// Loads the faces into `sh` unless it already holds them. `resources` is the folder the app was
+/// installed with, or empty in a source checkout.
+pub fn GeistFonts.load(mut g: GeistFonts, mut sh: ui.Window, resources: str) needs { ui.WindowHost } {
     if g.window == sh.host_handle() { return }
     g.window = sh.host_handle()
     g.ready = false
-    let bundled = host_bundle_resources_dir() ?? ""
-    let dirs: [str; 2] = [bundled, "resources"]
+    let dirs: [str; 2] = [resources.clone(), "resources"]
     for dir in dirs {
         if dir.len() == 0 || g.ready { continue }
         g.ready = true
@@ -49,8 +49,6 @@ pub fn GeistFonts.load(mut g: GeistFonts, mut sh: ui.Window) needs { ui.WindowHo
                 break
             }
         }
-        // Only macOS can set font features; elsewhere the digits keep their own widths.
-        if g.ready && std.os.macos() { let _ = sh.font_features(GEIST_FACE_TABULAR, "tnum") }
     }
 }
 
@@ -64,7 +62,7 @@ pub fn GeistFonts.face(g: GeistFonts, face: u8) -> u8 {
     face
 }
 
-/// Sets a finished settings frame in Geist.
+/// Sets a finished frame in Geist.
 priv fn geist_set_faces(mut fb: ui.engine.FrameBuffers, g: GeistFonts) {
     if !g.ready { return }
     for i in 0..fb.runs.len() { fb.runs[i].face = g.face(fb.runs[i].face) }

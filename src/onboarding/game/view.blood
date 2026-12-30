@@ -107,7 +107,7 @@ priv fn draw_tally(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint,
     let pop = if still { 0.0 } else { std.f32.exp(-since * 7.0) * hex_dsp.f32_max(std.f32.cos(since * 22.0), 0.0) }
     let r = onb_tally_rect(count)
     let m = onb_mark(fb)
-    onb_box(mut fb, p, r, TALLY_H * 0.5, c.surface_raised, 0.5, c.border_weak)
+    onb_box(mut fb, p, r, TALLY_H * 0.5, c.bg_base, 1.0, c.border_weak)
     onb_text(mut fb, mut tb, p, r.x + 20.0 + onb_text_w("${count}", ONB_TALLY), r.y + 8.0, "destroyed", ONB_SMALL, c.muted)
     let number = onb_mark(fb)
     onb_text(mut fb, mut tb, p, r.x + 12.0, r.y + 5.0, "${count}", ONB_TALLY, c.ember_tone(0.7))
@@ -122,7 +122,7 @@ priv fn draw_heading(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPain
     let c = p.c
     let m = onb_mark(fb)
     let cx = ONB_GAME_W * 0.5
-    onb_text_mid(mut fb, mut tb, p, cx, 5.5, "With ${look.brand}", c.title_font(), c.text)
+    onb_text_mid(mut fb, mut tb, p, cx, 5.5, "With ${look.brand}", ONB_TITLE, c.text)
     if look.warming {
         onb_text_mid(mut fb, mut tb, p, cx, 44.0, "Getting ${look.brand} ready to listen…", ONB_LEAD, c.muted)
     } else {
@@ -139,7 +139,7 @@ priv fn draw_heading(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPain
         }
     }
     for s in stage_spots(g, look) {
-        if s.look is .Some(kind) { onb_button(mut fb, mut tb, q, s.rect, s.label, kind, ptr.on(s.rect), c.bg_deep) }
+        if s.look is .Some(kind) { onb_button(mut fb, mut tb, q, s.rect, s.label, kind, ptr.on(s.rect)) }
     }
     onb_settle(mut fb, m, OnbPose { alpha })
 }
@@ -155,19 +155,19 @@ priv fn draw_idle(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, 
     let state = "Not recording"
     let state_w = onb_text_w(state, ONB_SMALL)
     let verb_w = onb_text_w(look.verb, ONB_LEAD)
-    let tray_w = onb_tray_w(look.labels, ONB_KEY_SMALL)
-    let w = 75.5 + state_w + verb_w + tray_w + onb_text_w(after, ONB_LEAD)
+    let keys_w = onb_keys_w(look.labels)
+    let w = 75.5 + state_w + verb_w + keys_w + onb_text_w(after, ONB_LEAD)
     let x = ONB_GAME_PILL_X - w * 0.5
     let cy = ONB_GAME_PILL_Y
-    onb_box(mut fb, p, ui.Rect.new(x, cy - IDLE_H * 0.5, w, IDLE_H), IDLE_H * 0.5, c.bg_base, 0.5, onb_over(c.bg_base, c.faint, 0.25 + 0.35 * glow))
+    onb_box(mut fb, p, ui.Rect.new(x, cy - IDLE_H * 0.5, w, IDLE_H), IDLE_H * 0.5, c.bg_base, 1.0, color_lerp(c.border_weak, c.faint, 0.6 * glow))
     onb_box(mut fb, p, ui.Rect.new(x + 14.0, cy - 3.5, 7.0, 7.0), 3.5, ui.Color.clear(), 1.5, c.faint)
     onb_text(mut fb, mut tb, p, x + 29.0, cy - 6.0, state, ONB_SMALL, c.faint)
     let rule = x + 37.0 + state_w
-    onb_fill(mut fb, p, ui.Rect.new(rule, cy - 7.0, 0.5, 14.0), 0.0, c.border_weak)
+    onb_fill(mut fb, p, ui.Rect.new(rule, cy - 7.0, 1.0, 14.0), 0.0, c.border_weak)
     let line = cy - ONB_LEAD.line * 0.5
     onb_text(mut fb, mut tb, p, rule + 8.5, line, look.verb, ONB_LEAD, c.text)
-    onb_tray(mut fb, mut tb, p, rule + 16.5 + verb_w, cy - ONB_KEY_SMALL.h * 0.5 - ONB_TRAY_PAD, look.labels, ONB_KEY_SMALL, dip)
-    onb_text(mut fb, mut tb, p, rule + 24.5 + verb_w + tray_w, line, after, ONB_LEAD, c.text)
+    onb_keys(mut fb, mut tb, p, rule + 16.5 + verb_w, cy - ONB_KEY_H * 0.5, look.labels, dip)
+    onb_text(mut fb, mut tb, p, rule + 24.5 + verb_w + keys_w, line, after, ONB_LEAD, c.text)
 }
 
 /// The app's voice pill while it hears something, else the idle one that swaps places with it.
@@ -192,7 +192,7 @@ priv fn draw_pill(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, 
 priv fn draw_letter(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, r: OnbRound, letter: OnbLetter, lines: u64, targeted: bool, speaking: bool, done: bool) {
     let c = p.c
     let q = p.up(1)
-    onb_sheet(mut fb, p, ui.Rect.new(0.0, 0.0, ONB_LETTER_W, r.height(lines)), 16.0)
+    onb_sheet(mut fb, p, ui.Rect.new(0.0, 0.0, ONB_LETTER_W, r.height(lines)), DS_R_MODAL)
     if letter.slack {
         onb_fill(mut fb, q.softly(), ui.Rect.new(14.0, 14.0, 32.0, 32.0), 7.2, c.slack)
         onb_text_mid(mut fb, mut tb, q, 30.0, 19.0, "#", ONB_MARK, c.white)
@@ -202,7 +202,7 @@ priv fn draw_letter(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint
     onb_text(mut fb, mut tb, q, 56.0, 14.0, if letter.slack { "Slack" } else { "Messages" }, ONB_SMALL, c.muted)
     onb_text(mut fb, mut tb, q, 390.0 - onb_text_w("now", ONB_SMALL), 14.0, "now", ONB_SMALL, c.faint)
     let title = if letter.place.len() > 0 { "${letter.from} in ${letter.place}" } else { letter.from.clone() }
-    onb_text(mut fb, mut tb, q, 56.0, 27.0, title, c.name_font(), c.text)
+    onb_text(mut fb, mut tb, q, 56.0, 27.0, title, ONB_NAME, c.text)
     let rows = r.body()
     for i in 0..rows.len() {
         let (a, b) = rows[i]
@@ -210,7 +210,7 @@ priv fn draw_letter(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint
     }
     let fill = if c.dark { c.bg_deep } else { c.layer_01 }
     let field = ui.Rect.new(14.0, r.reply_y(), 376.0, 14.0 + ONB_FIELD.line * lines.to_f32())
-    onb_box(mut fb, q, field, 8.0, fill, 0.5, if targeted && !done { c.focus } else { c.hairline(fill, 0.102) })
+    onb_box(mut fb, q, field, DS_R_CONTROL, fill, 1.0, if targeted && !done { c.focus } else { c.border_weak })
     if !speaking { onb_text(mut fb, mut tb, q, field.x + 14.5, field.y + 7.0, if letter.slack { "Reply in thread" } else { onb_chat_label() }, ONB_FIELD, c.faint) }
     if done {
         let y = field.y + field.h - 7.0
@@ -224,11 +224,11 @@ priv fn draw_letter(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint
 priv fn draw_certificate(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, brand: str, targeted: bool, signing: bool) {
     let c = p.c
     let q = p.up(1)
-    onb_sheet(mut fb, p, ui.Rect.new(0.0, 0.0, ONB_LETTER_W, ONB_CERT_H), 16.0)
+    onb_sheet(mut fb, p, ui.Rect.new(0.0, 0.0, ONB_LETTER_W, ONB_CERT_H), DS_R_MODAL)
     onb_text(mut fb, mut tb, q, 16.0, 14.0, brand, ONB_SMALL, c.muted)
     onb_text(mut fb, mut tb, q, 16.0, 28.0, "Certificate of completion", ONB_UI_MEDIUM, c.text)
     onb_text(mut fb, mut tb, q, 16.0, 50.0, "I hereby certify that I have completed ${brand} onboarding.", ONB_UI, c.text)
-    onb_fill(mut fb, q, ui.Rect.new(16.0, ONB_SIGN_Y + 32.0, ONB_LETTER_W - 32.0, 1.0), 0.0, if targeted { c.focus } else { c.hairline(c.sheet(), 0.102) })
+    onb_fill(mut fb, q, ui.Rect.new(16.0, ONB_SIGN_Y + 32.0, ONB_LETTER_W - 32.0, 1.0), 0.0, if targeted { c.focus } else { c.border_weak })
     if !signing { onb_text(mut fb, mut tb, q, 16.0, ONB_SIGN_Y + 6.0, "Sign by saying your name", ONB_UI, c.faint) }
 }
 
@@ -272,8 +272,8 @@ priv fn draw_round(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint,
     if targeted {
         let breathe = if still || done { 1.0 } else { 0.78 + 0.22 * std.f32.sin((now - r.lit) * 3.4) * g.beckons(now) }
         let ring = ui.Rect.new(-2.0, -2.0, ONB_LETTER_W + 4.0, h + 4.0)
-        onb_halo(mut fb, p, ring, 18.0, 30.0, c.bg_deep, ember, 0.2 * lit * breathe)
-        onb_box(mut fb, p.softly(), ring, 18.0, ui.Color.clear(), 1.0, onb_veil(c.bg_deep, ember, 0.75 * lit * breathe))
+        onb_halo(mut fb, p, ring, DS_R_MODAL + 2.0, 30.0, c.bg_deep, ember, 0.2 * lit * breathe)
+        onb_box(mut fb, p, ring, DS_R_MODAL + 2.0, ui.Color.clear(), 1.0, onb_veil(c.bg_deep, ember, 0.75 * lit * breathe))
     }
     let body = onb_mark(fb)
     match r.letter {
@@ -298,7 +298,7 @@ priv fn draw_round(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint,
     let dazzle = struck * if c.dark { 1.0 } else { 0.45 }
     if !still && hex_dsp.f32_max(flash, dazzle) > 0.02 {
         let a = min_f32(hex_dsp.f32_max(flash * 0.35, dazzle * 0.55), 0.6)
-        onb_fill(mut fb, p.up(2).softly(), ui.Rect.new(0.0, 0.0, ONB_LETTER_W, h), 16.0, onb_veil(c.sheet(), c.ember_tone(onb_mix(0.75, 1.0, min_f32(dazzle, 1.0))), a))
+        onb_fill(mut fb, p.up(2), ui.Rect.new(0.0, 0.0, ONB_LETTER_W, h), DS_R_MODAL, onb_veil(c.sheet(), c.ember_tone(onb_mix(0.75, 1.0, min_f32(dazzle, 1.0))), a))
     }
     let gone = if now < burst { 1.0 } else if still || !p.lit { 1.0 - ui.clamp01((now - burst) / 0.3) } else { 1.0 }
     onb_fade(mut fb, m, c.bg_deep, alpha * gone)

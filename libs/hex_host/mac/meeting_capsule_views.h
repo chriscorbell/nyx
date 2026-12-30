@@ -2,11 +2,13 @@
 #ifndef HEX_MEETING_CAPSULE_VIEWS_H
 #define HEX_MEETING_CAPSULE_VIEWS_H
 
-static const CGFloat kCapRadius = 14.0, kCapPad = 6.0, kCapRowPx = 10.0, kCapRowH = 32.0;
-static const CGFloat kCapRowGap = 2.0, kCapRowRadius = 8.0, kCapHeaderH = 36.0, kCapBannerH = 44.0;
+static const CGFloat kCapRadius = GEIST_R_WINDOW, kCapPad = 6.0, kCapRowPx = 10.0, kCapRowH = 32.0;
+static const CGFloat kCapRowGap = 2.0, kCapRowRadius = GEIST_R_CONTROL, kCapHeaderH = 36.0, kCapBannerH = 44.0;
 static const CGFloat kCapPanelW = 252.0, kCapRestPl = 12.0, kCapRestPx = 16.0, kCapMeterGap = 6.0;
 static const CGFloat kCapFieldRestW = 78.0, kCapCloseBox = 28.0, kCapIconTile = 26.0;
-static const CGFloat kCapIconInset = 9.0, kCapRingSize = 36.0, kCapBodyGap = 12.0;
+static const CGFloat kCapIconInset = 9.0, kCapRingSize = 32.0, kCapBodyGap = 12.0;
+// The middle of a banner's title and of the line under it.
+static const CGFloat kCapTitleCy = 14.0, kCapDetailCy = 30.5;
 static const CGFloat kCapPadL = 22.0, kCapPadR = 22.0, kCapPadT = 18.0, kCapPadB = 28.0;
 static const double kCapAutoStopGrace = 30.0, kCapReadyStay = 15.0;
 
@@ -21,6 +23,7 @@ enum {
     kCapFlagCopiedPrompt = 1u << 3, kCapFlagShowSwitches = 1u << 4, kCapFlagMask = 31u,
     kCapFlagOfferOnWeb = 1u << 5, kCapFlagOfferCanAlways = 1u << 6,
     kCapFlagOfferMask = (1u << 5) | (1u << 6),
+    kCapFlagLight = 1u << 7,
 };
 
 static NSString *cap_string(const uint8_t *bytes, uint64_t len) {
@@ -37,9 +40,9 @@ static NSString *cap_elapsed_string(uint64_t secs) {
                  : [NSString stringWithFormat:@"%02llu:%02llu", m, s];
 }
 static CGFloat cap_timer_width(uint64_t secs) {
-    uint64_t h = secs / 3600u; if (h == 0) return 38.0;
+    uint64_t h = secs / 3600u; if (h == 0) return 42.0;
     uint64_t extra = 0; for (uint64_t t = h; t >= 10u; t /= 10u) extra++;
-    return 50.0 + (CGFloat)extra * 8.0;
+    return 58.0 + (CGFloat)extra * 8.0;
 }
 static NSString *cap_call_ended_title(NSString *raw) {
     NSString *t = [(raw ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -58,16 +61,16 @@ static NSSize cap_compute_size(uint64_t kind, BOOL expanded, uint64_t flags, uin
         return NSMakeSize(kCapPanelW, kCapHeaderH + (CGFloat)n * kCapRowH + (CGFloat)(n - 1) * kCapRowGap + kCapPad);
     }
     if (kind == 2) {
-        NSFont *fm = cap_font(13.0, NSFontWeightMedium, NO), *fs = cap_font(11.0, NSFontWeightRegular, NO);
+        NSFont *fm = cap_label_font(), *fs = cap_detail_font();
         CGFloat pl = 10.0, icon = 24.0, markGap = 6.0, groupGap = 16.0, gap = 8.0, pr = 8.0;
         if (!expanded) {
-            CGFloat textW = fmin(280.0, cap_measure_w(title, fm, -0.04));
+            CGFloat textW = fmin(280.0, cap_measure_w(title, fm));
             CGFloat moreW = (subtitle.length > 0) ? (34.0 + gap) : 0.0;
             CGFloat actW = moreW + cap_push_btn_w(@"Not now") + gap + cap_push_btn_w(@"Record");
             return NSMakeSize(ceil(pl + icon + markGap + textW + groupGap + actW + pr), kCapBannerH);
         }
         NSString *prov = subtitle.length > 0 ? subtitle : title;
-        CGFloat textW = fmin(280.0, fmax(cap_measure_w(prov, fm, -0.04), cap_measure_w(@"Change anytime in Settings", fs, 0.05)));
+        CGFloat textW = fmin(280.0, fmax(cap_measure_w(prov, fm), cap_measure_w(@"Change anytime in Settings", fs)));
         BOOL canAlways = (flags & kCapFlagOfferCanAlways) != 0;
         CGFloat actW = cap_push_btn_w(@"Cancel") + gap + cap_push_btn_w(@"Don't offer") + (canAlways ? (gap + cap_push_btn_w(@"Always record")) : 0.0);
         return NSMakeSize(ceil(pl + icon + markGap + textW + groupGap + actW + pr), kCapBannerH);
@@ -76,7 +79,7 @@ static NSSize cap_compute_size(uint64_t kind, BOOL expanded, uint64_t flags, uin
     if (kind == 4) return NSMakeSize(512.0, kCapBannerH);
     if (kind == 5) return NSMakeSize(kCapPanelW, 122.0);
     if (kind == 6) {
-        CGFloat textW = fmax(cap_measure_w(title, cap_font(13.0, NSFontWeightMedium, NO), -0.04), cap_measure_w(subtitle, cap_font(11.0, NSFontWeightRegular, NO), 0.05));
+        CGFloat textW = fmax(cap_measure_w(title, cap_label_font()), cap_measure_w(subtitle, cap_detail_font()));
         return NSMakeSize(ceil(kCapRestPx + 6.0 + kCapBodyGap + textW + 2.0 + kCapBodyGap + kCapRowH + kCapPad), kCapBannerH);
     }
     return NSMakeSize(150.0, kCapHeaderH);
@@ -160,7 +163,7 @@ typedef struct {
 }
 @property (nonatomic, weak) id<HexCapsuleSurfaceDelegate> delegate;
 @property (nonatomic, assign) uint64_t kind, corner, flags, elapsedSec, countdownSec;
-@property (nonatomic, assign) BOOL expanded, forceDarkSet, forceDark, snapshotMode, pointerInside, pointerInTarget, stageMoving;
+@property (nonatomic, assign) BOOL expanded, light, snapshotMode, pointerInside, pointerInTarget, stageMoving;
 @property (nonatomic, assign) double countdownRem, stayPast;
 @property (nonatomic, assign) NSSize targetSize, animSize;
 @property (nonatomic, assign) CGFloat animRadius, animFieldW, animScale, animPresence, veilX, veilY, offerAlpha, offerPageW;
@@ -210,7 +213,6 @@ typedef struct {
     return NSPointInRect(local, [self currentPillRect]) ? self : nil;
 }
 - (void)cancelDrag { _dragging = NO; _moved = NO; _pressedTag = 0; _hoveredTag = 0; }
-- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay = YES; }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (_trackArea) { [self removeTrackingArea:_trackArea]; _trackArea = nil; }
@@ -222,9 +224,7 @@ typedef struct {
 }
 - (BOOL)resolvedDark {
     if (_kind == 1 || _kind == 5) return YES;
-    if (_forceDarkSet) return _forceDark;
-    NSAppearance *eff = self.effectiveAppearance ?: NSApp.effectiveAppearance;
-    return [[eff bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+    return !_light;
 }
 - (void)addHit:(NSRect)r tag:(uint32_t)tag { if (_hitCount < 12) _hits[_hitCount++] = (CapHit){ r, tag }; }
 - (uint32_t)hitTagAt:(NSPoint)pt {
@@ -236,20 +236,20 @@ typedef struct {
     [(_dragging ? [NSCursor closedHandCursor] : ([self hitTagAt:pt] ? [NSCursor pointingHandCursor] : [NSCursor openHandCursor])) set];
 }
 - (NSRect)pushBtnRight:(CGFloat *)rx y:(CGFloat)y label:(NSString *)label primary:(BOOL)primary dark:(BOOL)dark
-                   tag:(uint32_t)tag ctx:(CGContextRef)ctx hair:(CGFloat)hair addHit:(BOOL)hit {
+                   tag:(uint32_t)tag ctx:(CGContextRef)ctx addHit:(BOOL)hit {
     CGFloat bw = cap_button_w(label); *rx -= bw;
     NSRect r = NSMakeRect(*rx, y, bw, kCapRowH);
     if (hit) [self addHit:r tag:tag];
-    cap_draw_button(ctx, r, label, primary, dark, _hoveredTag == tag, _pressedTag == tag, hair);
+    cap_draw_button(ctx, r, label, primary, dark, _hoveredTag == tag, _pressedTag == tag);
     *rx -= kCapPad;
     return r;
 }
-- (NSRect)pushOfferBtnRight:(CGFloat *)rx y:(CGFloat)y label:(NSString *)label variant:(CapBtnVariant)variant
-                       dark:(BOOL)dark tag:(uint32_t)tag ctx:(CGContextRef)ctx hair:(CGFloat)hair addHit:(BOOL)hit {
+- (NSRect)pushOfferBtnRight:(CGFloat *)rx y:(CGFloat)y label:(NSString *)label primary:(BOOL)primary
+                       dark:(BOOL)dark tag:(uint32_t)tag ctx:(CGContextRef)ctx addHit:(BOOL)hit {
     CGFloat bw = cap_push_btn_w(label); *rx -= bw;
     NSRect r = NSMakeRect(*rx, y, bw, 28.0);
     if (hit) [self addHit:r tag:tag];
-    cap_draw_button_v(ctx, r, label, 6.0, variant, dark, _hoveredTag == tag, _pressedTag == tag, hair);
+    cap_draw_button(ctx, r, label, primary, dark, _hoveredTag == tag, _pressedTag == tag);
     *rx -= 8.0;
     return r;
 }
@@ -257,10 +257,9 @@ typedef struct {
     [self addHit:r tag:kCapTagDismiss];
     BOOL hov = (_hoveredTag == kCapTagDismiss), prs = (_pressedTag == kCapTagDismiss);
     if (prs || hov || fillRest) {
-        int v = dark ? (prs || hov ? 48 : 36) : (prs ? 232 : 242);
-        cap_fill_rrect(ctx, NSRectToCGRect(r), kCapRowRadius, cap_gray(v, 1.0));
+        cap_fill_rrect(ctx, NSRectToCGRect(r), kCapRowRadius, geist_color(prs || hov ? GEIST_PRESS : GEIST_HOVER, dark));
     }
-    cap_draw_icon(ctx, kCapIconClose, NSMakeRect(NSMidX(r) - 8.0, NSMidY(r) - 8.0, 16.0, 16.0), cap_gray(dark ? 174 : 92, 1.0), 1.0, NO);
+    cap_draw_icon(ctx, kCapIconClose, NSMakeRect(NSMidX(r) - 8.0, NSMidY(r) - 8.0, 16.0, 16.0), geist_color(GEIST_MUTED, dark), 1.0, NO);
 }
 - (void)drawRow:(CapRowSpec)row ctx:(CGContextRef)ctx alpha:(CGFloat)alpha {
     if (alpha <= 0.01) return;
@@ -269,14 +268,14 @@ typedef struct {
     if (alpha < 0.999) CGContextSetAlpha(ctx, alpha);
     BOOL hov = (_hoveredTag == row.tag), prs = (_pressedTag == row.tag);
     if (prs || hov || row.highlighted) {
-        cap_fill_rrect(ctx, NSRectToCGRect(row.rect), kCapRowRadius, cap_gray(prs || (hov && row.highlighted) ? 48 : 36, 1.0));
+        cap_fill_rrect(ctx, NSRectToCGRect(row.rect), kCapRowRadius, geist_color(prs || (hov && row.highlighted) ? GEIST_PRESS : GEIST_HOVER, YES));
     }
-    NSColor *ink = row.success ? cap_rgb(107, 213, 134, 1.0) : (row.warning ? cap_rgb(235, 163, 36, 1.0) : cap_gray(row.lead ? 250 : 174, 1.0));
+    NSColor *ink = geist_color(row.success ? GEIST_DONE : (row.warning ? GEIST_WARNING : (row.lead ? GEIST_TEXT : GEIST_MUTED)), YES);
     BOOL bold = row.lead || row.highlighted;
     NSRect ir = NSMakeRect(NSMinX(row.rect) + kCapRowPx, NSMidY(row.rect) - 8.0, 16.0, 16.0);
     cap_draw_icon(ctx, row.icon, ir, ink, 1.0, bold);
     NSRect tr = NSMakeRect(NSMaxX(ir) + 8.0, NSMinY(row.rect), NSWidth(row.rect) - kCapRowPx * 2.0 - 24.0, NSHeight(row.rect));
-    cap_draw_text([NSString stringWithUTF8String:row.label], tr, cap_font(13.0, bold ? NSFontWeightMedium : NSFontWeightRegular, NO), ink, -0.04, NSTextAlignmentLeft);
+    cap_draw_text([NSString stringWithUTF8String:row.label], tr, geist_font(GEIST_PT_SUB, bold ? NSFontWeightMedium : NSFontWeightRegular, NO), ink, NSTextAlignmentLeft);
     CGContextRestoreGState(ctx);
 }
 
@@ -287,14 +286,13 @@ typedef struct {
     // Fast path: repaint only the tiny waveform strip when steady at rest (skips shadow, text, and SF symbols).
     if (!_snapshotMode && _kind == 1 && !_stageMoving && _animPresence >= 0.999 &&
         !NSIsEmptyRect(_lastWaveRect) && NSContainsRect(NSInsetRect(_lastWaveRect, -2.0, -2.0), dirtyRect)) {
-        CGContextSetFillColorWithColor(ctx, cap_rgb(25, 25, 28, 1.0).CGColor);
+        CGContextSetFillColorWithColor(ctx, geist_color(GEIST_CARD, YES).CGColor);
         CGContextFillRect(ctx, NSRectToCGRect(dirtyRect));
         hex_wave_draw(ctx, &_wave, NSRectToCGRect(_lastWaveRect));
         return;
     }
 
     _hitCount = 0;
-    CGFloat hair = (fabs(CGContextConvertSizeToDeviceSpace(ctx, CGSizeMake(1.0, 1.0)).width) >= 1.5) ? 0.5 : 1.0;
     BOOL dark = [self resolvedDark], bottom = (_corner >= 2), right = (_corner == 1 || _corner == 3);
     NSRect pr = [self currentPillRect];
     CGRect cr = NSRectToCGRect(pr);
@@ -319,8 +317,8 @@ typedef struct {
     CGContextAddPath(ctx, clipPath); CGContextClip(ctx);
     CGPathRelease(clipPath);
 
-    NSFont *fMed = cap_font(13.0, NSFontWeightMedium, NO), *fSmall = cap_font(11.0, NSFontWeightRegular, NO);
-    NSColor *cText = cap_gray(dark ? 250 : 22, 1.0), *cMuted = cap_gray(dark ? 174 : 92, 1.0), *cFaint = cap_gray(128, 1.0);
+    NSFont *fMed = cap_label_font(), *fSmall = cap_detail_font();
+    NSColor *cText = geist_color(GEIST_TEXT, dark), *cMuted = geist_color(GEIST_MUTED, dark), *cLine = geist_color(GEIST_LINE, dark);
     CGFloat step = kCapRowH + kCapRowGap;
     _lastWaveRect = NSZeroRect;
 
@@ -337,7 +335,7 @@ typedef struct {
         _lastWaveRect = NSRectFromCGRect(wr);
         hex_wave_draw(ctx, &_wave, wr);
         cap_draw_text(cap_elapsed_string(_elapsedSec), NSMakeRect(px + aw - kCapRestPx - tw, hdrY, tw, kCapHeaderH),
-                      cap_font(13.0, NSFontWeightMedium, YES), cMuted, -0.04, NSTextAlignmentRight);
+                      geist_font(GEIST_PT_SUB, NSFontWeightRegular, YES), (_flags & kCapFlagPaused) ? geist_color(GEIST_WARNING, YES) : cMuted, NSTextAlignmentRight);
         BOOL anyRow = _snapshotMode ? _expanded : (ah > kCapHeaderH + 1.0);
         if (anyRow) {
             BOOL paused = (_flags & kCapFlagPaused) != 0, muted = (_flags & kCapFlagMuted) != 0;
@@ -371,29 +369,29 @@ typedef struct {
         NSRect linkR = NSMakeRect(cx0 + kCapPad, hdrY, fullW - 2.0 * kCapPad - kCapCloseBox - kCapRowGap, 42.0);
         [self addHit:linkR tag:kCapTagOpen];
         if (_hoveredTag == kCapTagOpen || _pressedTag == kCapTagOpen)
-            cap_fill_rrect(ctx, NSRectToCGRect(linkR), kCapRowRadius, cap_gray(_pressedTag == kCapTagOpen ? 48 : 36, 1.0));
+            cap_fill_rrect(ctx, NSRectToCGRect(linkR), kCapRowRadius, geist_color(_pressedTag == kCapTagOpen ? GEIST_PRESS : GEIST_HOVER, YES));
         NSString *tStr = _titleText.length > 0 ? _titleText : @"Meeting";
-        CGFloat maxTW = NSWidth(linkR) - 2.0 * kCapRowPx - 20.0, measTW = fmin(cap_measure_w(tStr, fMed, -0.04), maxTW);
-        cap_draw_text(tStr, NSMakeRect(cx0 + kCapPad + kCapRowPx, hdrY + 3.0, maxTW, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
+        CGFloat maxTW = NSWidth(linkR) - 2.0 * kCapRowPx - 20.0, measTW = fmin(cap_measure_w(tStr, fMed), maxTW);
+        cap_draw_text(tStr, NSMakeRect(cx0 + kCapPad + kCapRowPx, hdrY + 3.5, maxTW, 20.0), fMed, cText, NSTextAlignmentLeft);
         cap_draw_icon(ctx, kCapIconArrowUR, NSMakeRect(cx0 + kCapPad + kCapRowPx + measTW + 6.0, hdrY + 6.0, 14.0, 14.0), cMuted, _hoveredTag == kCapTagOpen ? 1.0 : 0.6, NO);
-        cap_draw_text(cap_elapsed_string(_elapsedSec), NSMakeRect(cx0 + kCapPad + kCapRowPx, hdrY + 25.0, NSWidth(linkR) - 2.0 * kCapRowPx, 12.0),
-                      cap_font(11.0, NSFontWeightRegular, YES), cMuted, 0.05, NSTextAlignmentLeft);
+        cap_draw_text(cap_elapsed_string(_elapsedSec), NSMakeRect(cx0 + kCapPad + kCapRowPx, hdrY + kCapDetailCy - 8.0, NSWidth(linkR) - 2.0 * kCapRowPx, 16.0),
+                      geist_font(GEIST_PT_CAPTION, NSFontWeightRegular, YES), cMuted, NSTextAlignmentLeft);
         NSRect closeR = NSMakeRect(cx0 + fullW - kCapPad - kCapCloseBox, hdrY, kCapCloseBox, kCapCloseBox);
         [self drawDismiss:ctx rect:closeR dark:YES fillRest:YES];
-        hex_draw_countdown_ring(ctx, NSRectToCGRect(closeR), 1.5, kCapRowRadius - 0.75, (CGFloat)_stayPast, cap_gray(49, 1.0).CGColor, cap_gray(174, 1.0).CGColor);
+        hex_draw_countdown_ring(ctx, NSRectToCGRect(closeR), 1.5, kCapRowRadius - 0.75, (CGFloat)_stayPast, cLine.CGColor, cMuted.CGColor);
         BOOL cPr = (_flags & kCapFlagCopiedPrompt) != 0, cMd = (_flags & kCapFlagCopiedMd) != 0;
         CGFloat rw = fullW - 2.0 * kCapPad;
         [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY, rw, kCapRowH), kCapTagCopyPrompt, cPr ? kCapIconCheck : kCapIconTerminal, cPr ? "Copied" : "Copy agent prompt", YES, YES, cPr, NO } ctx:ctx alpha:1.0];
         [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY + step, rw, kCapRowH), kCapTagCopy, cMd ? kCapIconCheck : kCapIconCopy, cMd ? "Copied" : "Copy transcript", NO, NO, cMd, NO } ctx:ctx alpha:1.0];
     } else if (_kind == 6) {
         CGFloat fullW = _targetSize.width, cx0 = right ? (px + aw - fullW) : px;
-        CGContextSetFillColorWithColor(ctx, (dark ? cap_rgb(235, 163, 36, 1.0) : cap_rgb(186, 108, 0, 1.0)).CGColor);
+        CGContextSetFillColorWithColor(ctx, geist_color(GEIST_WARNING, dark).CGColor);
         CGContextFillEllipseInRect(ctx, CGRectMake(cx0 + kCapRestPx, py + (kCapBannerH - 6.0) * 0.5, 6.0, 6.0));
         CGFloat lx = cx0 + kCapRestPx + 6.0 + kCapBodyGap, rx = cx0 + fullW - kCapPad - kCapRowH;
         [self drawDismiss:ctx rect:NSMakeRect(rx, py + kCapPad, kCapRowH, kCapRowH) dark:dark fillRest:NO];
         CGFloat lw = rx - kCapBodyGap - lx;
-        cap_draw_text(_titleText, NSMakeRect(lx, py + 4.5, lw, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
-        cap_draw_text(_subtitleText, NSMakeRect(lx, py + 24.5, lw, 12.0), fSmall, cFaint, 0.05, NSTextAlignmentLeft);
+        cap_draw_text(_titleText, NSMakeRect(lx, py + kCapTitleCy - 10.0, lw, 20.0), fMed, cText, NSTextAlignmentLeft);
+        cap_draw_text(_subtitleText, NSMakeRect(lx, py + kCapDetailCy - 8.0, lw, 16.0), fSmall, cMuted, NSTextAlignmentLeft);
     } else if (_kind == 3) {
         CGFloat fullW = _targetSize.width, cx0 = right ? (px + aw - fullW) : px;
         BOOL hasCd = (_countdownRem > 0.0);
@@ -401,18 +399,18 @@ typedef struct {
         if (hasCd) {
             CGFloat pl = (kCapBannerH - kCapRingSize) * 0.5;
             double past = 1.0 - fmin(_countdownRem, kCapAutoStopGrace) / kCapAutoStopGrace;
-            hex_draw_countdown_ring(ctx, CGRectMake(cx0 + pl, py + pl, kCapRingSize, kCapRingSize), 2.0, 9.0, (CGFloat)past,
-                                    cap_gray(dark ? 49 : 228, 1.0).CGColor, cap_gray(dark ? 174 : 92, 1.0).CGColor);
+            hex_draw_countdown_ring(ctx, CGRectMake(cx0 + pl, py + pl, kCapRingSize, kCapRingSize), 1.5, kCapRowRadius - 0.75, (CGFloat)past, cLine.CGColor, cMuted.CGColor);
             lx = cx0 + pl + kCapRingSize + kCapBodyGap;
         }
-        cap_draw_app_tile(ctx, NSMakeRect(cx0 + kCapIconInset, py + kCapIconInset, kCapIconTile, kCapIconTile), _titleText, dark, hair);
+        CGFloat inset = hasCd ? 10.0 : kCapIconInset; // inside the ring
+        cap_draw_app_tile(ctx, NSMakeRect(cx0 + inset, py + inset, kCapBannerH - inset * 2.0, kCapBannerH - inset * 2.0), hasCd ? GEIST_R_BADGE : GEIST_R_CONTROL, _titleText, dark);
         CGFloat rx = cx0 + fullW - kCapPad;
-        [self pushBtnRight:&rx y:py + kCapPad label:(hasCd ? @"Stop now" : @"Stop & transcribe") primary:YES dark:dark tag:kCapTagStop ctx:ctx hair:hair addHit:YES];
-        [self pushBtnRight:&rx y:py + kCapPad label:@"Keep recording" primary:NO dark:dark tag:kCapTagKeep ctx:ctx hair:hair addHit:YES];
+        [self pushBtnRight:&rx y:py + kCapPad label:(hasCd ? @"Stop now" : @"Stop & transcribe") primary:YES dark:dark tag:kCapTagStop ctx:ctx addHit:YES];
+        [self pushBtnRight:&rx y:py + kCapPad label:@"Keep recording" primary:NO dark:dark tag:kCapTagKeep ctx:ctx addHit:YES];
         CGFloat lw = rx + kCapPad - kCapBodyGap - lx;
-        cap_draw_text(cap_call_ended_title(_titleText), NSMakeRect(lx, py + 4.5, lw, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
+        cap_draw_text(cap_call_ended_title(_titleText), NSMakeRect(lx, py + kCapTitleCy - 10.0, lw, 20.0), fMed, cText, NSTextAlignmentLeft);
         NSString *sub = hasCd ? [NSString stringWithFormat:@"Recording stops in %llu s", (unsigned long long)fmax(1.0, ceil(_countdownRem))] : @"Nyx is still recording.";
-        cap_draw_text(sub, NSMakeRect(lx, py + 24.5, lw, 12.0), cap_font(11.0, NSFontWeightRegular, hasCd), cFaint, 0.05, NSTextAlignmentLeft);
+        cap_draw_text(sub, NSMakeRect(lx, py + kCapDetailCy - 8.0, lw, 16.0), cap_detail_font(), cMuted, NSTextAlignmentLeft);
     } else if (_kind == 2) {
         BOOL onWeb = (_flags & kCapFlagOfferOnWeb) != 0, canAlways = (_flags & kCapFlagOfferCanAlways) != 0;
         BOOL rules = _snapshotMode ? _expanded : _offerShowRules;
@@ -427,44 +425,44 @@ typedef struct {
             if (oa < 0.999) CGContextSetAlpha(ctx, oa);
             CGFloat lx = cx0 + 10.0 + 24.0 + 6.0, rx = cx0 + pageW - 8.0;
             if (!rules) {
-                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Record" variant:kCapBtnSubmit dark:dark tag:kCapTagRecord ctx:ctx hair:hair addHit:hit];
-                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Not now" variant:kCapBtnNeutral dark:dark tag:kCapTagDismiss ctx:ctx hair:hair addHit:hit];
+                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Record" primary:YES dark:dark tag:kCapTagRecord ctx:ctx addHit:hit];
+                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Not now" primary:NO dark:dark tag:kCapTagDismiss ctx:ctx addHit:hit];
                 if (_subtitleText.length > 0) {
                     rx -= 34.0; NSRect mr = NSMakeRect(rx, py + 8.0, 34.0, 28.0);
                     if (hit) [self addHit:mr tag:kCapTagOfferMore];
-                    cap_draw_more_button(ctx, mr, 6.0, dark, _hoveredTag == kCapTagOfferMore, _pressedTag == kCapTagOfferMore, hair);
+                    cap_draw_more_button(ctx, mr, dark, _hoveredTag == kCapTagOfferMore, _pressedTag == kCapTagOfferMore);
                     rx -= 8.0;
                 }
                 CGFloat lw = fmax(20.0, rx + 8.0 - 16.0 - lx);
-                cap_draw_text(_titleText, NSMakeRect(lx, py, lw, kCapBannerH), fMed, cText, -0.04, NSTextAlignmentLeft);
+                cap_draw_text(_titleText, NSMakeRect(lx, py, lw, kCapBannerH), fMed, cText, NSTextAlignmentLeft);
             } else {
-                if (canAlways) [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Always record" variant:kCapBtnContrast dark:dark tag:kCapTagAlways ctx:ctx hair:hair addHit:hit];
-                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Don't offer" variant:kCapBtnNeutral dark:dark tag:kCapTagNever ctx:ctx hair:hair addHit:hit];
-                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Cancel" variant:kCapBtnNeutral dark:dark tag:kCapTagOfferCancel ctx:ctx hair:hair addHit:hit];
+                if (canAlways) [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Always record" primary:YES dark:dark tag:kCapTagAlways ctx:ctx addHit:hit];
+                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Don't offer" primary:NO dark:dark tag:kCapTagNever ctx:ctx addHit:hit];
+                [self pushOfferBtnRight:&rx y:py + 8.0 label:@"Cancel" primary:NO dark:dark tag:kCapTagOfferCancel ctx:ctx addHit:hit];
                 CGFloat lw = fmax(20.0, rx + 8.0 - 16.0 - lx);
-                cap_draw_text(_subtitleText.length > 0 ? _subtitleText : _titleText, NSMakeRect(lx, py + 4.5, lw, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
-                cap_draw_text(@"Change anytime in Settings", NSMakeRect(lx, py + 24.5, lw, 12.0), fSmall, cFaint, 0.05, NSTextAlignmentLeft);
+                cap_draw_text(_subtitleText.length > 0 ? _subtitleText : _titleText, NSMakeRect(lx, py + kCapTitleCy - 10.0, lw, 20.0), fMed, cText, NSTextAlignmentLeft);
+                cap_draw_text(@"Change anytime in Settings", NSMakeRect(lx, py + kCapDetailCy - 8.0, lw, 16.0), fSmall, cMuted, NSTextAlignmentLeft);
             }
             CGContextRestoreGState(ctx);
         }
     } else if (_kind == 4) {
         CGFloat fullW = _targetSize.width, cx0 = right ? (px + aw - fullW) : px;
-        CGContextSetFillColorWithColor(ctx, (dark ? cap_rgb(162, 188, 255, 1.0) : cap_rgb(59, 92, 246, 1.0)).CGColor);
+        CGContextSetFillColorWithColor(ctx, geist_color(GEIST_LINK, dark).CGColor);
         CGContextFillEllipseInRect(ctx, CGRectMake(cx0 + kCapRestPx, py + (kCapBannerH - 6.0) * 0.5, 6.0, 6.0));
         CGFloat lx = cx0 + kCapRestPx + 6.0 + kCapBodyGap, rx = cx0 + fullW - kCapPad - kCapRowH;
         [self drawDismiss:ctx rect:NSMakeRect(rx, py + kCapPad, kCapRowH, kCapRowH) dark:dark fillRest:NO];
         rx -= kCapPad;
-        [self pushBtnRight:&rx y:py + kCapPad label:@"Record" primary:YES dark:dark tag:kCapTagRecord ctx:ctx hair:hair addHit:YES];
-        if (_urlText.length > 0) [self pushBtnRight:&rx y:py + kCapPad label:@"Join" primary:NO dark:dark tag:kCapTagJoin ctx:ctx hair:hair addHit:YES];
+        [self pushBtnRight:&rx y:py + kCapPad label:@"Record" primary:YES dark:dark tag:kCapTagRecord ctx:ctx addHit:YES];
+        if (_urlText.length > 0) [self pushBtnRight:&rx y:py + kCapPad label:@"Join" primary:NO dark:dark tag:kCapTagJoin ctx:ctx addHit:YES];
         CGFloat lw = rx + kCapPad - kCapBodyGap - lx;
-        cap_draw_text(_titleText, NSMakeRect(lx, py + (_subtitleText.length > 0 ? 4.5 : 10.5), lw, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
-        if (_subtitleText.length > 0) cap_draw_text(_subtitleText, NSMakeRect(lx, py + 24.5, lw, 12.0), fSmall, cFaint, 0.05, NSTextAlignmentLeft);
+        cap_draw_text(_titleText, NSMakeRect(lx, py + (_subtitleText.length > 0 ? kCapTitleCy : kCapBannerH * 0.5) - 10.0, lw, 20.0), fMed, cText, NSTextAlignmentLeft);
+        if (_subtitleText.length > 0) cap_draw_text(_subtitleText, NSMakeRect(lx, py + kCapDetailCy - 8.0, lw, 16.0), fSmall, cMuted, NSTextAlignmentLeft);
     }
 
     if (!_snapshotMode) cap_draw_edge_veil(ctx, cr, right, bottom, _veilX, _veilY, dark);
     if (_kind == 2) cap_draw_offer_mark(ctx, NSMakeRect(px + 10.0, py + (kCapBannerH - 24.0) * 0.5, 24.0, 24.0), _urlText, _subtitleText.length > 0 ? _subtitleText : _titleText, (_flags & kCapFlagOfferOnWeb) != 0, dark);
     CGContextRestoreGState(ctx);
-    cap_draw_shell_rim(ctx, cr, _animRadius, dark, hair);
+    cap_draw_shell_rim(ctx, cr, _animRadius, dark);
     CGContextRestoreGState(ctx);
 }
 

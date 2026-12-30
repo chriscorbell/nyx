@@ -1,7 +1,4 @@
-// The glass, symbols and springs behind the Paste Last list.
-//   - On macOS 26 and later the material is the system's own `NSGlassEffectView`, with content in its
-//     `contentView`. Nothing is painted over it: its rim, highlights and shadow are the system's.
-//   - Before that it is a dark blur with one hairline and a soft shadow that never darkens the blur itself.
+// Rounded shapes, SF Symbols and springs for the Paste Last list.
 // Functions and plain structs only. A class here would be defined once per file that imports it.
 #ifndef HEX_GLASS_KIT_H
 #define HEX_GLASS_KIT_H
@@ -15,17 +12,7 @@
 
 // ---- Numbers ----
 static inline CGFloat hg_inner_r(CGFloat outer_r, CGFloat inset) { return fmax(0.0, outer_r - inset); }
-static const uint32_t HG_SMOKE = 0x0A0A10, HG_PAPER = 0xF7F7FA;
-static const CGFloat HG_TINT_BLUR = 0.46; // the least smoke a blur needs, before macOS 26
 typedef struct { double dur, bounce; } HgCurve; // `dur` is the natural period in seconds (SwiftUI's response), `bounce` is 1 - damping
-
-// ---- Colour ----
-static inline NSColor *hg_rgba(uint32_t hex, CGFloat a) {
-    return [NSColor colorWithSRGBRed:((hex >> 16) & 255u) / 255.0 green:((hex >> 8) & 255u) / 255.0
-                                blue:(hex & 255u) / 255.0 alpha:a];
-}
-static inline NSColor *hg_white(CGFloat a) { return hg_rgba(0xFFFFFF, a); }
-static inline NSColor *hg_black(CGFloat a) { return hg_rgba(0x000000, a); }
 
 // ---- Pixels: everything here draws the right way up whichever way y runs in `ctx` ----
 // A live layer-backed NSView or NSButton receives an identity CTM (det = +1) even when flipped and on Retina:
@@ -194,114 +181,4 @@ static inline CATransform3D hg_scale_about(CGSize sz, CGFloat s, CGFloat dy) {
     t = CATransform3DScale(t, s, s, 1.0);
     return CATransform3DTranslate(t, -sz.width * 0.5, -sz.height * 0.5, 0.0);
 }
-// ---- The glass ----
-enum { HG_FROSTED = 0, HG_CLEAR = 1 }; // NSGlassEffectView.Style: frosted for sheets of small text, clear for pills
-typedef struct {
-    NSView *view;    // put this where the surface goes
-    NSView *content; // and what is on it in here
-    CALayer *shade;  // under `view`, only before macOS 26
-    BOOL liquid;
-    CGFloat radius;
-} HgGlass;
-
-static inline void hg_set(NSView *v, NSString *key, id value) { // properties newer than the SDK floor
-    NSString *set = [NSString stringWithFormat:@"set%@%@:", [key substringToIndex:1].uppercaseString, [key substringFromIndex:1]];
-    if (![v respondsToSelector:NSSelectorFromString(set)]) return;
-    @try { [v setValue:value forKey:key]; } @catch (NSException *e) { (void)e; }
-}
-// For a blur of what is behind the window, which ignores its layer's corners.
-static inline NSImage *hg_corner_mask(CGFloat rad, BOOL pill) {
-    CGFloat cap = pill ? rad : ceil(rad * 1.6), side = cap * 2.0 + 1.0;
-    NSImage *i = [NSImage imageWithSize:NSMakeSize(side, side) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        hg_fill(NSGraphicsContext.currentContext.CGContext, r, rad, hg_black(1.0));
-        return YES;
-    }];
-    i.capInsets = NSEdgeInsetsMake(cap, cap, cap, cap);
-    i.resizingMode = NSImageResizingModeStretch;
-    return i;
-}
-// Soft shadows of `shape` with the shape itself cut out, so they never show through what floats on them.
-static inline void hg_shade_fit(CALayer *host, CGRect shape, CGFloat rad) {
-    static const struct { CGFloat dy, blur; float alpha; } spec[2] = {{-10.0, 16.0, 0.30f}, {-1.0, 1.5, 0.22f}};
-    CGPathRef edge = hg_squircle(shape, rad), hole = hg_squircle(CGRectInset(shape, 0.5, 0.5), hg_inner_r(rad, 0.5));
-    for (NSUInteger i = 0; i < 2; i++) {
-        if (host.sublayers.count <= i) [host addSublayer:hg_still([CALayer layer])];
-        CALayer *l = host.sublayers[i];
-        l.shadowColor = NSColor.blackColor.CGColor;
-        l.shadowPath = edge;
-        l.shadowOffset = CGSizeMake(0.0, host.contentsAreFlipped ? -spec[i].dy : spec[i].dy);
-        l.shadowRadius = spec[i].blur;
-        l.shadowOpacity = spec[i].alpha;
-    }
-    if (!host.mask) host.mask = hg_still([CAShapeLayer layer]);
-    CGMutablePathRef cut = CGPathCreateMutable();
-    CGPathAddRect(cut, NULL, CGRectInset(shape, -80.0, -80.0));
-    CGPathAddPath(cut, NULL, hole);
-    ((CAShapeLayer *)host.mask).path = cut;
-    ((CAShapeLayer *)host.mask).fillRule = kCAFillRuleEvenOdd;
-    CGPathRelease(cut);
-    CGPathRelease(hole);
-    CGPathRelease(edge);
-}
-static inline void hg_glass_round(HgGlass *g, CGFloat rad) {
-    if (g->radius == rad) return;
-    g->radius = rad;
-    CALayer *l = g->content.layer;
-    BOOL pill = rad * 2.0 >= MIN(NSWidth(g->view.frame), NSHeight(g->view.frame)) - 1.0;
-    l.cornerRadius = rad;
-    l.cornerCurve = pill ? kCACornerCurveCircular : kCACornerCurveContinuous;
-    if (g->liquid) hg_set(g->view, @"cornerRadius", @(rad));
-    else ((NSVisualEffectView *)g->view).maskImage = hg_corner_mask(rad, pill);
-}
-// `tint` is how much smoke (or paper, in a light appearance) is in the glass itself. `content` may be nil.
-static inline HgGlass hg_glass_make(BOOL liquid, NSInteger style, CGFloat tint, BOOL dark, NSView *content) {
-    HgGlass g = { 0 };
-    g.content = content ?: [[NSView alloc] initWithFrame:NSZeroRect];
-    g.content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    g.content.wantsLayer = YES;
-    g.radius = -1.0;
-    if (@available(macOS 26.0, *)) {
-        Class cls = liquid ? NSClassFromString(@"NSGlassEffectView") : Nil;
-        if (cls && [cls isSubclassOfClass:NSView.class]) {
-            NSView *v = [[cls alloc] initWithFrame:g.content.frame];
-            v.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameVibrantDark : NSAppearanceNameVibrantLight];
-            hg_set(v, @"style", @(style));
-            hg_set(v, @"tintColor", tint > 0.0 ? hg_rgba(dark ? HG_SMOKE : HG_PAPER, tint) : nil);
-            hg_set(v, @"contentView", g.content);
-            if (g.content.superview) {
-                // One 0.5 pt hairline on the glass's own corner curve keeps dark-tinted pills and palettes
-                // cleanly bounded over near-black windows where refraction alone has no edge contrast.
-                g.content.layer.borderWidth = 0.5;
-                g.content.layer.borderColor = (dark ? hg_white(0.18) : hg_black(0.10)).CGColor;
-                g.view = v; g.liquid = YES; return g;
-            }
-        }
-    }
-    NSVisualEffectView *v = [[NSVisualEffectView alloc] initWithFrame:g.content.frame];
-    v.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    v.material = NSVisualEffectMaterialHUDWindow;
-    v.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    v.state = NSVisualEffectStateActive;
-    g.content.layer.backgroundColor = hg_rgba(dark ? HG_SMOKE : HG_PAPER, fmax(tint, HG_TINT_BLUR)).CGColor;
-    g.content.layer.borderWidth = 0.5;
-    g.content.layer.borderColor = (dark ? hg_white(0.22) : hg_black(0.12)).CGColor;
-    [v addSubview:g.content];
-    g.view = v;
-    g.shade = hg_still([CALayer layer]);
-    return g;
-}
-// Moves the glass, what is on it and any shadow under it as one.
-static inline void hg_glass_place(HgGlass *g, NSRect r, CGFloat rad) {
-    if (!NSEqualRects(g->view.frame, r)) g->view.frame = r;
-    NSRect in = NSMakeRect(0.0, 0.0, NSWidth(r), NSHeight(r));
-    if (!NSEqualRects(g->content.frame, in)) g->content.frame = in;
-    hg_glass_round(g, rad);
-    if (!g->shade) return;
-    if (!g->shade.superlayer && g->view.superview.layer) {
-        g->shade.zPosition = -1.0;
-        [g->view.superview.layer addSublayer:g->shade];
-    }
-    hg_shade_fit(g->shade, r, rad);
-}
-
 #endif

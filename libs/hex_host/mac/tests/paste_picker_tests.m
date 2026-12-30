@@ -22,7 +22,7 @@ static void test_filtered_orig_idx_and_empty_guard(void) {
         assert(rows[3].origIdx == 3 && [rows[3].stats isEqualToString:@"4.0 s"]);
 
         HexPPCtrl *ctrl = [[HexPPCtrl alloc] init];
-        HexPPCard *card = [ctrl buildCard:YES];
+        HexPPCard *card = [ctrl buildCard];
         assert(card != nil);
         [ctrl populate:rows sel:0];
 
@@ -65,46 +65,20 @@ static void test_filtered_orig_idx_and_empty_guard(void) {
     }
 }
 
-static CGFloat luminance(CGFloat r, CGFloat g, CGFloat b) {
-    CGFloat c[3] = {r, g, b};
-    for (int i = 0; i < 3; i++) c[i] = c[i] <= 0.04045 ? c[i] / 12.92 : pow((c[i] + 0.055) / 1.055, 2.4);
-    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-}
-
-static CGFloat contrast_over_white(PPCol text) {
-    // Worst case: the material passes a pure white wallpaper through untouched.
-    CGFloat rgb[3] = {1.0, 1.0, 1.0};
-    for (int i = 0; i < 2; i++) {
-        NSColor *s = hg_rgba(HG_SMOKE, i ? PP_WASH_A : PP_TINT_A);
-        CGFloat a = s.alphaComponent, c[3] = {s.redComponent, s.greenComponent, s.blueComponent};
-        for (int k = 0; k < 3; k++) rgb[k] = rgb[k] * (1.0 - a) + c[k] * a;
-    }
-    NSColor *t = pp_col(text);
-    return (luminance(t.redComponent, t.greenComponent, t.blueComponent) + 0.05) / (luminance(rgb[0], rgb[1], rgb[2]) + 0.05);
-}
-
-static void test_smoke_keeps_text_legible(void) {
-    @autoreleasepool {
-        assert(contrast_over_white(PPCText) >= 7.0);
-        assert(contrast_over_white(PPCMuted) >= 4.5);
-        assert(contrast_over_white(PPCFaint) >= 3.0);
-    }
-}
-
-static void test_concentric_geometry(void) {
+static void test_geometry(void) {
     @autoreleasepool {
         NSString *tsv =
             @"1\tHello\tjust now\tHello there\tToday\thello um there\tNotes\t\t1000\n"
             @"7\tFix rim\t3m ago\tFix rim\tToday\t\tSafari\t4.0 s\t700\n";
         HexPPCtrl *ctrl = [[HexPPCtrl alloc] init];
-        HexPPCard *card = [ctrl buildCard:YES];
+        HexPPCard *card = [ctrl buildCard];
         [ctrl populate:pp_parse([tsv dataUsingEncoding:NSUTF8StringEncoding], YES) sel:0];
 
         // Search field, rows and preview pane share one inset from the panel edge.
         NSRect f = card.fieldRect, pane = card.insp.frame, row = [card.rail rectForRow:0];
-        assert(PP_R1 == PP_RAD - NSMinX(f) && NSMinX(f) == NSMinY(f) && NSMaxX(f) == PP_W - PP_IN);
-        assert(PP_R1 == PP_RAD - (PP_W - NSMaxX(pane)) && PP_W - NSMaxX(pane) == PP_H - NSMaxY(pane));
-        assert(PP_R1 == PP_RAD - NSMinX(row) && NSMaxX(row) + PP_IN == NSMinX(pane));
+        assert(NSMinX(f) == PP_IN && NSMinY(f) == PP_IN && NSMaxX(f) == PP_W - PP_IN);
+        assert(PP_W - NSMaxX(pane) == PP_IN && PP_H - NSMaxY(pane) == PP_IN);
+        assert(NSMinX(row) == PP_IN && NSMaxX(row) + PP_IN == NSMinX(pane));
 
         // Buttons in the preview pane, and the Cleaned / Raw halves inside their track.
         NSUInteger seen = 0;
@@ -112,13 +86,12 @@ static void test_concentric_geometry(void) {
             if (![v isKindOfClass:[HexPPBtn class]] || v.hidden) continue;
             HexPPBtn *b = (HexPPBtn *)v;
             CGFloat below = NSHeight(pane) - NSMaxY(b.frame);
-            assert(b.rad == PP_R1 - below);
+            assert(b.rad == (b.tag >= 10 ? GEIST_R_BADGE : GEIST_R_CONTROL));
             if (b.tag == 1) assert(NSWidth(pane) - NSMaxX(b.frame) == below);
             if (b.tag == 10) assert(NSMinX(b.frame) == below);
             seen++;
         }
         assert(seen == 4);
-        assert(PP_RKEY > 0 && PP_RSEG > 0);
     }
 }
 
@@ -149,56 +122,53 @@ static void test_squircle_path(void) {
     CGPathRelease(p);
 }
 
-static void check_stage(BOOL glass) {
+// In Nyx's own font and in the theme picked in Settings, whatever the Mac's own is.
+static void test_theme(void) {
+    @autoreleasepool {
+        for (int dark = 0; dark < 2; dark++) {
+            HexPPCard *card = (HexPPCard *)hex_snap_paste_picker(@"1\tHello\tjust now\tHello there\n", 0, dark);
+            assert([card.appearance.name isEqualToString:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]);
+            assert([card.search.textColor isEqual:geist_rgb(dark ? 0xededed : 0x171717, 1)]);
+            assert([card.search.font.familyName hasPrefix:@"Geist"]);
+        }
+        const NSFontWeight w[] = { NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold };
+        NSMutableSet<NSString *> *faces = [NSMutableSet set];
+        for (int i = 0; i < 3; i++) [faces addObject:geist_font(13, w[i], NO).fontName];
+        [faces addObject:geist_font(13, NSFontWeightMedium, YES).fontName];
+        assert(faces.count == 4);
+    }
+}
+
+static void check_stage(BOOL dark) {
     @autoreleasepool {
         NSView *card = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, PP_W, PP_H)];
         card.wantsLayer = YES;
-        HexPPStage *stage = [[HexPPStage alloc] initWithCard:card radius:PP_RAD glass:glass];
+        HexPPStage *stage = [[HexPPStage alloc] initWithCard:card radius:GEIST_R_WINDOW dark:dark];
         assert(NSWidth(stage.frame) == PP_W + PP_OUT_X * 2.0);
         assert(NSHeight(stage.frame) == PP_H + PP_OUT_TOP + PP_OUT_BOT);
         [stage layoutSubtreeIfNeeded];
-
-        Class glass_cls = NSClassFromString(@"NSGlassEffectView");
-        BOOL is_glass = glass_cls && [stage.backing isKindOfClass:glass_cls];
-        if (@available(macOS 26.0, *)) assert(is_glass == glass); else assert(!is_glass);
-        if (is_glass) {
-            assert([[stage.backing valueForKey:@"cornerRadius"] doubleValue] == PP_RAD);
-            assert([stage.backing valueForKey:@"tintColor"] != nil);
-        } else {
-            NSVisualEffectView *ev = (NSVisualEffectView *)stage.backing;
-            assert([ev isKindOfClass:[NSVisualEffectView class]]);
-            assert(ev.material == NSVisualEffectMaterialHUDWindow && ev.blendingMode == NSVisualEffectBlendingModeBehindWindow);
-            assert(ev.maskImage != nil);
-        }
-        // The system's glass has a rim and a shadow of its own. Only the older blur is given one of each, on the same
-        // continuous curve as the material.
-        assert(NSEqualSizes(stage.rim.frame.size, card.frame.size));
-        assert(stage.rim.layer.cornerRadius == PP_RAD && stage.rim.layer.borderWidth == 0.5);
-        NSUInteger shadows = 0;
-        for (CALayer *l in stage.shell.layer.sublayers) shadows += l.mask != nil && l.sublayers.firstObject.shadowOpacity > 0.0f;
-        assert(shadows == (is_glass ? 0u : 1u));
-        assert([stage.rim.layer.cornerCurve isEqualToString:kCACornerCurveContinuous]);
-        assert(card.layer.borderWidth == 0.0 && stage.shell.layer.borderWidth == 0.0);
+        // The shadow lies under the card and is softer in a light theme.
+        assert(stage.shade.superlayer == stage.shell.layer && stage.shade.zPosition < card.layer.zPosition);
+        assert(stage.shade.shadowOpacity == (dark ? 0.62f : 0.16f) && stage.shade.shadowPath != NULL);
 
         CALayer *move = stage.shell.layer;
         [stage animateOpen:NO];
         assert([[move animationForKey:@"pp_move"] isKindOfClass:[CASpringAnimation class]]);
-        assert([card.layer animationForKey:@"pp_fade"] && [stage.backing.layer animationForKey:@"pp_fade"]);
-        assert(![move animationForKey:@"pp_fade"]);
+        assert([move animationForKey:@"pp_fade"]);
         [stage animateOpen:YES];
-        assert(![move animationForKey:@"pp_move"] && [card.layer animationForKey:@"pp_fade"]);
+        assert(![move animationForKey:@"pp_move"] && [move animationForKey:@"pp_fade"]);
         [stage animateClose:^{}];
-        assert([card.layer animationForKey:@"pp_fade"].duration <= 0.1);
+        assert([move animationForKey:@"pp_fade"].duration <= 0.1);
         [stage resetTransform];
-        assert(![move animationForKey:@"pp_move"] && ![card.layer animationForKey:@"pp_fade"]);
-        assert(card.layer.opacity == 1.0f && CATransform3DIsIdentity(move.transform));
+        assert(![move animationForKey:@"pp_move"] && ![move animationForKey:@"pp_fade"]);
+        assert(move.opacity == 1.0f && CATransform3DIsIdentity(move.transform));
     }
 }
 
 int main(void) {
     test_filtered_orig_idx_and_empty_guard();
-    test_smoke_keeps_text_legible();
-    test_concentric_geometry();
+    test_geometry();
+    test_theme();
     test_squircle_path();
     check_stage(YES);
     check_stage(NO);

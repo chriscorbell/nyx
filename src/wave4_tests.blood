@@ -125,14 +125,14 @@ test "live words clear on empty text through both the approx and measured paths"
     a.set_text_approx("")
     provide { ui.WindowHost } {
         // A live panel handle must clear on an empty line too (it never reaches CoreText).
-        m.set_text_measured(7u64, "")
+        m.set_text_measured(7u64, "", GeistFonts {})
     }
     assert a.words.len() == 0 && m.words.len() == 0
     assert a.raw_flat.len() == 0 && m.raw_flat.len() == 0
     assert a.total_w == 0.0 && m.total_w == 0.0 && m.capsule_w == LIVE_CAP_MIN_W
     m.set_text_approx("hi")
     provide { ui.WindowHost } {
-        m.set_text_measured(7u64, "   ")
+        m.set_text_measured(7u64, "   ", GeistFonts {})
     }
     assert m.words.len() == 0 && m.raw_flat.len() == 0
     // Shared merge: settled words freeze, a trailing prefix extension re-glows in place, shrinks hold.

@@ -31,6 +31,7 @@ priv struct CompanionDemo {
     notes: Option<SummaryShot> = Option<SummaryShot>.None
     meeting_capsule: Option<MeetingCapsuleShot> = Option<MeetingCapsuleShot>.None
     word_question: Option<AskShot> = Option<AskShot>.None
+    paste_list: Option<PastePickerShot> = Option<PastePickerShot>.None
     /// Appearance stage: Waveform style instead of Live Words, and the previewed waveform state
     /// (0 Listening, 1 Processing).
     waveform: bool = false
@@ -73,13 +74,14 @@ pub fn CompanionDemo.parse(spec: str) -> Result<CompanionDemo, str> {
             else if MeetingCapsuleShot.parse(tok) is .Some(shot) { d.meeting_capsule = .Some(shot) }
             else if SummaryShot.parse(tok) is .Some(shot) { d.notes = .Some(shot) }
             else if AskShot.parse(tok) is .Some(shot) { d.word_question = .Some(shot) }
+            else if PastePickerShot.parse(tok) is .Some(shot) { d.paste_list = .Some(shot) }
             else if tok == "waveform" { d.waveform = true }
             else if tok == "hud-off" { d.hud_off = true }
             else if tok == "no-stream" { d.no_stream = true }
             else if tok == "hex-import" { d.hex_import = true }
             else if tok == "bottom" { d.scroll_end = true }
             else if tok == "processing" { d.preview_state = 1 }
-            else if tok.len() > 0 { return .Err("unknown --demo state '${tok}' (model|polish|mic|banner|recording|light|release|still|small|custom|confirm|field|edit|empty|loading|shortcuts|find|find-hotkey|diff|onboarding[-PAGE[-TWIST]][@SECONDS]|meeting-capsule-STATE|word-question[-hover|-long|-saved]|notes[-writing|-ready|-no-model]|waveform|hud-off|no-stream|hex-import|bottom|processing)") }
+            else if tok.len() > 0 { return .Err("unknown --demo state '${tok}' (model|polish|mic|banner|recording|light|release|still|small|custom|confirm|field|edit|empty|loading|shortcuts|find|find-hotkey|diff|onboarding[-PAGE[-TWIST]][@SECONDS]|meeting-capsule-STATE|word-question[-hover|-long|-saved]|paste-list[-search|-empty]|notes[-writing|-ready|-no-model]|waveform|hud-off|no-stream|hex-import|bottom|processing)") }
             start = i + 1
         }
     }
@@ -299,4 +301,52 @@ priv fn apply_meetings_demo(mut st: HistoryUiState, demo: CompanionDemo, now_ms:
     if demo.confirm && st.tab is .Meetings && st.meetings.items.len() > 0 {
         st.meetings.trash_confirm = true
     }
+}
+
+/// The Paste Last list for offscreen pictures.
+@derive(Copy, Eq)
+pub enum PastePickerShot {
+    Open
+    Searching
+    Empty
+}
+
+pub fn PastePickerShot.parse(tok: str) -> Option<PastePickerShot> {
+    match tok {
+        "paste-list" => .Some(.Open)
+        "paste-list-search" => .Some(.Searching)
+        "paste-list-empty" => .Some(.Empty)
+        _ => .None
+    }
+}
+
+/// Clear space around the list for its shadow.
+priv const PP_DEMO_PAD: f32 = 40.0
+
+priv fn paste_picker_demo(shot: PastePickerShot) -> PastePickerView {
+    let rows: Vec<PastePickerRow> = [
+        PastePickerRow {
+            id: "1", age: "just now", day_label: "Today", app_name: "Slack", stats: "6.1 s audio", at_ms: 90_000,
+            text: "The new office opens on April 12th. Movers come on the 9th, so please have your desk packed by Friday evening.",
+            raw_text: "um so the new office opens april twelfth movers come on the ninth so please have your desk packed by friday evening",
+        },
+        PastePickerRow { id: "2", text: "Lunch at noon?", age: "3m ago", day_label: "Today", app_name: "Messages", at_ms: 80_000 },
+        PastePickerRow { id: "3", text: "Could you send me the signed copy when you get a minute?", age: "18m ago", day_label: "Today", app_name: "Mail", at_ms: 70_000 },
+        PastePickerRow { id: "4", text: "Move the save button to the right and give the title more room.", age: "2h ago", day_label: "Today", app_name: "Linear", at_ms: 60_000 },
+        PastePickerRow { id: "5", text: "Ask the landlord about parking.", age: "1d ago", day_label: "Yesterday", app_name: "Notes", at_ms: 50_000 },
+        PastePickerRow { id: "6", text: "Thanks, that works for me.", age: "1d ago", day_label: "Yesterday", app_name: "Messages", at_ms: 40_000 },
+    ]
+    let st = PastePickerView {}
+    st.populate(rows.view_of(), 0)
+    if !(shot is .Open) {
+        st.field.set(if shot is .Empty { "invoice" } else { "the" })
+        st.search_focused = true
+        st.refilter(.None, true)
+    }
+    st
+}
+
+/// The pointer arriving where `--pointer` put it.
+priv fn demo_move(p: Pointer) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0, a: std.f32.round(p.hover_x * 16.0).to_i32(), b: std.f32.round(p.hover_y * 16.0).to_i32(), t_ns: 0 }
 }

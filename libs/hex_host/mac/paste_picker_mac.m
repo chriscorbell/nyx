@@ -9,22 +9,14 @@
 #include <math.h>
 #include <string.h>
 
-// Every radius is its parent's radius minus the inset between them, so corners stay concentric.
+// Sizes match src/paste/picker_view.blood, which draws the same list on Linux.
 enum { PP_MAX_ROWS = 128 };
-static const CGFloat PP_W = 700, PP_H = 514, PP_RAD = 22, PP_IN = 6, PP_SH = 48, PP_FH = 32, PP_BH = 434;
+static const CGFloat PP_W = 700, PP_H = 514, PP_IN = 6, PP_SH = 48, PP_FH = 44, PP_BH = PP_H - PP_SH - PP_FH;
 static const CGFloat PP_RW = 300, PP_RPX = 10, PP_RH = 72, PP_RGAP = 2, PP_LH = 18, PP_DH = 28, PP_FADE = 8;
 static const CGFloat PP_DIG = 18, PP_PAD = 16, PP_BIN = 8, PP_AH = 28, PP_CHIN = 5, PP_SEGIN = 2, PP_TX = 44;
-#define PP_R1 (PP_RAD - PP_IN)       // search field, rows, preview pane
-#define PP_RKEY (PP_R1 - PP_RPX)     // digit in a row
-#define PP_R2 (PP_R1 - PP_BIN)       // buttons
-#define PP_RSEG (PP_R2 - PP_SEGIN)   // Cleaned / Raw halves
+static const CGFloat PP_HEAD = 56, PP_TEXT_IN = 12, PP_TEXT_LH = 22;
 typedef NS_ENUM(NSInteger, PPBtnKind) { PPBtnN, PPBtnPri, PPBtnGhost, PPBtnSeg };
-typedef NS_ENUM(NSInteger, PPCol) {
-    PPCBg, PPCField, PPCPane, PPCWell, PPCSel, PPCHov, PPCPress, PPCHair, PPCText, PPCMuted, PPCFaint, PPCAccent, PPCOk,
-    PPCBtnBg, PPCBtnH, PPCBtnC, PPCBtnCFg, PPCSeg, PPColN,
-};
 typedef struct { BOOL isDay; NSUInteger idx; CGFloat y, h; } PPSlot;
-typedef struct { uint32_t hex; float a; } PPRgba;
 // ---- Thread-safe ABI state ----
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_gen = 0, g_open = 0, g_act = 0, g_act_idx = 0, g_seq = 0, g_cseq = 0;
@@ -34,22 +26,13 @@ static bool pp_seq_cur(uint64_t s) { pthread_mutex_lock(&g_lock); bool ok = (s =
 static void pp_drop(uint64_t gen) {
     BOOL w = NO; pthread_mutex_lock(&g_lock); if (g_gen == gen && g_open) { g_open = 0; w = YES; } pthread_mutex_unlock(&g_lock);
     if (w) hex_mac_wake_ui(); }
-// ---- Theme tokens (always dark, like the HUD glass) & drawing helpers ----
-static NSColor *pp_col(PPCol idx) {
-    static NSColor *cache[PPColN]; static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        static const PPRgba sp[PPColN] = {
-            [PPCBg] = {0x19191C,1}, [PPCField] = {0xF2F7FF,0.08f}, [PPCPane] = {0xF2F7FF,0.055f}, [PPCWell] = {0xF2F7FF,0.06f},
-            [PPCSel] = {0xF2F7FF,0.14f}, [PPCHov] = {0xF2F7FF,0.07f}, [PPCPress] = {0xF2F7FF,0.18f}, [PPCHair] = {0xF2F7FF,0.10f},
-            [PPCText] = {0xFAFAFA,1}, [PPCMuted] = {0xC8CAD2,1}, [PPCFaint] = {0xABAEB8,1}, [PPCAccent] = {0x6E8BFF,1}, [PPCOk] = {0x4ADE80,1},
-            [PPCBtnBg] = {0xF2F7FF,0.10f}, [PPCBtnH] = {0xF2F7FF,0.16f}, [PPCBtnC] = {0xF2F2F2,1}, [PPCBtnCFg] = {0x161616,1}, [PPCSeg] = {0xF2F7FF,0.16f},
-        };
-        for (int i = 0; i < PPColN; i++) cache[i] = hg_rgba(sp[i].hex, (CGFloat)sp[i].a);
-    });
-    return cache[idx];
-}
-static inline NSFont *pp_fn(CGFloat s, NSFontWeight w) { return [NSFont systemFontOfSize:s weight:w]; }
-static inline NSFont *pp_mf(CGFloat s, NSFontWeight w) { return [NSFont monospacedDigitSystemFontOfSize:s weight:w]; }
+// ---- Theme & drawing helpers ----
+static BOOL g_dark = YES; // the open list's theme, from Settings; main thread only
+static NSColor *pp_col(GeistColor c) { return geist_color(c, g_dark); }
+static inline NSFont *pp_fn(CGFloat s, NSFontWeight w) { return geist_font(s, w, NO); }
+// A card, or a well to type in: the card's color with a line round it.
+static void pp_card(NSRect r) { pp_fill(r, GEIST_R_CONTROL, pp_col(GEIST_CARD)); pp_stroke(r, GEIST_R_CONTROL, 1, pp_col(GEIST_LINE)); }
+static void pp_hairline(CGFloat x, CGFloat y, CGFloat w) { [pp_col(GEIST_LINE) setFill]; NSRectFill(NSMakeRect(x, y, w, 1)); }
 static void pp_draw_sym(NSString *name, CGFloat pt, NSFontWeight w, NSColor *c, NSRect box) { hg_draw_symbol(NSGraphicsContext.currentContext.CGContext, name, pt, w, NSMidX(box), NSMidY(box), c); }
 static void pp_fade_x(NSRect r) {
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
@@ -87,7 +70,7 @@ static NSTrackingArea *pp_track(NSView *v, NSTrackingArea *old, NSTrackingAreaOp
     if (old) [v removeTrackingArea:old];
     NSTrackingArea *t = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:o owner:v userInfo:nil]; [v addTrackingArea:t]; return t;
 }
-// ---- Model, Panel, Shift-wheel ScrollView, Pill Button ----
+// ---- Model, Panel, Shift-wheel ScrollView, Button ----
 @interface HexPPRow : NSObject
 @property (nonatomic) NSUInteger origIdx; @property (nonatomic) BOOL hasRaw;
 @property (nonatomic, copy) NSString *rowId, *title, *dispTitle, *subtitle, *fullText, *dayLabel, *rawText, *appName, *stats, *haystack;
@@ -107,40 +90,41 @@ static NSTrackingArea *pp_track(NSView *v, NSTrackingArea *old, NSTrackingAreaOp
     [super scrollWheel:e]; } @end
 @interface HexPPBtn : NSButton
 @property (nonatomic) PPBtnKind kind; @property (nonatomic) CGFloat rad, fsize, px; @property (nonatomic) BOOL hov;
-@property (nonatomic, copy) NSString *hint; @property (nonatomic, strong) NSColor *fgOverride;
+@property (nonatomic, copy) NSString *hint; @property (nonatomic) BOOL done;
 - (CGFloat)fitW;
 @end
 @implementation HexPPBtn { NSTrackingArea *_ta; }
-- (instancetype)initWithFrame:(NSRect)f { if ((self = [super initWithFrame:f])) { _rad = PP_R2; _fsize = 12; _px = 10; self.bordered = NO; self.focusRingType = NSFocusRingTypeNone; [self setButtonType:NSButtonTypeMomentaryChange]; } return self; }
+- (instancetype)initWithFrame:(NSRect)f { if ((self = [super initWithFrame:f])) { _rad = GEIST_R_CONTROL; _fsize = GEIST_PT_SUB; _px = 10; self.bordered = NO; self.focusRingType = NSFocusRingTypeNone; [self setButtonType:NSButtonTypeMomentaryChange]; } return self; }
 - (BOOL)isFlipped { return YES; } - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (void)updateTrackingAreas { [super updateTrackingAreas]; _ta = pp_track(self, _ta, NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect); }
 - (void)mouseEntered:(NSEvent *)e { (void)e; _hov = YES; [self setNeedsDisplay:YES]; } - (void)mouseExited:(NSEvent *)e { (void)e; _hov = NO; [self setNeedsDisplay:YES]; }
 - (NSFont *)tfont { return pp_fn(_fsize, NSFontWeightMedium); }
 - (CGFloat)fitW {
     CGFloat w = ceil([self.title sizeWithAttributes:@{NSFontAttributeName: self.tfont}].width) + _px * 2;
-    return _hint.length ? w + 6 + ceil([_hint sizeWithAttributes:@{NSFontAttributeName: pp_fn(_fsize - 0.5, NSFontWeightRegular)}].width) : w;
+    return _hint.length ? w + 5 + ceil([_hint sizeWithAttributes:@{NSFontAttributeName: pp_fn(_fsize - 1, NSFontWeightRegular)}].width) : w;
 }
 - (void)drawRect:(NSRect)d {
-    (void)d; BOOL dn = ((NSButtonCell *)self.cell).highlighted; NSRect b = self.bounds;
-    NSColor *fill = nil, *fg = pp_col(PPCText);
-    if (_kind == PPBtnPri) { fill = [pp_col(PPCBtnC) colorWithAlphaComponent:(dn ? 0.78 : (_hov ? 0.90 : 1))]; fg = pp_col(PPCBtnCFg); }
-    else if (_kind == PPBtnN) { fill = pp_col(dn ? PPCPress : (_hov ? PPCBtnH : PPCBtnBg)); fg = _fgOverride ?: fg; }
-    else if (_kind == PPBtnSeg) fill = pp_col(PPCSeg);
-    else { if (dn || _hov) fill = pp_col(dn ? PPCPress : PPCHov); fg = _fgOverride ?: pp_col(_hov ? PPCText : PPCMuted); }
-    if (!self.enabled) fg = [fg colorWithAlphaComponent:0.4];
-    if (fill) pp_fill(b, _rad, fill);
+    (void)d; BOOL dn = ((NSButtonCell *)self.cell).highlighted, pri = _kind == PPBtnPri; NSRect b = self.bounds; NSColor *fg;
+    if (_kind == PPBtnSeg || _kind == PPBtnGhost) {
+        if (_kind == PPBtnSeg) pp_fill(b, _rad, pp_col(GEIST_HOVER));
+        fg = pp_col(_kind == PPBtnSeg || _hov ? GEIST_TEXT : GEIST_MUTED);
+    } else {
+        GeistButton g = geist_button(pri, g_dark, _hov, dn);
+        pp_fill(b, _rad, geist_rgb(g.fill, 1)); if (g.line != g.fill) pp_stroke(b, _rad, 1, geist_rgb(g.line, 1));
+        fg = _done ? pp_col(GEIST_DONE) : geist_rgb(g.ink, 1);
+    }
     if (!_hint.length) { pp_center(self.title, b, self.tfont, fg); return; }
     NSDictionary *ta = @{NSFontAttributeName: self.tfont, NSForegroundColorAttributeName: fg};
-    NSDictionary *ka = @{NSFontAttributeName: pp_fn(_fsize - 0.5, NSFontWeightRegular), NSForegroundColorAttributeName: [fg colorWithAlphaComponent:_kind == PPBtnPri ? 0.60 : 0.55]};
-    NSSize tz = [self.title sizeWithAttributes:ta], kz = [_hint sizeWithAttributes:ka]; CGFloat x = round(NSMidX(b) - (tz.width + 6 + kz.width) * 0.5);
+    NSDictionary *ka = @{NSFontAttributeName: pp_fn(_fsize - 1, NSFontWeightRegular), NSForegroundColorAttributeName: pri ? [fg colorWithAlphaComponent:0.7] : pp_col(GEIST_FAINT)};
+    NSSize tz = [self.title sizeWithAttributes:ta], kz = [_hint sizeWithAttributes:ka]; CGFloat x = round(NSMidX(b) - (tz.width + 5 + kz.width) * 0.5);
     [self.title drawAtPoint:NSMakePoint(x, round(NSMidY(b) - tz.height * 0.5)) withAttributes:ta];
     CGFloat base = round(NSMidY(b) - tz.height * 0.5) + self.tfont.ascender; // Share the title's baseline.
-    [_hint drawAtPoint:NSMakePoint(x + tz.width + 6, base - ((NSFont *)ka[NSFontAttributeName]).ascender) withAttributes:ka]; } @end
+    [_hint drawAtPoint:NSMakePoint(x + tz.width + 5, base - ((NSFont *)ka[NSFontAttributeName]).ascender) withAttributes:ka]; } @end
 static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) {
     HexPPBtn *b = [[HexPPBtn alloc] initWithFrame:NSZeroRect]; b.title = t; b.hint = h; b.kind = k; b.target = tgt; b.action = act; return b; }
-// ---- Pinned day header (rows fade out beneath it, see pp_edge_fade) ----
+// ---- Pinned day header (rows pass beneath it) ----
 @interface HexPPSticky : NSView
-@property (nonatomic, copy) NSString *label; @property (nonatomic) CGFloat push; @property (nonatomic, weak) NSScrollView *wheelTarget;
+@property (nonatomic, copy) NSString *label; @property (nonatomic) CGFloat push; @property (nonatomic) BOOL lined; @property (nonatomic, weak) NSScrollView *wheelTarget;
 @end
 @implementation HexPPSticky
 - (BOOL)isFlipped { return YES; } - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
@@ -151,9 +135,10 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     NSPoint p = [self convertPoint:pt fromView:self.superview];
     return (p.x >= 0 && p.x <= NSWidth(self.bounds) && p.y >= 0 && p.y < MAX(0, PP_DH + _push)) ? self : nil; }
 - (void)drawRect:(NSRect)d {
-    (void)d; CGFloat w = NSWidth(self.bounds);
-    [NSGraphicsContext saveGraphicsState]; NSRectClip(NSMakeRect(0, 0, w, MAX(0, PP_DH + _push)));
-    pp_line(_label, NSMakeRect(PP_PAD, _push, w - PP_PAD * 2, PP_DH), pp_fn(11, NSFontWeightSemibold), pp_col(PPCFaint), 16);
+    (void)d; CGFloat w = NSWidth(self.bounds); NSRect r = NSMakeRect(0, 0, w, MAX(0, PP_DH + _push));
+    [NSGraphicsContext saveGraphicsState]; NSRectClip(r); [pp_col(GEIST_PAGE) setFill]; NSRectFill(NSInsetRect(r, 1, 0));
+    pp_line(_label, NSMakeRect(PP_PAD, _push, w - PP_PAD * 2, PP_DH), pp_fn(GEIST_PT_CAPTION, NSFontWeightMedium), pp_col(GEIST_FAINT), 16);
+    if (_lined && _push > -0.5) pp_hairline(PP_PAD, PP_DH - 1, w - PP_PAD * 2);
     [NSGraphicsContext restoreGraphicsState];
 }
 @end
@@ -162,7 +147,7 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
 @property (nonatomic) NSUInteger selIdx; @property (nonatomic) NSInteger pinnedDay; @property (nonatomic) BOOL showDigits;
 @property (nonatomic, readonly) BOOL hasDays; @property (nonatomic, copy) void (^onPick)(NSUInteger idx, BOOL act);
 - (void)setRows:(NSArray<HexPPRow *> *)rows; - (NSRect)rectForRow:(NSUInteger)fi;
-- (void)stickyAt:(CGFloat)sy label:(NSString * __autoreleasing *)ol day:(NSInteger *)od push:(CGFloat *)op fade:(CGFloat *)of;
+- (void)stickyAt:(CGFloat)sy label:(NSString * __autoreleasing *)ol day:(NSInteger *)od push:(CGFloat *)op;
 @end
 @implementation HexPPRail { NSArray<HexPPRow *> *_rows; NSArray<NSString *> *_days; NSData *_slots; NSUInteger _n; NSInteger _hov; NSTrackingArea *_ta; }
 - (instancetype)initWithFrame:(NSRect)f { if ((self = [super initWithFrame:f])) { _hov = _pinnedDay = -1; _showDigits = YES; } return self; }
@@ -186,12 +171,12 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     for (NSUInteger i = 0; i < _n; i++) if (!s[i].isDay && s[i].idx == fi) return NSMakeRect(PP_IN, s[i].y, PP_RW - PP_IN * 2, s[i].h);
     return NSZeroRect; }
 - (void)setSelIdx:(NSUInteger)i { [self setNeedsDisplayInRect:[self rectForRow:_selIdx]]; _selIdx = i; [self setNeedsDisplayInRect:[self rectForRow:i]]; }
-- (void)stickyAt:(CGFloat)sy label:(NSString * __autoreleasing *)ol day:(NSInteger *)od push:(CGFloat *)op fade:(CGFloat *)of {
-    *ol = nil; *od = -1; *op = *of = 0;
+- (void)stickyAt:(CGFloat)sy label:(NSString * __autoreleasing *)ol day:(NSInteger *)od push:(CGFloat *)op {
+    *ol = nil; *od = -1; *op = 0;
     const PPSlot *s = _slots.bytes; NSInteger cur = -1, nxt = -1;
     for (NSUInteger i = 0; i < _n; i++) { if (!s[i].isDay) continue; if (s[i].y <= sy + 0.5) cur = (NSInteger)i; else { nxt = (NSInteger)i; break; } }
     if (cur < 0) return;
-    PPSlot cs = s[cur]; *ol = _days[cs.idx]; *od = (NSInteger)cs.idx; *of = MIN(PP_FADE, MAX(0, sy - cs.y));
+    PPSlot cs = s[cur]; *ol = _days[cs.idx]; *od = (NSInteger)cs.idx;
     if (nxt >= 0) *op = MIN(0, s[nxt].y - sy - PP_DH); }
 - (NSInteger)rowAt:(NSPoint)p {
     if (p.x < PP_IN || p.x > PP_RW - PP_IN) return -1;
@@ -203,30 +188,29 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
 - (void)mouseDown:(NSEvent *)e { NSInteger i = [self rowAt:[self convertPoint:e.locationInWindow fromView:nil]]; if (i >= 0 && _onPick) _onPick((NSUInteger)i, e.clickCount >= 2); }
 - (void)drawRect:(NSRect)dirty {
     const PPSlot *s = _slots.bytes;
-    NSFont *df = pp_fn(11, NSFontWeightSemibold), *mf = pp_mf(11, NSFontWeightRegular), *kf = pp_mf(11, NSFontWeightMedium);
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init]; ps.minimumLineHeight = ps.maximumLineHeight = PP_LH; ps.lineBreakMode = NSLineBreakByWordWrapping;
-    NSDictionary *ta = @{NSFontAttributeName: pp_fn(13, NSFontWeightRegular), NSForegroundColorAttributeName: pp_col(PPCText), NSParagraphStyleAttributeName: ps};
+    NSFont *df = pp_fn(GEIST_PT_CAPTION, NSFontWeightMedium), *mf = pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular);
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init]; ps.minimumLineHeight = ps.maximumLineHeight = PP_LH; ps.lineBreakMode = NSLineBreakByWordWrapping; ps.allowsDefaultTighteningForTruncation = NO;
     NSStringDrawingOptions opts = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
     for (NSUInteger i = 0; i < _n; i++) {
         PPSlot sl = s[i]; if (sl.y + sl.h < NSMinY(dirty) - 2 || sl.y > NSMaxY(dirty) + 2) continue;
-        if (sl.isDay) { if ((NSInteger)sl.idx != _pinnedDay) pp_line(_days[sl.idx], NSMakeRect(PP_PAD, sl.y, PP_RW - PP_PAD * 2, sl.h), df, pp_col(PPCFaint), 16); continue; }
+        if (sl.isDay) { if ((NSInteger)sl.idx != _pinnedDay) pp_line(_days[sl.idx], NSMakeRect(PP_PAD, sl.y, PP_RW - PP_PAD * 2, sl.h), df, pp_col(GEIST_FAINT), 16); continue; }
         NSUInteger fi = sl.idx; HexPPRow *r = _rows[fi]; BOOL sel = (fi == _selIdx), hov = (!sel && (NSInteger)fi == _hov);
         NSRect rr = NSMakeRect(PP_IN, sl.y, PP_RW - PP_IN * 2, sl.h);
-        if (sel || hov) pp_fill(rr, PP_R1, pp_col(sel ? PPCSel : PPCHov));
+        if (sel || hov) pp_fill(rr, GEIST_R_CONTROL, pp_col(sel ? GEIST_PRESS : GEIST_HOVER));
         CGFloat tx = PP_TX, tw = NSMaxX(rr) - PP_RPX - tx;
-        NSAttributedString *as = [[NSAttributedString alloc] initWithString:r.dispTitle attributes:ta];
+        NSAttributedString *as = [[NSAttributedString alloc] initWithString:r.dispTitle attributes:@{NSFontAttributeName: pp_fn(GEIST_PT_SUB, sel ? NSFontWeightMedium : NSFontWeightRegular), NSForegroundColorAttributeName: pp_col(GEIST_TEXT), NSParagraphStyleAttributeName: ps}];
         CGFloat mh = [as boundingRectWithSize:NSMakeSize(tw, 200) options:opts].size.height;
         BOOL one = (mh <= PP_LH + 3);
         CGFloat th = one ? PP_LH : PP_LH * 2, ty = one ? round(NSMinY(rr) + (PP_RH - PP_LH - 17) * 0.5) : NSMinY(rr) + 9;
+        NSRect kr = NSMakeRect(NSMinX(rr) + PP_RPX, ty, PP_DIG, PP_DIG); NSColor *lead = pp_col(sel ? GEIST_TEXT : GEIST_FAINT);
         if (_showDigits && fi < 9) {
-            NSRect kr = NSMakeRect(NSMinX(rr) + PP_RPX, ty, PP_DIG, PP_DIG);
-            if (sel) pp_fill(kr, PP_RKEY, pp_col(PPCHair));
-            pp_center([NSString stringWithFormat:@"%lu", (unsigned long)(fi + 1)], kr, kf, pp_col(sel ? PPCText : PPCFaint));
-        }
+            if (sel) pp_fill(kr, GEIST_R_BADGE, [lead colorWithAlphaComponent:0.10]);
+            pp_center([NSString stringWithFormat:@"%lu", (unsigned long)(fi + 1)], kr, df, lead);
+        } else pp_draw_sym(@"text.quote", GEIST_PT_CAPTION, NSFontWeightRegular, lead, kr);
         NSRect trect = NSMakeRect(tx, ty, tw, th);
         [as drawWithRect:trect options:opts | NSStringDrawingTruncatesLastVisibleLine];
         NSString *meta = (r.appName.length && r.subtitle.length) ? [NSString stringWithFormat:@"%@ · %@", r.appName, r.subtitle] : (r.appName.length ? r.appName : (r.subtitle.length ? r.subtitle : @"Dictation"));
-        pp_line(meta, NSMakeRect(tx, ty + th + 2, tw, 15), mf, pp_col(sel ? PPCMuted : PPCFaint), 16);
+        pp_line(meta, NSMakeRect(tx, ty + th + 2, tw, 16), mf, pp_col(sel ? GEIST_MUTED : GEIST_FAINT), 16);
     }
 }
 @end
@@ -239,15 +223,15 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
 - (instancetype)initWithFrame:(NSRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
     CGFloat iw = NSWidth(f) - PP_PAD * 2;
-    _sv = [[HexPPScroll alloc] initWithFrame:NSMakeRect(PP_PAD, 48, iw, 280)]; _sv.wantsLayer = YES;
+    _sv = [[HexPPScroll alloc] initWithFrame:NSMakeRect(PP_PAD, PP_HEAD, iw, 280)]; _sv.wantsLayer = YES;
     _sv.drawsBackground = NO; _sv.hasVerticalScroller = _sv.autohidesScrollers = YES; _sv.borderType = NSNoBorder; _sv.scrollerStyle = NSScrollerStyleOverlay;
     _tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, iw, 280)];
     _tv.editable = _tv.selectable = _tv.drawsBackground = _tv.horizontallyResizable = NO; _tv.verticallyResizable = YES;
     _tv.backgroundColor = [NSColor clearColor]; _tv.autoresizingMask = NSViewWidthSizable;
     _tv.textContainer.containerSize = NSMakeSize(iw, CGFLOAT_MAX); _tv.textContainer.widthTracksTextView = YES;
-    _tv.textContainer.lineFragmentPadding = 0; _tv.textContainerInset = NSMakeSize(0, PP_FADE); _sv.documentView = _tv;
-    _bCln = pp_btn(@"Cleaned", nil, PPBtnSeg, self, @selector(tap:)); _bCln.tag = 10; _bCln.rad = PP_RSEG; _bCln.fsize = 11.5;
-    _bRaw = pp_btn(@"Raw", nil, PPBtnGhost, self, @selector(tap:)); _bRaw.tag = 11; _bRaw.rad = PP_RSEG; _bRaw.fsize = 11.5;
+    _tv.textContainer.lineFragmentPadding = 0; _tv.textContainerInset = NSMakeSize(0, PP_TEXT_IN); _sv.documentView = _tv;
+    _bCln = pp_btn(@"Cleaned", nil, PPBtnSeg, self, @selector(tap:)); _bCln.tag = 10; _bCln.rad = GEIST_R_BADGE; _bCln.fsize = GEIST_PT_CAPTION; _bCln.px = 9;
+    _bRaw = pp_btn(@"Raw", nil, PPBtnGhost, self, @selector(tap:)); _bRaw.tag = 11; _bRaw.rad = GEIST_R_BADGE; _bRaw.fsize = GEIST_PT_CAPTION; _bRaw.px = 9;
     _bCopy = pp_btn(@"Copy", @"⌘C", PPBtnN, self, @selector(tap:)); _bCopy.tag = 2;
     _bPaste = pp_btn(@"Paste", @"↵", PPBtnPri, self, @selector(tap:)); _bPaste.tag = 1;
     for (NSView *v in @[_sv, _bCln, _bRaw, _bCopy, _bPaste]) [self addSubview:v];
@@ -263,8 +247,8 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     return [p componentsJoinedByString:@" · "]; }
 - (void)updateText {
     if (!_r) { [_tv.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:@""]]; return; }
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init]; ps.minimumLineHeight = ps.maximumLineHeight = 21;
-    [_tv.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:self.shownText attributes:@{NSFontAttributeName: pp_fn(14, NSFontWeightRegular), NSForegroundColorAttributeName: pp_col(PPCText), NSParagraphStyleAttributeName: ps}]];
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init]; ps.minimumLineHeight = ps.maximumLineHeight = PP_TEXT_LH;
+    [_tv.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:self.shownText attributes:@{NSFontAttributeName: pp_fn(GEIST_PT_BODY, NSFontWeightRegular), NSForegroundColorAttributeName: pp_col(GEIST_TEXT), NSParagraphStyleAttributeName: ps}]];
 }
 - (void)layoutBtns {
     CGFloat rx = NSWidth(self.bounds) - PP_BIN, ay = NSHeight(self.bounds) - PP_BIN - PP_AH;
@@ -276,57 +260,58 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     for (HexPPBtn *b in @[_bPaste, _bCopy]) { CGFloat bw = b.fitW; b.frame = NSMakeRect(rx - bw, ay, bw, PP_AH); rx -= bw + 6; }
 }
 - (void)refresh {
-    _bCopy.title = _copied ? @"Copied" : @"Copy"; _bCopy.hint = _copied ? @"" : @"⌘C"; _bCopy.fgOverride = _copied ? pp_col(PPCOk) : nil;
+    _bCopy.title = _copied ? @"Copied" : @"Copy"; _bCopy.hint = _copied ? @"" : @"⌘C"; _bCopy.done = _copied;
     [self updateText]; [self layoutBtns]; [self setNeedsDisplay:YES];
     for (HexPPBtn *b in @[_bCln, _bRaw, _bCopy, _bPaste]) [b setNeedsDisplay:YES]; }
 - (void)showRow:(HexPPRow *)r {
     BOOL ch = (_r != r); _r = r; _sv.hidden = !r;
-    CGFloat w = NSWidth(self.bounds), top = 48, bh = NSHeight(self.bounds) - top - PP_BIN * 2 - PP_AH;
-    _sv.frame = NSMakeRect(PP_PAD, top, w - PP_PAD * 2, bh); pp_edge_fade(_sv, 0, PP_FADE, PP_FADE);
+    CGFloat w = NSWidth(self.bounds), bh = NSHeight(self.bounds) - PP_HEAD - PP_BIN * 2 - PP_AH;
+    _sv.frame = NSMakeRect(PP_PAD, PP_HEAD, w - PP_PAD * 2, bh);
     [self updateText]; if (ch && r) { [_sv.contentView scrollToPoint:NSZeroPoint]; [_sv reflectScrolledClipView:_sv.contentView]; }
     [self layoutBtns]; [self setNeedsDisplay:YES]; }
 - (void)drawRect:(NSRect)d {
-    (void)d; pp_fill(self.bounds, PP_R1, pp_col(PPCPane)); if (!_r) return;
+    (void)d; pp_card(self.bounds); if (!_r) return;
     CGFloat w = NSWidth(self.bounds);
-    pp_line(_r.appName.length ? _r.appName : @"Dictation", NSMakeRect(PP_PAD, PP_BIN, w - PP_PAD * 2, 22), pp_fn(14, NSFontWeightSemibold), pp_col(PPCText), 16);
+    pp_line(_r.appName.length ? _r.appName : @"Dictation", NSMakeRect(PP_PAD, PP_BIN, w - PP_PAD * 2, 22), pp_fn(GEIST_PT_BODY, NSFontWeightSemibold), pp_col(GEIST_TEXT), 16);
     NSString *when = self.whenStr, *stats = self.statsStr, *meta = (when.length && stats.length) ? [NSString stringWithFormat:@"%@ · %@", when, stats] : (when.length ? when : stats);
-    pp_line(meta, NSMakeRect(PP_PAD, 30, w - PP_PAD * 2, 16), pp_mf(11.5, NSFontWeightRegular), pp_col(PPCFaint), 16);
-    if (!NSIsEmptyRect(_segR)) pp_fill(_segR, PP_R2, pp_col(PPCWell));
+    pp_line(meta, NSMakeRect(PP_PAD, 33, w - PP_PAD * 2, 16), pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular), pp_col(GEIST_FAINT), 16);
+    pp_hairline(1, PP_HEAD, w - 2);
+    if (!NSIsEmptyRect(_segR)) pp_card(_segR);
 }
 @end
-// ---- Card content (transparent over HexPPStage's glass; draws its own flat body in snapshot mode) ----
+// ---- The card and what is on it ----
 @interface HexPPCard : NSView
-@property (nonatomic) BOOL snap, empty, focused, hasQ, hasRaw;
+@property (nonatomic) BOOL empty, focused, hasQ, hasRaw;
 @property (nonatomic) NSUInteger totalN, shownN; @property (nonatomic, copy) NSString *countText; @property (nonatomic, copy) void (^onClickSearch)(void);
 @property (nonatomic, strong) NSTextField *search; @property (nonatomic, strong) NSButton *clearBtn;
 @property (nonatomic, strong) HexPPScroll *railSV; @property (nonatomic, strong) HexPPRail *rail; @property (nonatomic, strong) HexPPSticky *sticky; @property (nonatomic, strong) HexPPInspector *insp;
-- (instancetype)initSnap:(BOOL)snap; - (void)layoutTop; - (NSRect)fieldRect;
+- (void)layoutTop; - (NSRect)fieldRect;
 @end
 @implementation HexPPCard { CGFloat _countX; }
-- (instancetype)initSnap:(BOOL)snap {
-    if (!(self = [super initWithFrame:NSMakeRect(0, 0, PP_W, PP_H)])) return nil;
-    _snap = snap;
-    self.wantsLayer = YES; self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+- (instancetype)initWithFrame:(NSRect)f {
+    if (!(self = [super initWithFrame:f])) return nil;
+    self.wantsLayer = YES; self.appearance = [NSAppearance appearanceNamed:g_dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     _search = [[NSTextField alloc] initWithFrame:NSZeroRect];
     _search.bordered = _search.bezeled = _search.drawsBackground = NO; _search.focusRingType = NSFocusRingTypeNone;
-    _search.font = pp_fn(15, NSFontWeightRegular); _search.textColor = pp_col(PPCText);
-    _search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Type to filter" attributes:@{NSFontAttributeName: _search.font, NSForegroundColorAttributeName: pp_col(PPCFaint)}];
+    _search.font = pp_fn(GEIST_PT_BODY, NSFontWeightRegular); _search.textColor = pp_col(GEIST_TEXT);
+    _search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Type to filter" attributes:@{NSFontAttributeName: _search.font, NSForegroundColorAttributeName: pp_col(GEIST_FAINT)}];
     _search.cell.wraps = NO; _search.cell.scrollable = YES;
-    _clearBtn = [[NSButton alloc] initWithFrame:NSZeroRect]; _clearBtn.bordered = NO; _clearBtn.title = @""; _clearBtn.image = [[NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Clear filter"] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightRegular]]; _clearBtn.contentTintColor = pp_col(PPCMuted); _clearBtn.focusRingType = NSFocusRingTypeNone; _clearBtn.hidden = YES;
+    _clearBtn = [[NSButton alloc] initWithFrame:NSZeroRect]; _clearBtn.bordered = NO; _clearBtn.title = @""; _clearBtn.image = [[NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Clear filter"] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightRegular]]; _clearBtn.contentTintColor = pp_col(GEIST_FAINT); _clearBtn.focusRingType = NSFocusRingTypeNone; _clearBtn.hidden = YES;
     _railSV = [[HexPPScroll alloc] initWithFrame:NSMakeRect(0, PP_SH, PP_RW, PP_BH)]; _railSV.wantsLayer = YES;
     _railSV.drawsBackground = _railSV.autohidesScrollers = NO; _railSV.hasVerticalScroller = YES; _railSV.borderType = NSNoBorder;
-    _railSV.scrollerStyle = NSScrollerStyleOverlay; _railSV.contentView.postsBoundsChangedNotifications = YES;
+    _railSV.scrollerStyle = NSScrollerStyleOverlay; _railSV.contentView.postsBoundsChangedNotifications = YES; _railSV.scrollerInsets = NSEdgeInsetsMake(PP_DH, 0, 0, 0);
     _rail = [[HexPPRail alloc] initWithFrame:NSMakeRect(0, 0, PP_RW, PP_BH)]; _railSV.documentView = _rail;
     _sticky = [[HexPPSticky alloc] initWithFrame:NSMakeRect(0, PP_SH, PP_RW, PP_DH)]; _sticky.wheelTarget = _railSV; _sticky.hidden = YES;
     _insp = [[HexPPInspector alloc] initWithFrame:NSMakeRect(PP_RW, PP_SH, PP_W - PP_RW - PP_IN, PP_H - PP_SH - PP_IN)];
     for (NSView *v in @[_search, _clearBtn, _railSV, _sticky, _insp]) [self addSubview:v];
     return self; }
 - (BOOL)isFlipped { return YES; }
+- (void)setFocused:(BOOL)f { _focused = f; [self setNeedsDisplay:YES]; }
 - (NSRect)fieldRect { return NSMakeRect(PP_IN, PP_IN, PP_W - PP_IN * 2, PP_SH - PP_IN * 2); }
 - (void)mouseDown:(NSEvent *)e { NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; if (p.y < PP_SH && p.x < _countX && _onClickSearch) { _onClickSearch(); return; } [super mouseDown:e]; }
 - (void)layoutTop {
     NSRect f = self.fieldRect; CGFloat rx = NSMaxX(f) - PP_CHIN;
-    CGFloat cw = _countText.length ? ceil([_countText sizeWithAttributes:@{NSFontAttributeName: pp_mf(11.5, NSFontWeightRegular)}].width) : 0;
+    CGFloat cw = _countText.length ? ceil([_countText sizeWithAttributes:@{NSFontAttributeName: pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular)}].width) : 0;
     rx -= (cw > 0 ? 10 + cw : 4); _countX = rx;
     // The cell pads its text by 2 pt, which lines the query up with the row titles.
     CGFloat fx = PP_TX - 2, fw = MAX(60, rx - 8 - (_hasQ ? 24 : 0) - fx), sh = ceil(_search.cell.cellSize.height);
@@ -334,29 +319,30 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     [self setNeedsDisplay:YES]; }
 - (void)drawRect:(NSRect)d {
     (void)d; NSRect f = self.fieldRect;
-    if (_snap) { pp_fill(self.bounds, PP_RAD, pp_col(PPCBg)); pp_stroke(self.bounds, PP_RAD, 0.5, hg_white(0.22)); }
-    pp_fill(f, PP_R1, pp_col(PPCField));
-    pp_draw_sym(@"magnifyingglass", 14, NSFontWeightMedium, pp_col(PPCMuted), NSMakeRect(PP_IN + PP_RPX, NSMinY(f), PP_DIG, NSHeight(f)));
-    if (_countText.length) pp_line(_countText, NSMakeRect(_countX, NSMinY(f), 120, NSHeight(f)), pp_mf(11.5, NSFontWeightRegular), pp_col(PPCFaint), 0);
+    pp_fill(self.bounds, GEIST_R_WINDOW, pp_col(GEIST_PAGE)); pp_stroke(self.bounds, GEIST_R_WINDOW, 1, pp_col(GEIST_LINE));
+    pp_card(f);
+    if (_focused) { pp_stroke(NSInsetRect(f, -3, -3), GEIST_R_CONTROL + 3, 3, pp_col(GEIST_FOCUS_RING)); pp_stroke(f, GEIST_R_CONTROL, 1, pp_col(GEIST_FOCUS)); }
+    pp_draw_sym(@"magnifyingglass", GEIST_PT_SUB, NSFontWeightMedium, pp_col(GEIST_FAINT), NSMakeRect(PP_IN + PP_RPX, NSMinY(f), PP_DIG, NSHeight(f)));
+    if (_countText.length) pp_line(_countText, NSMakeRect(_countX, NSMinY(f), 120, NSHeight(f)), pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular), pp_col(GEIST_FAINT), 0);
     if (_empty) {
         CGFloat cy = round(PP_SH + PP_BH * 0.5);
-        pp_draw_sym(@"magnifyingglass", 26, NSFontWeightRegular, pp_col(PPCFaint), NSMakeRect(0, cy - 48, PP_W, 32));
-        pp_center(_totalN ? @"No matches" : @"Nothing here yet", NSMakeRect(0, cy - 4, PP_W, 20), pp_fn(15, NSFontWeightMedium), pp_col(PPCText));
-        if (_totalN) pp_center(@"Press Esc to clear filter", NSMakeRect(0, cy + 18, PP_W, 16), pp_fn(12, NSFontWeightRegular), pp_col(PPCFaint));
+        pp_draw_sym(@"magnifyingglass", 24, NSFontWeightRegular, pp_col(GEIST_FAINT), NSMakeRect(0, cy - 44, PP_W, 28));
+        pp_center(_totalN ? @"No matches" : @"Nothing here yet", NSMakeRect(0, cy - 4, PP_W, 22), pp_fn(GEIST_PT_EMPTY, NSFontWeightMedium), pp_col(GEIST_TEXT));
+        if (_totalN) pp_center(@"Press Esc to clear filter", NSMakeRect(0, cy + 20, PP_W, 17), pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular), pp_col(GEIST_FAINT));
     }
-    CGFloat fy = PP_H - PP_FH; __block CGFloat hx = PP_PAD;
-    NSDictionary *ka = @{NSFontAttributeName: pp_mf(11, NSFontWeightMedium), NSForegroundColorAttributeName: pp_col(PPCMuted)};
-    NSDictionary *la = @{NSFontAttributeName: pp_fn(11, NSFontWeightRegular), NSForegroundColorAttributeName: pp_col(PPCFaint)};
+    CGFloat fy = PP_H - PP_IN - PP_BIN - PP_AH; __block CGFloat hx = PP_PAD; // level with the preview's buttons
+    NSDictionary *ka = @{NSFontAttributeName: pp_fn(GEIST_PT_CAPTION, NSFontWeightMedium), NSForegroundColorAttributeName: pp_col(GEIST_MUTED)};
+    NSDictionary *la = @{NSFontAttributeName: pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular), NSForegroundColorAttributeName: pp_col(GEIST_FAINT)};
     void (^hint)(NSString *, NSString *) = ^(NSString *k, NSString *l) {
         NSSize kz = [k sizeWithAttributes:ka], lz = [l sizeWithAttributes:la];
-        [k drawAtPoint:NSMakePoint(hx, round(fy + (PP_FH - kz.height) * 0.5)) withAttributes:ka];
-        [l drawAtPoint:NSMakePoint(hx + kz.width + 4, round(fy + (PP_FH - lz.height) * 0.5)) withAttributes:la];
-        hx += kz.width + 4 + lz.width + 14;
+        [k drawAtPoint:NSMakePoint(hx, round(fy + (PP_AH - kz.height) * 0.5)) withAttributes:ka];
+        [l drawAtPoint:NSMakePoint(hx + kz.width + 4, round(fy + (PP_AH - lz.height) * 0.5)) withAttributes:la];
+        hx += kz.width + 4 + lz.width + 12;
     };
     // Kept to the rail's width: the preview pane runs down to the panel's bottom corner.
     if (!_hasQ && _shownN) { NSUInteger last = MIN(_shownN, (NSUInteger)9); hint(last == 1 ? @"1" : [NSString stringWithFormat:@"1–%lu", (unsigned long)last], @"Paste"); }
     if (_hasRaw) hint(@"⇥", _insp.showRaw ? @"Cleaned" : @"Raw");
-    hint(@"esc", _hasQ ? @"Clear" : @"Close");
+    hint(@"Esc", _hasQ ? @"Clear" : @"Close");
 }
 @end
 // ---- Controller (weak card/stage -> zero retain cycles in both live and snapshot mode) ----
@@ -365,28 +351,29 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
 @property (nonatomic, strong) NSArray<HexPPRow *> *all, *filt;
 @property (nonatomic) NSUInteger sel; @property (nonatomic, copy) NSString *query;
 @property (nonatomic, strong) id keyMon, resignObs, boundsObs; @property (nonatomic, strong) NSRunningApplication *prevApp;
-@property (nonatomic) uint64_t animGen, activeGen, copyGen; @property (nonatomic) BOOL uiOpen;
+@property (nonatomic) uint64_t animGen, activeGen, copyGen; @property (nonatomic) BOOL uiOpen, panelDark;
 @end
 static HexPPCtrl *g_ctrl = nil;
 
 @implementation HexPPCtrl
 - (void)dealloc { [self stopMon]; if (_boundsObs) [[NSNotificationCenter defaultCenter] removeObserver:_boundsObs]; }
 - (void)stopMon { if (_keyMon) { [NSEvent removeMonitor:_keyMon]; _keyMon = nil; } if (_resignObs) { [[NSNotificationCenter defaultCenter] removeObserver:_resignObs]; _resignObs = nil; } }
-- (HexPPCard *)buildCard:(BOOL)snap {
-    HexPPCard *c = [[HexPPCard alloc] initSnap:snap]; __weak HexPPCtrl *ws = self;
+- (HexPPCard *)buildCard {
+    HexPPCard *c = [[HexPPCard alloc] initWithFrame:NSMakeRect(0, 0, PP_W, PP_H)]; __weak HexPPCtrl *ws = self;
     c.search.delegate = self; c.clearBtn.target = self; c.clearBtn.action = @selector(clearSearch:);
     c.onClickSearch = ^{ [ws focusSearch:nil]; }; c.rail.onPick = ^(NSUInteger i, BOOL a) { [ws pickRow:i act:a]; }; c.insp.onAct = ^(NSInteger k) { [ws onAct:k]; };
     self.card = c; if (_boundsObs) [[NSNotificationCenter defaultCenter] removeObserver:_boundsObs];
     _boundsObs = [[NSNotificationCenter defaultCenter] addObserverForName:NSViewBoundsDidChangeNotification object:c.railSV.contentView queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { (void)n; [ws syncSticky]; }];
     return c; }
 - (void)ensurePanel {
-    if (_panel) return;
+    if (_panel && _panelDark == g_dark) return;
+    [_panel orderOut:nil]; _panelDark = g_dark; // another theme is another panel
     CGFloat pw = PP_W + PP_OUT_X * 2.0, ph = PP_H + PP_OUT_TOP + PP_OUT_BOT;
     HexPPPanel *p = [[HexPPPanel alloc] initWithContentRect:NSMakeRect(0, 0, pw, ph) styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel) backing:NSBackingStoreBuffered defer:NO];
     p.opaque = p.hasShadow = p.becomesKeyOnlyIfNeeded = p.hidesOnDeactivate = p.movableByWindowBackground = NO; p.backgroundColor = [NSColor clearColor];
     p.worksWhenModal = p.acceptsMouseMovedEvents = YES; p.level = NSFloatingWindowLevel; p.animationBehavior = NSWindowAnimationBehaviorNone;
     p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
-    HexPPStage *st = [[HexPPStage alloc] initWithCard:[self buildCard:NO] radius:PP_RAD glass:YES];
+    HexPPStage *st = [[HexPPStage alloc] initWithCard:[self buildCard] radius:GEIST_R_WINDOW dark:g_dark];
     __weak HexPPCtrl *ws = self;
     st.onOutsideClick = ^{ HexPPCtrl *s = ws; if (s && s.uiOpen) [s emit:4 close:YES]; };
     p.appearance = self.card.appearance; p.contentView = st; _panel = p; _stage = st; }
@@ -413,11 +400,10 @@ static HexPPCtrl *g_ctrl = nil;
     [c.insp showRow:r]; c.hasRaw = (r && r.hasRaw); [c setNeedsDisplay:YES]; }
 - (void)syncSticky {
     HexPPCard *c = self.card; if (c.empty) { c.sticky.hidden = YES; c.rail.pinnedDay = -1; return; }
-    NSString *lbl = nil; NSInteger di = -1; CGFloat push = 0, fade = 0, sy = c.railSV.contentView.bounds.origin.y;
-    [c.rail stickyAt:sy label:&lbl day:&di push:&push fade:&fade];
-    pp_edge_fade(c.railSV, lbl && sy > 0 ? PP_DH + push : 0, lbl ? fade : MIN(PP_FADE, MAX(0, sy)), PP_FADE);
+    NSString *lbl = nil; NSInteger di = -1; CGFloat push = 0, sy = c.railSV.contentView.bounds.origin.y;
+    [c.rail stickyAt:sy label:&lbl day:&di push:&push];
     if (c.rail.pinnedDay != di) { c.rail.pinnedDay = di; [c.rail setNeedsDisplay:YES]; } c.sticky.hidden = !lbl; if (!lbl) return;
-    c.sticky.label = lbl; c.sticky.push = push; [c.sticky setNeedsDisplay:YES]; }
+    c.sticky.label = lbl; c.sticky.push = push; c.sticky.lined = sy > 0.5; [c.sticky setNeedsDisplay:YES]; }
 - (void)revealSel {
     HexPPCard *c = self.card; if (c.empty || _sel >= _filt.count) return;
     NSRect r = [c.rail rectForRow:_sel]; if (NSIsEmptyRect(r)) return;
@@ -487,9 +473,9 @@ static HexPPCtrl *g_ctrl = nil;
     if (ch.length) { self.card.search.stringValue = [self.card.search.stringValue stringByAppendingString:ch]; _query = self.card.search.stringValue ?: @""; [self refilterKeep:-1 top:YES]; }
     [_panel makeFirstResponder:self.card.search];
     NSText *ed = [_panel fieldEditor:NO forObject:self.card.search]; if (ed) ed.selectedRange = NSMakeRange(self.card.search.stringValue.length, 0);
-    self.card.focused = YES; [self.card setNeedsDisplay:YES]; }
-- (void)controlTextDidBeginEditing:(NSNotification *)n { (void)n; self.card.focused = YES; NSText *ed = [_panel fieldEditor:NO forObject:self.card.search]; if ([ed isKindOfClass:[NSTextView class]]) ((NSTextView *)ed).insertionPointColor = pp_col(PPCAccent); [self.card setNeedsDisplay:YES]; }
-- (void)controlTextDidEndEditing:(NSNotification *)n { (void)n; self.card.focused = NO; [self.card setNeedsDisplay:YES]; }
+    self.card.focused = YES; }
+- (void)controlTextDidBeginEditing:(NSNotification *)n { (void)n; self.card.focused = YES; NSText *ed = [_panel fieldEditor:NO forObject:self.card.search]; if ([ed isKindOfClass:[NSTextView class]]) ((NSTextView *)ed).insertionPointColor = pp_col(GEIST_TEXT); }
+- (void)controlTextDidEndEditing:(NSNotification *)n { (void)n; self.card.focused = NO; }
 - (void)controlTextDidChange:(NSNotification *)n { (void)n; _query = self.card.search.stringValue ?: @""; [self refilterKeep:(_sel < _filt.count ? (NSInteger)_filt[_sel].origIdx : -1) top:YES]; }
 - (void)selectIdx:(NSUInteger)i { if (!_filt.count) return; i = MIN(i, _filt.count - 1); if (_sel == i) return; _sel = i; self.card.rail.selIdx = i; [self syncInsp]; [self revealSel]; }
 - (void)move:(NSInteger)d { if (_filt.count) [self selectIdx:(NSUInteger)MAX(0, MIN((NSInteger)_filt.count - 1, (NSInteger)_sel + d))]; }
@@ -575,23 +561,23 @@ static NSArray<HexPPRow *> *pp_parse(NSData *data, BOOL snap) {
     }
     return rows; }
 // ---- Exported C ABI ----
-static uint64_t pp_show_main(NSData *data, uint64_t sel, uint64_t gen) {
+static uint64_t pp_show_main(NSData *data, uint64_t sel, BOOL light, uint64_t gen) {
     @autoreleasepool {
         if (!NSApp) { pp_drop(gen); return 0; }
         if (pp_gen() != gen) return 0;
         NSArray<HexPPRow *> *rows = pp_parse(data, NO);
         if (!rows.count) { if (g_ctrl && pp_gen() == gen) [g_ctrl dismiss]; pp_drop(gen); return 0; }
         if (!g_ctrl) g_ctrl = [[HexPPCtrl alloc] init];
-        g_ctrl.activeGen = gen; [g_ctrl showRows:rows sel:(NSUInteger)sel]; return 1;
+        g_dark = !light; g_ctrl.activeGen = gen; [g_ctrl showRows:rows sel:(NSUInteger)sel]; return 1;
     }
 }
-uint64_t hex_mac_paste_picker_open(const uint8_t *rows_tsv, uint64_t len, uint64_t selected_idx) {
+uint64_t hex_mac_paste_picker_open(const uint8_t *rows_tsv, uint64_t len, uint64_t selected_idx, uint64_t light) {
     if (!rows_tsv || !len || len > (4u << 20)) return 0;
     @autoreleasepool {
         NSData *data = [NSData dataWithBytes:rows_tsv length:(NSUInteger)len]; if (!data) return 0;
         pthread_mutex_lock(&g_lock); g_act = g_act_idx = 0; g_open = 1; uint64_t s = ++g_seq, g = ++g_gen; pthread_mutex_unlock(&g_lock);
-        if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { if (pp_seq_cur(s)) (void)pp_show_main(data, selected_idx, g); } }); return 1; }
-        return pp_seq_cur(s) ? pp_show_main(data, selected_idx, g) : 0;
+        if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { if (pp_seq_cur(s)) (void)pp_show_main(data, selected_idx, light != 0, g); } }); return 1; }
+        return pp_seq_cur(s) ? pp_show_main(data, selected_idx, light != 0, g) : 0;
     }
 }
 uint64_t hex_mac_paste_picker_close(void) {
@@ -609,8 +595,8 @@ uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap) {
 static char kHexPPSnapKey = 0;
 NSView *hex_snap_paste_picker(NSString *rows_tsv, uint64_t selected_idx, BOOL dark);
 NSView *hex_snap_paste_picker(NSString *rows_tsv, uint64_t selected_idx, BOOL dark) {
-    (void)dark; // The picker is always dark, like the HUD.
-    @autoreleasepool { HexPPCtrl *ctrl = [[HexPPCtrl alloc] init]; HexPPCard *card = [ctrl buildCard:YES];
+    g_dark = dark;
+    @autoreleasepool { HexPPCtrl *ctrl = [[HexPPCtrl alloc] init]; HexPPCard *card = [ctrl buildCard];
         NSData *data = rows_tsv ? [rows_tsv dataUsingEncoding:NSUTF8StringEncoding] : [NSData data];
         [ctrl populate:(data.length ? pp_parse(data, YES) : @[]) sel:(NSUInteger)selected_idx];
         objc_setAssociatedObject(card, &kHexPPSnapKey, ctrl, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

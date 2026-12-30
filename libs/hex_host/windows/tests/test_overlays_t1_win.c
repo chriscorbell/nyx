@@ -13,13 +13,16 @@
 
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
 static int  g_stub_inits = 0, g_stub_wakes = 0;
-static bool g_stub_dark = true;
 static hex_mac_key_intercept_fn g_stub_intercept = NULL;
 
 void hx_win_init_once(void) { g_stub_inits++; }
 void hex_mac_wake_ui(void) { g_stub_wakes++; }
-bool hx_win_apps_use_dark_theme(void) { return g_stub_dark; }
 void hex_mac_hotkey_set_picker_intercept(hex_mac_key_intercept_fn fn) { g_stub_intercept = fn; }
+
+// From the workspace root, where scripts/test.sh runs this.
+bool hx_win_find_resource(const wchar_t *rel_path, wchar_t *dst, size_t dst_cap) {
+    return _snwprintf(dst, dst_cap, L"resources\\%ls", rel_path) > 0 && GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES;
+}
 
 wchar_t *hx_utf8_to_wide(const uint8_t *src, uint64_t len) {
     if (len == 0) return (wchar_t *)calloc(1, sizeof(wchar_t));
@@ -67,7 +70,7 @@ static bool save_png_bgra(const wchar_t *path, const uint8_t *bgra, UINT w, UINT
     return ok;
 }
 
-// Soft Windows 11 Bloom-inspired gradient backdrop so translucency, shadows, and rims read honestly.
+// Soft Windows 11 Bloom-inspired gradient backdrop so shadows and rims read honestly.
 static void fill_backdrop(uint8_t *dst, int w, int h, bool dark) {
     for (int y = 0; y < h; y++) {
         float v = (float)y / (float)(h > 1 ? h - 1 : 1);
@@ -122,6 +125,7 @@ static void test_glass_helpers(void) {
     HgGfx g = { 0 }; HgSurface s = { 0 };
     CHECK(hg_gfx_ensure(&g));
     CHECK(g.ui_font && g.icon_font);
+    CHECK(hg_has_font(g.geist, L"Geist"));
     CHECK(!hg_surf_ensure(&s, 0, 10) && !hg_surf_ensure(&s, 9000, 10));
     CHECK(hg_surf_ensure(&s, 120, 60));
     CHECK(hg_gfx_begin(&g, &s, 96.0f));
@@ -136,10 +140,10 @@ static void test_glass_helpers(void) {
 
 static void test_paste_picker_contract(void) {
     uint64_t out[2] = { 99, 99 };
-    CHECK(hex_mac_paste_picker_open(NULL, 10, 0) == 0);
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)"", 0, 0) == 0);
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)"x", PP_MAX_TSV + 1u, 0) == 0);
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)"0\t1\tbad\n", 8, 0) == 0);
+    CHECK(hex_mac_paste_picker_open(NULL, 10, 0, 0) == 0);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)"", 0, 0, 0) == 0);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)"x", PP_MAX_TSV + 1u, 0, 0) == 0);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)"0\t1\tbad\n", 8, 0, 0) == 0);
     CHECK(hex_mac_paste_picker_is_open() == 0);
     CHECK(hex_mac_paste_picker_poll(NULL, 2) == 0);
     CHECK(hex_mac_paste_picker_poll(out, 1) == 0);
@@ -175,20 +179,15 @@ static void test_paste_picker_contract(void) {
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
     g_stub_wakes = 0;
 #endif
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
     CHECK(hex_mac_paste_picker_is_open() == 1 && g_pp_hwnd != NULL && !IsWindowVisible(g_pp_hwnd));
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
-    CHECK(g_stub_intercept != NULL);
+    CHECK(g_stub_intercept != NULL && g_stub_inits > 0);
 #endif
     CHECK(SendMessageW(g_pp_hwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
 
-    // Theme + DPI messages.
-#ifndef HEX_TEST_WITH_RUNTIME_WIN
-    g_stub_dark = false;
-    (void)SendMessageW(g_pp_hwnd, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet");
-    CHECK(g_pp.dark == false);
-    g_stub_dark = true;
-#endif
+    // The theme is the one it was opened with; DPI messages.
+    CHECK(g_pp.dark);
     (void)SendMessageW(g_pp_hwnd, WM_DPICHANGED, MAKEWPARAM(144, 144), 0);
     CHECK(fabsf(g_pp.dpi - 144.0f) < 0.1f);
 
@@ -207,7 +206,7 @@ static void test_paste_picker_contract(void) {
 #endif
 
     // Filtering by app -> visual row 0 emits orig_idx 3. Arrows sideways stay in the list.
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
     CHECK(pp_handle_vk(&g_pp, VK_RIGHT, false, false) && g_pp.sel == 0);
     for (const wchar_t *p = L"edge"; *p; p++) CHECK(pp_handle_char(&g_pp, *p, false));
     CHECK(g_pp.filt_n == 1);
@@ -215,7 +214,7 @@ static void test_paste_picker_contract(void) {
     CHECK(hex_mac_paste_picker_poll(out, 2) == 1u && out[1] == 3u);
 
     // Type-to-filter "clip" -> Ctrl+C emits (2, 2); then "zzzz" -> empty guard; Esc clears; Esc closes (4, UINT64_MAX).
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
     for (const wchar_t *p = L"clip"; *p; p++) CHECK(pp_handle_char(&g_pp, *p, false));
     CHECK(g_pp.filt_n == 1 && g_pp.search_focused);
     CHECK(pp_handle_vk(&g_pp, 'C', true, false));
@@ -233,7 +232,7 @@ static void test_paste_picker_contract(void) {
     CHECK(hex_mac_paste_picker_poll(out, 2) == 4u && out[1] == UINT64_MAX);
 
     // Quick-pick digit '2' pastes orig_idx 1; j/k move.
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
     CHECK(pp_handle_char(&g_pp, L'j', false) && g_pp.sel == 1);
     CHECK(pp_handle_char(&g_pp, L'k', false) && g_pp.sel == 0);
     CHECK(pp_handle_char(&g_pp, L'2', false));
@@ -242,9 +241,11 @@ static void test_paste_picker_contract(void) {
     CHECK(g_stub_wakes >= 6);
 #endif
     CHECK(hex_mac_paste_picker_close() == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 1) == 1 && !g_pp.dark);
+    CHECK(hex_mac_paste_picker_close() == 1);
 
     // External WM_CLOSE emits dismiss (4) and cleans up without leaking intercept/state.
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
     CHECK(!IsWindowVisible(g_pp_hwnd));
     g_pp.press_hit = PP_HIT_PASTE;
     (void)SendMessageW(g_pp_hwnd, WM_CAPTURECHANGED, 0, 0);
@@ -266,7 +267,7 @@ static void test_paste_picker_contract(void) {
 #endif
 
     // Direct external DestroyWindow triggers WM_NCDESTROY cleanup and wakes UI.
-    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+    CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
     pp_set_foc(&g_pp, true);
     uint64_t gen_before = g_pp_gen;
 #ifndef HEX_TEST_WITH_RUNTIME_WIN
@@ -280,14 +281,14 @@ static void test_paste_picker_contract(void) {
 #endif
     // Stale close when !g_pp_hwnd returns 1 without freeing/touching UI; stale open is rejected.
     CHECK(hex_mac_paste_picker_close() == 1);
-    CHECK(pp_open_on_ui((const uint8_t *)tsv, strlen(tsv), 0, g_pp_seq - 1u, g_pp_gen) == 0);
+    CHECK(pp_open_on_ui((const uint8_t *)tsv, strlen(tsv), 0, false, g_pp_seq - 1u, g_pp_gen) == 0);
 }
 
 static void test_handle_leaks(void) {
     const char *tsv = "1\tHello world\tjust now\tHello world from Nyx\tToday\thello um world\tSlack\t1.8 s\t0\n";
     // Warm up once so one-time D2D/DWrite/WNDCLASS caches settle.
     for (int w = 0; w < 2; w++) {
-        CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+        CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
         CHECK(hg_surf_ensure(&g_pp_surf, 700, 514) && hg_gfx_begin(&g_pp_gfx, &g_pp_surf, 96));
         pp_draw(&g_pp, &g_pp_gfx, 96, false); CHECK(hg_gfx_end(&g_pp_gfx));
         CHECK(hex_mac_paste_picker_close() == 1);
@@ -295,7 +296,7 @@ static void test_handle_leaks(void) {
     HANDLE proc = GetCurrentProcess();
     DWORD gdi0 = GetGuiResources(proc, GR_GDIOBJECTS), usr0 = GetGuiResources(proc, GR_USEROBJECTS);
     for (int i = 0; i < 20; i++) {
-        CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0) == 1);
+        CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);
         CHECK(hg_surf_ensure(&g_pp_surf, 700, 514) && hg_gfx_begin(&g_pp_gfx, &g_pp_surf, 96));
         pp_draw(&g_pp, &g_pp_gfx, 96, false); CHECK(hg_gfx_end(&g_pp_gfx));
         CHECK(hex_mac_paste_picker_close() == 1);
@@ -329,7 +330,7 @@ static void render_picker_png(const wchar_t *out_path, const char *tsv, bool dar
     CHECK(hg_gfx_end(&g));
     uint8_t *bg = (uint8_t *)malloc((size_t)cw * ch * 4u);
     CHECK(bg != NULL);
-    // Clear shadow strictly inside the rounded card so the translucent Acrylic wash shows the backdrop (like DWM).
+    // Clear shadow strictly inside the rounded card like DWM.
     float rpx = PP_RAD * sc;
     for (int y = po; y < po + ph; y++) for (int x = po; x < po + pw; x++) {
         float lx = (float)(x - po) + 0.5f, ly = (float)(y - po) + 0.5f;
@@ -349,11 +350,11 @@ static void render_all(const char *dir_utf8) {
     MultiByteToWideChar(CP_UTF8, 0, dir_utf8, -1, dir, MAX_PATH);
     CreateDirectoryW(dir, NULL);
     static const char tsv[] =
-        "1\tShip the Windows 11 Paste Picker with Acrylic and non-activating keyboard navigation.\tjust now\t"
-        "Ship the Windows 11 Paste Picker with Acrylic and non-activating keyboard navigation.\\n\\n"
+        "1\tShip the Windows 11 Paste Picker with Geist and non-activating keyboard navigation.\tjust now\t"
+        "Ship the Windows 11 Paste Picker with Geist and non-activating keyboard navigation.\\n\\n"
         "Keep focus in the target editor so pressing Enter or 1-9 pastes straight at the caret without flickering the titlebar. "
         "Also verify both dark and light themes at 100% and 150% DPI.\tToday\t"
-        "uh ship the windows 11 paste picker with acrylic and like non activating keyboard navigation\tVS Code\t6.4 s\t0\n"
+        "uh ship the windows 11 paste picker with geist and like non activating keyboard navigation\tVS Code\t6.4 s\t0\n"
         "2\tSounds good, I will send the updated notes after the design sync wraps up.\t18m ago\t"
         "Sounds good, I will send the updated notes after the design sync wraps up.\tToday\t\tSlack\t3.1 s\t0\n"
         "3\tMatch the top-to-bottom inner highlight and keep shadow padding click-through.\t1h ago\t"
@@ -372,15 +373,12 @@ static void render_all(const char *dir_utf8) {
 
 static void run_live_show(int ms) {
     g_pp_test_headless = false;
-#ifndef HEX_TEST_WITH_RUNTIME_WIN
-    g_stub_dark = true;
-#endif
     const char *tsv =
-        "1\tLive Windows 11 Acrylic Paste Picker verification.\tjust now\t"
-        "Live Windows 11 Acrylic Paste Picker verification.\\nFocus stays in the foreground app.\tToday\t"
-        "um live windows 11 acrylic paste picker verification\tVS Code\t3.2 s\t0\n"
+        "1\tLive Windows 11 Paste Picker verification.\tjust now\t"
+        "Live Windows 11 Paste Picker verification.\\nFocus stays in the foreground app.\tToday\t"
+        "um live windows 11 paste picker verification\tVS Code\t3.2 s\t0\n"
         "2\tSecond recent dictation entry for visual check.\t4m ago\tSecond recent dictation entry.\tToday\t\tSlack\t1.9 s\t0\n";
-    (void)hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0);
+    (void)hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0);
     DWORD end = GetTickCount() + (DWORD)(ms > 0 ? ms : 2000);
     while ((LONG)(end - GetTickCount()) > 0) {
         MSG m;

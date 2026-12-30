@@ -35,16 +35,21 @@ priv const CAPSULE_FLAG_COPIED_PROMPT: u64 = 8
 priv const CAPSULE_FLAG_SHOW_SWITCHES: u64 = 16
 priv const CAPSULE_FLAG_MASK: u64 = 31
 priv const CAPSULE_FLAG_OFFER_MASK: u64 = 96
+/// The Mac's own capsule draws its banners in the light theme.
+priv const CAPSULE_FLAG_LIGHT: u64 = 128
 
 // --- Geometry (logical points; tight-fit live window with zero dead shadow margin) --------------
-priv const MCAP_RADIUS: f32 = 14.0
+priv const MCAP_RADIUS: f32 = DS_R_MODAL
 priv const MCAP_PAD: f32 = 6.0
 priv const MCAP_ROW_PX: f32 = 10.0
 priv const MCAP_ROW_H: f32 = 32.0
 priv const MCAP_ROW_GAP: f32 = 2.0
-priv const MCAP_ROW_RADIUS: f32 = 8.0
+priv const MCAP_ROW_RADIUS: f32 = DS_R_CONTROL
 priv const MCAP_HEADER_H: f32 = 36.0
 priv const MCAP_BANNER_H: f32 = 44.0
+/// The middle of a banner's title when a second line follows at `MCAP_DETAIL_CY`.
+priv const MCAP_TITLE_CY: f32 = 14.0
+priv const MCAP_DETAIL_CY: f32 = 30.5
 priv const MCAP_PANEL_W: f32 = 252.0
 priv const MCAP_REST_PL: f32 = 12.0
 priv const MCAP_REST_PX: f32 = 16.0
@@ -108,7 +113,7 @@ priv const MCAP_DECEL_K: f32 = 0.499
 priv const MCAP_THROW_SAMPLES: u64 = 16
 
 /// Optional shaped text widths (points) populated via `WindowHost.measure_text` by `capsule_win`.
-/// Zero entries fall back to deterministic `system_text_w` estimates so pure tests need no host.
+/// Zero entries fall back to deterministic `approx_text_w` estimates so pure tests need no host.
 @derive(Copy)
 priv struct CapsuleTextMetrics {
     title_w: f32 = 0.0
@@ -125,7 +130,8 @@ priv struct CapsuleTextMetrics {
     btn_keep_w: f32 = 0.0
     btn_join_w: f32 = 0.0
     btn_rec_banner_w: f32 = 0.0
-    scale_hint: f32 = 1.12
+    /// How much wider the text really sets than the estimate.
+    scale_hint: f32 = GEIST_SEMIBOLD
 }
 
 // --- Critically damped spring stage -------------------------------------------------------------

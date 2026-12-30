@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "geist_host.h"
 
 #define HEX_WAVE_MAX_COLS 96
 #define HEX_WAVE_ROWS 9
@@ -270,8 +271,8 @@ static inline CGColorRef hex_wave_color_at(float ct, int *out_bucket) {
     dispatch_once(&once, ^{
         CGColorSpaceRef cs = cap_srgb_space();
         for (int i = 0; i < kBuckets; i++) {
-            CGFloat t = (0.9 * (CGFloat)i) / (CGFloat)(kBuckets - 1);
-            CGFloat rgba[4] = { 0.86 + 0.12 * t, 0.83 + 0.13 * t, 0.77 + 0.15 * t, 1.0 };
+            uint32_t c = geist_mix(GEIST_WAVE, GEIST_WAVE_BRIGHT, (uint32_t)lrint(0.9 * 255.0 * i / (kBuckets - 1)));
+            CGFloat rgba[4] = { ((c >> 16) & 255u) / 255.0, ((c >> 8) & 255u) / 255.0, (c & 255u) / 255.0, 1.0 };
             pal[i] = CGColorCreate(cs, rgba);
         }
     });
@@ -335,33 +336,22 @@ static inline void hex_wave_draw(CGContextRef ctx, const HexDotScope *s, CGRect 
     CGContextRestoreGState(ctx);
 }
 
-static inline NSColor *cap_rgb(int r, int g, int b, CGFloat a) {
-    return [NSColor colorWithSRGBRed:(CGFloat)r / 255.0 green:(CGFloat)g / 255.0 blue:(CGFloat)b / 255.0 alpha:a];
-}
-static inline NSColor *cap_gray(int v, CGFloat a) { return cap_rgb(v, v, v, a); }
-static inline NSFont *cap_font(CGFloat size, NSFontWeight weight, BOOL tabular) {
-    return tabular ? [NSFont monospacedDigitSystemFontOfSize:size weight:weight]
-                   : [NSFont systemFontOfSize:size weight:weight];
-}
-static inline NSDictionary<NSAttributedStringKey, id> *cap_text_attrs(NSFont *font, NSColor *color, CGFloat kern, NSTextAlignment align) {
+static inline NSDictionary<NSAttributedStringKey, id> *cap_text_attrs(NSFont *font, NSColor *color, NSTextAlignment align) {
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
     ps.lineBreakMode = NSLineBreakByTruncatingTail; ps.alignment = align;
-    return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: color,
-              NSKernAttributeName: @(kern), NSParagraphStyleAttributeName: ps };
+    return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: ps };
 }
-static inline CGFloat cap_measure_w(NSString *text, NSFont *font, CGFloat kern) {
+static inline NSFont *cap_label_font(void) { return geist_font(GEIST_PT_SUB, NSFontWeightMedium, NO); }
+static inline NSFont *cap_detail_font(void) { return geist_font(GEIST_PT_CAPTION, NSFontWeightRegular, NO); }
+static inline CGFloat cap_measure_w(NSString *text, NSFont *font) {
     if (!text || text.length == 0) return 0.0;
-    return ceil([text sizeWithAttributes:cap_text_attrs(font, NSColor.whiteColor, kern, NSTextAlignmentLeft)].width);
+    return ceil([text sizeWithAttributes:cap_text_attrs(font, NSColor.whiteColor, NSTextAlignmentLeft)].width);
 }
-static inline CGFloat cap_button_w(NSString *label) {
-    return cap_measure_w(label, cap_font(13.0, NSFontWeightMedium, NO), -0.04) + 24.0;
-}
-static inline CGFloat cap_push_btn_w(NSString *label) {
-    return cap_measure_w(label, cap_font(13.0, NSFontWeightMedium, NO), -0.04) + 22.0;
-}
-static inline void cap_draw_text(NSString *text, NSRect slot, NSFont *font, NSColor *color, CGFloat kern, NSTextAlignment align) {
+static inline CGFloat cap_button_w(NSString *label) { return cap_measure_w(label, cap_label_font()) + 24.0; }
+static inline CGFloat cap_push_btn_w(NSString *label) { return cap_measure_w(label, cap_label_font()) + 22.0; }
+static inline void cap_draw_text(NSString *text, NSRect slot, NSFont *font, NSColor *color, NSTextAlignment align) {
     if (!text || text.length == 0 || NSWidth(slot) <= 0.5) return;
-    NSDictionary *attrs = cap_text_attrs(font, color, kern, align);
+    NSDictionary *attrs = cap_text_attrs(font, color, align);
     CGFloat th = ceil([text sizeWithAttributes:attrs].height);
     NSRect r = NSMakeRect(NSMinX(slot), floor(NSMidY(slot) - th * 0.5), NSWidth(slot), th);
     [text drawWithRect:r options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine) attributes:attrs context:nil];
@@ -380,19 +370,6 @@ static inline void cap_stroke_rrect(CGContextRef ctx, CGRect r, CGFloat rad, CGF
     CGContextSetStrokeColorWithColor(ctx, color.CGColor); CGContextSetLineWidth(ctx, lw);
     CGContextAddPath(ctx, p); CGContextStrokePath(ctx); CGPathRelease(p);
 }
-static inline void cap_stroke_grad_rrect(CGContextRef ctx, CGRect rect, CGFloat r, CGFloat lw, NSColor *topC, NSColor *botC) {
-    CGPathRef base = CGPathCreateWithRoundedRect(rect, r, r, NULL);
-    CGPathRef stroked = CGPathCreateCopyByStrokingPath(base, NULL, lw, kCGLineCapButt, kCGLineJoinMiter, 4.0);
-    CGPathRelease(base);
-    NSArray *colors = @[ (__bridge id)topC.CGColor, (__bridge id)botC.CGColor ];
-    CGFloat locs[2] = { 0.0, 1.0 };
-    CGGradientRef grad = CGGradientCreateWithColors(cap_srgb_space(), (__bridge CFArrayRef)colors, locs);
-    CGContextSaveGState(ctx); CGContextAddPath(ctx, stroked); CGContextClip(ctx);
-    CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, CGRectGetMinY(rect)), CGPointMake(0, CGRectGetMaxY(rect)), 0);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(grad); CGPathRelease(stroked);
-}
-
 static inline void hex_draw_countdown_ring(CGContextRef ctx, CGRect box, CGFloat stroke, CGFloat radius,
                                            CGFloat past, CGColorRef trackColor, CGColorRef drainColor) {
     enum { steps = 20, maxPts = 4 * (steps + 1) + 2 };
@@ -524,80 +501,22 @@ static inline void cap_draw_icon(CGContextRef ctx, CapIconKind kind, NSRect box,
     CGContextRestoreGState(ctx);
 }
 
-typedef enum {
-    kCapBtnNeutral = 0,
-    kCapBtnContrast = 1,
-    kCapBtnSubmit = 2,
-} CapBtnVariant;
-
-static inline void cap_draw_button_bg(CGContextRef ctx, NSRect rect, CGFloat rad, CapBtnVariant variant,
-                                      BOOL dark, BOOL hovered, BOOL pressed, CGFloat hair) {
+// The surface of a button; returns the ink of its label.
+static inline NSColor *cap_draw_button_bg(CGContextRef ctx, NSRect rect, BOOL solid, BOOL dark, BOOL hovered, BOOL pressed) {
     CGRect r = NSRectToCGRect(rect);
-    BOOL raised = (variant != kCapBtnNeutral);
-    CGPathRef fp = CGPathCreateWithRoundedRect(r, rad, rad, NULL);
-    CGContextSaveGState(ctx);
-    CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, 1.0), dark ? 2.0 : 1.5,
-                                cap_gray(0, dark ? 0.40 : (raised ? 0.20 : 0.10)).CGColor);
-    int baseV = (variant == kCapBtnSubmit && dark) ? 219
-              : (variant == kCapBtnSubmit ? 36 : (variant == kCapBtnContrast ? (dark ? 84 : 57) : (dark ? 36 : 255)));
-    CGContextSetFillColorWithColor(ctx, cap_gray(baseV, 1.0).CGColor);
-    CGContextAddPath(ctx, fp); CGContextFillPath(ctx); CGContextRestoreGState(ctx);
-    CGContextSaveGState(ctx); CGContextAddPath(ctx, fp); CGContextClip(ctx);
-    if (variant == kCapBtnSubmit) {
-        int d = dark ? (pressed ? -26 : (hovered ? -12 : 0)) : (pressed ? -14 : (hovered ? 12 : 0));
-        NSArray *cols = dark
-            ? @[ (__bridge id)cap_gray(244 + d, 1.0).CGColor, (__bridge id)cap_gray(219 + d, 1.0).CGColor ]
-            : @[ (__bridge id)cap_gray(72 + d, 1.0).CGColor, (__bridge id)cap_gray(52 + d, 1.0).CGColor, (__bridge id)cap_gray(32 + d, 1.0).CGColor ];
-        CGFloat locs2[2] = { 0.0, 1.0 }, locs3[3] = { 0.0, 0.10, 1.0 };
-        CGGradientRef g = CGGradientCreateWithColors(cap_srgb_space(), (__bridge CFArrayRef)cols, dark ? locs2 : locs3);
-        CGContextDrawLinearGradient(ctx, g, CGPointMake(0, CGRectGetMinY(r)), CGPointMake(0, CGRectGetMaxY(r)), 0);
-        CGGradientRelease(g);
-    } else if (variant == kCapBtnContrast) {
-        int d = pressed ? -14 : (hovered ? 12 : 0);
-        NSArray *cols = dark
-            ? @[ (__bridge id)cap_gray(96 + d, 1.0).CGColor, (__bridge id)cap_gray(72 + d, 1.0).CGColor ]
-            : @[ (__bridge id)cap_gray(99 + d, 1.0).CGColor, (__bridge id)cap_gray(78 + d, 1.0).CGColor, (__bridge id)cap_gray(37 + d, 1.0).CGColor ];
-        CGFloat locs2[2] = { 0.0, 1.0 }, locs3[3] = { 0.0, 0.08, 1.0 };
-        CGGradientRef g = CGGradientCreateWithColors(cap_srgb_space(), (__bridge CFArrayRef)cols, dark ? locs2 : locs3);
-        CGContextDrawLinearGradient(ctx, g, CGPointMake(0, CGRectGetMinY(r)), CGPointMake(0, CGRectGetMaxY(r)), 0);
-        CGGradientRelease(g);
-    } else {
-        int v = dark ? (pressed ? 58 : (hovered ? 48 : 36)) : (pressed ? 238 : (hovered ? 247 : 255));
-        CGContextSetFillColorWithColor(ctx, cap_gray(v, 1.0).CGColor); CGContextFillRect(ctx, r);
-    }
-    CGContextRestoreGState(ctx); CGPathRelease(fp);
-    NSColor *topC = (variant == kCapBtnSubmit && dark) ? cap_gray(255, 0.90)
-                  : (variant == kCapBtnSubmit ? cap_gray(36, 1.0)
-                  : cap_gray(raised ? (dark ? 157 : 58) : (dark ? 84 : 218), 1.0));
-    NSColor *botC = (variant == kCapBtnSubmit && dark) ? cap_gray(192, 0.65)
-                  : (variant == kCapBtnSubmit ? cap_gray(24, 1.0)
-                  : cap_gray(raised ? (dark ? 111 : 58) : (dark ? 63 : 200), 1.0));
-    cap_stroke_grad_rrect(ctx, CGRectInset(r, hair * 0.5, hair * 0.5), rad - hair * 0.5, hair, topC, botC);
+    GeistButton b = geist_button(solid, dark, hovered, pressed);
+    cap_fill_rrect(ctx, r, GEIST_R_CONTROL, geist_rgb(b.fill, 1.0));
+    if (b.line != b.fill) cap_stroke_rrect(ctx, CGRectInset(r, 0.5, 0.5), GEIST_R_CONTROL - 0.5, 1.0, geist_rgb(b.line, 1.0));
+    return geist_rgb(b.ink, 1.0);
 }
-
-static inline void cap_draw_button_v(CGContextRef ctx, NSRect rect, NSString *label, CGFloat rad,
-                                     CapBtnVariant variant, BOOL dark, BOOL hovered, BOOL pressed, CGFloat hair) {
-    cap_draw_button_bg(ctx, rect, rad, variant, dark, hovered, pressed, hair);
-    int inkV = (variant == kCapBtnSubmit && dark) ? 22
-             : (variant != kCapBtnNeutral ? 255 : (dark ? 250 : 22));
-    cap_draw_text(label, rect, cap_font(13.0, NSFontWeightMedium, NO), cap_gray(inkV, 1.0), -0.04, NSTextAlignmentCenter);
+static inline void cap_draw_button(CGContextRef ctx, NSRect rect, NSString *label, BOOL solid, BOOL dark, BOOL hovered, BOOL pressed) {
+    NSColor *ink = cap_draw_button_bg(ctx, rect, solid, dark, hovered, pressed);
+    cap_draw_text(label, rect, cap_label_font(), ink, NSTextAlignmentCenter);
 }
-
-static inline void cap_draw_more_button(CGContextRef ctx, NSRect rect, CGFloat rad, BOOL dark,
-                                        BOOL hovered, BOOL pressed, CGFloat hair) {
-    cap_draw_button_bg(ctx, rect, rad, kCapBtnNeutral, dark, hovered, pressed, hair);
-    CGContextSaveGState(ctx);
-    CGContextSetFillColorWithColor(ctx, cap_gray(dark ? 226 : 56, 1.0).CGColor);
-    CGFloat cx = NSMidX(rect), cy = NSMidY(rect), dr = 1.15, sp = 4.2;
-    for (int i = -1; i <= 1; i++) {
-        CGContextFillEllipseInRect(ctx, CGRectMake(cx + (CGFloat)i * sp - dr, cy - dr, dr * 2.0, dr * 2.0));
-    }
-    CGContextRestoreGState(ctx);
-}
-
-static inline void cap_draw_button(CGContextRef ctx, NSRect rect, NSString *label, BOOL primary, BOOL dark,
-                                   BOOL hovered, BOOL pressed, CGFloat hair) {
-    cap_draw_button_v(ctx, rect, label, 8.0, primary ? kCapBtnContrast : kCapBtnNeutral, dark, hovered, pressed, hair);
+static inline void cap_draw_more_button(CGContextRef ctx, NSRect rect, BOOL dark, BOOL hovered, BOOL pressed) {
+    CGContextSetFillColorWithColor(ctx, cap_draw_button_bg(ctx, rect, NO, dark, hovered, pressed).CGColor);
+    CGFloat cx = NSMidX(rect), cy = NSMidY(rect), dr = 1.15, sp = 4.4;
+    for (int i = -1; i <= 1; i++) CGContextFillEllipseInRect(ctx, CGRectMake(cx + (CGFloat)i * sp - dr, cy - dr, dr * 2.0, dr * 2.0));
 }
 
 static inline void hex_draw_provider_glyph(CGContextRef ctx, NSString *hint, CGRect rect, NSColor *color) {
@@ -690,7 +609,7 @@ static inline void cap_draw_offer_mark(CGContextRef ctx, NSRect slot, NSString *
             return;
         }
     }
-    NSColor *muted = cap_gray(dark ? 174 : 92, 1.0);
+    NSColor *muted = geist_color(GEIST_MUTED, dark);
     NSRect gr = NSMakeRect(NSMidX(slot) - 9.0, NSMidY(slot) - 9.0, 18.0, 18.0);
     NSString *combined = [NSString stringWithFormat:@"%@ %@", bundleHint ?: @"", labelHint ?: @""];
     if (onWeb && !hex_is_known_service_glyph(combined)) {
@@ -700,11 +619,11 @@ static inline void cap_draw_offer_mark(CGContextRef ctx, NSRect slot, NSString *
     }
 }
 
-static inline void cap_draw_app_tile(CGContextRef ctx, NSRect rect, NSString *hint, BOOL dark, CGFloat hair) {
+static inline void cap_draw_app_tile(CGContextRef ctx, NSRect rect, CGFloat rad, NSString *hint, BOOL dark) {
     CGRect r = NSRectToCGRect(rect);
-    cap_fill_rrect(ctx, r, 5.0, cap_gray(dark ? 46 : 242, 1.0));
-    cap_stroke_rrect(ctx, CGRectInset(r, hair * 0.5, hair * 0.5), 5.0 - hair * 0.5, hair, cap_gray(dark ? 40 : 219, 1.0));
-    hex_draw_provider_glyph(ctx, hint, CGRectMake(NSMidX(rect) - 7.5, NSMidY(rect) - 7.5, 15.0, 15.0), cap_gray(dark ? 174 : 92, 1.0));
+    cap_fill_rrect(ctx, r, rad, geist_color(GEIST_HOVER, dark));
+    cap_stroke_rrect(ctx, CGRectInset(r, 0.5, 0.5), rad - 0.5, 1.0, geist_color(GEIST_LINE, dark));
+    hex_draw_provider_glyph(ctx, hint, CGRectMake(NSMidX(rect) - 7.5, NSMidY(rect) - 7.5, 15.0, 15.0), geist_color(GEIST_MUTED, dark));
 }
 #endif // __OBJC__
 

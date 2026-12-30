@@ -96,33 +96,6 @@ priv fn group_row_rect(group: ui.Rect, i: u64, row_h: f32) -> ui.Rect {
     ui.Rect.new(group.x, group.y + i.to_f32() * row_h, group.w, row_h)
 }
 
-/// Estimated advance (em) of one SF Pro Text character starting with byte `b` (non-ASCII glyphs
-/// such as `⌘` or `…` count as one wide symbol).
-@budget(max_heap_allocs: 0)
-priv fn system_char_em(b: u8) -> f32 {
-    if b >= 0x80u8 { return 0.75 }
-    if b == ' ' { return 0.27 }
-    if b == 'i' || b == 'l' || b == 'j' || b == '.' || b == ',' || b == ':' || b == ';' || b == '\'' || b == '|' || b == '!' { return 0.26 }
-    if b == 'f' || b == 't' || b == 'r' || b == 'I' || b == '(' || b == ')' { return 0.36 }
-    if b == 'm' || b == 'w' { return 0.82 }
-    if b == 'M' || b == 'W' { return 0.9 }
-    if b >= 'A' && b <= 'Z' { return 0.66 }
-    if b >= '0' && b <= '9' { return 0.62 }
-    0.555
-}
-
-/// Estimated advance of `label` in the system font at `size_pt`, for the voice pill and the capture
-/// editor (the settings window is set in Geist and uses `approx_text_w`).
-@budget(max_heap_allocs: 0)
-priv fn system_text_w(label: str, size_pt: f32) -> f32 {
-    let em: f32 = 0.0
-    for i in 0..label.len() {
-        let b = label.byte(i)
-        if (b & 0xC0u8) != 0x80u8 { em += system_char_em(b) }
-    }
-    em * size_pt
-}
-
 /// Width of one content-fit segment.
 @budget(max_heap_allocs: 0)
 priv fn segment_w(label: str) -> f32 {
@@ -310,24 +283,23 @@ priv fn draw_segmented(
     }
 }
 
-/// Geist radio blended by `on` (0..1): a one-point ring that darkens to the text color while an
-/// 8 pt dot grows in its center; hover and press lift the ring.
+/// A radio blended by `on` (0..1): a one-point ring that turns to the accent while an 8 pt dot grows in
+/// its center; hover and press lift the ring.
 priv fn draw_radio(mut fb: ui.engine.FrameBuffers, cx: f32, cy: f32, on: f32, fx: Interact, clip: ui.Rect, pal: Palette) {
     let d = DS_RADIO_D
     let r = ui.Rect.new(cx - d * 0.5, cy - d * 0.5, d, d)
     let t = hex_dsp.f32_clamp(on, 0.0, 1.0)
     let rest = if fx is .Idle { pal.label_tertiary } else { pal.label_secondary }
-    fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, d * 0.5, 1.0, pal.control_well, color_lerp(rest, pal.accent_ink, t), 0.0, 0.0, 0.0, 1.0))
+    fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, d * 0.5, 1.0, pal.control_well, color_lerp(rest, pal.accent, t), 0.0, 0.0, 0.0, 1.0))
     if t > 0.01 {
         let k = 8.0 * t
-        fill_rect(mut fb, ui.Rect.new(cx - k * 0.5, cy - k * 0.5, k, k), clip, k * 0.5, color_with_alpha(pal.accent_ink, t))
+        fill_rect(mut fb, ui.Rect.new(cx - k * 0.5, cy - k * 0.5, k, k), clip, k * 0.5, color_with_alpha(pal.accent, t))
     }
 }
 
-/// Geist small button with an optional leading SF Symbol; content optically centered. Quiet
-/// buttons are a bordered surface, `Accent` is the page's one solid button and `Danger` a filled
-/// red confirmation.
-priv fn draw_push_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, symbol: str, label: str, tone: ButtonTone, fx: Interact, pal: Palette) {
+/// The surface of every button Nyx draws, faded by `op`. Quiet buttons are bordered, `Accent` is the one
+/// solid button in view and `Danger` a filled red confirmation. Returns the ink of its label.
+priv fn draw_button_surface(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui.Rect, tone: ButtonTone, fx: Interact, pal: Palette, op: f32) -> ui.Color {
     let solid = tone is .Accent || tone is .Danger
     let base = if tone is .Danger { pal.danger_fill } else if tone is .Accent { pal.primary_fill } else { pal.button_fill }
     let ink = if tone is .Danger { pal.knob } else if tone is .Accent { pal.primary_ink } else { pal.label_primary }
@@ -336,7 +308,13 @@ priv fn draw_push_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.
         Interact.Hover => if solid { color_lerp(base, pal.label_tertiary, 0.18) } else { pal.button_hover }
         Interact.Press => if solid { color_lerp(base, pal.label_tertiary, 0.36) } else { pal.button_press }
     }
-    fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, DS_R_CONTROL, if solid { 0.0 } else { 1.0 }, fill, pal.group_border, 0.0, 0.0, 0.0, 1.0))
+    fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, DS_R_CONTROL, if solid { 0.0 } else { 1.0 }, fill, pal.group_border, 0.0, 0.0, 0.0, op))
+    color_with_alpha(ink, ink.a * op)
+}
+
+/// Geist small button with an optional leading SF Symbol; content optically centered.
+priv fn draw_push_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, symbol: str, label: str, tone: ButtonTone, fx: Interact, pal: Palette) {
+    let ink = draw_button_surface(mut fb, r, clip, tone, fx, pal, 1.0)
     let g: f32 = 13.0
     let cy = r.y + r.h * 0.5
     if symbol.len() > 0 && label.len() == 0 {

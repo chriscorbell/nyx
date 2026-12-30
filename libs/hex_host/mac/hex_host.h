@@ -236,7 +236,7 @@ uint64_t hex_mac_random_u64(void);
 uint64_t hex_mac_write_file_atomic(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len, uint64_t max_bytes, uint64_t follow_parent);
 
 // ---- Floating Paste Last picker panel ----
-uint64_t hex_mac_paste_picker_open(const uint8_t *rows_tsv, uint64_t len, uint64_t selected_idx);
+uint64_t hex_mac_paste_picker_open(const uint8_t *rows_tsv, uint64_t len, uint64_t selected_idx, uint64_t light);
 uint64_t hex_mac_paste_picker_close(void);
 uint64_t hex_mac_paste_picker_is_open(void);
 uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap);

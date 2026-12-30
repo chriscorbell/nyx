@@ -7,7 +7,7 @@ objects := $(addprefix $(cache)/,host_mac_tests.o asr_shim.o transcribe_parakeet
 parity_objects := $(addprefix $(cache)/,parity_host_tests.o runtime_mac.o)
 san := -fsanitize=address,undefined -fno-sanitize-recover=all
 flags := -fobjc-arc -O1 -g $(san) -Wall -Wextra -Werror -I$(mac) -I$(vendor)/include -MMD -MP
-glass := $(mac)/hex_glass_kit.h
+glass := $(mac)/hex_glass_kit.h $(mac)/geist_host.h
 archives := $(addprefix $(vendor)/lib/lib,transcribe.a ggml.a ggml-cpu.a ggml-metal.a ggml-base.a)
 
 .PHONY: test
@@ -28,7 +28,7 @@ $(cache)/host_mac_tests: $(objects) $(archives)
 	clang $(san) $^ -lc++ -framework Accelerate -framework Foundation -framework Metal -o $@
 
 $(cache)/parity_host_tests: $(parity_objects)
-	clang $(san) $^ -framework AppKit -framework CoreGraphics -framework Foundation -framework QuartzCore -o $@
+	clang $(san) $^ -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -framework QuartzCore -o $@
 
 $(cache)/glass_kit_tests: $(mac)/tests/glass_kit_tests.m $(glass) | $(cache)
 	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/glass_kit_tests.m -framework AppKit -framework CoreGraphics -framework Foundation -framework QuartzCore -o $@
@@ -43,7 +43,7 @@ $(cache)/slack_speakers_tests: $(mac)/tests/slack_speakers_tests.m $(mac)/slack_
 	clang $(flags) $(mac)/tests/slack_speakers_tests.m -framework AppKit -framework ApplicationServices -framework Foundation -o $@
 
 $(cache)/paste_picker_tests: $(mac)/tests/paste_picker_tests.m $(mac)/paste_picker_mac.m $(mac)/paste_picker_glass.h $(glass) $(mac)/hex_host.h | $(cache)
-	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/paste_picker_tests.m -framework AppKit -framework CoreGraphics -framework Foundation -framework QuartzCore -o $@
+	clang $(flags) -mmacosx-version-min=15.0 $(mac)/tests/paste_picker_tests.m -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -framework QuartzCore -o $@
 
 $(cache)/download_host_tests: $(mac)/tests/download_host_tests.m $(mac)/download_mac.m $(mac)/hex_host.h | $(cache)
 	clang $(flags) -mmacosx-version-min=15.0 -DHEX_TEST_ALLOW_LOOPBACK_HTTP $(mac)/tests/download_host_tests.m $(mac)/download_mac.m -framework Foundation -o $@

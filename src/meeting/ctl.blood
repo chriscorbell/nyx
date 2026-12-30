@@ -325,6 +325,8 @@ priv fn step_meeting_calendar_and_capsule(
         elapsed_sec = app.meetings.saved_toast_duration_sec
         title = app.meetings.saved_toast_title.clone()
     }
+    if kind != 0 && kind != app.meetings.capsule_kind_shown && app.history.theme_mode is .System { app.history.system_dark = host_system_is_dark() }
+    if companion_is_light(app.history) { cflags |= CAPSULE_FLAG_LIGHT }
     let shown_sec = if kind == 3 { countdown_sec } else { elapsed_sec }
     let meter_due = kind == 1 && now_ns >= app.meetings.capsule_last_meter_ns + 33_000_000
     let changed = kind != app.meetings.capsule_kind_shown || cflags != app.meetings.capsule_flags_shown || shown_sec != app.meetings.capsule_last_sec || title != app.meetings.capsule_last_title || subtitle != app.meetings.capsule_last_subtitle || url != app.meetings.capsule_last_url

@@ -414,7 +414,7 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
         let elapsed = if now_ns >= app.hud.preview_start_ns { (now_ns - app.hud.preview_start_ns).to_f32() / 1_000_000_000.0 } else { 0.0 }
         let sample = appearance_sample_text(elapsed + 0.85)
         if sample != st.preview_sample {
-            if sample.len() > 0 { st.live_cap.set_text_measured(app.panel.host_handle(), sample) } else if st.live_cap.words.len() > 0 { st.live_cap.clear() }
+            if sample.len() > 0 { st.live_cap.set_text_measured(app.panel.host_handle(), sample, app.hud.geist) } else if st.live_cap.words.len() > 0 { st.live_cap.clear() }
             st.preview_sample = move sample
         }
     } else if show_live_cap {
@@ -422,7 +422,7 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
             st.last_cap_gen = app.machine.gen
             st.live_cap.clear()
         }
-        st.live_cap.set_text_measured(app.panel.host_handle(), app.hud.text)
+        st.live_cap.set_text_measured(app.panel.host_handle(), app.hud.text, app.hud.geist)
     } else if app.hud.mode is .Error || app.hud.mode is .Hidden {
         if st.scope.caption_alpha <= 0.005 { st.live_cap.clear() }
     }

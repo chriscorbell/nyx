@@ -25,6 +25,7 @@ priv struct PastePickerWin {
     /// so a synthetic pre-focus blur during initial map/adopt cannot dismiss immediately.
     saw_focus: bool = false
     theme: ui.tokens.Theme = .Dark
+    geist: GeistFonts = GeistFonts {}
 }
 
 @budget(max_heap_allocs: 0)
@@ -90,11 +91,11 @@ priv fn paste_picker_cursor(st: PastePickerView, card: ui.Rect, plat: KeycapPlat
     .Default
 }
 
-priv fn paste_picker_layout_field(mut st: PastePickerView, host: u64, card: ui.Rect, plat: KeycapPlatform)
+priv fn paste_picker_layout_field(mut st: PastePickerView, host: u64, card: ui.Rect, plat: KeycapPlatform, face: u8)
     needs { ui.WindowHost }
 {
     let lay = paste_picker_layout(st, card, plat)
-    let font = ui.FieldFont { size: PP_SEARCH_FONT, face: ui.FACE_REGULAR }
+    let font = ui.FieldFont { size: DS_FONT_BODY, face }
     st.field.layout(host, font, lay.query_r.w)
 }
 
@@ -441,8 +442,9 @@ priv fn ppw_center(mut sh: ui.Window, parent: ui.Window) needs { ui.WindowHost }
 priv fn ppw_paint(mut w: PastePickerWin, pal: Palette) needs { ui.WindowHost } {
     let card = paste_picker_card_rect()
     let plat = KeycapPlatform.current()
-    paste_picker_layout_field(mut w.st, w.sh.host_handle(), card, plat)
+    paste_picker_layout_field(mut w.st, w.sh.host_handle(), card, plat, w.geist.face(ui.FACE_REGULAR))
     build_paste_picker_frame(mut w.sh.core.fb, mut w.tb, w.st, card, card, pal, plat)
+    geist_set_faces(mut w.sh.core.fb, w.geist)
     if !w.headless && w.sh.is_open() {
         let _ = w.sh.flush(w.tb.view_of(), ui.engine.FrameKind.Paint, false)
     }
@@ -455,6 +457,7 @@ priv fn ppw_open(
     parent: ui.Window,
     theme: ui.tokens.Theme,
     pal: Palette,
+    resources: str,
     headless: bool,
 ) -> Option<PastePickerWin> needs { ui.WindowHost } {
     let st = PastePickerView {}
@@ -470,6 +473,7 @@ priv fn ppw_open(
     ppw_center(mut sh, parent)
     sh.set_visible(true)
     let w = PastePickerWin { sh: move sh, st: move st, headless: false, saw_focus: false, theme }
+    w.geist.load(mut w.sh, resources)
     ppw_paint(mut w, pal)
     .Some(move w)
 }

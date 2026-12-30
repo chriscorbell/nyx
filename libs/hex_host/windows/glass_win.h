@@ -1,5 +1,5 @@
 // Shared Windows 11 floating-overlay helper (header-only C11, Direct2D + DirectWrite + DWM).
-// Mirrors mac/hex_glass_tokens.h; supports DWM Acrylic cards and UpdateLayeredWindow pills.
+// Colors, sizes and fonts are Geist's, from mac/geist_host.h.
 // COM vtable slots verified against Windows SDK 10.0.26100.0 (x86_64-pc-windows-msvc).
 #ifndef HEX_GLASS_WIN_H
 #define HEX_GLASS_WIN_H
@@ -7,32 +7,15 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 #include "win_util.h"
+#include "geist_host.h"
 #include <unknwn.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
-// ---- Tokens mirrored from mac/hex_glass_tokens.h ----
 #define HG_PI 3.14159265358979323846
-#define HG_PILL_H 44.0f
-#define HG_PILL_R 22.0f
-#define HG_BTN    32.0f
-#define HG_INSET  6.0f
-#define HG_POP_R  16.0f
-#define HG_ROW_R  10.0f
-#define HG_INK    0.96f
-#define HG_INK_2  0.76f
-#define HG_INK_3  0.38f
-#define HG_HAIR   0.12f
-#define HG_HOVER  0.10f
-#define HG_PRESS  0.16f
-#define HG_ON     0.18f
-enum {
-    HG_SMOKE = 0x0A0A10u, HG_PAPER = 0xF7F7FAu, HG_RED = 0xFF453Au,
-    HG_GREEN = 0x30D158u, HG_AMBER = 0xFFD60Au, HG_BLUE = 0x0A84FFu,
-    HG_DWMWA_NO_TRANS = 3, HG_DWMWA_DARK = 20, HG_DWMWA_CORNER = 33, HG_DWMWA_BORDER = 34, HG_DWMWA_BACKDROP = 38,
-};
+enum { HG_DWMWA_NO_TRANS = 3, HG_DWMWA_DARK = 20, HG_DWMWA_CORNER = 33, HG_DWMWA_BORDER = 34 };
 
 static inline double hg_unit(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
 static inline float  hg_clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -75,29 +58,24 @@ static inline bool hg_reduce_motion(void) {
 typedef struct { void *const *vt; } HgCom;
 typedef struct { float r, g, b, a; } HgColor;
 typedef struct { float x, y; } HgPt;
-typedef struct { UINT32 w, h; } HgSizeU;
 typedef struct { float l, t, r, b; } HgRect;
 typedef struct { HgRect rect; float rx, ry; } HgRRect;
-typedef struct { HgPt pt; float rx, ry; } HgEllipse;
 typedef struct { float m11, m12, m21, m22, dx, dy; } HgMat;
 typedef struct { UINT32 format, alphaMode; } HgPixFmt;
 typedef struct { UINT32 type; HgPixFmt fmt; float dpiX, dpiY; UINT32 usage, minLevel; } HgRtProps;
-typedef struct { float pos; HgColor col; } HgStop;
-typedef struct { HgPt start, end; } HgLGradProps;
-typedef struct { HgPixFmt fmt; float dpiX, dpiY; } HgBmpProps;
 typedef struct { UINT32 sc, ec, dc, lj; float ml; UINT32 ds; float off; } HgStrokeProps;
 typedef struct { HgRect bounds; HgCom *mask; UINT32 maskAA; HgMat maskX; float opacity; HgCom *opBrush; UINT32 opts; } HgLayerParams;
 typedef struct { UINT32 gran, delim, delimCount; } HgTrim;
 typedef struct { float left, top, w, wws, h, lw, lh; UINT32 maxBidi, lines; } HgTextMetrics;
-typedef struct { UINT32 start, len; } HgTextRange;
-typedef struct { UINT32 tag, param; } HgFontFeat;
 
 _Static_assert(sizeof(HgColor) == 16 && sizeof(HgRect) == 16 && sizeof(HgRRect) == 24, "D2D geom");
-_Static_assert(sizeof(HgRtProps) == 28 && sizeof(HgStop) == 20 && sizeof(HgStrokeProps) == 28, "D2D props");
-_Static_assert(sizeof(HgLayerParams) == 72 && sizeof(HgTextMetrics) == 36 && sizeof(HgBmpProps) == 16, "D2D/DW");
+_Static_assert(sizeof(HgRtProps) == 28 && sizeof(HgStrokeProps) == 28, "D2D props");
+_Static_assert(sizeof(HgLayerParams) == 72 && sizeof(HgTextMetrics) == 36, "D2D/DW");
 
 static const GUID k_hg_iid_d2d1   = { 0x06152247, 0x6f50, 0x465a, { 0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07 } };
 static const GUID k_hg_iid_dwrite = { 0xb859ee5a, 0xd838, 0x4b5b, { 0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48 } };
+static const GUID k_hg_iid_dwrite3  = { 0x9a1b41c3, 0xd3bb, 0x466a, { 0x87, 0xfc, 0xfe, 0x67, 0x55, 0x6a, 0x3b, 0x65 } };
+static const GUID k_hg_iid_fontset1 = { 0x3ff7715f, 0x3cdc, 0x4dc6, { 0x9b, 0x72, 0xec, 0x56, 0x21, 0xdc, 0xca, 0xfd } };
 static const HgMat k_hg_ident = { 1, 0, 0, 1, 0, 0 };
 
 HRESULT WINAPI D2D1CreateFactory(UINT32 type, REFIID riid, const void *opts, void **out);
@@ -130,15 +108,38 @@ static inline HgRRect hg_rr(HgRect r, float rad) {
 
 enum { HG_AL_LEFT = 0, HG_AL_RIGHT = 1, HG_AL_CENTER = 2 };
 enum { HG_VA_TOP = 0, HG_VA_BOTTOM = 1, HG_VA_CENTER = 2 };
-enum { HG_TF_WRAP = 1, HG_TF_ELLIPSIS = 2, HG_TF_TABULAR = 4, HG_TF_ICON = 8, HG_TF_CLIP = 16 };
+enum { HG_TF_WRAP = 1, HG_TF_ELLIPSIS = 2, HG_TF_ICON = 8, HG_TF_CLIP = 16 };
 
 // ---- Shared D2D1/DWrite context & 32bpp premultiplied DIBSection surface ----
-typedef struct { HgCom *d2d, *dw, *rt, *brush, *round_stroke, *tnum; const wchar_t *ui_font, *icon_font; bool in_draw; } HgGfx;
+typedef struct { HgCom *d2d, *dw, *rt, *brush, *round_stroke, *geist; const wchar_t *ui_font, *icon_font; bool in_draw; } HgGfx;
 typedef struct { HDC dc; HBITMAP bmp, old_bmp; uint8_t *bits; int w, h; } HgSurface;
 
 static inline bool hg_has_font(HgCom *fc, const wchar_t *name) {
     UINT32 idx = 0; BOOL ex = FALSE;
     return fc && SUCCEEDED(HG_CALL(fc, 5, HRESULT, (HgCom *, const WCHAR *, UINT32 *, BOOL *))(fc, name, &idx, &ex)) && ex;
+}
+static inline HgCom *hg_query(HgCom *o, const GUID *iid) {
+    HgCom *out = NULL;
+    return o && SUCCEEDED(HG_CALL(o, 0, HRESULT, (HgCom *, const GUID *, void **))(o, iid, (void **)&out)) ? out : NULL;
+}
+// Geist, from the files next to the app, or NULL when one is missing. DirectWrite makes one family of the files.
+static inline HgCom *hg_geist_fonts(HgCom *dw) {
+    static const wchar_t *const files[] = { L"icons\\geist\\Geist-Regular.ttf", L"icons\\geist\\Geist-Medium.ttf", L"icons\\geist\\Geist-SemiBold.ttf" };
+    HgCom *f3 = hg_query(dw, &k_hg_iid_dwrite3), *plain = NULL, *set = NULL, *all = NULL;
+    if (f3) (void)HG_CALL(f3, 36, HRESULT, (HgCom *, HgCom **))(f3, &plain);
+    HgCom *sb = hg_query(plain, &k_hg_iid_fontset1);
+    bool ok = sb != NULL;
+    for (int i = 0; ok && i < 3; i++) {
+        wchar_t path[MAX_PATH]; HgCom *file = NULL;
+        ok = hx_win_find_resource(files[i], path, MAX_PATH) &&
+             SUCCEEDED(HG_CALL(f3, 7, HRESULT, (HgCom *, const WCHAR *, const void *, HgCom **))(f3, path, NULL, &file)) &&
+             SUCCEEDED(HG_CALL(sb, 7, HRESULT, (HgCom *, HgCom *))(sb, file));
+        hg_rel(&file);
+    }
+    if (ok && SUCCEEDED(HG_CALL(sb, 6, HRESULT, (HgCom *, HgCom **))(sb, &set)))
+        (void)HG_CALL(f3, 37, HRESULT, (HgCom *, HgCom *, HgCom **))(f3, set, &all);
+    hg_rel(&set); hg_rel(&sb); hg_rel(&plain); hg_rel(&f3);
+    return all;
 }
 static inline void hg_gfx_drop_rt(HgGfx *g) { hg_rel(&g->brush); hg_rel(&g->rt); }
 static inline bool hg_gfx_ensure(HgGfx *g) {
@@ -150,8 +151,7 @@ static inline bool hg_gfx_ensure(HgGfx *g) {
         g->ui_font = hg_has_font(fc, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
         g->icon_font = hg_has_font(fc, L"Segoe Fluent Icons") ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
         hg_rel(&fc);
-        if (SUCCEEDED(HG_CALL(g->dw, 16, HRESULT, (HgCom *, HgCom **))(g->dw, &g->tnum)) && g->tnum)
-            (void)HG_CALL(g->tnum, 3, HRESULT, (HgCom *, HgFontFeat))(g->tnum, (HgFontFeat){ 0x6d756e74u, 1u });
+        g->geist = hg_geist_fonts(g->dw);
     }
     if (!g->round_stroke) {
         HgStrokeProps sp = { 2u, 2u, 2u, 2u, 10.0f, 0u, 0.0f };
@@ -171,7 +171,7 @@ static inline bool hg_gfx_ensure(HgGfx *g) {
     return true;
 }
 static inline void hg_gfx_free(HgGfx *g) {
-    hg_gfx_drop_rt(g); hg_rel(&g->round_stroke); hg_rel(&g->tnum); hg_rel(&g->dw); hg_rel(&g->d2d);
+    hg_gfx_drop_rt(g); hg_rel(&g->round_stroke); hg_rel(&g->geist); hg_rel(&g->dw); hg_rel(&g->d2d);
     g->in_draw = false;
 }
 static inline void hg_surf_free(HgSurface *s) {
@@ -233,28 +233,6 @@ static inline void hg_stroke_rrect(HgGfx *g, HgRect r, float rad, float lw, HgCo
     HgRRect rr = hg_rr(r, rad);
     HG_CALL(g->rt, 18, void, (HgCom *, const HgRRect *, HgCom *, float, HgCom *))(g->rt, &rr, hg_col(g, c), lw, NULL);
 }
-static inline void hg_rrect_vgrad(HgGfx *g, HgRect r, float rad, float lw, HgColor top, HgColor bot) {
-    if (r.r <= r.l || r.b <= r.t) return;
-    HgStop st[2] = { { 0.0f, top }, { 1.0f, bot } };
-    HgCom *sc = NULL, *br = NULL;
-    if (SUCCEEDED(HG_CALL(g->rt, 9, HRESULT, (HgCom *, const HgStop *, UINT32, UINT32, UINT32, HgCom **))(g->rt, st, 2u, 0u, 0u, &sc))) {
-        HgLGradProps lp = { { r.l, r.t }, { r.l, r.b } };
-        (void)HG_CALL(g->rt, 10, HRESULT, (HgCom *, const HgLGradProps *, const void *, HgCom *, HgCom **))(g->rt, &lp, NULL, sc, &br);
-        hg_rel(&sc);
-    }
-    HgCom *use = br ? br : hg_col(g, top);
-    HgRRect rr = hg_rr(r, rad);
-    if (lw > 0.0f) HG_CALL(g->rt, 18, void, (HgCom *, const HgRRect *, HgCom *, float, HgCom *))(g->rt, &rr, use, lw, NULL);
-    else           HG_CALL(g->rt, 19, void, (HgCom *, const HgRRect *, HgCom *))(g->rt, &rr, use);
-    hg_rel(&br);
-}
-static inline void hg_fill_rrect_vgrad(HgGfx *g, HgRect r, float rad, HgColor t, HgColor b) { hg_rrect_vgrad(g, r, rad, 0.0f, t, b); }
-static inline void hg_stroke_rrect_vgrad(HgGfx *g, HgRect r, float rad, float lw, HgColor t, HgColor b) { if (lw > 0.0f) hg_rrect_vgrad(g, r, rad, lw, t, b); }
-static inline void hg_fill_ellipse(HgGfx *g, float cx, float cy, float rx, float ry, HgColor c) {
-    if (c.a <= 0.0f || rx <= 0.0f || ry <= 0.0f) return;
-    HgEllipse e = { { cx, cy }, rx, ry };
-    HG_CALL(g->rt, 21, void, (HgCom *, const HgEllipse *, HgCom *))(g->rt, &e, hg_col(g, c));
-}
 static inline void hg_draw_line(HgGfx *g, HgPt a, HgPt b, float lw, HgColor c, bool round_cap) {
     if (c.a > 0.0f && lw > 0.0f)
         HG_CALL(g->rt, 15, void, (HgCom *, HgPt, HgPt, HgCom *, float, HgCom *))(g->rt, a, b, hg_col(g, c), lw, round_cap ? g->round_stroke : NULL);
@@ -275,10 +253,11 @@ static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT
                                     float mw, float mh, int align, int valign, int flags, float line_h) {
     if (!s || !g->dw) return NULL;
     UINT32 len = (UINT32)wcslen(s);
-    const wchar_t *fam = (flags & HG_TF_ICON) ? g->icon_font : g->ui_font;
+    bool geist = g->geist && !(flags & HG_TF_ICON);
+    const wchar_t *fam = geist ? L"Geist" : ((flags & HG_TF_ICON) ? g->icon_font : g->ui_font);
     HgCom *tf = NULL, *tl = NULL, *sign = NULL;
     if (FAILED(HG_CALL(g->dw, 15, HRESULT, (HgCom *, const WCHAR *, HgCom *, UINT32, UINT32, UINT32, float, const WCHAR *, HgCom **))(
-            g->dw, fam, NULL, weight, 0u, 5u, size, L"en-us", &tf))) return NULL;
+            g->dw, fam, geist ? g->geist : NULL, weight, 0u, 5u, size, L"en-us", &tf))) return NULL;
     (void)HG_CALL(tf, 3, HRESULT, (HgCom *, UINT32))(tf, (UINT32)align);
     (void)HG_CALL(tf, 4, HRESULT, (HgCom *, UINT32))(tf, (UINT32)valign);
     (void)HG_CALL(tf, 5, HRESULT, (HgCom *, UINT32))(tf, (flags & HG_TF_WRAP) ? 0u : 1u);
@@ -289,9 +268,8 @@ static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT
         (void)HG_CALL(tf, 9, HRESULT, (HgCom *, const HgTrim *, HgCom *))(tf, &tr, sign);
         hg_rel(&sign);
     }
-    if (SUCCEEDED(HG_CALL(g->dw, 18, HRESULT, (HgCom *, const WCHAR *, UINT32, HgCom *, float, float, HgCom **))(
-            g->dw, s, len, tf, fmaxf(1.0f, mw), fmaxf(1.0f, mh), &tl)) && tl && (flags & HG_TF_TABULAR) && g->tnum && len > 0)
-        (void)HG_CALL(tl, 40, HRESULT, (HgCom *, HgCom *, HgTextRange))(tl, g->tnum, (HgTextRange){ 0u, len });
+    (void)HG_CALL(g->dw, 18, HRESULT, (HgCom *, const WCHAR *, UINT32, HgCom *, float, float, HgCom **))(
+            g->dw, s, len, tf, fmaxf(1.0f, mw), fmaxf(1.0f, mh), &tl);
     hg_rel(&tf);
     return tl;
 }
@@ -321,7 +299,6 @@ static inline void hg_draw_icon(HgGfx *g, wchar_t glyph, HgRect box, float size,
     hg_draw_text(g, buf, box, size, 400u, c, HG_AL_CENTER, HG_VA_CENTER, HG_TF_ICON, 0.0f);
 }
 
-// ---- Smoked-glass pill shell (soft drop shadow + translucent gradient + specular rim) ----
 static inline void hg_draw_shadow_rrect(HgGfx *g, HgRect r, float rad, float blur, float dy, float alpha) {
     if (alpha <= 0.001f || blur <= 0.2f) return;
     float total = 0.0f, wt[10];
@@ -339,20 +316,16 @@ static inline void hg_win_work_area(POINT pt, RECT *out_work) {
     if (mon && GetMonitorInfoW(mon, &mi)) *out_work = mi.rcWork;
     else *out_work = (RECT){ 0, 0, 1920, 1040 };
 }
-static inline void hg_win_apply_acrylic(HWND hwnd, bool dark) {
+// Windows' own rounded corners and shadow for an overlay, with a `line` round it.
+static inline void hg_win_dress(HWND hwnd, bool dark, uint32_t line) {
     if (!hwnd) return;
     BOOL dm = dark ? TRUE : FALSE, no_tr = TRUE;
-    int sbt = 3, wcp = 2; // DWMSBT_TRANSIENTWINDOW (Acrylic), DWMWCP_ROUND (8 DIP)
-    COLORREF bc = dark ? RGB(0x3A, 0x3C, 0x44) : RGB(0xCC, 0xCE, 0xD6);
+    int wcp = 2; // DWMWCP_ROUND (8 DIP)
+    COLORREF bc = RGB((line >> 16) & 255u, (line >> 8) & 255u, line & 255u);
     (void)DwmSetWindowAttribute(hwnd, HG_DWMWA_DARK, &dm, sizeof(dm));
-    bool has_backdrop = SUCCEEDED(DwmSetWindowAttribute(hwnd, HG_DWMWA_BACKDROP, &sbt, sizeof(sbt)));
     (void)DwmSetWindowAttribute(hwnd, HG_DWMWA_CORNER, &wcp, sizeof(wcp));
     (void)DwmSetWindowAttribute(hwnd, HG_DWMWA_BORDER, &bc, sizeof(bc));
     (void)DwmSetWindowAttribute(hwnd, HG_DWMWA_NO_TRANS, &no_tr, sizeof(no_tr));
-    if (has_backdrop) {
-        HgMargins m = { -1, -1, -1, -1 };
-        (void)DwmExtendFrameIntoClientArea(hwnd, &m);
-    }
     (void)SetPropW(hwnd, L"NonRudeHWND", (HANDLE)1);
 }
 static inline void hg_surf_blit(HDC dst, const HgSurface *s) {

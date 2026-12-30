@@ -12,6 +12,8 @@ priv const INNER_W: f32 = 384.0
 priv const SAID_MAX: f32 = 150.0
 priv const SAID_GAP: f32 = 10.0
 priv const SAID_FADE: f32 = 18.0
+/// From one line of a message to the next.
+priv const THEM_LINE: f32 = 16.0
 
 /// Where everything on the card is, from its top left; the card itself on the stage.
 priv struct OnbScoreCard {
@@ -33,7 +35,7 @@ priv struct OnbSaid {
     you_rows: Vec<(u64, u64)>
 }
 
-priv fn OnbSaid.height(s: OnbSaid) -> f32 { ONB_SMALL.line * s.them_rows.len().to_f32() + 2.0 + ONB_UI.line * s.you_rows.len().to_f32() }
+priv fn OnbSaid.height(s: OnbSaid) -> f32 { THEM_LINE * s.them_rows.len().to_f32() + 2.0 + ONB_UI.line * s.you_rows.len().to_f32() }
 
 priv fn OnbGame.transcript(g: OnbGame) -> Vec<OnbSaid> {
     let out: Vec<OnbSaid> = []
@@ -106,7 +108,7 @@ priv fn draw_said(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, 
     let y = lay.said_y - if scrolls { scroll } else { 0.0 }
     let end = lay.said_y + lay.said_h
     for s in said {
-        y = draw_said_rows(mut fb, mut tb, cut, y, s.them, s.them_rows, ONB_SMALL, c.muted, lay.said_y, if scrolls { end } else { 100000.0 })
+        y = draw_said_rows(mut fb, mut tb, cut, y, s.them, s.them_rows, OnbFont { line: THEM_LINE, ..ONB_SMALL }, c.muted, lay.said_y, if scrolls { end } else { 100000.0 })
         y = draw_said_rows(mut fb, mut tb, cut, y + 2.0, s.you, s.you_rows, ONB_UI, c.text, lay.said_y, if scrolls { end } else { 100000.0 })
         y += SAID_GAP
     }
@@ -151,11 +153,11 @@ priv fn draw_content(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbPain
         let x = PAD + onb_text_w("Signed", ONB_SMALL) + 10.0
         onb_text(mut fb, mut tb, v, PAD, lay.signed_y + 14.0, "Signed", ONB_SMALL, c.muted)
         onb_text(mut fb, mut tb, v, x, lay.signed_y, lay.signature, ONB_SIGN, c.text)
-        onb_fill(mut fb, v, ui.Rect.new(x, lay.signed_y + 31.0, 200.0, 1.0), 0.0, c.hairline(c.sheet(), 0.102))
+        onb_fill(mut fb, v, ui.Rect.new(x, lay.signed_y + 31.0, 200.0, 1.0), 0.0, c.border_weak)
     }
     for spot in lay.spots(0.0, 0.0) {
         let over = ptr.on(ui.Rect.new(spot.rect.x + lay.r.x, spot.rect.y + lay.r.y, spot.rect.w, spot.rect.h))
-        if spot.look is .Some(look) { onb_button(mut fb, mut tb, v, spot.rect, spot.label, look, over, c.sheet()) }
+        if spot.look is .Some(look) { onb_button(mut fb, mut tb, v, spot.rect, spot.label, look, over) }
     }
 }
 

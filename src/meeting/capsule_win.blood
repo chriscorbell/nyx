@@ -131,41 +131,43 @@ priv fn mcap_fit_line(handle: u64, raw: str, max_w: f32, size: f32, face: u8) ->
     truncate_utf8_ellipsis(flat, lo)
 }
 
-/// Refreshes cached shaped text widths on `st` so buttons and banners fit any platform font.
-priv fn sync_capsule_text_metrics(mut st: MeetingCapsuleState, handle: u64) needs { ui.WindowHost } {
+/// Refreshes cached shaped text widths on `st` so buttons and banners fit the font of the window.
+priv fn sync_capsule_text_metrics(mut st: MeetingCapsuleState, handle: u64, geist: GeistFonts) needs { ui.WindowHost } {
     if handle == 0 { return }
+    let regular = geist.face(ui.FACE_REGULAR)
+    let medium = geist.face(ui.FACE_MEDIUM)
     if st.metrics.btn_record_w <= 0.0 {
-        st.metrics.btn_record_w = mcap_measure(handle, "Record", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_not_now_w = mcap_measure(handle, "Not now", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_cancel_w = mcap_measure(handle, "Cancel", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_never_w = mcap_measure(handle, "Don't offer", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_always_w = mcap_measure(handle, "Always record", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_stop_now_w = mcap_measure(handle, "Stop now", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_stop_tx_w = mcap_measure(handle, "Stop & transcribe", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_keep_w = mcap_measure(handle, "Keep recording", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
-        st.metrics.btn_join_w = mcap_measure(handle, "Join", SYS_FONT_CONTROL, ui.FACE_MEDIUM)
+        st.metrics.btn_record_w = mcap_measure(handle, "Record", DS_FONT_SUB, medium)
+        st.metrics.btn_not_now_w = mcap_measure(handle, "Not now", DS_FONT_SUB, medium)
+        st.metrics.btn_cancel_w = mcap_measure(handle, "Cancel", DS_FONT_SUB, medium)
+        st.metrics.btn_never_w = mcap_measure(handle, "Don't offer", DS_FONT_SUB, medium)
+        st.metrics.btn_always_w = mcap_measure(handle, "Always record", DS_FONT_SUB, medium)
+        st.metrics.btn_stop_now_w = mcap_measure(handle, "Stop now", DS_FONT_SUB, medium)
+        st.metrics.btn_stop_tx_w = mcap_measure(handle, "Stop & transcribe", DS_FONT_SUB, medium)
+        st.metrics.btn_keep_w = mcap_measure(handle, "Keep recording", DS_FONT_SUB, medium)
+        st.metrics.btn_join_w = mcap_measure(handle, "Join", DS_FONT_SUB, medium)
         st.metrics.btn_rec_banner_w = st.metrics.btn_record_w
-        st.metrics.rules_hint_w = mcap_measure(handle, "Change anytime in Settings", SYS_FONT_MICRO, ui.FACE_REGULAR)
-        let est = system_text_w("Keep recording", SYS_FONT_CONTROL)
+        st.metrics.rules_hint_w = mcap_measure(handle, "Change anytime in Settings", DS_FONT_CAPTION, regular)
+        let est = approx_text_w("Keep recording", DS_FONT_SUB)
         if est > 1.0 && st.metrics.btn_keep_w > 1.0 {
             st.metrics.scale_hint = hex_dsp.f32_clamp(st.metrics.btn_keep_w / est, 0.95, 1.40)
         }
     }
     if st.kind == MCAP_KIND_RECORDING {
         let sample = mcap_elapsed_string(st.elapsed_sec)
-        st.metrics.timer_w = mcap_measure(handle, sample, SYS_FONT_CONTROL, ui.FACE_TABULAR_MONO)
+        st.metrics.timer_w = mcap_measure(handle, sample, DS_FONT_SUB, geist.face(ui.FACE_TABULAR_MONO))
     } else if st.kind == MCAP_KIND_OFFER {
-        st.metrics.title_w = mcap_measure(handle, st.title, SYS_FONT_BODY, ui.FACE_MEDIUM)
-        st.metrics.subtitle_w = mcap_measure(handle, st.subtitle, SYS_FONT_BODY, ui.FACE_MEDIUM)
-        st.fit_title = mcap_fit_line(handle, st.title, 280.0, SYS_FONT_BODY, ui.FACE_MEDIUM)
+        st.metrics.title_w = mcap_measure(handle, st.title, DS_FONT_SUB, medium)
+        st.metrics.subtitle_w = mcap_measure(handle, st.subtitle, DS_FONT_SUB, medium)
+        st.fit_title = mcap_fit_line(handle, st.title, 280.0, DS_FONT_SUB, medium)
     } else if st.kind == MCAP_KIND_NO_SOUND {
-        st.metrics.title_w = mcap_measure(handle, st.title, SYS_FONT_BODY, ui.FACE_MEDIUM)
-        st.metrics.subtitle_w = mcap_measure(handle, st.subtitle, SYS_FONT_MICRO, ui.FACE_REGULAR)
+        st.metrics.title_w = mcap_measure(handle, st.title, DS_FONT_SUB, medium)
+        st.metrics.subtitle_w = mcap_measure(handle, st.subtitle, DS_FONT_CAPTION, regular)
     } else if st.kind == MCAP_KIND_SAVED {
         let raw_t = if !st.title.is_empty() { st.title.clone() } else { "Meeting" }
         let max_tw = (MCAP_PANEL_W - 2.0 * MCAP_PAD - MCAP_CLOSE_BOX - MCAP_ROW_GAP) - 2.0 * MCAP_ROW_PX - 18.0
-        st.fit_title = mcap_fit_line(handle, raw_t, max_tw, SYS_FONT_BODY, ui.FACE_MEDIUM)
-        st.metrics.title_w = mcap_measure(handle, st.fit_title, SYS_FONT_BODY, ui.FACE_MEDIUM)
+        st.fit_title = mcap_fit_line(handle, raw_t, max_tw, DS_FONT_SUB, medium)
+        st.metrics.title_w = mcap_measure(handle, st.fit_title, DS_FONT_SUB, medium)
     }
     let old_w = st.target_w
     let old_h = st.target_h
@@ -206,6 +208,9 @@ pub struct MeetingCapsuleWin {
     priv top_left_origin: bool = true
     priv last_glide_ns: u64 = 0
     priv last_cursor: ui.PointerCursor = ui.PointerCursor.Default
+    priv geist: GeistFonts = GeistFonts {}
+    /// Where the app's own files are, for the fonts.
+    priv resources: str = ""
 }
 
 priv fn mcap_open_surface(w: u32, h: u32, corner: CapsuleCorner, dark: bool) -> (ui.Window, bool) needs { ui.WindowHost, ui.WaylandHost } {
@@ -271,6 +276,7 @@ priv fn mcap_reopen_surface(mut cw: MeetingCapsuleWin, w: u32, h: u32, dark: boo
         return false
     }
     cw.win = move sh
+    cw.geist.load(mut cw.win, cw.resources)
     cw.open = true
     cw.layer_shell = is_layer
     cw.open_failed = false
@@ -309,7 +315,7 @@ pub fn MeetingCapsuleWin.sync_window(mut cw: MeetingCapsuleWin, allow_shrink: bo
         let iw = mcap_dim_u32(cw.st.target_w, max_w)
         let ih = mcap_dim_u32(cw.st.target_h, 1200.0)
         if !mcap_reopen_surface(mut cw, iw, ih, dark) { return }
-        if cw.st.metrics_dirty { sync_capsule_text_metrics(mut cw.st, cw.win.host_handle()) }
+        if cw.st.metrics_dirty { sync_capsule_text_metrics(mut cw.st, cw.win.host_handle(), cw.geist) }
     }
     let tw = mcap_dim_u32(cw.st.target_w, max_w)
     let th = mcap_dim_u32(cw.st.target_h, 1200.0)
@@ -459,7 +465,7 @@ pub fn MeetingCapsuleWin.tick(mut cw: MeetingCapsuleWin, prefer_dark: bool, now_
         return
     }
     if cw.open && cw.st.metrics_dirty {
-        sync_capsule_text_metrics(mut cw.st, cw.win.host_handle())
+        sync_capsule_text_metrics(mut cw.st, cw.win.host_handle(), cw.geist)
     }
     let hover_due = cw.st.hover_exit_deadline_ns > 0 && now_ns >= cw.st.hover_exit_deadline_ns
     let anim_due = cw.st.anim_tier() > 0u8 && (cw.st.last_tick_ns == 0 || now_ns >= cw.st.next_wake_ns)
@@ -495,6 +501,7 @@ pub fn MeetingCapsuleWin.tick(mut cw: MeetingCapsuleWin, prefer_dark: bool, now_
     if cw.in_memory || !cw.open || !cw.visible || cw.st.kind == MCAP_KIND_HIDDEN { return }
     if cw.st.dirty {
         build_meeting_capsule_frame(mut cw.win.core.fb, mut cw.tb, cw.st, cw.win_w.to_f32(), cw.win_h.to_f32(), false)
+        geist_set_faces(mut cw.win.core.fb, cw.geist)
         let active = cw.st.anim_tier() > 0u8
         let _ = cw.win.flush(cw.tb.view_of(), ui.engine.FrameKind.Paint, active)
         cw.st.dirty = false
@@ -514,9 +521,10 @@ pub fn MeetingCapsuleWin.close(mut cw: MeetingCapsuleWin) needs { ui.WindowHost 
 
 // --- `LiveMeetingRuntime` integration helpers ---------------------------------------------------
 
-priv fn init_blood_meeting_capsule(mut rt: LiveMeetingRuntime, env_val: str) {
+priv fn init_blood_meeting_capsule(mut rt: LiveMeetingRuntime, env_val: str, resources: str) {
     rt.use_blood_capsule = blood_capsule_enabled_for(std.os.macos(), env_val)
     rt.capsule_allow_window = true
+    rt.resources = resources.clone()
 }
 
 @budget(max_heap_allocs: 0)
@@ -545,12 +553,12 @@ priv fn meeting_capsule_push_update(
     let opt = std.mem.replace(mut rt.capsule, .None)
     let cw = match move opt {
         .Some(existing) => existing
-        .None => MeetingCapsuleWin { in_memory: !rt.capsule_allow_window }
+        .None => MeetingCapsuleWin { in_memory: !rt.capsule_allow_window, resources: rt.resources.clone() }
     }
     cw.in_memory = !rt.capsule_allow_window
     cw.st.apply_update(kind, corner, flags, elapsed_sec, countdown_sec, level, title, subtitle, url, prefer_dark, now_ns)
     if kind == MCAP_KIND_HIDDEN { cw.open_failed = false }
-    if cw.open && cw.st.metrics_dirty { sync_capsule_text_metrics(mut cw.st, cw.win.host_handle()) }
+    if cw.open && cw.st.metrics_dirty { sync_capsule_text_metrics(mut cw.st, cw.win.host_handle(), cw.geist) }
     let ok = cw.in_memory || kind == MCAP_KIND_HIDDEN || !cw.open_failed
     rt.capsule = .Some(move cw)
     ok

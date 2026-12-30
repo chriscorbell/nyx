@@ -1,4 +1,4 @@
-// Windows 11 floating Paste Last Picker (non-activating DWM Acrylic card, Direct2D + DirectWrite).
+// Windows 11 floating Paste Last Picker (non-activating card, Direct2D + DirectWrite).
 // Exports exact 4 ABI symbols: hex_mac_paste_picker_{open,close,is_open,poll}.
 #include "glass_win.h"
 #include <windowsx.h>
@@ -7,30 +7,17 @@
 
 #define PP_CLASS L"NyxPastePickerWnd"
 enum { PP_MAX_ROWS = 128u, PP_MAX_TSV = (4u << 20), PP_MAX_QUERY = 256u };
-static const float PP_W = 700, PP_H = 514, PP_RAD = 8, PP_IN = 8, PP_SH = 52, PP_FH = 32, PP_BH = 430;
-static const float PP_RW = 304, PP_RPX = 10, PP_RH = 68, PP_RGAP = 2, PP_LH = 18, PP_DH = 26, PP_DIG = 18;
-static const float PP_PAD = 16, PP_BIN = 10, PP_AH = 30, PP_CHIN = 5, PP_SEGIN = 2, PP_TX = 44, PP_R1 = 6, PP_R2 = 6, PP_RS = 4;
+// Sizes match src/paste/picker_view.blood, which draws the same list on Linux. Windows itself rounds the window, by 8.
+static const float PP_W = 700, PP_H = 514, PP_RAD = 8, PP_IN = 6, PP_SH = 48, PP_BH = 422;
+static const float PP_RW = 300, PP_RPX = 10, PP_RH = 72, PP_RGAP = 2, PP_LH = 18, PP_DH = 28, PP_FADE = 8, PP_DIG = 18;
+static const float PP_PAD = 16, PP_BIN = 8, PP_AH = 28, PP_CHIN = 5, PP_SEGIN = 2, PP_TX = 44, PP_HEAD = 56, PP_TEXT_LH = 22;
 
 enum { PP_BTN_N = 0, PP_BTN_PRI, PP_BTN_GHOST, PP_BTN_SEG };
 enum { PP_WM_OPEN = WM_APP + 60, PP_WM_CLOSE, PP_WM_KEY, PP_WM_CHAR, PP_WM_DISMISS };
 enum { PP_TMR_ANIM = 1, PP_TMR_COPY = 2 };
 enum { PP_HIT_NONE = 0, PP_HIT_PASTE = 1, PP_HIT_COPY = 2, PP_HIT_CLEAN = 10, PP_HIT_RAW = 11, PP_HIT_CLEAR = 12 };
-enum { PPC_WASH, PPC_FIELD, PPC_FIELDB, PPC_PANE, PPC_PANEB, PPC_WELL, PPC_SEL, PPC_SELB, PPC_HOV, PPC_PRESS,
-       PPC_HAIR, PPC_TEXT, PPC_MUTED, PPC_FAINT, PPC_ACC, PPC_OK, PPC_BTN, PPC_BTNH, PPC_BTNC, PPC_BTNCFG,
-       PPC_SEG, PPC_BORDER, PPC_SHEEN, PPC_N };
-
-static HgColor pp_c(bool dark, int i) {
-    static const struct { uint32_t h; float a; } t[2][PPC_N] = {
-        { {0xF2F3F7,0.86f},{0xFFFFFF,0.78f},{HG_SMOKE,0.10f},{0xFFFFFF,0.68f},{HG_SMOKE,0.085f},{HG_SMOKE,0.055f},
-          {0xFFFFFF,0.90f},{HG_SMOKE,0.09f},{HG_SMOKE,0.045f},{HG_SMOKE,0.095f},{HG_SMOKE,0.09f},{0x14151A,1},
-          {0x464A54,1},{0x636875,1},{0x2F5BEA,1},{0x15803D,1},{HG_SMOKE,0.065f},{HG_SMOKE,0.11f},{0x1B1C22,1},
-          {0xFFFFFF,1},{0xFFFFFF,0.95f},{0xC6C9D2,0.95f},{0xFFFFFF,0.85f} },
-        { {0x131418,0.82f},{0xF2F7FF,0.075f},{0xF2F7FF,0.10f},{0xF2F7FF,0.048f},{0xF2F7FF,0.085f},{0xF2F7FF,0.065f},
-          {0xF2F7FF,0.13f},{0xF2F7FF,0.10f},{0xF2F7FF,0.065f},{0xF2F7FF,0.17f},{0xF2F7FF,0.11f},{0xFAFAFC,1},
-          {0xC6C9D2,1},{0x9EA3B0,1},{0x6E8BFF,1},{0x4ADE80,1},{0xF2F7FF,0.095f},{0xF2F7FF,0.155f},{0xF2F3F5,1},
-          {0x141519,1},{0xF2F7FF,0.16f},{0x3A3C44,0.95f},{0xFFFFFF,0.12f} },
-    }; return hg_rgba(t[dark ? 1 : 0][i].h, t[dark ? 1 : 0][i].a);
-}
+static HgColor pp_c(bool dark, GeistColor c) { return hg_rgba(GEIST_RGB[c][dark], 1.0f); }
+static HgColor pp_fade(HgColor c, float a) { c.a = a; return c; }
 
 typedef struct {
     uint32_t orig_idx; bool has_raw;
@@ -38,7 +25,7 @@ typedef struct {
 } PpRow;
 typedef struct { bool is_day; uint32_t idx; float y, h; } PpSlot;
 typedef struct { HgRect r; int id; } PpHit;
-typedef struct { uint8_t *data; uint64_t len, sel, seq, gen; } PpOpenMsg;
+typedef struct { uint8_t *data; uint64_t len, sel, seq, gen; bool light; } PpOpenMsg;
 typedef struct {
     PpRow rows[PP_MAX_ROWS]; uint32_t row_n, filt[PP_MAX_ROWS], filt_n, sel; int hov_row, hov_hit, press_hit, hit_n;
     PpSlot slots[PP_MAX_ROWS * 2]; uint32_t slot_n, day_n; const wchar_t *days[PP_MAX_ROWS]; float rail_h, rail_scroll, insp_scroll, insp_text_h, dpi;
@@ -159,10 +146,10 @@ static uint32_t pp_parse_tsv(PpState *st, const uint8_t *b, uint64_t n, bool sna
 // ---- Filtering & selection ----
 static void pp_reveal_sel(PpState *st) {
     if (!st->filt_n || st->sel >= st->filt_n) return;
-    float ry = 0, rh = PP_RH, tp = st->day_n ? (PP_DH + 4) : 4, mx = fmaxf(0, st->rail_h - PP_BH);
+    float ry = 0, rh = PP_RH, tp = st->day_n ? (PP_DH + PP_FADE) : PP_FADE, mx = fmaxf(0, st->rail_h - PP_BH);
     for (uint32_t i = 0; i < st->slot_n; i++) if (!st->slots[i].is_day && st->slots[i].idx == st->sel) { ry = st->slots[i].y; rh = st->slots[i].h; break; }
     if (ry < st->rail_scroll + tp) st->rail_scroll = ry - tp;
-    else if (ry + rh > st->rail_scroll + PP_BH - 6) st->rail_scroll = ry + rh - PP_BH + 6;
+    else if (ry + rh > st->rail_scroll + PP_BH - PP_FADE) st->rail_scroll = ry + rh - PP_BH + PP_FADE;
     st->rail_scroll = hg_clampf(st->rail_scroll, 0, mx);
 }
 static void pp_refilter(PpState *st, int keep_orig, bool to_top) {
@@ -186,7 +173,7 @@ static void pp_refilter(PpState *st, int keep_orig, bool to_top) {
         if (dl && dl[0] && (!last || wcscmp(dl, last) != 0) && st->day_n < PP_MAX_ROWS) {
             st->slots[st->slot_n++] = (PpSlot){ true, st->day_n, y, PP_DH }; st->days[st->day_n++] = dl; last = dl; y += PP_DH; }
         st->slots[st->slot_n++] = (PpSlot){ false, i, y, PP_RH }; y += PP_RH + PP_RGAP; }
-    st->rail_h = y + 6; st->hov_row = -1; st->insp_scroll = 0;
+    st->rail_h = y + PP_FADE; st->hov_row = -1; st->insp_scroll = 0;
     if (to_top && st->sel < 5) st->rail_scroll = 0; else pp_reveal_sel(st);
 }
 static void pp_populate(PpState *st, uint64_t sel) {
@@ -198,33 +185,35 @@ static const wchar_t *pp_shown_text(const PpState *st, const PpRow *r) {
     return !r ? L"" : ((st->show_raw && r->has_raw) ? r->raw_text : (r->full_text[0] ? r->full_text : r->title));
 }
 static void pp_add_hit(PpState *st, HgRect r, int id) { if (st->hit_n < 16) st->hits[st->hit_n++] = (PpHit){ r, id }; }
-static float pp_btn_w(HgGfx *g, const wchar_t *t, const wchar_t *hint, float fs, float px) {
-    float tw = 0, hw = 0; hg_measure_text(g, t, fs, 500u, 0, 0, 0, &tw, NULL);
-    if (hint && hint[0]) { hg_measure_text(g, hint, fs - 1, 400u, 0, 0, 0, &hw, NULL); return ceilf(tw) + 6 + ceilf(hw) + px * 2; }
-    return ceilf(tw) + px * 2;
+static float pp_text_w(HgGfx *g, const wchar_t *t, float fs, uint32_t w) { float tw = 0; hg_measure_text(g, t, fs, w, 0, 0, 0, &tw, NULL); return ceilf(tw); }
+static float pp_btn_w(HgGfx *g, const wchar_t *t, const wchar_t *hint) {
+    return pp_text_w(g, t, GEIST_PT_SUB, 500u) + (hint ? 5 + pp_text_w(g, hint, GEIST_PT_CAPTION, 400u) : 0) + 20;
 }
-static void pp_draw_btn(PpState *st, HgGfx *g, HgRect r, float rad, int id, int kind,
-                        const wchar_t *t, const wchar_t *hint, float fs, bool ok_fg, float hair) {
-    pp_add_hit(st, r, id); bool d = st->dark, hov = (st->hov_hit == id), dn = (st->press_hit == id);
-    HgColor bg = { 0, 0, 0, 0 }, fg = pp_c(d, ok_fg ? PPC_OK : PPC_TEXT);
-    if (kind == PP_BTN_PRI) { bg = pp_c(d, PPC_BTNC); bg.a = dn ? 0.78f : (hov ? 0.90f : 1.0f); fg = pp_c(d, PPC_BTNCFG); }
-    else if (kind == PP_BTN_N) bg = pp_c(d, dn ? PPC_PRESS : (hov ? PPC_BTNH : PPC_BTN));
-    else if (kind == PP_BTN_SEG) bg = pp_c(d, PPC_SEG);
-    else { if (dn || hov) bg = pp_c(d, dn ? PPC_PRESS : PPC_HOV); if (!ok_fg) fg = pp_c(d, hov ? PPC_TEXT : PPC_MUTED); }
-    if (bg.a > 0) hg_fill_rrect(g, r, rad, bg);
-    if ((kind == PP_BTN_SEG && !d) || kind == PP_BTN_N) hg_stroke_rrect(g, hg_inset(r, hair * 0.5f, hair * 0.5f), rad, hair, pp_c(d, PPC_HAIR));
-    if (!hint || !hint[0]) { hg_draw_text(g, t, r, fs, 500u, fg, 2, 2, 0, 0); return; }
-    float tw = 0, hw = 0; hg_measure_text(g, t, fs, 500u, 0, 0, 0, &tw, NULL); hg_measure_text(g, hint, fs - 1, 400u, 0, 0, 0, &hw, NULL);
-    float x = r.l + roundf((hg_rw(r) - (tw + 6 + hw)) * 0.5f); hg_draw_text(g, t, hg_rc(x, r.t, tw + 2, hg_rh(r)), fs, 500u, fg, 0, 2, 0, 0);
-    HgColor hc = fg; hc.a = kind == PP_BTN_PRI ? 0.62f : 0.55f;
-    hg_draw_text(g, hint, hg_rc(x + tw + 6, r.t + 0.5f, hw + 2, hg_rh(r)), fs - 1, 400u, hc, 0, 2, 0, 0);
+static float pp_seg_w(HgGfx *g, const wchar_t *t) { return pp_text_w(g, t, GEIST_PT_CAPTION, 500u) + 18; }
+// A card, or a well to type in: the card's color with a line round it.
+static void pp_line_in(HgGfx *g, HgRect r, float lw, HgColor c) { hg_stroke_rrect(g, hg_inset(r, lw * 0.5f, lw * 0.5f), GEIST_R_CONTROL, lw, c); }
+static void pp_card(HgGfx *g, bool d, HgRect r, float hair) { hg_fill_rrect(g, r, GEIST_R_CONTROL, pp_c(d, GEIST_CARD)); pp_line_in(g, r, hair, pp_c(d, GEIST_LINE)); }
+static void pp_draw_segment(PpState *st, HgGfx *g, HgRect r, int id, bool on, const wchar_t *t) {
+    pp_add_hit(st, r, id); if (on) hg_fill_rrect(g, r, GEIST_R_BADGE, pp_c(st->dark, GEIST_HOVER));
+    hg_draw_text(g, t, r, GEIST_PT_CAPTION, 500u, pp_c(st->dark, on || st->hov_hit == id ? GEIST_TEXT : GEIST_MUTED), 2, 2, 0, 0);
+}
+static void pp_draw_btn(PpState *st, HgGfx *g, HgRect r, int id, bool solid, const wchar_t *t, const wchar_t *hint, float hair) {
+    pp_add_hit(st, r, id); bool d = st->dark; GeistButton b = geist_button(solid, d, st->hov_hit == id, st->press_hit == id);
+    hg_fill_rrect(g, r, GEIST_R_CONTROL, hg_rgba(b.fill, 1)); if (b.line != b.fill) pp_line_in(g, r, hair, hg_rgba(b.line, 1));
+    HgColor fg = hg_rgba(b.ink, 1);
+    if (!hint) { hg_draw_text(g, t, r, GEIST_PT_SUB, 500u, pp_c(d, GEIST_DONE), 2, 2, 0, 0); return; } // "Copied"
+    float tw = pp_text_w(g, t, GEIST_PT_SUB, 500u), hw = pp_text_w(g, hint, GEIST_PT_CAPTION, 400u), x = r.l + roundf((hg_rw(r) - (tw + 5 + hw)) * 0.5f);
+    hg_draw_text(g, t, hg_rc(x, r.t, tw + 2, hg_rh(r)), GEIST_PT_SUB, 500u, fg, 0, 2, 0, 0);
+    hg_draw_text(g, hint, hg_rc(x + tw + 5, r.t, hw + 2, hg_rh(r)), GEIST_PT_CAPTION, 400u, solid ? pp_fade(fg, 0.7f) : pp_c(d, GEIST_FAINT), 0, 2, 0, 0);
 }
 static void pp_draw_sb(HgGfx *g, bool d, HgRect v, float ch, float sc) {
-    float vh = hg_rh(v); if (ch <= vh + 1) return; float th = fmaxf(24, vh * (vh / ch)), ty = v.t + (sc / (ch - vh)) * (vh - th);
-    hg_fill_rrect(g, hg_rc(v.r - 5, ty + 2, 3, th - 4), 1.5f, d ? hg_rgba(0xF2F7FFu, 0.28f) : hg_rgba(HG_SMOKE, 0.24f));
+    float vh = hg_rh(v), track = vh - 20; if (ch <= vh + 1 || track < 24) return;
+    float th = fmaxf(24, track * (vh / ch)), ty = v.t + 10 + (sc / (ch - vh)) * (track - th);
+    hg_fill_rrect(g, hg_rc(v.r - 5.5f, ty, 2.5f, th), 1.25f, pp_fade(pp_c(d, GEIST_FAINT), 0.26f));
 }
 
 // ---- Production draw function (shared by live WM_PAINT and offscreen PNG tests) ----
+// `hair` is a line about one point thick, in whole pixels.
 static void pp_draw_rail(PpState *st, HgGfx *g, bool has_q, float hair) {
     bool d = st->dark; int cur_d = -1, nxt_d = -1; float push = 0, sy = st->rail_scroll;
     for (uint32_t i = 0; i < st->slot_n; i++) {
@@ -237,112 +226,107 @@ static void pp_draw_rail(PpState *st, HgGfx *g, bool has_q, float hair) {
         PpSlot sl = st->slots[i]; float y = PP_SH + sl.y - sy;
         if (y + sl.h < clip_t - 2 || y > PP_SH + PP_BH + 2) continue;
         if (sl.is_day) {
-            if ((int)i != cur_d) hg_draw_text(g, st->days[sl.idx], hg_rc(PP_PAD, y, PP_RW - PP_PAD * 2, sl.h), 11, 600u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_ELLIPSIS, 0);
+            if ((int)i != cur_d) hg_draw_text(g, st->days[sl.idx], hg_rc(PP_PAD, y, PP_RW - PP_PAD * 2, sl.h), GEIST_PT_CAPTION, 500u, pp_c(d, GEIST_FAINT), 0, 2, HG_TF_ELLIPSIS, 0);
             continue; }
         uint32_t fi = sl.idx; PpRow *r = &st->rows[st->filt[fi]];
         bool sel = (fi == st->sel), hov = (!sel && (int)fi == st->hov_row); HgRect rr = hg_rc(PP_IN, y, PP_RW - PP_IN * 2, sl.h);
-        if (sel || hov) hg_fill_rrect(g, rr, PP_R1, pp_c(d, sel ? PPC_SEL : PPC_HOV));
-        if (sel) {
-            hg_stroke_rrect(g, hg_inset(rr, hair * 0.5f, hair * 0.5f), PP_R1, hair, pp_c(d, PPC_SELB));
-            hg_fill_rrect(g, hg_rc(rr.l + 1, y + (sl.h - 18) * 0.5f, 3, 18), 1.5f, pp_c(d, PPC_ACC)); }
-        float tw = rr.r - PP_RPX - PP_TX, mh = 0; hg_measure_text(g, r->disp_title, 13, 400u, tw, HG_TF_WRAP, PP_LH, NULL, &mh);
-        bool one = (mh <= PP_LH + 3); float th = one ? PP_LH : PP_LH * 2, ty = one ? roundf(y + (PP_RH - PP_LH - 17) * 0.5f) : (y + 8);
+        if (sel || hov) hg_fill_rrect(g, rr, GEIST_R_CONTROL, pp_c(d, sel ? GEIST_PRESS : GEIST_HOVER));
+        float tw = rr.r - PP_RPX - PP_TX, mh = 0; hg_measure_text(g, r->disp_title, GEIST_PT_SUB, sel ? 500u : 400u, tw, HG_TF_WRAP, PP_LH, NULL, &mh);
+        bool one = (mh <= PP_LH + 3); float th = one ? PP_LH : PP_LH * 2, ty = one ? roundf(y + (PP_RH - PP_LH - 17) * 0.5f) : (y + 9);
+        HgRect kr = hg_rc(rr.l + PP_RPX, ty, PP_DIG, PP_DIG); HgColor lc = pp_c(d, sel ? GEIST_TEXT : GEIST_FAINT);
         if (!has_q && fi < 9u) {
-            HgRect kr = hg_rc(rr.l + PP_RPX, ty, PP_DIG, PP_DIG); wchar_t ds[2] = { (wchar_t)(L'1' + fi), 0 };
-            if (sel) hg_fill_rrect(g, kr, PP_RS, pp_c(d, PPC_HAIR));
-            hg_draw_text(g, ds, kr, 11, 500u, pp_c(d, sel ? PPC_TEXT : PPC_FAINT), 2, 2, HG_TF_TABULAR, 0); }
-        hg_draw_text(g, r->disp_title, hg_rc(PP_TX, ty, tw, th), 13, sel ? 500u : 400u, pp_c(d, PPC_TEXT), 0, 0, HG_TF_WRAP | HG_TF_ELLIPSIS | HG_TF_CLIP, PP_LH);
+            wchar_t ds[2] = { (wchar_t)(L'1' + fi), 0 }; if (sel) hg_fill_rrect(g, kr, GEIST_R_BADGE, pp_fade(lc, 0.10f));
+            hg_draw_text(g, ds, kr, GEIST_PT_CAPTION, 500u, lc, 2, 2, 0, 0);
+        } else hg_draw_icon(g, 0xE9B2, kr, GEIST_PT_CAPTION, lc);
+        hg_draw_text(g, r->disp_title, hg_rc(PP_TX, ty, tw, th), GEIST_PT_SUB, sel ? 500u : 400u, pp_c(d, GEIST_TEXT), 0, 0, HG_TF_WRAP | HG_TF_ELLIPSIS | HG_TF_CLIP, PP_LH);
         const wchar_t *lead = r->app_name[0] ? r->app_name : r->subtitle; wchar_t meta[256];
         if (r->app_name[0] && r->subtitle[0]) _snwprintf(meta, 256, L"%ls \u00B7 %ls", lead, r->subtitle);
         else _snwprintf(meta, 256, L"%ls", lead[0] ? lead : L"Dictation");
         meta[255] = 0;
-        hg_draw_text(g, meta, hg_rc(PP_TX, ty + th + 2, tw, 15), 11, 400u, pp_c(d, sel ? PPC_MUTED : PPC_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_TABULAR | HG_TF_CLIP, 0);
+        hg_draw_text(g, meta, hg_rc(PP_TX, ty + th + 2, tw, 16), GEIST_PT_CAPTION, 400u, pp_c(d, sel ? GEIST_MUTED : GEIST_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
     }
     hg_pop_clip(g);
     if (cur_d >= 0) {
         hg_push_clip(g, hg_rc(0, PP_SH, PP_RW, fmaxf(0, PP_DH + push)));
-        hg_draw_text(g, st->days[st->slots[cur_d].idx], hg_rc(PP_PAD, PP_SH + push, PP_RW - PP_PAD * 2, PP_DH), 11, 600u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_ELLIPSIS, 0);
-        hg_pop_clip(g); }
+        hg_draw_text(g, st->days[st->slots[cur_d].idx], hg_rc(PP_PAD, PP_SH + push, PP_RW - PP_PAD * 2, PP_DH), GEIST_PT_CAPTION, 500u, pp_c(d, GEIST_FAINT), 0, 2, HG_TF_ELLIPSIS, 0);
+        hg_pop_clip(g);
+        if (sy > 0.5f && push > -0.5f) hg_fill_rect(g, hg_rc(PP_PAD, PP_SH + PP_DH - hair, PP_RW - PP_PAD * 2, hair), pp_c(d, GEIST_LINE)); }
     pp_draw_sb(g, d, st->rail_r, st->rail_h, st->rail_scroll);
-    hg_draw_line(g, (HgPt){ PP_IN, PP_SH + PP_BH }, (HgPt){ PP_RW - PP_IN, PP_SH + PP_BH }, hair, pp_c(d, PPC_HAIR), false);
 }
 static void pp_draw_insp(PpState *st, HgGfx *g, float hair) {
-    bool d = st->dark; HgRect ip = st->insp_r; hg_fill_rrect(g, ip, PP_R1, pp_c(d, PPC_PANE));
-    hg_stroke_rrect(g, hg_inset(ip, hair * 0.5f, hair * 0.5f), PP_R1, hair, pp_c(d, PPC_PANEB)); PpRow *r = pp_cur_row(st); if (!r) return;
-    hg_draw_text(g, r->app_name[0] ? r->app_name : L"Dictation", hg_rc(ip.l + PP_PAD, ip.t + PP_BIN, hg_rw(ip) - PP_PAD * 2, 22), 14, 600u, pp_c(d, PPC_TEXT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
+    bool d = st->dark; HgRect ip = st->insp_r; pp_card(g, d, ip, hair); PpRow *r = pp_cur_row(st); if (!r) return;
+    hg_draw_text(g, r->app_name[0] ? r->app_name : L"Dictation", hg_rc(ip.l + PP_PAD, ip.t + PP_BIN, hg_rw(ip) - PP_PAD * 2, 22), GEIST_PT_BODY, 600u, pp_c(d, GEIST_TEXT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
     const wchar_t *shown = pp_shown_text(st, r); uint32_t wc = pp_word_count(shown);
     wchar_t meta[320] = L"", wbuf[32] = L""; if (wc) _snwprintf(wbuf, 32, wc == 1 ? L"1 word" : L"%u words", wc);
     const wchar_t *pts[4] = { r->day_label, r->subtitle, wbuf, r->stats };
     for (int k = 0; k < 4; k++) if (pts[k] && pts[k][0]) { if (meta[0]) wcsncat(meta, L" \u00B7 ", 319 - wcslen(meta)); wcsncat(meta, pts[k], 319 - wcslen(meta)); }
-    hg_draw_text(g, meta, hg_rc(ip.l + PP_PAD, ip.t + 34, hg_rw(ip) - PP_PAD * 2, 16), 11.5f, 400u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_TABULAR | HG_TF_CLIP, 0);
-    hg_draw_line(g, (HgPt){ ip.l + PP_BIN, ip.t + 56 }, (HgPt){ ip.r - PP_BIN, ip.t + 56 }, hair, pp_c(d, PPC_HAIR), false);
-    float ay = ip.b - PP_BIN - PP_AH, bt = ip.t + 64, bb = ay - PP_BIN;
+    hg_draw_text(g, meta, hg_rc(ip.l + PP_PAD, ip.t + 33, hg_rw(ip) - PP_PAD * 2, 16), GEIST_PT_CAPTION, 400u, pp_c(d, GEIST_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
+    hg_fill_rect(g, hg_rc(ip.l + hair, ip.t + PP_HEAD, hg_rw(ip) - hair * 2, hair), pp_c(d, GEIST_LINE));
+    float ay = ip.b - PP_BIN - PP_AH, bt = ip.t + PP_HEAD + hair, bb = ay - PP_BIN;
     HgRect br = { ip.l + PP_PAD, bt, ip.r - PP_PAD, bb }; st->insp_body_r = br; float th = 0;
-    hg_measure_text(g, shown, 13.5f, 400u, hg_rw(br) - 6, HG_TF_WRAP, 21, NULL, &th);
-    st->insp_text_h = th + 8; st->insp_scroll = hg_clampf(st->insp_scroll, 0, fmaxf(0, st->insp_text_h - hg_rh(br))); hg_push_clip(g, br);
-    hg_draw_text(g, shown, hg_rc(br.l, br.t - st->insp_scroll, hg_rw(br) - 6, st->insp_text_h), 13.5f, 400u, pp_c(d, PPC_TEXT), 0, 0, HG_TF_WRAP, 21);
+    hg_measure_text(g, shown, GEIST_PT_BODY, 400u, hg_rw(br), HG_TF_WRAP, PP_TEXT_LH, NULL, &th);
+    st->insp_text_h = th + 24; st->insp_scroll = hg_clampf(st->insp_scroll, 0, fmaxf(0, st->insp_text_h - hg_rh(br))); hg_push_clip(g, br);
+    hg_draw_text(g, shown, hg_rc(br.l, br.t + 12 - st->insp_scroll, hg_rw(br), st->insp_text_h), GEIST_PT_BODY, 400u, pp_c(d, GEIST_TEXT), 0, 0, HG_TF_WRAP, PP_TEXT_LH);
     hg_pop_clip(g); pp_draw_sb(g, d, (HgRect){ ip.l, bt, ip.r - 2, bb }, st->insp_text_h, st->insp_scroll);
     if (r->has_raw) {
-        float w0 = pp_btn_w(g, L"Cleaned", NULL, 11.5f, 9), w1 = pp_btn_w(g, L"Raw", NULL, 11.5f, 9);
-        HgRect seg = hg_rc(ip.l + PP_BIN, ay, w0 + w1 + PP_SEGIN * 3, PP_AH); hg_fill_rrect(g, seg, PP_R2, pp_c(d, PPC_WELL));
-        pp_draw_btn(st, g, hg_rc(seg.l + PP_SEGIN, ay + PP_SEGIN, w0, PP_AH - PP_SEGIN * 2), PP_RS, PP_HIT_CLEAN, st->show_raw ? PP_BTN_GHOST : PP_BTN_SEG, L"Cleaned", NULL, 11.5f, false, hair);
-        pp_draw_btn(st, g, hg_rc(seg.l + PP_SEGIN * 2 + w0, ay + PP_SEGIN, w1, PP_AH - PP_SEGIN * 2), PP_RS, PP_HIT_RAW, st->show_raw ? PP_BTN_SEG : PP_BTN_GHOST, L"Raw", NULL, 11.5f, false, hair);
+        float w0 = pp_seg_w(g, L"Cleaned"), w1 = pp_seg_w(g, L"Raw"), h = PP_AH - PP_SEGIN * 2;
+        HgRect seg = hg_rc(ip.l + PP_BIN, ay, w0 + w1 + PP_SEGIN * 3, PP_AH); pp_card(g, d, seg, hair);
+        pp_draw_segment(st, g, hg_rc(seg.l + PP_SEGIN, ay + PP_SEGIN, w0, h), PP_HIT_CLEAN, !st->show_raw, L"Cleaned");
+        pp_draw_segment(st, g, hg_rc(seg.l + PP_SEGIN * 2 + w0, ay + PP_SEGIN, w1, h), PP_HIT_RAW, st->show_raw, L"Raw");
     }
-    float bx = ip.r - PP_BIN, pw = pp_btn_w(g, L"Paste", L"Enter", 12, 11); bx -= pw;
-    pp_draw_btn(st, g, hg_rc(bx, ay, pw, PP_AH), PP_R2, PP_HIT_PASTE, PP_BTN_PRI, L"Paste", L"Enter", 12, false, hair);
-    const wchar_t *ct = st->copied ? L"Copied" : L"Copy", *ch = st->copied ? NULL : L"Ctrl+C"; float cpw = pp_btn_w(g, ct, ch, 12, 10); bx -= 6 + cpw;
-    pp_draw_btn(st, g, hg_rc(bx, ay, cpw, PP_AH), PP_R2, PP_HIT_COPY, PP_BTN_N, ct, ch, 12, st->copied, hair);
+    float bx = ip.r - PP_BIN, pw = pp_btn_w(g, L"Paste", L"Enter"); bx -= pw;
+    pp_draw_btn(st, g, hg_rc(bx, ay, pw, PP_AH), PP_HIT_PASTE, true, L"Paste", L"Enter", hair);
+    const wchar_t *ct = st->copied ? L"Copied" : L"Copy", *ch = st->copied ? NULL : L"Ctrl+C"; float cpw = pp_btn_w(g, ct, ch); bx -= 6 + cpw;
+    pp_draw_btn(st, g, hg_rc(bx, ay, cpw, PP_AH), PP_HIT_COPY, false, ct, ch, hair);
 }
 static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
-    bool d = st->dark, layer = false; float hair = dpi >= 144 ? (96.0f / dpi) : 1.0f, t = (float)hg_unit(st->enter.x);
+    bool d = st->dark, layer = false; float hair = fmaxf(1, floorf(dpi / 96)) * 96 / dpi, t = (float)hg_unit(st->enter.x);
     st->hit_n = 0; HgRect card = hg_rc(0, 0, PP_W, PP_H);
-    if (standalone_frame) { hg_fill_rrect(g, card, PP_RAD, pp_c(d, PPC_WASH)); layer = hg_push_rrect_layer(g, card, PP_RAD, t); }
+    if (standalone_frame) { hg_fill_rrect(g, card, PP_RAD, pp_c(d, GEIST_PAGE)); layer = hg_push_rrect_layer(g, card, PP_RAD, t); }
     else {
-        hg_fill_rect(g, card, pp_c(d, PPC_WASH));
+        hg_fill_rect(g, card, pp_c(d, GEIST_PAGE));
         if (t < 0.999f) {
             float sc = 0.975f + 0.025f * t; HgMat m = { sc, 0, 0, sc, PP_W * 0.5f * (1 - sc), PP_H * 0.5f * (1 - sc) + (1 - t) * 5 };
             hg_set_transform(g, &m); layer = hg_push_rrect_layer(g, card, 0, t); }
     }
-    hg_draw_line(g, (HgPt){ PP_RAD, hair * 0.5f }, (HgPt){ PP_W - PP_RAD, hair * 0.5f }, hair, pp_c(d, PPC_SHEEN), false);
-    HgRect f = hg_rc(PP_IN, PP_IN, PP_W - PP_IN * 2, PP_SH - PP_IN * 2); st->search_r = f; hg_fill_rrect(g, f, PP_R1, pp_c(d, PPC_FIELD));
-    hg_stroke_rrect(g, hg_inset(f, hair * 0.5f, hair * 0.5f), PP_R1, hair, pp_c(d, st->search_focused ? PPC_ACC : PPC_FIELDB));
-    hg_draw_icon(g, 0xE721, hg_rc(f.l + PP_RPX, f.t, PP_DIG, hg_rh(f)), 13.5f, pp_c(d, PPC_MUTED)); float rx = f.r - PP_CHIN;
+    HgRect f = hg_rc(PP_IN, PP_IN, PP_W - PP_IN * 2, PP_SH - PP_IN * 2); st->search_r = f; pp_card(g, d, f, hair);
+    if (st->search_focused) { hg_stroke_rrect(g, hg_inset(f, -1.5f, -1.5f), GEIST_R_CONTROL + 1.5f, 3, pp_c(d, GEIST_FOCUS_RING)); pp_line_in(g, f, hair, pp_c(d, GEIST_FOCUS)); }
+    hg_draw_icon(g, 0xE721, hg_rc(f.l + PP_RPX, f.t, PP_DIG, hg_rh(f)), GEIST_PT_SUB, pp_c(d, GEIST_FAINT)); float rx = f.r - PP_CHIN;
     bool has_q = st->query[0] != 0; wchar_t cnt[40];
     if (has_q) _snwprintf(cnt, 40, L"%u of %u", st->filt_n, st->row_n);
     else _snwprintf(cnt, 40, st->row_n == 1 ? L"1 item" : L"%u items", st->row_n);
-    cnt[39] = 0; float cw = 0; hg_measure_text(g, cnt, 11.5f, 400u, 0, HG_TF_TABULAR, 0, &cw, NULL); rx -= ceilf(cw) + 10;
-    hg_draw_text(g, cnt, hg_rc(rx, f.t, ceilf(cw) + 2, hg_rh(f)), 11.5f, 400u, pp_c(d, PPC_FAINT), 0, 2, HG_TF_TABULAR, 0); float qr = rx - 8;
+    cnt[39] = 0; float cw = pp_text_w(g, cnt, GEIST_PT_CAPTION, 400u); rx -= cw + 10;
+    hg_draw_text(g, cnt, hg_rc(rx, f.t, cw + 2, hg_rh(f)), GEIST_PT_CAPTION, 400u, pp_c(d, GEIST_FAINT), 0, 2, 0, 0); float qr = rx - 8;
     if (has_q) {
         HgRect cr = hg_rc(qr - 20, f.t + (hg_rh(f) - 20) * 0.5f, 20, 20); pp_add_hit(st, cr, PP_HIT_CLEAR);
-        hg_fill_ellipse(g, (cr.l + cr.r) * 0.5f, (cr.t + cr.b) * 0.5f, 8.5f, 8.5f, pp_c(d, st->hov_hit == PP_HIT_CLEAR ? PPC_BTNH : PPC_WELL));
-        hg_draw_icon(g, 0xE711, cr, 8.5f, pp_c(d, PPC_MUTED)); qr -= 24; }
+        hg_draw_icon(g, 0xE711, cr, GEIST_PT_CAPTION, pp_c(d, st->hov_hit == PP_HIT_CLEAR ? GEIST_TEXT : GEIST_FAINT)); qr -= 24; }
     if (qr > PP_TX + 8) {
-        hg_draw_text(g, has_q ? st->query : L"Type to filter", hg_rc(PP_TX, f.t, qr - PP_TX, hg_rh(f)), 13.5f, 400u, pp_c(d, has_q ? PPC_TEXT : PPC_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
+        hg_draw_text(g, has_q ? st->query : L"Type to filter", hg_rc(PP_TX, f.t, qr - PP_TX, hg_rh(f)), GEIST_PT_BODY, 400u, pp_c(d, has_q ? GEIST_TEXT : GEIST_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
         if (st->search_focused) {
-            float qw = 0; if (has_q) hg_measure_text(g, st->query, 13.5f, 400u, 0, 0, 0, &qw, NULL);
+            float qw = 0; if (has_q) hg_measure_text(g, st->query, GEIST_PT_BODY, 400u, 0, 0, 0, &qw, NULL);
             float cx = fminf(qr - 1, PP_TX + qw + 1), cy = (f.t + f.b) * 0.5f;
-            hg_draw_line(g, (HgPt){ cx, cy - 8 }, (HgPt){ cx, cy + 8 }, 1.5f, pp_c(d, PPC_ACC), false);
+            hg_draw_line(g, (HgPt){ cx, cy - 8 }, (HgPt){ cx, cy + 8 }, 1.5f, pp_c(d, GEIST_TEXT), false);
         }
     }
     st->rail_r = hg_rc(0, PP_SH, PP_RW, PP_BH); st->insp_r = hg_rc(PP_RW, PP_SH, PP_W - PP_RW - PP_IN, PP_H - PP_SH - PP_IN); st->insp_body_r = hg_rc(0, 0, 0, 0);
     if (!st->filt_n) {
-        float cy = roundf(PP_SH + PP_BH * 0.5f); hg_draw_icon(g, 0xE721, hg_rc(0, cy - 46, PP_W, 32), 26, pp_c(d, PPC_FAINT));
-        hg_draw_text(g, st->row_n ? L"No matches" : L"Nothing here yet", hg_rc(0, cy - 6, PP_W, 22), 15, 500u, pp_c(d, PPC_TEXT), 2, 2, 0, 0);
-        if (st->row_n) hg_draw_text(g, L"Press Esc to clear filter", hg_rc(0, cy + 18, PP_W, 18), 12, 400u, pp_c(d, PPC_FAINT), 2, 2, 0, 0);
+        float cy = roundf(PP_SH + PP_BH * 0.5f); hg_draw_icon(g, 0xE721, hg_rc(0, cy - 44, PP_W, 28), 24, pp_c(d, GEIST_FAINT));
+        hg_draw_text(g, st->row_n ? L"No matches" : L"Nothing here yet", hg_rc(0, cy - 4, PP_W, 22), GEIST_PT_EMPTY, 500u, pp_c(d, GEIST_TEXT), 2, 2, 0, 0);
+        if (st->row_n) hg_draw_text(g, L"Press Esc to clear filter", hg_rc(0, cy + 20, PP_W, 17), GEIST_PT_CAPTION, 400u, pp_c(d, GEIST_FAINT), 2, 2, 0, 0);
     } else { pp_draw_rail(st, g, has_q, hair); pp_draw_insp(st, g, hair); }
-    float fy = PP_H - PP_FH, hx = PP_PAD; wchar_t dk[8] = L""; PpRow *cr = pp_cur_row(st);
-    if (!has_q && st->filt_n) { uint32_t l = st->filt_n < 9u ? st->filt_n : 9u; _snwprintf(dk, 8, l == 1 ? L"1" : L"1-%u", l); }
+    float fy = PP_H - PP_IN - PP_BIN - PP_AH, hx = PP_PAD; wchar_t dk[8] = L""; PpRow *cr = pp_cur_row(st);
+    if (!has_q && st->filt_n) { uint32_t l = st->filt_n < 9u ? st->filt_n : 9u; _snwprintf(dk, 8, l == 1 ? L"1" : L"1\u2013%u", l); }
     const wchar_t *hk[3] = { dk[0] ? dk : NULL, (cr && cr->has_raw) ? L"Tab" : NULL, L"Esc" };
     const wchar_t *hl[3] = { L"Paste", st->show_raw ? L"Cleaned" : L"Raw", has_q ? L"Clear" : L"Close" };
     for (int i = 0; i < 3; i++) if (hk[i]) {
-        float kw = 0, lw = 0; hg_measure_text(g, hk[i], 10.5f, 600u, 0, HG_TF_TABULAR, 0, &kw, NULL); hg_measure_text(g, hl[i], 10.5f, 400u, 0, 0, 0, &lw, NULL);
+        float kw = pp_text_w(g, hk[i], GEIST_PT_CAPTION, 500u), lw = pp_text_w(g, hl[i], GEIST_PT_CAPTION, 400u);
         if (hx + kw + 4 + lw > PP_RW - 6) break;
-        hg_draw_text(g, hk[i], hg_rc(hx, fy, kw + 2, PP_FH), 10.5f, 600u, pp_c(d, PPC_MUTED), 0, 2, HG_TF_TABULAR, 0);
-        hg_draw_text(g, hl[i], hg_rc(hx + kw + 4, fy, lw + 2, PP_FH), 10.5f, 400u, pp_c(d, PPC_FAINT), 0, 2, 0, 0); hx += kw + 4 + lw + 12;
+        hg_draw_text(g, hk[i], hg_rc(hx, fy, kw + 2, PP_AH), GEIST_PT_CAPTION, 500u, pp_c(d, GEIST_MUTED), 0, 2, 0, 0);
+        hg_draw_text(g, hl[i], hg_rc(hx + kw + 4, fy, lw + 2, PP_AH), GEIST_PT_CAPTION, 400u, pp_c(d, GEIST_FAINT), 0, 2, 0, 0); hx += kw + 4 + lw + 12;
     }
     if (layer) hg_pop_layer(g);
     hg_set_transform(g, &k_hg_ident);
-    if (standalone_frame) hg_stroke_rrect(g, hg_inset(card, hair * 0.5f, hair * 0.5f), PP_RAD, hair, pp_c(d, PPC_BORDER));
+    if (standalone_frame) hg_stroke_rrect(g, hg_inset(card, hair * 0.5f, hair * 0.5f), PP_RAD, hair, pp_c(d, GEIST_LINE));
 }
 
 // ---- Actions, keyboard, mouse & non-activating hooks ----
@@ -482,7 +466,7 @@ static void pp_drop(uint64_t gen) {
     bool w = false; AcquireSRWLockExclusive(&g_pp_lock);
     if (g_pp_gen == gen && g_pp_open) { g_pp_open = 0; w = true; } ReleaseSRWLockExclusive(&g_pp_lock); if (w) hex_mac_wake_ui();
 }
-static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, uint64_t seq, uint64_t gen);
+static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, bool light, uint64_t seq, uint64_t gen);
 static LRESULT CALLBACK pp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     float sc = g_pp.dpi > 0 ? (96.0f / g_pp.dpi) : 1.0f;
     switch (msg) {
@@ -534,13 +518,10 @@ static LRESULT CALLBACK pp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowPos(hwnd, HWND_TOPMOST, sr ? sr->left : 0, sr ? sr->top : 0, (int)lroundf(PP_W * g_pp.dpi / 96), (int)lroundf(PP_H * g_pp.dpi / 96), SWP_NOACTIVATE | (sr ? 0u : SWP_NOMOVE));
         pp_invalidate(); return 0;
     }
-    case WM_SETTINGCHANGE:
-        if (lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) { g_pp.dark = hx_win_apps_use_dark_theme(); hg_win_apply_acrylic(hwnd, g_pp.dark); pp_invalidate(); }
-        return 0;
     case PP_WM_KEY:     (void)pp_handle_vk(&g_pp, (UINT)wp, (lp & 1) != 0, (lp & 2) != 0); return 0;
     case PP_WM_CHAR:    (void)pp_handle_char(&g_pp, (wchar_t)wp, lp != 0); return 0;
     case PP_WM_DISMISS: pp_emit(&g_pp, 4u, true); return 0;
-    case PP_WM_OPEN: { PpOpenMsg *m = (PpOpenMsg *)lp; if (m) { (void)pp_open_on_ui(m->data, m->len, m->sel, m->seq, m->gen); free(m->data); free(m); } return 0; }
+    case PP_WM_OPEN: { PpOpenMsg *m = (PpOpenMsg *)lp; if (m) { (void)pp_open_on_ui(m->data, m->len, m->sel, m->light, m->seq, m->gen); free(m->data); free(m); } return 0; }
     case PP_WM_CLOSE: { AcquireSRWLockShared(&g_pp_lock); bool c = ((uint64_t)wp >= g_pp_seq && (uint64_t)lp == g_pp_gen); ReleaseSRWLockShared(&g_pp_lock); if (c) pp_destroy_ui(); return 0; }
     case WM_CLOSE: pp_emit(&g_pp, 4u, true); return 0;
     case WM_NCDESTROY: {
@@ -555,14 +536,14 @@ static LRESULT CALLBACK pp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
-static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, uint64_t seq, uint64_t gen) {
+static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, bool light, uint64_t seq, uint64_t gen) {
     AcquireSRWLockShared(&g_pp_lock); bool ok = (seq == g_pp_seq && seq > g_pp_cseq && gen == g_pp_gen); ReleaseSRWLockShared(&g_pp_lock);
     if (!ok) return 0; if (!pp_parse_tsv(&g_pp, data, len, false)) { pp_destroy_ui(); pp_drop(gen); return 0; } hx_win_init_once();
     if (!g_pp_cls_reg) {
         WNDCLASSEXW wc = { .cbSize = sizeof(wc), .style = CS_DBLCLKS, .lpfnWndProc = pp_wnd_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = PP_CLASS };
         if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) g_pp_cls_reg = true;
     }
-    POINT mp = { 0, 0 }; (void)GetCursorPos(&mp); RECT wa; hg_win_work_area(mp, &wa); g_pp.dark = hx_win_apps_use_dark_theme();
+    POINT mp = { 0, 0 }; (void)GetCursorPos(&mp); RECT wa; hg_win_work_area(mp, &wa); g_pp.dark = !light;
     if (!g_pp_hwnd) {
         HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PP_CLASS, L"Nyx Paste Picker",
                                  WS_POPUP, wa.left, wa.top, (int)PP_W, (int)PP_H, NULL, NULL, GetModuleHandleW(NULL), NULL);
@@ -575,7 +556,7 @@ static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, u
     }
     g_pp.dpi = hg_win_dpi(g_pp_hwnd); int pw = (int)lroundf(PP_W * g_pp.dpi / 96), ph = (int)lroundf(PP_H * g_pp.dpi / 96);
     SetWindowPos(g_pp_hwnd, HWND_TOPMOST, wa.left + ((wa.right - wa.left) - pw) / 2, wa.top + ((wa.bottom - wa.top) - ph) / 2, pw, ph, SWP_NOACTIVATE);
-    hg_win_apply_acrylic(g_pp_hwnd, g_pp.dark); g_pp.active_gen = gen; g_pp.ui_open = true; g_pp.copy_gen++; pp_populate(&g_pp, sel);
+    hg_win_dress(g_pp_hwnd, g_pp.dark, GEIST_RGB[GEIST_LINE][g_pp.dark]); g_pp.active_gen = gen; g_pp.ui_open = true; g_pp.copy_gen++; pp_populate(&g_pp, sel);
     bool rm = hg_reduce_motion(); g_pp.enter = rm ? hg_at(1.0) : hg_from(0.0, 1.0); g_pp.last_tick = 0;
     pp_unhook(); hex_mac_hotkey_set_picker_intercept(pp_hotkey_intercept);
 #ifdef HEX_WIN_OVERLAY_TEST
@@ -589,17 +570,17 @@ static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, u
     }
     return 1;
 }
-uint64_t hex_mac_paste_picker_open(const uint8_t *rows_tsv, uint64_t len, uint64_t selected_idx) {
+uint64_t hex_mac_paste_picker_open(const uint8_t *rows_tsv, uint64_t len, uint64_t selected_idx, uint64_t light) {
     if (!rows_tsv || !len || len > PP_MAX_TSV) return 0;
     AcquireSRWLockExclusive(&g_pp_lock); g_pp_act = g_pp_act_idx = 0; g_pp_open = 1;
     uint64_t s = ++g_pp_seq, g = ++g_pp_gen; HWND h = g_pp_hwnd; DWORD tid = g_pp_tid; ReleaseSRWLockExclusive(&g_pp_lock);
     if (h && tid && tid != GetCurrentThreadId()) {
         PpOpenMsg *m = (PpOpenMsg *)calloc(1, sizeof(*m)); uint8_t *cp = m ? (uint8_t *)malloc((size_t)len) : NULL;
         if (!m || !cp) { free(cp); free(m); pp_drop(g); return 0; }
-        memcpy(cp, rows_tsv, (size_t)len); *m = (PpOpenMsg){ cp, len, selected_idx, s, g };
+        memcpy(cp, rows_tsv, (size_t)len); *m = (PpOpenMsg){ cp, len, selected_idx, s, g, light != 0 };
         if (!PostMessageW(h, PP_WM_OPEN, 0, (LPARAM)m)) { free(cp); free(m); pp_drop(g); return 0; } return 1;
     }
-    return pp_open_on_ui(rows_tsv, len, selected_idx, s, g);
+    return pp_open_on_ui(rows_tsv, len, selected_idx, light != 0, s, g);
 }
 uint64_t hex_mac_paste_picker_close(void) {
     AcquireSRWLockExclusive(&g_pp_lock); g_pp_open = g_pp_act = g_pp_act_idx = 0;

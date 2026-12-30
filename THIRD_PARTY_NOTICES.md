@@ -73,21 +73,12 @@ from SCOWL 2020.12.07 (http://wordlist.aspell.net):
 
 ## Bundled Fonts
 
-### Inter
-
-The first-run guide is set in small static faces cut from Inter's variable font
-(https://github.com/rsms/inter) by `scripts/onboarding-fonts.py`. Copyright (c)
-2016 The Inter Project Authors, SIL Open Font License 1.1. The full license is
-bundled beside the faces as `Inter-LICENSE.txt`.
-
-License: https://openfontlicense.org/open-font-license-official-text/
-
 ### Geist
 
-The settings window is set in Geist Regular, Medium and SemiBold (v1.10.0,
-https://github.com/vercel/geist-font). Copyright 2026 The Geist Project
-Authors, SIL Open Font License 1.1. The full license is bundled beside the
-faces as `Geist-LICENSE.txt`.
+Nyx is set in Geist (https://github.com/vercel/geist-font): Regular, Medium and
+SemiBold as released (v1.10.0), and small faces cut from its variable font by
+`scripts/geist-fonts.py`. Copyright 2026 The Geist Project Authors, SIL Open Font
+License 1.1. The full license is bundled beside the faces as `Geist-LICENSE.txt`.
 
 ## Compiled Components
 
