@@ -15,6 +15,7 @@ test "geist font files and their license ship with the app" {
     let ok = provide { std.sys.Host } {
         (try {
             for f in GEIST_FILES { assert std.sys.Fs.exists("resources/icons/geist/${f}.ttf")? }
+            assert std.sys.Fs.exists("resources/icons/lucide/${ICON_FILE}.ttf")?
             std.sys.Fs.exists("resources/icons/geist/Geist-LICENSE.txt")?
         }).ok() ?? false
     }
@@ -48,18 +49,22 @@ test "header tabs start after the page title and end inside the column" {
 priv fn shade_near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0003 + b * 0.0075 }
 priv fn color_near(a: ui.Color, b: ui.Color) -> bool { shade_near(a.r, b.r) && shade_near(a.g, b.g) && shade_near(a.b, b.b) }
 
+/// The number `digits` spells in base 16, in either case.
+priv fn hex_number(digits: str) -> Option<u32> {
+    let n: u32 = 0
+    for b in std.bytes.of_str(digits) {
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if (b | 32) >= 'a' && (b | 32) <= 'f' { (b | 32) - 'a' + 10 } else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
+}
+
 /// The color `name` has in the native windows' table, in a light window or a dark one.
 priv fn geist_host_color(table: str, name: str, light: bool) -> Option<ui.Color> {
     let found = table.find("[GEIST_${name}] = {0x") ?? return .None
     let row = found + name.len() + 14
     let at = if light { row } else { row + 10 }
-    let rgb: u32 = 0
-    for i in at..at + 6 {
-        let b = table.byte(i)
-        let digit = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
-        rgb = rgb * 16 + digit.to_u32()
-    }
-    .Some(ui.Color.from_rgb(rgb, 1.0))
+    .Some(ui.Color.from_rgb(hex_number(table[at..at + 6]) ?? return .None, 1.0))
 }
 
 test "geist in the native windows has the palette's colors, corners and sizes" {
@@ -86,4 +91,20 @@ test "geist in the native windows has the palette's colors, corners and sizes" {
     ] {
         assert table.contains("#define GEIST_${name} ${want.to_u64()}\n")
     }
+}
+
+test "geist in the native windows has the icon font's characters" {
+    let table = provide { std.sys.Host } {
+        (try std.sys.Fs.read_text("libs/hex_host/mac/geist_host.h")).ok() ?? ""
+    }
+    // Each is a line `#define GEIST_ICON_CHECK 0xE00E // checkmark`.
+    let (seen, right) = (0u32, 0u32)
+    for line in table.split("\n") {
+        if !line.starts_with("#define GEIST_ICON_") { continue }
+        seen += 1
+        let at = line.find(" 0x") ?? continue
+        let name = line.find(" // ") ?? continue
+        if hex_number(line[at + 3..name]) is .Some(code) && icon_code(line[name + 4..line.len()]) == .Some(code) { right += 1 }
+    }
+    assert seen == 15 && right == seen
 }

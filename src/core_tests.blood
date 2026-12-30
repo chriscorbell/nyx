@@ -618,12 +618,12 @@ test "interactive history state, ctl protocol & strict CLI parser" {
         let fn_snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.fn_hold())
         assert general_click(mut gs, fn_snap, segment_x(tap_seg, hml, 1) + 8.0, tap_seg.y + 8.0) == .SetHotkey { preset: "fn-tap" }
         // Only the chord's keys show ([⌘] [⇧] like its caption), centered both ways in the stage,
-        // DS_KEY_ROW_GAP apart; a click anywhere on the stage toggles recording.
+        // DS_KEY_GAP apart; a click anywhere on the stage toggles recording.
         let caps = hotkey_keycaps_for(snap.hotkey, .Mac)
         assert caps.len() == 2 && caps[0].label == "⌘" && caps[1].label == "⇧"
         let k0 = stage_keycap_rect(gl.stage, caps, 0)
         let k1 = stage_keycap_rect(gl.stage, caps, 1)
-        assert k0.h == DS_KEY_ROW_H && k1.x > k0.x + k0.w && k1.x + k1.w <= gl.stage.x + gl.stage.w - DS_ROW_PX + 0.5
+        assert k0.h == DS_KEY_H && k1.x > k0.x + k0.w && k1.x + k1.w <= gl.stage.x + gl.stage.w - DS_ROW_PX + 0.5
         assert std.f32.abs((k0.y - gl.stage.y) - (gl.stage.y + gl.stage.h - k0.y - k0.h)) <= 0.5
         assert k0.x > gl.stage.x + gl.stage.w * 0.45
         assert general_click(mut gs, snap, k0.x + 10.0, k0.y + 10.0) == .ToggleRecordHotkey

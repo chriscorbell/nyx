@@ -412,93 +412,8 @@ static inline void hex_draw_countdown_ring(CGContextRef ctx, CGRect box, CGFloat
     CGContextRestoreGState(ctx);
 }
 
-static inline void cap_draw_symbol(NSString *name, NSRect box, CGFloat ptSize, NSFontWeight weight, NSColor *color, CGFloat alpha) {
-    static NSCache<NSString *, NSImage *> *cache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; cache.countLimit = 64; });
-    NSColor *srgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: color;
-    unsigned r8 = (unsigned)lrint(fmax(0.0, fmin(1.0, srgb.redComponent)) * 255.0);
-    unsigned g8 = (unsigned)lrint(fmax(0.0, fmin(1.0, srgb.greenComponent)) * 255.0);
-    unsigned b8 = (unsigned)lrint(fmax(0.0, fmin(1.0, srgb.blueComponent)) * 255.0);
-    NSString *key = [NSString stringWithFormat:@"%@|%.2f|%.3f|%02x%02x%02x", name, ptSize, weight, r8, g8, b8];
-    NSImage *tinted = [cache objectForKey:key];
-    if (!tinted) {
-        NSImage *sym = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-        if (sym) {
-            NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:ptSize weight:weight];
-            sym = [sym imageWithSymbolConfiguration:cfg] ?: sym;
-            NSSize sz = sym.size; if (sz.width < 1.0 || sz.height < 1.0) sz = NSMakeSize(ptSize, ptSize);
-            NSColor *tintCol = [srgb colorWithAlphaComponent:1.0];
-            tinted = [NSImage imageWithSize:sz flipped:NO drawingHandler:^BOOL(NSRect dr) {
-                [sym drawInRect:dr fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
-                [tintCol setFill];
-                NSRectFillUsingOperation(dr, NSCompositingOperationSourceIn);
-                return YES;
-            }];
-            if (tinted) [cache setObject:tinted forKey:key];
-        }
-    }
-    if (tinted) {
-        NSSize sz = tinted.size;
-        CGFloat sc = fmin(1.0, fmin(NSWidth(box) / sz.width, NSHeight(box) / sz.height));
-        NSSize ds = NSMakeSize(sz.width * sc, sz.height * sc);
-        NSRect dst = NSMakeRect(round((NSMidX(box) - ds.width * 0.5) * 2.0) * 0.5,
-                                round((NSMidY(box) - ds.height * 0.5) * 2.0) * 0.5, ds.width, ds.height);
-        [tinted drawInRect:dst fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
-        return;
-    }
-    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-    if (!ctx) return;
-    CGContextSaveGState(ctx);
-    CGContextSetStrokeColorWithColor(ctx, [color colorWithAlphaComponent:alpha].CGColor);
-    CGContextSetLineWidth(ctx, 1.35); CGContextSetLineCap(ctx, kCGLineCapRound); CGContextSetLineJoin(ctx, kCGLineJoinRound);
-    CGContextTranslateCTM(ctx, NSMinX(box), NSMinY(box)); CGContextScaleCTM(ctx, NSWidth(box) / 16.0, NSHeight(box) / 16.0);
-    CGContextMoveToPoint(ctx, 3.0, 4.5); CGContextAddLineToPoint(ctx, 6.5, 8.0); CGContextAddLineToPoint(ctx, 3.0, 11.5);
-    CGContextMoveToPoint(ctx, 8.0, 11.5); CGContextAddLineToPoint(ctx, 13.0, 11.5); CGContextStrokePath(ctx);
-    CGContextRestoreGState(ctx);
-}
-
-typedef enum {
-    kCapIconStop = 0, kCapIconTerminal, kCapIconCopy, kCapIconOpenSquare,
-    kCapIconArrowUR, kCapIconClose, kCapIconCheck,
-    kCapIconPause, kCapIconPlay, kCapIconMicOff, kCapIconMic,
-} CapIconKind;
-
-static inline void cap_draw_icon(CGContextRef ctx, CapIconKind kind, NSRect box, NSColor *color, CGFloat alpha, BOOL bold) {
-    if (kind == kCapIconTerminal) { cap_draw_symbol(@"terminal", box, 12.5, bold ? NSFontWeightMedium : NSFontWeightRegular, color, alpha); return; }
-    if (kind == kCapIconPause) { cap_draw_symbol(@"pause", box, 12.5, NSFontWeightMedium, color, alpha); return; }
-    if (kind == kCapIconPlay) { cap_draw_symbol(@"play.fill", box, 11.5, NSFontWeightRegular, color, alpha); return; }
-    if (kind == kCapIconMicOff) { cap_draw_symbol(@"mic.slash", box, 12.5, NSFontWeightRegular, color, alpha); return; }
-    if (kind == kCapIconMic) { cap_draw_symbol(@"mic", box, 12.5, NSFontWeightRegular, color, alpha); return; }
-    NSColor *c = [color colorWithAlphaComponent:alpha];
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, NSMinX(box), NSMinY(box)); CGContextScaleCTM(ctx, NSWidth(box) / 16.0, NSHeight(box) / 16.0);
-    CGContextSetFillColorWithColor(ctx, c.CGColor); CGContextSetStrokeColorWithColor(ctx, c.CGColor);
-    CGContextSetLineWidth(ctx, 1.25); CGContextSetLineCap(ctx, kCGLineCapRound); CGContextSetLineJoin(ctx, kCGLineJoinRound);
-    if (kind == kCapIconStop) {
-        CGContextFillRect(ctx, CGRectMake(3.0, 3.0, 10.0, 10.0));
-    } else if (kind == kCapIconCopy) {
-        CGContextStrokeRect(ctx, CGRectMake(5.5, 5.25, 8.75, 8.75));
-        CGContextMoveToPoint(ctx, 3.5, 10.75); CGContextAddLineToPoint(ctx, 1.75, 10.75);
-        CGContextAddLineToPoint(ctx, 1.75, 2.0); CGContextAddLineToPoint(ctx, 10.5, 2.0);
-        CGContextAddLineToPoint(ctx, 10.5, 3.5); CGContextStrokePath(ctx);
-    } else if (kind == kCapIconOpenSquare) {
-        CGContextMoveToPoint(ctx, 7.5, 2.25); CGContextAddLineToPoint(ctx, 2.0, 2.25);
-        CGContextAddLineToPoint(ctx, 2.0, 13.75); CGContextAddLineToPoint(ctx, 13.5, 13.75); CGContextAddLineToPoint(ctx, 13.5, 8.25);
-        CGContextMoveToPoint(ctx, 9.75, 2.25); CGContextAddLineToPoint(ctx, 13.5, 2.25); CGContextAddLineToPoint(ctx, 13.5, 6.0);
-        CGContextMoveToPoint(ctx, 13.25, 2.5); CGContextAddLineToPoint(ctx, 7.5, 8.25); CGContextStrokePath(ctx);
-    } else if (kind == kCapIconArrowUR) {
-        CGContextMoveToPoint(ctx, 4.75, 3.5); CGContextAddLineToPoint(ctx, 12.25, 3.5); CGContextAddLineToPoint(ctx, 12.25, 11.0);
-        CGContextMoveToPoint(ctx, 12.0, 3.75); CGContextAddLineToPoint(ctx, 3.75, 12.0); CGContextStrokePath(ctx);
-    } else if (kind == kCapIconClose) {
-        CGContextMoveToPoint(ctx, 4.25, 4.25); CGContextAddLineToPoint(ctx, 11.75, 11.75);
-        CGContextMoveToPoint(ctx, 11.75, 4.25); CGContextAddLineToPoint(ctx, 4.25, 11.75); CGContextStrokePath(ctx);
-    } else if (kind == kCapIconCheck) {
-        CGContextSetLineWidth(ctx, 1.5);
-        CGContextMoveToPoint(ctx, 3.25, 8.5); CGContextAddLineToPoint(ctx, 6.5, 11.75); CGContextAddLineToPoint(ctx, 12.75, 4.75);
-        CGContextStrokePath(ctx);
-    }
-    CGContextRestoreGState(ctx);
+static inline void cap_draw_icon(CGContextRef ctx, UniChar icon, NSRect box, NSColor *color, CGFloat alpha) {
+    geist_draw_icon(ctx, icon, NSWidth(box), box, [color colorWithAlphaComponent:alpha]);
 }
 
 // The surface of a button; returns the ink of its label.
@@ -569,23 +484,6 @@ static inline BOOL hex_is_known_service_glyph(NSString *hint) {
         || [lo containsString:@"meet"] || [lo containsString:@"webex"];
 }
 
-static inline void cap_draw_globe_glyph(CGContextRef ctx, NSRect box, NSColor *color) {
-    if ([NSImage imageWithSystemSymbolName:@"globe" accessibilityDescription:nil]) {
-        cap_draw_symbol(@"globe", box, 15.5, NSFontWeightRegular, color, 1.0);
-        return;
-    }
-    CGContextSaveGState(ctx);
-    CGContextSetStrokeColorWithColor(ctx, color.CGColor);
-    CGContextSetLineWidth(ctx, 1.25);
-    CGRect r = CGRectInset(NSRectToCGRect(box), 1.5, 1.5);
-    CGContextStrokeEllipseInRect(ctx, r);
-    CGContextStrokeEllipseInRect(ctx, CGRectInset(r, CGRectGetWidth(r) * 0.24, 0.0));
-    CGContextMoveToPoint(ctx, CGRectGetMinX(r), CGRectGetMidY(r));
-    CGContextAddLineToPoint(ctx, CGRectGetMaxX(r), CGRectGetMidY(r));
-    CGContextStrokePath(ctx);
-    CGContextRestoreGState(ctx);
-}
-
 static inline NSImage *cap_cached_app_icon(NSString *bundleId) {
     if (!bundleId || bundleId.length == 0) return nil;
     static NSCache<NSString *, id> *cache = nil;
@@ -613,7 +511,7 @@ static inline void cap_draw_offer_mark(CGContextRef ctx, NSRect slot, NSString *
     NSRect gr = NSMakeRect(NSMidX(slot) - 9.0, NSMidY(slot) - 9.0, 18.0, 18.0);
     NSString *combined = [NSString stringWithFormat:@"%@ %@", bundleHint ?: @"", labelHint ?: @""];
     if (onWeb && !hex_is_known_service_glyph(combined)) {
-        cap_draw_globe_glyph(ctx, gr, muted);
+        cap_draw_icon(ctx, GEIST_ICON_GLOBE, gr, muted, 1.0);
     } else {
         hex_draw_provider_glyph(ctx, combined, NSRectToCGRect(gr), muted);
     }

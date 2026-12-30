@@ -370,7 +370,7 @@ priv fn ppv_draw_rail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Paste
             if sel { fill_rect(mut fb, kr, list_clip, DS_R_BADGE, color_with_alpha(pal.label_primary, 0.10)) }
             push_text(mut fb, mut tb, ui.Rect.new(kr.x, text_top(kr.y, kr.h, DS_FONT_CAPTION), kr.w, 16.0), list_clip, "${fi + 1}", DS_FONT_CAPTION, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, lead_col)
         } else {
-            push_symbol(mut fb, mut tb, ui.Rect.new(rr.x + PP_RPX + 2.0, ty + 2.0, 14.0, 14.0), list_clip, "text.quote", DS_FONT_CAPTION, ICON_WEIGHT_REGULAR, lead_col)
+            push_symbol(mut fb, mut tb, ui.Rect.new(rr.x + PP_RPX + 2.0, ty + 2.0, 14.0, 14.0), list_clip, "text.quote", DS_FONT_CAPTION, lead_col)
         }
         let tface = if sel { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         for li in 0..lines.len() {
@@ -446,11 +446,11 @@ priv fn draw_paste_picker_card(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     let f = lay.field_r
     let focus: ui.FieldFocus = if st.search_focused { .Visible } else { .Inactive }
     draw_field_well(mut fb, f, card, focus, .Idle, pal)
-    push_symbol(mut fb, mut tb, ui.Rect.new(card.x + PP_IN + PP_RPX + 1.0, f.y + (f.h - 16.0) * 0.5, 16.0, 16.0), card, "magnifyingglass", DS_FONT_SUB, ICON_WEIGHT_MEDIUM, pal.label_tertiary)
+    push_symbol(mut fb, mut tb, ui.Rect.new(card.x + PP_IN + PP_RPX + 1.0, f.y + (f.h - 16.0) * 0.5, 16.0, 16.0), card, "magnifyingglass", DS_FONT_SUB, pal.label_tertiary)
     st.field.paint(mut fb, mut tb, rect_intersect(lay.query_r, f), "Type to filter", field_ink(pal), focus)
     if lay.has_clear {
         let cr = lay.clear_r
-        push_symbol(mut fb, mut tb, ui.Rect.new(cr.x + 3.0, cr.y + 3.0, 14.0, 14.0), f, "xmark.circle.fill", DS_FONT_SUB, ICON_WEIGHT_REGULAR, if st.hov_hit is .Clear { pal.label_primary } else { pal.label_tertiary })
+        push_symbol(mut fb, mut tb, ui.Rect.new(cr.x + 3.0, cr.y + 3.0, 14.0, 14.0), f, "xmark.circle.fill", DS_FONT_SUB, if st.hov_hit is .Clear { pal.label_primary } else { pal.label_tertiary })
     }
     if !lay.count_text.is_empty() {
         push_text(mut fb, mut tb, ui.Rect.new(lay.count_r.x, text_top(lay.count_r.y, lay.count_r.h, DS_FONT_CAPTION), lay.count_r.w, 16.0), f, lay.count_text, DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_tertiary)
@@ -458,7 +458,7 @@ priv fn draw_paste_picker_card(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     let has_q = !st.field.value.is_empty()
     if st.filt.is_empty() {
         let cy = std.f32.round(card.y + PP_SH + PP_BH * 0.5)
-        push_symbol(mut fb, mut tb, ui.Rect.new(card.x + (card.w - 28.0) * 0.5, cy - 44.0, 28.0, 28.0), card, "magnifyingglass", 24.0, ICON_WEIGHT_REGULAR, pal.label_tertiary)
+        push_symbol(mut fb, mut tb, ui.Rect.new(card.x + (card.w - 28.0) * 0.5, cy - 44.0, 28.0, 28.0), card, "magnifyingglass", 24.0, pal.label_tertiary)
         push_text(mut fb, mut tb, ui.Rect.new(card.x, cy - 4.0, card.w, 22.0), card, if st.items.is_empty() { "Nothing here yet" } else { "No matches" }, DS_FONT_EMPTY, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, pal.label_primary)
         if has_q {
             push_text(mut fb, mut tb, ui.Rect.new(card.x, cy + 20.0, card.w, 17.0), card, "Press Esc to clear filter", DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_tertiary)

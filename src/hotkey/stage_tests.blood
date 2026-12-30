@@ -19,10 +19,10 @@ test "hotkey stage shows only each chord's keys as centered keycaps" {
     assert hotkey_keycaps_for(HotkeyBinding.from_preset("custom:tap:ctrl+opt+K") ?? HotkeyBinding.cmd_shift(), .Mac).len() == 3
     let full = hotkey_keycaps_for(HotkeyBinding.from_preset("custom:ctrl+opt+shift+cmd+fn+Space") ?? HotkeyBinding.cmd_shift(), .Mac)
     assert full.len() == 6 && full[0].label == "fn" && full[3].label == "⇧" && full[4].label == "⌘" && full[5].label == "Space"
-    // Lone glyphs are square-ish caps with a large legend; names grow by their legend.
-    assert keycap_w(ck[0]) == DS_KEY_MIN_W && keycap_w(ck[2]) == DS_KEY_MIN_W && keycap_font(ck[0]) == DS_FONT_KEY
-    assert keycap_w(ro[0]) > DS_KEY_MIN_W && keycap_font(ro[0]) < DS_FONT_KEY && keycap_w(fk[0]) > DS_KEY_MIN_W
-    // Centered both ways with DS_KEY_ROW_GAP between caps, on the 2x pixel grid.
+    // A lone glyph sits in a square; names take the room they need, their side included.
+    assert keycap_w(ck[0]) >= DS_KEY_H && keycap_w(ck[2]) == keycap_w(KeyToken { label: "K", mask: 0 })
+    assert ro[0].legend() == "Right ⌥" && keycap_w(ro[0]) > keycap_w(ck[1]) && keycap_w(fk[0]) > keycap_w(KeyToken { label: "fn", mask: 0 })
+    // Centered in the row with DS_KEY_GAP between keys, on the 2x pixel grid.
     let stage = ui.Rect.new(216.0, 262.0, 428.0, DS_STAGE_H)
     let a = stage_keycap_rect(stage, ck, 0)
     let b = stage_keycap_rect(stage, ck, 1)

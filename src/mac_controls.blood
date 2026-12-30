@@ -141,7 +141,7 @@ priv fn segment_at(r: ui.Rect, labels: Vec<str>, x: f32, y: f32) -> Option<u64> 
     .Some(n - 1)
 }
 
-/// Content-fit width of a capsule push button with an optional leading SF Symbol.
+/// Content-fit width of a capsule push button with an optional leading icon.
 @budget(max_heap_allocs: 0)
 priv fn push_button_w(symbol: str, label: str) -> f32 {
     let sym_w: f32 = if symbol.len() > 0 { DS_BUTTON_SYMBOL_W } else { 0.0 }
@@ -202,14 +202,14 @@ priv fn draw_row_text(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row: ui.R
     draw_row_icon_text(mut fb, mut tb, row, text_w, clip, "", title, detail, pal)
 }
 
-/// Leading row copy with an optional muted monochrome SF Symbol (aligned to the first title line).
+/// Leading row copy with an optional muted icon (aligned to the first title line).
 priv fn draw_row_icon_text(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row: ui.Rect, text_w: f32, clip: ui.Rect, symbol: str, title: str, detail: str, pal: Palette) {
     let has_ic = symbol.len() > 0
     let x = row.x + DS_ROW_PX + (if has_ic { DS_ROW_ICON_W } else { 0.0 })
     let w = hex_dsp.f32_max(text_w - (if has_ic { DS_ROW_ICON_W } else { 0.0 }), 40.0)
     let cy = row.y + row.h * 0.5
     if has_ic {
-        push_symbol(mut fb, mut tb, ui.Rect.new(row.x + DS_ROW_PX, cy - 8.0, 16.0, 16.0), clip, symbol, DS_FONT_BODY, ICON_WEIGHT_REGULAR, pal.label_secondary)
+        push_symbol(mut fb, mut tb, ui.Rect.new(row.x + DS_ROW_PX, cy - 8.0, 16.0, 16.0), clip, symbol, DS_FONT_BODY, pal.label_secondary)
     }
     if detail.len() == 0 {
         push_text(mut fb, mut tb, text_line(x, cy, w, DS_FONT_BODY), clip, title, DS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_primary)
@@ -312,13 +312,13 @@ priv fn draw_button_surface(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui
     color_with_alpha(ink, ink.a * op)
 }
 
-/// Geist small button with an optional leading SF Symbol; content optically centered.
+/// Geist small button with an optional leading icon; content optically centered.
 priv fn draw_push_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, symbol: str, label: str, tone: ButtonTone, fx: Interact, pal: Palette) {
     let ink = draw_button_surface(mut fb, r, clip, tone, fx, pal, 1.0)
     let g: f32 = 13.0
     let cy = r.y + r.h * 0.5
     if symbol.len() > 0 && label.len() == 0 {
-        push_symbol(mut fb, mut tb, ui.Rect.new(r.x + (r.w - g) * 0.5, cy - g * 0.5, g, g), clip, symbol, DS_FONT_CAPTION, ICON_WEIGHT_MEDIUM, ink)
+        push_symbol(mut fb, mut tb, ui.Rect.new(r.x + (r.w - g) * 0.5, cy - g * 0.5, g, g), clip, symbol, DS_FONT_CAPTION, ink)
         return
     }
     if symbol.len() == 0 {
@@ -327,7 +327,7 @@ priv fn draw_push_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.
     }
     let content_w = DS_BUTTON_SYMBOL_W + approx_text_w(label, DS_FONT_CONTROL) * GEIST_MEDIUM
     let x0 = r.x + hex_dsp.f32_max((r.w - content_w) * 0.5, DS_SPACE_2)
-    push_symbol(mut fb, mut tb, ui.Rect.new(x0, cy - g * 0.5, g, g), clip, symbol, DS_FONT_CAPTION, ICON_WEIGHT_MEDIUM, ink)
+    push_symbol(mut fb, mut tb, ui.Rect.new(x0, cy - g * 0.5, g, g), clip, symbol, DS_FONT_CAPTION, ink)
     let tx = x0 + DS_BUTTON_SYMBOL_W
     push_text(mut fb, mut tb, text_line(tx, cy, hex_dsp.f32_max(r.x + r.w - tx - 4.0, 0.0), DS_FONT_CONTROL), clip, label, DS_FONT_CONTROL, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, ink)
 }
@@ -344,7 +344,7 @@ priv fn draw_field_well(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui.Rec
 
 /// Leading glyph of a search field, centered over the sidebar's icons.
 priv fn draw_search_glyph(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, pal: Palette) {
-    push_symbol(mut fb, mut tb, ui.Rect.new(r.x + DS_NAV_TILE_X, r.y + (r.h - DS_TILE) * 0.5, DS_TILE, DS_TILE), clip, "magnifyingglass", DS_FONT_CAPTION, ICON_WEIGHT_MEDIUM, pal.label_tertiary)
+    push_symbol(mut fb, mut tb, ui.Rect.new(r.x + DS_NAV_TILE_X, r.y + (r.h - DS_TILE) * 0.5, DS_TILE, DS_TILE), clip, "magnifyingglass", DS_FONT_CAPTION, pal.label_tertiary)
 }
 
 /// Search field of a list: the well, its glyph, and a clear button once it holds text.
@@ -353,7 +353,7 @@ priv fn draw_search_field(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui
     draw_search_glyph(mut fb, mut tb, r, clip, pal)
     field.paint(mut fb, mut tb, viewport, placeholder, field_ink(pal), focus)
     if field.value.len() > 0 {
-        push_symbol(mut fb, mut tb, ui.Rect.new(clear.x + 3.0, clear.y + (clear.h - 14.0) * 0.5, 14.0, 14.0), clip, "xmark.circle.fill", DS_FONT_SUB, ICON_WEIGHT_REGULAR, pal.label_tertiary)
+        push_symbol(mut fb, mut tb, ui.Rect.new(clear.x + 3.0, clear.y + (clear.h - 14.0) * 0.5, 14.0, 14.0), clip, "xmark.circle.fill", DS_FONT_SUB, pal.label_tertiary)
     }
 }
 
@@ -390,7 +390,7 @@ priv fn draw_add_bar(
     draw_text_field(mut fb, mut tb, bar.left, clip, left, left_ph, left_focus, ptr.on(bar.left), pal)
     draw_text_field(mut fb, mut tb, bar.right, clip, right, right_ph, right_focus, ptr.on(bar.right), pal)
     if has_arrow {
-        push_symbol(mut fb, mut tb, ui.Rect.new(bar.arrow_x + 2.0, bar.left.y + (bar.left.h - 12.0) * 0.5, 12.0, 12.0), clip, "arrow.right", DS_FONT_MICRO, ICON_WEIGHT_MEDIUM, pal.label_tertiary)
+        push_symbol(mut fb, mut tb, ui.Rect.new(bar.arrow_x + 2.0, bar.left.y + (bar.left.h - 12.0) * 0.5, 12.0, 12.0), clip, "arrow.right", DS_FONT_MICRO, pal.label_tertiary)
     }
     draw_push_button(mut fb, mut tb, bar.add_btn, clip, "plus", "Add", ButtonTone.Entry, ptr.on(bar.add_btn), pal)
 }
@@ -415,7 +415,7 @@ priv fn modal_header_field_rect(card: ui.Rect) -> ui.Rect {
 /// the rimmed `Esc` keycap chip and the header hairline. `ink` tints the symbol and chip label.
 priv fn draw_modal_header(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, card: ui.Rect, symbol: str, field: ui.TextField, focus: ui.FieldFocus, placeholder: str, ink: ui.Color, pal: Palette) {
     let cy = card.y + DS_MODAL_HEADER_H * 0.5
-    push_symbol(mut fb, mut tb, ui.Rect.new(card.x + DS_SPACE_4, cy - 9.0, 18.0, 18.0), card, symbol, MODAL_FIELD_FONT_PT, ICON_WEIGHT_MEDIUM, ink)
+    push_symbol(mut fb, mut tb, ui.Rect.new(card.x + DS_SPACE_4, cy - 9.0, 18.0, 18.0), card, symbol, MODAL_FIELD_FONT_PT, ink)
     let q_rect = rect_intersect(modal_header_field_rect(card), card)
     field.paint(mut fb, mut tb, q_rect, placeholder, field_ink(pal), focus)
     let esc_r = ui.Rect.new(card.x + card.w - DS_SPACE_4 - 32.0, cy - 10.0, 32.0, 20.0)
@@ -449,7 +449,7 @@ priv fn modal_field_handle(mut field: ui.TextField, host: u64, ev: ui.engine.Hos
     field.handle(host, ev)
 }
 
-/// Inline SF Symbol action (copy, trash) on a row: quiet ink that brightens under the pointer.
+/// Inline icon action (copy, trash) on a row: quiet ink that brightens under the pointer.
 priv fn draw_icon_action(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, symbol: str, fx: Interact, rest: ui.Color, pal: Palette) {
     let ink = match fx {
         Interact.Idle => rest
@@ -457,7 +457,7 @@ priv fn draw_icon_action(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.
         Interact.Press => pal.label_secondary
     }
     let g: f32 = 14.0
-    push_symbol(mut fb, mut tb, ui.Rect.new(r.x + (r.w - g) * 0.5, r.y + (r.h - g) * 0.5, g, g), clip, symbol, DS_FONT_CAPTION, ICON_WEIGHT_REGULAR, ink)
+    push_symbol(mut fb, mut tb, ui.Rect.new(r.x + (r.w - g) * 0.5, r.y + (r.h - g) * 0.5, g, g), clip, symbol, DS_FONT_CAPTION, ink)
 }
 
 /// Same material, inset and stroke as the other settings groups.

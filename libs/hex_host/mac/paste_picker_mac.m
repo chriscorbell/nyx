@@ -33,7 +33,10 @@ static inline NSFont *pp_fn(CGFloat s, NSFontWeight w) { return geist_font(s, w,
 // A card, or a well to type in: the card's color with a line round it.
 static void pp_card(NSRect r) { pp_fill(r, GEIST_R_CONTROL, pp_col(GEIST_CARD)); pp_stroke(r, GEIST_R_CONTROL, 1, pp_col(GEIST_LINE)); }
 static void pp_hairline(CGFloat x, CGFloat y, CGFloat w) { [pp_col(GEIST_LINE) setFill]; NSRectFill(NSMakeRect(x, y, w, 1)); }
-static void pp_draw_sym(NSString *name, CGFloat pt, NSFontWeight w, NSColor *c, NSRect box) { hg_draw_symbol(NSGraphicsContext.currentContext.CGContext, name, pt, w, NSMidX(box), NSMidY(box), c); }
+static void pp_draw_icon(UniChar icon, CGFloat side, NSColor *c, NSRect box) { geist_draw_icon(NSGraphicsContext.currentContext.CGContext, icon, side, box, c); }
+static NSImage *pp_clear_image(void) {
+    NSColor *c = pp_col(GEIST_FAINT);
+    return [NSImage imageWithSize:NSMakeSize(14, 14) flipped:NO drawingHandler:^BOOL(NSRect r) { pp_draw_icon(GEIST_ICON_CLEAR, 14, c, r); return YES; }]; }
 static void pp_fade_x(NSRect r) {
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(ctx); CGContextSetBlendMode(ctx, kCGBlendModeDestinationOut);
@@ -206,7 +209,7 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
         if (_showDigits && fi < 9) {
             if (sel) pp_fill(kr, GEIST_R_BADGE, [lead colorWithAlphaComponent:0.10]);
             pp_center([NSString stringWithFormat:@"%lu", (unsigned long)(fi + 1)], kr, df, lead);
-        } else pp_draw_sym(@"text.quote", GEIST_PT_CAPTION, NSFontWeightRegular, lead, kr);
+        } else pp_draw_icon(GEIST_ICON_QUOTE, 14, lead, kr);
         NSRect trect = NSMakeRect(tx, ty, tw, th);
         [as drawWithRect:trect options:opts | NSStringDrawingTruncatesLastVisibleLine];
         NSString *meta = (r.appName.length && r.subtitle.length) ? [NSString stringWithFormat:@"%@ · %@", r.appName, r.subtitle] : (r.appName.length ? r.appName : (r.subtitle.length ? r.subtitle : @"Dictation"));
@@ -296,7 +299,7 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     _search.font = pp_fn(GEIST_PT_BODY, NSFontWeightRegular); _search.textColor = pp_col(GEIST_TEXT);
     _search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Type to filter" attributes:@{NSFontAttributeName: _search.font, NSForegroundColorAttributeName: pp_col(GEIST_FAINT)}];
     _search.cell.wraps = NO; _search.cell.scrollable = YES;
-    _clearBtn = [[NSButton alloc] initWithFrame:NSZeroRect]; _clearBtn.bordered = NO; _clearBtn.title = @""; _clearBtn.image = [[NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Clear filter"] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightRegular]]; _clearBtn.contentTintColor = pp_col(GEIST_FAINT); _clearBtn.focusRingType = NSFocusRingTypeNone; _clearBtn.hidden = YES;
+    _clearBtn = [[NSButton alloc] initWithFrame:NSZeroRect]; _clearBtn.bordered = NO; _clearBtn.title = @""; _clearBtn.image = pp_clear_image(); _clearBtn.accessibilityLabel = @"Clear filter"; _clearBtn.focusRingType = NSFocusRingTypeNone; _clearBtn.hidden = YES;
     _railSV = [[HexPPScroll alloc] initWithFrame:NSMakeRect(0, PP_SH, PP_RW, PP_BH)]; _railSV.wantsLayer = YES;
     _railSV.drawsBackground = _railSV.autohidesScrollers = NO; _railSV.hasVerticalScroller = YES; _railSV.borderType = NSNoBorder;
     _railSV.scrollerStyle = NSScrollerStyleOverlay; _railSV.contentView.postsBoundsChangedNotifications = YES; _railSV.scrollerInsets = NSEdgeInsetsMake(PP_DH, 0, 0, 0);
@@ -322,11 +325,11 @@ static HexPPBtn *pp_btn(NSString *t, NSString *h, PPBtnKind k, id tgt, SEL act) 
     pp_fill(self.bounds, GEIST_R_WINDOW, pp_col(GEIST_PAGE)); pp_stroke(self.bounds, GEIST_R_WINDOW, 1, pp_col(GEIST_LINE));
     pp_card(f);
     if (_focused) { pp_stroke(NSInsetRect(f, -3, -3), GEIST_R_CONTROL + 3, 3, pp_col(GEIST_FOCUS_RING)); pp_stroke(f, GEIST_R_CONTROL, 1, pp_col(GEIST_FOCUS)); }
-    pp_draw_sym(@"magnifyingglass", GEIST_PT_SUB, NSFontWeightMedium, pp_col(GEIST_FAINT), NSMakeRect(PP_IN + PP_RPX, NSMinY(f), PP_DIG, NSHeight(f)));
+    pp_draw_icon(GEIST_ICON_SEARCH, 16, pp_col(GEIST_FAINT), NSMakeRect(PP_IN + PP_RPX, NSMinY(f), PP_DIG, NSHeight(f)));
     if (_countText.length) pp_line(_countText, NSMakeRect(_countX, NSMinY(f), 120, NSHeight(f)), pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular), pp_col(GEIST_FAINT), 0);
     if (_empty) {
         CGFloat cy = round(PP_SH + PP_BH * 0.5);
-        pp_draw_sym(@"magnifyingglass", 24, NSFontWeightRegular, pp_col(GEIST_FAINT), NSMakeRect(0, cy - 44, PP_W, 28));
+        pp_draw_icon(GEIST_ICON_SEARCH, 28, pp_col(GEIST_FAINT), NSMakeRect(0, cy - 44, PP_W, 28));
         pp_center(_totalN ? @"No matches" : @"Nothing here yet", NSMakeRect(0, cy - 4, PP_W, 22), pp_fn(GEIST_PT_EMPTY, NSFontWeightMedium), pp_col(GEIST_TEXT));
         if (_totalN) pp_center(@"Press Esc to clear filter", NSMakeRect(0, cy + 20, PP_W, 17), pp_fn(GEIST_PT_CAPTION, NSFontWeightRegular), pp_col(GEIST_FAINT));
     }

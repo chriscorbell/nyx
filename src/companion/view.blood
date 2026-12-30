@@ -186,7 +186,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         let glyph = ui.Rect.new(r.x + DS_NAV_TILE_X, r.y + (r.h - DS_TILE) * 0.5, DS_TILE, DS_TILE)
         let ink = if selected || hot { pal.label_primary } else { pal.label_secondary }
         let ic_col = if selected { pal.accent_ink } else if hot { pal.label_primary } else { pal.label_tertiary }
-        push_symbol(mut fb, mut tb, glyph, full, tab.symbol(), 13.0, ICON_WEIGHT_MEDIUM, ic_col)
+        push_symbol(mut fb, mut tb, glyph, full, tab.symbol(), 13.0, ic_col)
         let tx = glyph.x + glyph.w + DS_SPACE_2
         let face = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         push_text(mut fb, mut tb, text_line(tx, r.y + r.h * 0.5, r.x + r.w - tx - 6.0, DS_FONT_BODY), full, tab.title(), DS_FONT_BODY, face, TEXT_ALIGN_LEFT, ink)
@@ -198,7 +198,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         if sk_hot { fill_rect(mut fb, skr, full, DS_R_NAV_PILL, pal.row_hover) }
         let sk_cy = skr.y + skr.h * 0.5
         let sk_ink = if sk_hot { pal.label_primary } else { pal.label_secondary }
-        push_symbol(mut fb, mut tb, ui.Rect.new(skr.x + DS_NAV_TILE_X, sk_cy - DS_TILE * 0.5, DS_TILE, DS_TILE), full, "keyboard", 13.0, ICON_WEIGHT_MEDIUM, if sk_hot { pal.label_primary } else { pal.label_tertiary })
+        push_symbol(mut fb, mut tb, ui.Rect.new(skr.x + DS_NAV_TILE_X, sk_cy - DS_TILE * 0.5, DS_TILE, DS_TILE), full, "keyboard", 13.0, if sk_hot { pal.label_primary } else { pal.label_tertiary })
         let sk_hint = kp.primary_chord("/")
         let sk_w = sidebar_badge_w(sk_hint, kp)
         let sk_gap: f32 = if kp is .Mac { 0.0 } else { 4.0 }
@@ -245,7 +245,7 @@ priv fn draw_pane_header(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, w_pt: 
 priv fn draw_empty_state(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, area: ui.Rect, cy: f32, clip: ui.Rect, symbol: str, headline: str, detail: str, pal: Palette) {
     let badge = ui.Rect.new(area.x + (area.w - 48.0) * 0.5, cy - 64.0, 48.0, 48.0)
     fb.quads.push(ui.engine.quad(badge, clip, ui.engine.QUAD_RECT, 0u32, 12.0, 1.0, pal.group_bg, pal.group_border, 0.0, 0.0, 0.0, 1.0))
-    push_symbol(mut fb, mut tb, ui.Rect.new(badge.x + 13.0, badge.y + 13.0, 22.0, 22.0), clip, symbol, 19.0, ICON_WEIGHT_REGULAR, pal.label_secondary)
+    push_symbol(mut fb, mut tb, ui.Rect.new(badge.x + 13.0, badge.y + 13.0, 22.0, 22.0), clip, symbol, 19.0, pal.label_secondary)
     let text_w = hex_dsp.f32_max(area.w - DS_SPACE_5 * 2.0, 0.0)
     push_text(mut fb, mut tb, ui.Rect.new(area.x + DS_SPACE_5, cy, text_w, 20.0), clip, headline, DS_FONT_EMPTY, ui.FACE_SEMIBOLD, TEXT_ALIGN_CENTER, pal.label_primary)
     push_text(mut fb, mut tb, ui.Rect.new(area.x + DS_SPACE_5, cy + DS_SPACE_6, text_w, 16.0), clip, detail, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_secondary)

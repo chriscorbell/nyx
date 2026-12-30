@@ -1,6 +1,6 @@
 // Geist for the windows Nyx draws without Blood: the Mac's meeting capsule, and the Paste Last lists on the Mac and on
 // Windows. The colors, sizes and corners are those of src/theme.blood and src/design_system.blood;
-// src/geist_tests.blood fails when they differ. The fonts are the files in resources/icons/geist.
+// src/geist_tests.blood fails when they differ. The fonts are the files in resources/icons/geist and resources/icons/lucide.
 #ifndef NYX_GEIST_HOST_H
 #define NYX_GEIST_HOST_H
 
@@ -45,6 +45,23 @@ static const uint32_t GEIST_RGB[GEIST_COLORS][2] = {
 #define GEIST_PT_SUB 13
 #define GEIST_PT_CAPTION 12
 
+// The icons these windows have: characters of Nyx-Icons.ttf, under the names of src/icon_table.blood.
+#define GEIST_ICON_ARROW_OUT 0xE008 // arrow.up.right
+#define GEIST_ICON_OPEN 0xE009 // arrow.up.right.square
+#define GEIST_ICON_CHECK 0xE00E // checkmark
+#define GEIST_ICON_COPY 0xE018 // doc.on.doc
+#define GEIST_ICON_GLOBE 0xE01F // globe
+#define GEIST_ICON_SEARCH 0xE024 // magnifyingglass
+#define GEIST_ICON_MIC 0xE026 // mic
+#define GEIST_ICON_MIC_OFF 0xE027 // mic.slash
+#define GEIST_ICON_PAUSE 0xE029 // pause.fill
+#define GEIST_ICON_PLAY 0xE02C // play.fill
+#define GEIST_ICON_STOP 0xE038 // stop.fill
+#define GEIST_ICON_TERMINAL 0xE03A // terminal
+#define GEIST_ICON_QUOTE 0xE03E // text.quote
+#define GEIST_ICON_CLOSE 0xE044 // xmark
+#define GEIST_ICON_CLEAR 0xE046 // xmark.circle.fill
+
 // One color `t` of the way from `a` to `b`, 0 to 255.
 static inline uint32_t geist_mix(uint32_t a, uint32_t b, uint32_t t) {
     uint32_t out = 0;
@@ -68,25 +85,58 @@ static inline NSColor *geist_rgb(uint32_t hex, CGFloat a) {
 }
 static inline NSColor *geist_color(GeistColor c, BOOL dark) { return geist_rgb(GEIST_RGB[c][dark ? 1 : 0], 1.0); }
 
+// The font in `file` under the icons folder at `size`, or nil when it is missing.
+static inline NSFont *geist_file(NSString *file, CGFloat size) {
+    // The app's own folder first, then a source checkout's.
+    for (NSString *dir in @[ NSBundle.mainBundle.resourcePath ?: @"", @"resources" ]) {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/icons/%@.ttf", dir, file]];
+        NSArray *found = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url));
+        if (found.count) return CFBridgingRelease(CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)found[0], size, NULL));
+    }
+    return nil;
+}
 // Geist at `size`, or the system font when its file is missing. `tabular` has digits of equal width, for a clock.
 static inline NSFont *geist_font(CGFloat size, NSFontWeight weight, BOOL tabular) {
     static NSCache<NSString *, NSFont *> *fonts;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ fonts = [[NSCache alloc] init]; });
-    NSString *file = tabular ? @"Geist-Tabular" : (weight >= NSFontWeightSemibold ? @"Geist-SemiBold" : (weight >= NSFontWeightMedium ? @"Geist-Medium" : @"Geist-Regular"));
+    NSString *file = tabular ? @"geist/Geist-Tabular" : (weight >= NSFontWeightSemibold ? @"geist/Geist-SemiBold" : (weight >= NSFontWeightMedium ? @"geist/Geist-Medium" : @"geist/Geist-Regular"));
     NSString *key = [NSString stringWithFormat:@"%@/%.2f", file, size];
     NSFont *hit = [fonts objectForKey:key];
     if (hit) return hit;
-    // The app's own folder first, then a source checkout's.
-    for (NSString *dir in @[ NSBundle.mainBundle.resourcePath ?: @"", @"resources" ]) {
-        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/icons/geist/%@.ttf", dir, file]];
-        NSArray *found = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url));
-        if (found.count) hit = CFBridgingRelease(CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)found[0], size, NULL));
-        if (hit) break;
-    }
-    if (!hit) hit = tabular ? [NSFont monospacedDigitSystemFontOfSize:size weight:weight] : [NSFont systemFontOfSize:size weight:weight];
+    hit = geist_file(file, size) ?: (tabular ? [NSFont monospacedDigitSystemFontOfSize:size weight:weight] : [NSFont systemFontOfSize:size weight:weight]);
     [fonts setObject:hit forKey:key];
     return hit;
+}
+
+// Whether y runs down in `ctx`. A live view has an identity CTM even when it is flipped: AppKit notes the flip on the
+// NSGraphicsContext. A bitmap has no such context, and carries the flip in its CTM.
+static inline bool geist_y_down(CGContextRef ctx) {
+    NSGraphicsContext *gc = NSGraphicsContext.currentContext;
+    if (gc && gc.CGContext == ctx) return gc.isFlipped;
+    CGAffineTransform t = CGContextGetCTM(ctx);
+    return t.a * t.d - t.b * t.c < 0.0;
+}
+// Draws one of the icons above with sides of `side` in the middle of `box`, the right way up whichever way y runs.
+static inline void geist_draw_icon(CGContextRef ctx, UniChar icon, CGFloat side, NSRect box, NSColor *c) {
+    static NSCache<NSNumber *, NSFont *> *fonts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ fonts = [[NSCache alloc] init]; });
+    NSFont *font = [fonts objectForKey:@(side)];
+    if (!font) {
+        if (!(font = geist_file(@"lucide/Nyx-Icons", side))) return;
+        [fonts setObject:font forKey:@(side)];
+    }
+    CGGlyph glyph = 0;
+    if (!CTFontGetGlyphsForCharacters((__bridge CTFontRef)font, &icon, &glyph, 1)) return;
+    bool down = geist_y_down(ctx);
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, NSMidX(box) - side * 0.5, NSMidY(box) + (down ? side : -side) * 0.5); // the lower left corner
+    if (down) CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    CGContextSetFillColorWithColor(ctx, c.CGColor);
+    CTFontDrawGlyphs((__bridge CTFontRef)font, &glyph, &CGPointZero, 1, ctx);
+    CGContextRestoreGState(ctx);
 }
 #endif
 

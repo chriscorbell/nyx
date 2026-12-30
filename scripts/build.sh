@@ -567,7 +567,7 @@ if [ "$HOST_OS" = "Linux" ]; then
     cp -R "$ROOT/resources/sounds" "$LIN_RES/sounds"
   fi
   cp -f "$ROOT/pkg/ui/linux/shaders.wgsl.inc" "$LIN_RES/shaders/shaders.wgsl.inc"
-  cp -f "$ROOT/shaders/hex_hud.wgsl" "$ROOT/shaders/keycap.wgsl" "$ROOT/shaders/app_icon.wgsl" "$LIN_RES/shaders/"
+  cp -f "$ROOT/shaders/hex_hud.wgsl" "$ROOT/shaders/app_icon.wgsl" "$LIN_RES/shaders/"
   cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$LIN_RES/"
   if [ -n "$VERSION_OVERRIDE" ]; then
     printf '%s\n' "$VERSION_OVERRIDE" > "$LIN_RES/VERSION"
@@ -696,7 +696,7 @@ if hex_is_windows; then
   fi
   cp -f "$ROOT/resources/windows/"*.ico "$STAGE_DIR/resources/windows/"
   cp -f "$ROOT/pkg/ui/win/shaders.hlsl" "$STAGE_DIR/resources/shaders/shaders.hlsl"
-  cp -f "$ROOT/shaders/hex_hud.hlsl" "$ROOT/shaders/keycap.hlsl" "$ROOT/shaders/app_icon.hlsl" "$STAGE_DIR/resources/shaders/"
+  cp -f "$ROOT/shaders/hex_hud.hlsl" "$ROOT/shaders/app_icon.hlsl" "$STAGE_DIR/resources/shaders/"
   cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE_DIR/resources/"
   stage_update_files "$STAGE_DIR/resources"
 
@@ -747,7 +747,7 @@ if [ "$HOST_OS" = "Darwin" ]; then
 fi
 
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Frameworks"
-cp "$ROOT/shaders/hex_hud.metal" "$ROOT/shaders/keycap.metal" "$ROOT/shaders/app_icon.metal" "$ROOT/pkg/ui/mac/"{ui_types,shaders}.metal.inc "$APP_DIR/Contents/Resources/"
+cp "$ROOT/shaders/hex_hud.metal" "$ROOT/shaders/app_icon.metal" "$ROOT/pkg/ui/mac/"{ui_types,shaders}.metal.inc "$APP_DIR/Contents/Resources/"
 if [ -d "$ROOT/libs/hex_host/vendor/transcribe/metallib" ]; then
   for mtl in "$ROOT/libs/hex_host/vendor/transcribe/metallib/"*.metallib; do
     [ -f "$mtl" ] || continue

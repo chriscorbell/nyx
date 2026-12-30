@@ -124,8 +124,8 @@ static void test_glass_helpers(void) {
 
     HgGfx g = { 0 }; HgSurface s = { 0 };
     CHECK(hg_gfx_ensure(&g));
-    CHECK(g.ui_font && g.icon_font);
-    CHECK(hg_has_font(g.geist, L"Geist"));
+    CHECK(g.ui_font);
+    CHECK(hg_has_font(g.geist, L"Geist") && hg_has_font(g.geist, L"Nyx Icons"));
     CHECK(!hg_surf_ensure(&s, 0, 10) && !hg_surf_ensure(&s, 9000, 10));
     CHECK(hg_surf_ensure(&s, 120, 60));
     CHECK(hg_gfx_begin(&g, &s, 96.0f));

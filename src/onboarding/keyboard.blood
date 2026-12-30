@@ -67,6 +67,16 @@ priv const ONB_CAPS: [OnbCap; 63] = [
     OnbCap { id: KEY_UP, units: 1.0, legend: "▲" }, OnbCap { id: 17u8, units: 1.0, legend: "→" },
 ]
 
+/// Number of characters (UTF-8 lead bytes) in `s`.
+@budget(max_heap_allocs: 0)
+priv fn glyph_count(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if (s.byte(i) & 0xC0u8) != 0x80u8 { n += 1 }
+    }
+    n
+}
+
 /// Platform-aware bottom-row layout for the drawn onboarding deck: Windows and Linux place
 /// `Ctrl | Fn | Win/Super | Alt | Space | Alt | Win/Super` (14.5 units total, keeping every key ID
 /// 1:1 with `onb_deck_keys` so `Left Alt` sits directly beside Space). macOS stays unchanged.

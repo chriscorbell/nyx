@@ -50,14 +50,13 @@ test "companion image_fs splice keeps rounded clips" {
         let types = hud_msl_text("pkg/ui/mac/ui_types.metal.inc") ?? ""
         let base = hud_msl_text("pkg/ui/mac/shaders.metal.inc") ?? ""
         let hud = hud_msl_text("shaders/hex_hud.metal") ?? ""
-        let keys = hud_msl_text("shaders/keycap.metal") ?? ""
         let icons = hud_msl_text("shaders/app_icon.metal") ?? ""
-        assert types.len() > 0 && base.len() > 0 && hud.contains("QuadFOut hex_hud(") && keys.len() > 0 && icons.len() > 0
+        assert types.len() > 0 && base.len() > 0 && hud.contains("QuadFOut hex_hud(") && icons.len() > 0
         let spliced = splice_hud_msl(base, hud, msl_clip_rect_abi(types, base)) ?? ""
         assert spliced.contains("QuadFOut hex_hud(") && spliced.contains("vertex StrokeVOut stroke_vs(")
         assert spliced.contains("fragment float4 color_glyph_fs(") && spliced.contains("float2 cell_max = in.size + ceil(in.frac);")
-        let lib = splice_companion_msl(spliced, keys, icons) ?? ""
-        assert lib.contains("hex_keycap(") && lib.contains("hex_mark_small(")
+        let lib = splice_companion_msl(spliced, icons) ?? ""
+        assert lib.contains("hex_mark_small(")
         for ep in ["quad_vs(", "quad_fs(", "tri_vs(", "tri_fs(", "glyph_vs(", "glyph_fs(", "color_glyph_fs(", "icon_fs(", "stroke_vs(", "stroke_fs(", "image_vs(", "image_fs(", "vs_fullscreen(", "fs_blur(", "vs_frosted(", "fs_frosted("] {
             assert spliced.contains(ep) && lib.contains(ep)
         }
@@ -72,7 +71,7 @@ test "companion image_fs splice keeps rounded clips" {
         assert gate > 0 && thumb > gate && sample_at > thumb
         assert splice_icon_image_fs("fragment float4 image_fs() {}") is .None
         assert splice_icon_image_fs("fragment float4 image_fs() {\n}\nvoid f() { float4 c = tex.sample(s, in.uv); }") is .None
-        assert splice_companion_msl("fragment float4 image_fs() {}", keys, icons) is .None
+        assert splice_companion_msl("fragment float4 image_fs() {}", icons) is .None
     }
 }
 
@@ -155,17 +154,12 @@ priv fn w4_write_str(path: str, text: str) -> bool needs { std.sys.Fs } {
 
 test "HUD shader reload rejects raw fragments and companion loader prefers in-tree dev shaders" {
     assert hs_is_companion_fragment_path("app_icon.metal")
-    assert hs_is_companion_fragment_path("keycap.metal")
     assert hs_is_companion_fragment_path("/repo/shaders/app_icon.metal")
-    assert hs_is_companion_fragment_path("/repo/shaders/keycap.metal")
     assert !hs_is_companion_fragment_path("/repo/shaders/hex_hud.metal")
     assert !hs_is_companion_fragment_path("/repo/shaders/custom_app_icon.metal")
     assert hs_is_companion_fragment_path("app_icon.hlsl")
-    assert hs_is_companion_fragment_path("keycap.hlsl")
     assert hs_is_companion_fragment_path("C:\\repo\\shaders\\app_icon.hlsl")
-    assert hs_is_companion_fragment_path("/repo/shaders/keycap.hlsl")
     assert !hs_is_companion_fragment_path("C:\\repo\\shaders\\hex_hud.hlsl")
-    assert !hs_is_companion_fragment_path("C:\\repo\\shaders\\custom_keycap.hlsl")
 
     assert hs_dev_shader_dir("") == "shaders"
     assert hs_dev_shader_dir("/Applications/Nyx.app/Contents/Resources") == "/Applications/Nyx.app/Contents/Resources"
@@ -177,7 +171,6 @@ test "HUD shader reload rejects raw fragments and companion loader prefers in-tr
 
     provide { std.sys.Host } {
         assert hs_build_hud_library_msl("shaders/app_icon.metal", "") is .None
-        assert hs_build_hud_library_msl("shaders/keycap.metal", "") is .None
         assert hs_build_hud_library_msl("pkg/ui/mac/shaders.metal.inc", "") is .None
 
         let .Some(spliced) = hs_build_hud_library_msl("shaders/hex_hud.metal", "") else {
@@ -190,7 +183,7 @@ test "HUD shader reload rejects raw fragments and companion loader prefers in-tr
             assert false
             return
         }
-        assert comp_cwd.contains("hex_keycap(") && comp_cwd.contains("hex_mark_small(")
+        assert comp_cwd.contains("hex_mark_small(")
 
         let tmp = std.r#test.TempDir.with_prefix("bh-test-hud-shaders-f2-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -213,11 +206,11 @@ test "HUD shader reload rejects raw fragments and companion loader prefers in-tr
         assert w4_write_str(renamed_frag, hud_msl_text("shaders/app_icon.metal") ?? "")
         assert hs_build_hud_library_msl(renamed_frag, "") is .None
 
-        assert w4_write_str("${res}/keycap.metal", "STALE_KEYS")
         assert w4_write_str("${res}/app_icon.metal", "STALE_ICON")
-        assert w4_write_str("${shdir}/keycap.metal", "LIVE_KEYS")
+        assert w4_write_str("${res}/hex_hud.metal", "STALE_HUD")
+        assert w4_write_str("${shdir}/hex_hud.metal", "LIVE_HUD")
         let dev_dir = hs_dev_shader_dir(res)
-        assert hs_read_companion_fragment(dev_dir, res, "keycap.metal") == .Some("LIVE_KEYS")
+        assert hs_read_companion_fragment(dev_dir, res, "hex_hud.metal") == .Some("LIVE_HUD")
         assert hs_read_companion_fragment(dev_dir, res, "app_icon.metal") == .Some("STALE_ICON")
     }
 }
@@ -259,7 +252,6 @@ test "hs_build_companion_library returns None instead of raw_base when HUD splic
         let res = tmp.path()
         let base_no_glyph = "fragment QuadFOut quad_fs() { if (q.kind == 1u) {} }\nfragment float4 image_fs() {\n    float4 c = tex.sample(s, in.uv);\n}\n"
         let hud_with_glyph = "QuadFOut hex_hud() {}\n// === HEX_GLYPH_EXTENSION ===\nvertex GlyphVOut glyph_vs() {}\n"
-        assert w4_write_str("${res}/keycap.metal", "// keys\n")
         assert w4_write_str("${res}/app_icon.metal", "// icons\n")
         assert w4_write_str("${res}/ui_types.metal.inc", "struct QuadInst {};\n")
         assert w4_write_str("${res}/shaders.metal.inc", base_no_glyph)
@@ -271,13 +263,12 @@ test "hs_build_companion_library returns None instead of raw_base when HUD splic
             assert false
             return
         }
-        assert built.contains("QuadFOut hex_hud(") && built.contains("hex_keycap(") && built.contains("hex_mark_small(")
+        assert built.contains("QuadFOut hex_hud(") && built.contains("hex_mark_small(")
     }
 }
 
 test "HLSL shader splice keeps uniform ddx/ddy, rounded clips, and rejects bad anchors" {
     assert hs_is_companion_fragment_path("app_icon.hlsl")
-    assert hs_is_companion_fragment_path("shaders\\keycap.hlsl")
     assert !hs_is_companion_fragment_path("shaders\\hex_hud.hlsl")
     assert !hs_is_complete_hud_hlsl("struct QuadInst {};\nfloat4 quad_fs() {}\n")
     assert hs_is_complete_hud_hlsl("struct QuadInst {};\nfloat4 hex_hud() {}\nfloat4 quad_fs() {}\n")
@@ -290,7 +281,7 @@ test "HLSL shader splice keeps uniform ddx/ddy, rounded clips, and rejects bad a
     assert hud_out.contains("return hex_hud(q, p, half_sz, d, aa, fill_cov * clip_cov, inp.pos.xy);")
     assert splice_hud_hlsl("float4 quad_fs() { if (q.kind == 1u) {} }\n", hud_stub) is .None
 
-    let comp_out = splice_companion_hlsl(hud_out, "// keys\n", "// icons\n") ?? ""
+    let comp_out = splice_companion_hlsl(hud_out, "// icons\n") ?? ""
     let at: u64 = try { comp_out.find("float4 image_fs(")? } catch { NotFound => 0 }
     assert at > 0
     let img = comp_out[at..comp_out.len()]
@@ -301,7 +292,6 @@ test "HLSL shader splice keeps uniform ddx/ddy, rounded clips, and rejects bad a
     let samp: u64 = try { img.find("float4 c = image_tex.SampleLevel(image_samp, inp.uv, 0.0);")? } catch { NotFound => 0 }
     assert dx_at > 0 && gate > dx_at && thumb > gate && samp > thumb
     assert comp_out.contains("if ((m.flags & 128u) != 0u)")
-    assert comp_out.contains("if (q.kind == 11u) return hex_keycap(q, p, 1.0f / max(1.0f, scale)) * clip_cov;")
 
     let guide_out = splice_guide_hlsl(comp_out, "float4 hex_halo() {}\nfloat4 hex_burn() {}\n") ?? ""
     assert guide_out.contains("if (q.kind == 13u) return hex_halo(q, p, half_sz, inp.pos.xy, clip_cov);")
@@ -309,13 +299,12 @@ test "HLSL shader splice keeps uniform ddx/ddy, rounded clips, and rejects bad a
     assert splice_guide_hlsl(comp_out, "") is .None
     assert splice_icon_image_fs_hlsl("float4 image_fs() {}") is .None
     assert splice_icon_image_fs_hlsl("float4 image_fs() {\n}\nvoid f() { float4 c = image_tex.SampleLevel(image_samp, inp.uv, 0.0); }") is .None
-    assert splice_companion_hlsl("float4 image_fs() {}", "// k", "// i") is .None
+    assert splice_companion_hlsl("float4 image_fs() {}", "// i") is .None
 }
 
 test "HLSL shader builders splice real pkg/ui/win shaders and support staged resources" {
     provide { std.sys.Host } {
         assert hs_build_hud_library_hlsl("shaders/app_icon.hlsl", "") is .None
-        assert hs_build_hud_library_hlsl("shaders/keycap.hlsl", "") is .None
         assert hs_build_hud_library_hlsl("pkg/ui/win/shaders.hlsl", "") is .None
 
         let .Some(hud_lib) = hs_build_hud_library_hlsl("shaders/hex_hud.hlsl", "") else {
@@ -331,7 +320,7 @@ test "HLSL shader builders splice real pkg/ui/win shaders and support staged res
             assert false
             return
         }
-        assert comp_lib.contains("float4 hex_hud(") && comp_lib.contains("float4 hex_keycap(")
+        assert comp_lib.contains("float4 hex_hud(")
         assert comp_lib.contains("float4 hex_mark_sample(") && comp_lib.contains("float4 hex_mark_small(")
         assert comp_lib.contains("float4 hex_halo(") && comp_lib.contains("float4 hex_burn(")
         for ep in ["quad_vs(", "quad_fs(", "vibrancy_fs(", "tri_vs(", "tri_fs(", "glyph_vs(", "glyph_fs(", "stroke_vs(", "stroke_fs(", "image_vs(", "image_fs("] {
@@ -353,7 +342,6 @@ test "HLSL shader builders splice real pkg/ui/win shaders and support staged res
         let hud_with_glyph = "float4 hex_hud() {}\n// === HEX_GLYPH_EXTENSION ===\nGlyphVOut glyph_vs() {}\n"
         assert w4_write_str("${sh}/base.hlsl", base_no_glyph)
         assert w4_write_str("${sh}/hex_hud.hlsl", hud_with_glyph)
-        assert w4_write_str("${sh}/keycap.hlsl", "// keys\n")
         assert w4_write_str("${sh}/app_icon.hlsl", "// icons\n")
         // Rejects broken HUD splice instead of silently returning raw_base.
         assert hs_build_companion_library_hlsl(res) is .None
@@ -363,7 +351,7 @@ test "HLSL shader builders splice real pkg/ui/win shaders and support staged res
             assert false
             return
         }
-        assert staged.contains("float4 hex_hud(") && staged.contains("hex_keycap(") && staged.contains("hex_mark_small(")
+        assert staged.contains("float4 hex_hud(") && staged.contains("hex_mark_small(")
         let pre = "${res}/prespliced.hlsl"
         assert w4_write_str(pre, hud_lib)
         assert hs_build_hud_library_hlsl(pre, "") == .Some(hud_lib)
@@ -469,31 +457,22 @@ test "HUD pill controls and live caption skip QUAD_INSET_GLASS when shaders are 
     for _ in 0..60 { let _ = c.step(1.0 / 120.0, pill, false, .Hold, c.glass.x + 12.0, 89.0) }
     assert c.reveal.x > 0.9 && c.tilt.x > 0.1
 
-    // Linux lacks native symbols: "xmark" + "lock.fill" emit 1 QUAD_RECT (lock body) and 5 strokes.
-    let native_sym = has_native_symbols()
-    let icon_quads: u64 = if native_sym { 0 } else { 1 }
-    let want_icons: u64 = if native_sym { 2 } else { 0 }
-    let want_strokes: u64 = if native_sym { 0 } else { 5 }
-
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
     draw_hud_pill_controls(mut fb, mut tb, c, full, pal, false, false)
-    assert fb.quads.len() == icon_quads && fb.icons.len() == want_icons && fb.strokes.len() == want_strokes
-    if !native_sym { assert fb.quads[0].kind == ui.engine.QUAD_RECT }
+    assert fb.quads.is_empty() && fb.runs.len() == 2
 
     fb.clear()
     tb.clear()
     draw_hud_pill_controls(mut fb, mut tb, c, full, pal, false, true)
-    assert fb.quads.len() == 1 + icon_quads && fb.quads[0].kind == QUAD_INSET_GLASS
+    assert fb.quads.len() == 1 && fb.quads[0].kind == QUAD_INSET_GLASS
     assert std.simd.f16x4.to_array(fb.quads[0].shadow)[2].to_f32() == GLASS_ACTIONS.to_f32()
-    assert fb.icons.len() == want_icons && fb.strokes.len() == want_strokes
-    if !native_sym { assert fb.quads[1].kind == ui.engine.QUAD_RECT }
+    assert fb.runs.len() == 2
 
     fb.clear()
     tb.clear()
     draw_hud_pill_controls(mut fb, mut tb, c, full, pal, true, true)
-    assert fb.quads.len() == icon_quads && fb.icons.len() == want_icons && fb.strokes.len() == want_strokes
-    if !native_sym { assert fb.quads[0].kind == ui.engine.QUAD_RECT }
+    assert fb.quads.is_empty() && fb.runs.len() == 2
 
     let cap = LiveCaptionState.new()
     cap.set_text_approx("hello world")

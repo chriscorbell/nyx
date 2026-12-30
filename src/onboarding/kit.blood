@@ -206,11 +206,17 @@ priv fn onb_text_in(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint
         linear_to_srgb_u8(ink.b),
         alpha_to_u8(ink.a),
     )
-    fb.runs.push(ui.engine.TextRun {
+    fb.runs.push(p.layered(run))
+}
+
+/// `run` cut to the paint's clip and put on its layer.
+@budget(max_heap_allocs: 0)
+pub fn OnbPaint.layered(p: OnbPaint, run: ui.engine.TextRun) -> ui.engine.TextRun {
+    ui.engine.TextRun {
         align: run.align | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
         clip: std.simd.f32x4.from_array([std.f32.from_bits(p.clip), std.f32.from_bits(p.band), 0.0, 0.0])
         ..run
-    })
+    }
 }
 
 /// One left-aligned line of `text` with the top of its line box at `y`.

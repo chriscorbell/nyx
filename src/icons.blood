@@ -1,0 +1,162 @@
+/// The icons in every window, and a small pen for the marks that aren't icons.
+///
+/// The icons are Lucide's, in one font that ships with Nyx, so they look the same on every system.
+/// Views ask for them by the names Hex used, which are Apple's. `scripts/icon-font.py` cuts the font
+/// and writes `icon_table.blood`.
+namespace hex
+
+/// The slot of the icon font, after Geist's own.
+priv const ICON_FACE: u8 = GEIST_FACE + GEIST_FILES.len().to_u8()
+priv const ICON_FILE: str = "Nyx-Icons"
+
+/// The character `name` has in the icon font.
+@budget(max_heap_allocs: 0)
+priv fn icon_code(name: str) -> Option<u32> {
+    for i in 0..ICON_TABLE.len() {
+        if ICON_TABLE[i].0 == name { return .Some(ICON_TABLE[i].1) }
+    }
+    .None
+}
+
+/// The run that draws `name` with sides of `side` in the middle of `rect`, or nothing for a name the
+/// font doesn't hold.
+priv fn icon_run(mut tb: Vec<u8>, rect: ui.Rect, clip: ui.Rect, name: str, side: f32, col: ui.Color) -> Option<ui.engine.TextRun> {
+    let code = icon_code(name) ?? return .None
+    let off = tb.len().to_u32()
+    tb.push(0xE0u8 | (code >> 12).to_u8())
+    tb.push(0x80u8 | ((code >> 6) & 0x3F).to_u8())
+    tb.push(0x80u8 | (code & 0x3F).to_u8())
+    // A run is cut to its own rect, and past 2.2 em the host sets a paragraph from the top.
+    let box = ui.Rect.new(rect.x + rect.w * 0.5 - side, rect.y + rect.h * 0.5 - side, side * 2.0, side * 2.0)
+    .Some(ui.engine.text_run(
+        box,
+        clip,
+        off,
+        3,
+        side,
+        ICON_FACE,
+        TEXT_ALIGN_CENTER,
+        linear_to_srgb_u8(col.r),
+        linear_to_srgb_u8(col.g),
+        linear_to_srgb_u8(col.b),
+        alpha_to_u8(col.a),
+    ))
+}
+
+/// Draws the icon `name` in the middle of `rect`, about as large as text of `size_pt` beside it needs.
+priv fn push_symbol(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, rect: ui.Rect, clip: ui.Rect, name: str, size_pt: f32, col: ui.Color) {
+    if col.a <= 0.004 { return }
+    let side = min_f32(min_f32(rect.w, rect.h), std.f32.floor(size_pt * 1.2 + 0.5))
+    if icon_run(mut tb, rect, clip, name, side, col) is .Some(run) { fb.runs.push(run) }
+}
+
+// --- Pen -------------------------------------------------------------------------------------
+
+/// Draws on a grid of 16 units with its corner at (`ox`, `oy`) and units of `u` points.
+@derive(Copy)
+priv struct IconPen {
+    ox: f32
+    oy: f32
+    u: f32
+    sw: f32
+    clip: ui.Rect
+    clip_ix: u32
+    ink: ui.Color
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ic_unclipped(c: ui.Rect) -> bool {
+    c.x == 0.0 && c.y == 0.0 && c.w == 0.0 && c.h == 0.0
+}
+
+/// Interns `clip` into `fb.clips`, reusing the trailing slot when consecutive icons share a clip.
+/// Returns `ui.engine.MAX_CLIPS` (fail closed) if the clip table is full.
+priv fn ic_clip_slot(mut fb: ui.engine.FrameBuffers, clip: ui.Rect) -> u32 {
+    if ic_unclipped(clip) { return ui.engine.NO_CLIP }
+    let n = fb.clips.len()
+    if n > 0 {
+        let prev = fb.clips[n - 1]
+        let r = std.simd.f32x4.to_array(prev.rect)
+        let rad = std.simd.f32x4.to_array(prev.radii)
+        let same_r = r[0] == clip.x && r[1] == clip.y && r[2] == clip.w && r[3] == clip.h
+        let flat = rad[0] == 0.0 && rad[1] == 0.0 && rad[2] == 0.0 && rad[3] == 0.0
+        if same_r && flat { return (n - 1).to_u32() }
+    }
+    if n >= ui.engine.MAX_CLIPS { return ui.engine.MAX_CLIPS.to_u32() }
+    fb.clips.push(ui.engine.clip_rect(clip))
+    n.to_u32()
+}
+
+priv fn ic_line(mut fb: ui.engine.FrameBuffers, p: IconPen, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let ax = p.ox + x0 * p.u
+    let ay = p.oy + y0 * p.u
+    let bx = p.ox + x1 * p.u
+    let by = p.oy + y1 * p.u
+    let len = std.f32.hypot(bx - ax, by - ay)
+    fb.strokes.push(ui.engine.stroke_inst(
+        ax, ay, (ax + bx) * 0.5, (ay + by) * 0.5, bx, by,
+        p.sw * 0.5, len, 0.0, 1.0, 0.0, 0.0,
+        0u32, ui.engine.STROKE_LINE, ui.CAP_ROUND, p.ink, 1.0, p.clip_ix,
+    ))
+}
+
+priv fn ic_poly(mut fb: ui.engine.FrameBuffers, p: IconPen, pts: [(f32, f32)], closed: bool) {
+    let n = pts.len()
+    if n < 2 { return }
+    for i in 0..(n - 1) {
+        ic_line(mut fb, p, pts[i].0, pts[i].1, pts[i + 1].0, pts[i + 1].1)
+    }
+    if closed {
+        ic_line(mut fb, p, pts[n - 1].0, pts[n - 1].1, pts[0].0, pts[0].1)
+    }
+}
+
+priv fn ic_curve(mut fb: ui.engine.FrameBuffers, p: IconPen, x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32) {
+    let ax = p.ox + x0 * p.u
+    let ay = p.oy + y0 * p.u
+    let mx = p.ox + cx * p.u
+    let my = p.oy + cy * p.u
+    let bx = p.ox + x1 * p.u
+    let by = p.oy + y1 * p.u
+    let len = std.f32.hypot(mx - ax, my - ay) + std.f32.hypot(bx - mx, by - my)
+    fb.strokes.push(ui.engine.stroke_inst(
+        ax, ay, mx, my, bx, by,
+        p.sw * 0.5, len, 0.0, 1.0, 0.0, 0.0,
+        0u32, ui.engine.STROKE_BEZIER, ui.CAP_ROUND, p.ink, 1.0, p.clip_ix,
+    ))
+}
+
+priv fn ic_arc(mut fb: ui.engine.FrameBuffers, p: IconPen, cx: f32, cy: f32, r: f32, a0: f32, sweep: f32) {
+    let rad = r * p.u
+    let len = std.f32.abs(sweep) * rad
+    fb.strokes.push(ui.engine.stroke_inst(
+        p.ox + cx * p.u, p.oy + cy * p.u, a0, a0 + sweep, rad, 0.0,
+        p.sw * 0.5, len, 0.0, 1.0, 0.0, 0.0,
+        0u32, ui.engine.STROKE_ARC, ui.CAP_ROUND, p.ink, 1.0, p.clip_ix,
+    ))
+}
+
+/// Stroked rounded rect whose border centerline sits on `(x, y, w, h)` in the 16x16 grid.
+priv fn ic_box(mut fb: ui.engine.FrameBuffers, p: IconPen, x: f32, y: f32, w: f32, h: f32, rad: f32) {
+    let hw = p.sw * 0.5
+    let r = ui.Rect.new(p.ox + x * p.u - hw, p.oy + y * p.u - hw, w * p.u + p.sw, h * p.u + p.sw)
+    fb.quads.push(ui.engine.quad(r, p.clip, ui.engine.QUAD_RECT, 0u32, rad * p.u + hw, p.sw, ui.Color.clear(), p.ink, 0.0, 0.0, 0.0, 1.0))
+}
+
+priv fn ic_fill(mut fb: ui.engine.FrameBuffers, p: IconPen, x: f32, y: f32, w: f32, h: f32, rad: f32) {
+    let r = ui.Rect.new(p.ox + x * p.u, p.oy + y * p.u, w * p.u, h * p.u)
+    fb.quads.push(ui.engine.quad(r, p.clip, ui.engine.QUAD_RECT, 0u32, rad * p.u, 0.0, p.ink, ui.Color.clear(), 0.0, 0.0, 0.0, 1.0))
+}
+
+priv fn ic_disc(mut fb: ui.engine.FrameBuffers, p: IconPen, cx: f32, cy: f32, r: f32) {
+    ic_fill(mut fb, p, cx - r, cy - r, r * 2.0, r * 2.0, r)
+}
+
+priv fn ic_tri(mut fb: ui.engine.FrameBuffers, p: IconPen, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, alpha_mul: f32) {
+    fb.tris.push(ui.engine.tri_solid(
+        p.ox + ax * p.u, p.oy + ay * p.u,
+        p.ox + bx * p.u, p.oy + by * p.u,
+        p.ox + cx * p.u, p.oy + cy * p.u,
+        p.ink, alpha_mul, p.clip_ix, 0u32,
+    ))
+}

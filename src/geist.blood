@@ -49,6 +49,7 @@ pub fn GeistFonts.load(mut g: GeistFonts, mut sh: ui.Window, resources: str) nee
                 break
             }
         }
+        if g.ready { g.ready = sh.font(ICON_FACE, "${dir}/icons/lucide/${ICON_FILE}.ttf", 0) }
     }
 }
 
@@ -64,7 +65,13 @@ pub fn GeistFonts.face(g: GeistFonts, face: u8) -> u8 {
 
 /// Sets a finished frame in Geist.
 priv fn geist_set_faces(mut fb: ui.engine.FrameBuffers, g: GeistFonts) {
-    if !g.ready { return }
+    if !g.ready {
+        // The system has no icons at these characters, only boxes.
+        for i in 0..fb.runs.len() {
+            if fb.runs[i].face == ICON_FACE { fb.runs[i].rgba[3] = 0 }
+        }
+        return
+    }
     for i in 0..fb.runs.len() { fb.runs[i].face = g.face(fb.runs[i].face) }
 }
 

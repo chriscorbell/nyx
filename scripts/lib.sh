@@ -64,9 +64,8 @@ verify_entitlements() {
 # Canonical Metal shader watch list in reload-precedence order (shared by dev.sh and tools/hot_dev).
 # `hex_hud.metal` is spliced in-memory by `reload_hud_shader` and also reloads the companion,
 # so it supersedes companion-only fragments when multiple shaders change together.
-# `app_icon.metal` and `keycap.metal` are companion-only fragments; concurrent companion edits
-# coalesce to the highest-precedence match.
-HEX_WATCHED_SHADERS=("shaders/hex_hud.metal" "shaders/app_icon.metal" "shaders/keycap.metal")
+# `app_icon.metal` is a companion-only fragment.
+HEX_WATCHED_SHADERS=("shaders/hex_hud.metal" "shaders/app_icon.metal")
 
 hex_shader_reload_kind() {
   local norm="$1"

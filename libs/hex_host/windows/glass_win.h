@@ -111,7 +111,7 @@ enum { HG_VA_TOP = 0, HG_VA_BOTTOM = 1, HG_VA_CENTER = 2 };
 enum { HG_TF_WRAP = 1, HG_TF_ELLIPSIS = 2, HG_TF_ICON = 8, HG_TF_CLIP = 16 };
 
 // ---- Shared D2D1/DWrite context & 32bpp premultiplied DIBSection surface ----
-typedef struct { HgCom *d2d, *dw, *rt, *brush, *round_stroke, *geist; const wchar_t *ui_font, *icon_font; bool in_draw; } HgGfx;
+typedef struct { HgCom *d2d, *dw, *rt, *brush, *round_stroke, *geist; const wchar_t *ui_font; bool in_draw; } HgGfx;
 typedef struct { HDC dc; HBITMAP bmp, old_bmp; uint8_t *bits; int w, h; } HgSurface;
 
 static inline bool hg_has_font(HgCom *fc, const wchar_t *name) {
@@ -122,14 +122,16 @@ static inline HgCom *hg_query(HgCom *o, const GUID *iid) {
     HgCom *out = NULL;
     return o && SUCCEEDED(HG_CALL(o, 0, HRESULT, (HgCom *, const GUID *, void **))(o, iid, (void **)&out)) ? out : NULL;
 }
-// Geist, from the files next to the app, or NULL when one is missing. DirectWrite makes one family of the files.
+// Geist and the icons, from the files next to the app, or NULL when one is missing. DirectWrite makes one family of the
+// Geist files.
 static inline HgCom *hg_geist_fonts(HgCom *dw) {
-    static const wchar_t *const files[] = { L"icons\\geist\\Geist-Regular.ttf", L"icons\\geist\\Geist-Medium.ttf", L"icons\\geist\\Geist-SemiBold.ttf" };
+    static const wchar_t *const files[] = { L"icons\\geist\\Geist-Regular.ttf", L"icons\\geist\\Geist-Medium.ttf", L"icons\\geist\\Geist-SemiBold.ttf",
+                                            L"icons\\lucide\\Nyx-Icons.ttf" };
     HgCom *f3 = hg_query(dw, &k_hg_iid_dwrite3), *plain = NULL, *set = NULL, *all = NULL;
     if (f3) (void)HG_CALL(f3, 36, HRESULT, (HgCom *, HgCom **))(f3, &plain);
     HgCom *sb = hg_query(plain, &k_hg_iid_fontset1);
     bool ok = sb != NULL;
-    for (int i = 0; ok && i < 3; i++) {
+    for (int i = 0; ok && i < 4; i++) {
         wchar_t path[MAX_PATH]; HgCom *file = NULL;
         ok = hx_win_find_resource(files[i], path, MAX_PATH) &&
              SUCCEEDED(HG_CALL(f3, 7, HRESULT, (HgCom *, const WCHAR *, const void *, HgCom **))(f3, path, NULL, &file)) &&
@@ -149,7 +151,6 @@ static inline bool hg_gfx_ensure(HgGfx *g) {
         HgCom *fc = NULL;
         (void)HG_CALL(g->dw, 3, HRESULT, (HgCom *, HgCom **, BOOL))(g->dw, &fc, FALSE);
         g->ui_font = hg_has_font(fc, L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
-        g->icon_font = hg_has_font(fc, L"Segoe Fluent Icons") ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
         hg_rel(&fc);
         g->geist = hg_geist_fonts(g->dw);
     }
@@ -248,16 +249,15 @@ static inline bool hg_push_rrect_layer(HgGfx *g, HgRect r, float rad, float opac
     return true;
 }
 static inline void hg_pop_layer(HgGfx *g) { HG_CALL(g->rt, 41, void, (HgCom *))(g->rt); }
-// ---- DirectWrite text & Segoe Fluent Icons ----
+// ---- DirectWrite text and icons ----
 static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT32 weight,
                                     float mw, float mh, int align, int valign, int flags, float line_h) {
     if (!s || !g->dw) return NULL;
     UINT32 len = (UINT32)wcslen(s);
-    bool geist = g->geist && !(flags & HG_TF_ICON);
-    const wchar_t *fam = geist ? L"Geist" : ((flags & HG_TF_ICON) ? g->icon_font : g->ui_font);
+    const wchar_t *fam = !g->geist ? g->ui_font : (flags & HG_TF_ICON) ? L"Nyx Icons" : L"Geist";
     HgCom *tf = NULL, *tl = NULL, *sign = NULL;
     if (FAILED(HG_CALL(g->dw, 15, HRESULT, (HgCom *, const WCHAR *, HgCom *, UINT32, UINT32, UINT32, float, const WCHAR *, HgCom **))(
-            g->dw, fam, geist ? g->geist : NULL, weight, 0u, 5u, size, L"en-us", &tf))) return NULL;
+            g->dw, fam, g->geist, weight, 0u, 5u, size, L"en-us", &tf))) return NULL;
     (void)HG_CALL(tf, 3, HRESULT, (HgCom *, UINT32))(tf, (UINT32)align);
     (void)HG_CALL(tf, 4, HRESULT, (HgCom *, UINT32))(tf, (UINT32)valign);
     (void)HG_CALL(tf, 5, HRESULT, (HgCom *, UINT32))(tf, (flags & HG_TF_WRAP) ? 0u : 1u);
@@ -294,9 +294,10 @@ static inline void hg_draw_text(HgGfx *g, const wchar_t *s, HgRect r, float size
     HG_CALL(g->rt, 28, void, (HgCom *, HgPt, HgCom *, HgCom *, UINT32))(g->rt, (HgPt){ r.l, r.t }, tl, hg_col(g, c), (flags & HG_TF_CLIP) ? 2u : 0u);
     hg_rel(&tl);
 }
-static inline void hg_draw_icon(HgGfx *g, wchar_t glyph, HgRect box, float size, HgColor c) {
-    wchar_t buf[2] = { glyph, L'\0' };
-    hg_draw_text(g, buf, box, size, 400u, c, HG_AL_CENTER, HG_VA_CENTER, HG_TF_ICON, 0.0f);
+// One of geist_host.h's icons with sides of `side` in the middle of `box`.
+static inline void hg_draw_icon(HgGfx *g, wchar_t icon, HgRect box, float side, HgColor c) {
+    wchar_t buf[2] = { icon, L'\0' };
+    if (g->geist) hg_draw_text(g, buf, box, side, 400u, c, HG_AL_CENTER, HG_VA_CENTER, HG_TF_ICON, 0.0f);
 }
 
 static inline void hg_draw_shadow_rrect(HgGfx *g, HgRect r, float rad, float blur, float dy, float alpha) {
