@@ -3,6 +3,7 @@
 // Optional: pass --sheet <out.png> to write a visual contact sheet of real rasterizer + DrawIconEx output.
 #define HEX_WIN_STATUS_TEST 1
 #include "../status_win.c"
+#include "../frame_win.c"
 
 #include <assert.h>
 #include <stdio.h>
@@ -22,6 +23,17 @@ void hx_win_note_ui_thread(HWND h) { g_noted_hwnd = h; }
 void hx_win_clear_wake_hwnd(HWND h) { g_cleared_hwnd = h; }
 void hx_win_clear_wake(void) { g_clear_wake_calls++; }
 bool hx_win_system_uses_light_theme(void) { return g_light_theme; }
+bool hx_utf8_to_wide_buf(const uint8_t *src, uint64_t len, wchar_t *dst, size_t dst_cap) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)src, (int)len, dst, (int)dst_cap - 1);
+    dst[n] = L'\0';
+    return n > 0;
+}
+uint64_t hx_write_utf8(const char *s, uint8_t *out, uint64_t cap) {
+    size_t n = strlen(s);
+    if (n > cap) return 0;
+    memcpy(out, s, n);
+    return n;
+}
 
 wchar_t *hx_utf8_to_wide(const uint8_t *src, uint64_t len) {
     if (len == 0) {
@@ -669,6 +681,24 @@ static void write_contact_sheet(const char *out_utf8) {
     DeleteDC(dc);
 }
 
+static void test_title_bar_buttons(void) {
+    // The whole height of the title bar is a button, where pkg/ui only knows the top 32 points.
+    CHECK(hx_frame_hit(HTCAPTION, 899.0f, 45.0f, 900.0f, 52.0f) == HTCLOSE);
+    CHECK(hx_frame_hit(HTCAPTION, 853.0f, 1.0f, 900.0f, 52.0f) == HTMAXBUTTON);
+    CHECK(hx_frame_hit(HTCAPTION, 763.0f, 26.0f, 900.0f, 52.0f) == HTMINBUTTON);
+    CHECK(hx_frame_hit(HTCAPTION, 761.0f, 26.0f, 900.0f, 52.0f) == HTCAPTION);
+    CHECK(hx_frame_hit(HTCAPTION, 899.0f, 52.0f, 900.0f, 52.0f) == HTCAPTION);
+    // The page's own controls and the edges to resize by stay what they are.
+    CHECK(hx_frame_hit(HTCLIENT, 899.0f, 26.0f, 900.0f, 52.0f) == HTCLIENT);
+    CHECK(hx_frame_hit(HTTOPRIGHT, 899.0f, 1.0f, 900.0f, 52.0f) == HTTOPRIGHT);
+    CHECK(hx_frame_button(HTMINBUTTON) == 1u && hx_frame_button(HTMAXBUTTON) == 2u);
+    CHECK(hx_frame_button(HTCLOSE) == 3u && hx_frame_button(HTCAPTION) == 0u);
+    // Nothing to do without a window.
+    const float zones[5] = { 0.0f, 900.0f, 600.0f, 52.0f, 0.0f };
+    CHECK(hex_mac_frame_act(FRAME_OFFERED) == 1u && hex_mac_frame_act(FRAME_STATE) == 0u && hex_mac_frame_act(FRAME_MAXIMIZE) == 0u);
+    CHECK(hex_mac_frame_take((const uint8_t *)"Nyx", 3, 0.0f) == 0u && hex_mac_frame_zones(zones, 5) == 0u);
+}
+
 int main(int argc, char **argv) {
     test_null_and_glass_safety();
     test_icon_rgba();
@@ -677,6 +707,7 @@ int main(int argc, char **argv) {
     test_lifecycle_ring_and_app_icon();
     test_hud_hooks_with_hidden_window();
     test_tray_rasterizer();
+    test_title_bar_buttons();
     if (argc == 3 && strcmp(argv[1], "--sheet") == 0) write_contact_sheet(argv[2]);
     printf("test_status_win: PASS (%d checks)\n", g_checks);
     return 0;

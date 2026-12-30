@@ -55,9 +55,9 @@ priv fn sidebar_shortcuts_rect(h_pt: f32) -> ui.Rect {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn sidebar_shortcuts_visible(h_pt: f32) -> bool {
-    let last = sidebar_row_rect(WINDOW_TAB_COUNT - 1)
-    sidebar_shortcuts_rect(h_pt).y >= last.y + last.h + 8.0
+priv fn sidebar_shortcuts_visible(st: HistoryUiState) -> bool {
+    let last = sidebar_row_rect(st, WINDOW_TAB_COUNT - 1)
+    sidebar_shortcuts_rect(st.height).y >= last.y + last.h + 8.0
 }
 
 /// The page: everything right of the sidebar.
@@ -65,9 +65,9 @@ priv fn sidebar_shortcuts_visible(h_pt: f32) -> bool {
 priv fn page_body_rect(w_pt: f32, h_pt: f32) -> ui.Rect {
     ui.Rect.new(
         DS_SIDEBAR_W,
-        DS_BODY_TOP,
+        DS_BODY_INSET,
         hex_dsp.f32_max(w_pt - DS_SIDEBAR_W - DS_BODY_INSET, 0.0),
-        hex_dsp.f32_max(h_pt - DS_BODY_TOP - DS_BODY_INSET, 0.0),
+        hex_dsp.f32_max(h_pt - DS_BODY_INSET * 2.0, 0.0),
     )
 }
 
@@ -95,15 +95,15 @@ priv fn page_clip(w_pt: f32, h_pt: f32) -> ui.Rect {
     )
 }
 
-/// Sidebar quick-search trigger ("Search settings  ⌘K") positioned under the traffic lights.
+/// Sidebar quick-search trigger ("Search settings  ⌘K"), under any window buttons on the left.
 @budget(max_heap_allocs: 0)
-priv fn sidebar_search_rect() -> ui.Rect {
-    ui.Rect.new(DS_NAV_INSET, DS_NAV_SEARCH_Y, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, DS_NAV_SEARCH_H)
+priv fn sidebar_search_rect(st: HistoryUiState) -> ui.Rect {
+    ui.Rect.new(DS_NAV_INSET, DS_NAV_SEARCH_Y + st.chrome.nav_dy(), DS_SIDEBAR_W - DS_NAV_INSET * 2.0, DS_NAV_SEARCH_H)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn sidebar_row_rect(i: u64) -> ui.Rect {
-    ui.Rect.new(DS_NAV_INSET, DS_NAV_TOP + i.to_f32() * DS_NAV_ROW_H, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, DS_NAV_ROW_H)
+priv fn sidebar_row_rect(st: HistoryUiState, i: u64) -> ui.Rect {
+    ui.Rect.new(DS_NAV_INSET, DS_NAV_TOP + st.chrome.nav_dy() + i.to_f32() * DS_NAV_ROW_H, DS_SIDEBAR_W - DS_NAV_INSET * 2.0, DS_NAV_ROW_H)
 }
 
 @budget(max_heap_allocs: 0)
@@ -112,9 +112,9 @@ priv fn sidebar_pill_rect(r: ui.Rect) -> ui.Rect {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn sidebar_hit(x: f32, y: f32) -> Option<WindowTab> {
+priv fn sidebar_hit(st: HistoryUiState, x: f32, y: f32) -> Option<WindowTab> {
     for i in 0..WINDOW_TAB_COUNT {
-        let r = sidebar_row_rect(i)
+        let r = sidebar_row_rect(st, i)
         if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return .Some(window_tab_at(i)) }
     }
     .None
@@ -146,25 +146,6 @@ priv fn draw_traffic_light_standins(mut fb: ui.engine.FrameBuffers, full: ui.Rec
     }
 }
 
-/// Windows 11 unified-titlebar caption in the top-left of the 36 pt Mica drag strip: a crisp
-/// 16x16 app icon (inside the 36x36 HTSYSMENU slot) and a 12 pt app title.
-priv fn draw_win_titlebar_brand(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
-    if !std.os.windows() { return }
-    let cy = DS_WIN_TITLEBAR_H * 0.5
-    let tx: f32 = if !st.app_mark.is_none() {
-        draw_app_mark(mut fb, st, ui.Rect.new(12.0, cy - 8.0, 16.0, 16.0), full)
-        36.0
-    } else {
-        16.0
-    }
-    let brand = if st.app_name.len() > 0 { st.app_name } else { "Nyx" }
-    let ink = if st.window_active { pal.label_secondary } else { pal.label_tertiary }
-    let max_w = hex_dsp.f32_max(min_f32(DS_SIDEBAR_W - tx - DS_SPACE_2, st.width - 148.0 - tx), 0.0)
-    if max_w > 0.0 {
-        push_text(mut fb, mut tb, text_line(tx, cy, max_w, DS_FONT_SUB), full, brand, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, ink)
-    }
-}
-
 /// Trailing shortcut-hint width in the sidebar (`22 pt` on macOS for `⌘K`/`⌘/`, widened on
 /// Linux/Windows so `Ctrl+K` and `Ctrl+/` never clip).
 @budget(max_heap_allocs: 0)
@@ -177,7 +158,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     let h_pt = st.height
     let kp = KeycapPlatform.current()
     // Quick-search pill matching Hex 3.8.1; clicking or pressing Cmd+K / Ctrl+K opens Find.
-    let sr = sidebar_search_rect()
+    let sr = sidebar_search_rect(st)
     let sr_hot = !(st.pointer.on(sr) is .Idle)
     let sr_rim = if sr_hot { pal.group_border } else { pal.split_divider }
     let sr_bg = if sr_hot { pal.group_bg } else { pal.page_bg }
@@ -194,7 +175,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
 
     for i in 0..WINDOW_TAB_COUNT {
         let tab = window_tab_at(i)
-        let r = sidebar_row_rect(i)
+        let r = sidebar_row_rect(st, i)
         let selected = tab == st.tab
         let hot = !(st.pointer.on(r) is .Idle)
         if selected {
@@ -211,7 +192,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
         push_text(mut fb, mut tb, text_line(tx, r.y + r.h * 0.5, r.x + r.w - tx - 6.0, DS_FONT_BODY), full, tab.title(), DS_FONT_BODY, face, TEXT_ALIGN_LEFT, ink)
     }
 
-    if sidebar_shortcuts_visible(h_pt) {
+    if sidebar_shortcuts_visible(st) {
         let skr = sidebar_shortcuts_rect(h_pt)
         let sk_hot = !(st.pointer.on(skr) is .Idle)
         if sk_hot { fill_rect(mut fb, skr, full, DS_R_NAV_PILL, pal.row_hover) }
@@ -233,11 +214,7 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     let cy = h_pt - DS_FOOTER_CY
     let brand = if st.app_name.len() > 0 { st.app_name } else { "Nyx" }
     push_text(mut fb, mut tb, text_line(fx, cy, fw, DS_FONT_MICRO), full, "${brand}  ${format_sidebar_version(st.app_version)}", DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
-    if std.os.windows() {
-        draw_win_titlebar_brand(mut fb, mut tb, st, full, pal)
-    } else if st.opaque_sidebar {
-        draw_traffic_light_standins(mut fb, full, pal)
-    }
+    if st.opaque_sidebar { draw_traffic_light_standins(mut fb, full, pal) }
 }
 
 /// Page title width from `title_x` that stops `DS_SPACE_2` short of `right_limit` (the leftmost
@@ -260,13 +237,8 @@ priv fn draw_pane_header_bounded(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>
     draw_hairline(mut fb, DS_SIDEBAR_W + 0.5, DS_PAGE_CLIP_Y, hex_dsp.f32_max(w_pt - DS_SIDEBAR_W - DS_BODY_INSET - 1.0, 0.0), full, pal.split_divider)
 }
 
-/// Page title at `title_x`, bounded by the page column's trailing edge.
-priv fn draw_pane_header_at(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, w_pt: f32, title_x: f32, full: ui.Rect, tab: WindowTab, pal: Palette) {
-    draw_pane_header_bounded(mut fb, mut tb, w_pt, title_x, pane_content_x(w_pt) + pane_content_w(w_pt), full, tab, pal)
-}
-
 priv fn draw_pane_header(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, w_pt: f32, full: ui.Rect, tab: WindowTab, pal: Palette) {
-    draw_pane_header_at(mut fb, mut tb, w_pt, pane_content_x(w_pt), full, tab, pal)
+    draw_pane_header_bounded(mut fb, mut tb, w_pt, pane_content_x(w_pt), pane_content_x(w_pt) + pane_content_w(w_pt), full, tab, pal)
 }
 
 /// Calm centered empty state: a quiet badge, one headline and one line of help around `cy`.
@@ -279,15 +251,36 @@ priv fn draw_empty_state(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, area: 
     push_text(mut fb, mut tb, ui.Rect.new(area.x + DS_SPACE_5, cy + DS_SPACE_6, text_w, 16.0), clip, detail, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_CENTER, pal.label_secondary)
 }
 
-/// Header accessory (Preview button, search field) right-aligned on the page column.
+/// Header accessory (Preview button, search field), right-aligned on the page column where the
+/// window's buttons leave room.
 @budget(max_heap_allocs: 0)
-priv fn pane_header_accessory_rect(w_pt: f32, w: f32, h: f32) -> ui.Rect {
-    ui.Rect.new(pane_content_x(w_pt) + pane_content_w(w_pt) - w, DS_HEADER_CY - h * 0.5, w, h)
+priv fn pane_header_accessory_rect(st: HistoryUiState, w: f32, h: f32) -> ui.Rect {
+    ui.Rect.new(header_right(st) - w, DS_HEADER_CY - h * 0.5, w, h)
 }
 
-/// Renders the whole companion window for the active pane (exact shared geometry with
-/// companion_dispatch).
+/// Renders the whole companion window: the active pane, the window's buttons on top of it, and on
+/// Linux the frame around it.
 priv fn build_companion_frame(
+    mut fb: ui.engine.FrameBuffers,
+    mut tb: Vec<u8>,
+    st: HistoryUiState,
+    snap: SettingsSnap,
+    preview_scope: DotScope,
+    model_label: str,
+    now_ms: i64,
+) {
+    build_companion_page(mut fb, mut tb, st, snap, preview_scope, model_label, now_ms)
+    if st.chrome.look is .None { return }
+    let full = ui.Rect.new(0.0, 0.0, st.width, st.height)
+    let pal = companion_palette(st)
+    let mark = FrameMark.of(fb)
+    draw_chrome_buttons(mut fb, st, full, pal)
+    mark.promote(mut fb)
+    chrome_float(mut fb, st, full, pal)
+}
+
+/// The active pane (exact shared geometry with companion_dispatch).
+priv fn build_companion_page(
     mut fb: ui.engine.FrameBuffers,
     mut tb: Vec<u8>,
     st: HistoryUiState,
@@ -300,29 +293,16 @@ priv fn build_companion_frame(
     tb.clear()
     let full = ui.Rect.new(0.0, 0.0, st.width, st.height)
     // On live Windows 11 22H2+ DirectComposition surfaces with Mica active, keep the outer
-    // backdrop clear so DWM DWMSBT_MAINWINDOW shows through the sidebar and 36 pt titlebar strip
-    // while the inset content sheet stays 100% opaque for ClearType. Windows 10 / pre-22621 (plus
-    // transparency-off and high-contrast), headless renders (st.opaque_sidebar), and non-Windows
-    // hosts paint the opaque stand-in.
+    // backdrop clear so DWM DWMSBT_MAINWINDOW shows through the sidebar while the inset content
+    // sheet stays 100% opaque for ClearType. Windows 10 / pre-22621 (plus transparency-off and
+    // high-contrast), headless renders (st.opaque_sidebar), and non-Windows hosts paint the opaque
+    // stand-in.
     let pal = companion_palette(st)
-    if !std.os.windows() || st.opaque_sidebar {
-        fill_rect(mut fb, full, full, 0.0, pal.vibrancy_standin)
-    }
+    if !std.os.windows() || st.opaque_sidebar { draw_chrome_backdrop(mut fb, st, full, pal) }
     let anim = if st.anim.seeded { st.anim } else { CompanionAnim.at_rest(snap, st.picker) }
     if st.onboarding.active {
         draw_onboarding_pane(mut fb, mut tb, st, snap, full)
-        if std.os.windows() {
-            let ov_q = fb.quads.len()
-            let ov_r = fb.runs.len()
-            let ov_i = fb.icons.len()
-            let ov_m = fb.images.len()
-            let ov_s = fb.strokes.len()
-            let ov_t = fb.tris.len()
-            draw_win_titlebar_brand(mut fb, mut tb, st, full, pal)
-            promote_frame_overlay(mut fb, ov_q, ov_r, ov_i, ov_m, ov_s, ov_t)
-        } else if st.opaque_sidebar {
-            draw_traffic_light_standins(mut fb, full, pal)
-        }
+        if st.opaque_sidebar { draw_traffic_light_standins(mut fb, full, pal) }
         return
     }
     let page = page_body_rect(st.width, st.height)
@@ -335,36 +315,47 @@ priv fn build_companion_frame(
         WindowTab.Meetings => draw_meetings_pane(mut fb, mut tb, st, snap, now_ms, full, pal)
         WindowTab.Modes => draw_modes_pane(mut fb, mut tb, st.width, st.height, st.page_scroll, st.window_active, st.blink, st.pointer, st.status_note, st.modes, full, pal)
     }
-    // One border between the sidebar and the page (and under the Windows titlebar).
+    // One border between the sidebar and the page.
     fill_rect(mut fb, ui.Rect.new(page.x, page.y, 1.0, page.h), full, 0.0, pal.split_divider)
-    if page.y > 0.0 { draw_hairline(mut fb, page.x, page.y + 1.0, page.w, full, pal.split_divider) }
     draw_sidebar(mut fb, mut tb, st, full, pal)
-    let ov_q = fb.quads.len()
-    let ov_r = fb.runs.len()
-    let ov_i = fb.icons.len()
-    let ov_m = fb.images.len()
-    let ov_s = fb.strokes.len()
-    let ov_t = fb.tris.len()
+    let mark = FrameMark.of(fb)
     if st.shortcuts.open {
         draw_shortcuts_sheet(mut fb, mut tb, st, snap, full, pal)
     } else {
         draw_find_popover(mut fb, mut tb, st, full, pal)
     }
-    promote_frame_overlay(mut fb, ov_q, ov_r, ov_i, ov_m, ov_s, ov_t)
+    mark.promote(mut fb)
     geist_set_faces(mut fb, st.geist)
 }
 
-priv fn promote_frame_overlay(mut fb: ui.engine.FrameBuffers, q0: u64, r0: u64, i0: u64, m0: u64, s0: u64, t0: u64) {
-    for i in q0..fb.quads.len() { fb.quads[i].flags = fb.quads[i].flags | ui.engine.QUAD_OVERLAY }
-    for i in r0..fb.runs.len() { fb.runs[i].align = fb.runs[i].align | 0x80u8 }
-    for i in i0..fb.icons.len() { fb.icons[i].kind = fb.icons[i].kind | 0x80u8 }
-    for i in m0..fb.images.len() { fb.images[i].flags = fb.images[i].flags | ui.engine.QUAD_OVERLAY }
-    for i in s0..fb.strokes.len() {
-        let m = std.simd.u32x4.to_array(fb.strokes[i].meta)
-        fb.strokes[i].meta = std.simd.u32x4.from_array([m[0], m[1], m[2] | ui.canvas.STROKE_OVERLAY, m[3]])
+/// How far a frame has got, to lift what is drawn from here on over the rest.
+@derive(Copy)
+pub struct FrameMark {
+    quads: u64
+    runs: u64
+    icons: u64
+    images: u64
+    strokes: u64
+    tris: u64
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FrameMark.of(fb: ui.engine.FrameBuffers) -> FrameMark {
+    FrameMark { quads: fb.quads.len(), runs: fb.runs.len(), icons: fb.icons.len(), images: fb.images.len(), strokes: fb.strokes.len(), tris: fb.tris.len() }
+}
+
+/// Puts everything drawn since the mark on the overlay layer.
+pub fn FrameMark.promote(m: FrameMark, mut fb: ui.engine.FrameBuffers) {
+    for i in m.quads..fb.quads.len() { fb.quads[i].flags = fb.quads[i].flags | ui.engine.QUAD_OVERLAY }
+    for i in m.runs..fb.runs.len() { fb.runs[i].align = fb.runs[i].align | 0x80u8 }
+    for i in m.icons..fb.icons.len() { fb.icons[i].kind = fb.icons[i].kind | 0x80u8 }
+    for i in m.images..fb.images.len() { fb.images[i].flags = fb.images[i].flags | ui.engine.QUAD_OVERLAY }
+    for i in m.strokes..fb.strokes.len() {
+        let meta = std.simd.u32x4.to_array(fb.strokes[i].meta)
+        fb.strokes[i].meta = std.simd.u32x4.from_array([meta[0], meta[1], meta[2] | ui.canvas.STROKE_OVERLAY, meta[3]])
     }
-    for i in t0..fb.tris.len() {
-        let m = std.simd.u32x4.to_array(fb.tris[i].meta)
-        fb.tris[i].meta = std.simd.u32x4.from_array([m[0], m[1] | ui.engine.QUAD_OVERLAY, m[2], m[3]])
+    for i in m.tris..fb.tris.len() {
+        let meta = std.simd.u32x4.to_array(fb.tris[i].meta)
+        fb.tris[i].meta = std.simd.u32x4.from_array([meta[0], meta[1] | ui.engine.QUAD_OVERLAY, meta[2], meta[3]])
     }
 }

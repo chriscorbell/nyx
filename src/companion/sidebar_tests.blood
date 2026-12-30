@@ -17,18 +17,18 @@ priv fn sbt_find_filled_quad(fb: ui.engine.FrameBuffers, want: ui.Rect, col: ui.
 }
 
 test "sidebar row highlights keep a 2 pt gap inside touching 34 pt hit slots" {
-    let r0 = sidebar_row_rect(0)
-    let r1 = sidebar_row_rect(1)
+    let st = HistoryUiState.new()
+    let r0 = sidebar_row_rect(st, 0)
+    let r1 = sidebar_row_rect(st, 1)
     assert r0.h == 34.0 && r1.h == 34.0
     assert r0.y + r0.h == r1.y
     let mid_x = r0.x + r0.w * 0.5
-    assert sidebar_hit(mid_x, r0.y + r0.h - 0.5) == .Some(WindowTab.General)
-    assert sidebar_hit(mid_x, r1.y) == .Some(WindowTab.AppIcon)
-    assert sidebar_hit(mid_x, r1.y + 0.5) == .Some(WindowTab.AppIcon)
+    assert sidebar_hit(st, mid_x, r0.y + r0.h - 0.5) == .Some(WindowTab.General)
+    assert sidebar_hit(st, mid_x, r1.y) == .Some(WindowTab.AppIcon)
+    assert sidebar_hit(st, mid_x, r1.y + 0.5) == .Some(WindowTab.AppIcon)
 
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.default())
     let scope = DotScope.new(ScopeTuning.default())
-    let st = HistoryUiState.new()
     st.tab = .General
     // Hover inside Appearance's 1 pt top inset to confirm hover has no dead spot either.
     st.pointer = Pointer { hover_x: mid_x, hover_y: r1.y + 0.5, pointer_inside: true, mouse_down: false }
@@ -52,5 +52,5 @@ test "sidebar row highlights keep a 2 pt gap inside touching 34 pt hit slots" {
     assert DS_NAV_ROW_GAP == 2.0
     assert sbt_find_filled_quad(fb, r0, pal.sidebar_sel) is .None
     assert sbt_find_filled_quad(fb, r1, pal.row_hover) is .None
-    assert sidebar_shortcuts_visible(560.0)
+    assert sidebar_shortcuts_visible(st)
 }

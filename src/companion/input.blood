@@ -63,6 +63,8 @@ pub struct HistoryUiState {
     priv app_mark: ui.ImageId = ui.ImageId.none()
     /// Geist, once its font files are loaded into this window.
     priv geist: GeistFonts = GeistFonts {}
+    /// The window's own title bar: buttons, and the frame on Linux.
+    priv chrome: WindowChrome = WindowChrome {}
     priv companion_shader_pending: bool = false
     priv companion_shader_ready: bool = false
     priv theme_mode: ThemeMode = ThemeMode.Dark
@@ -200,6 +202,8 @@ priv enum HistoryUiAction {
     Modes { act: ModesUiAction }
     Onboarding { act: OnboardingAction }
     Close
+    MinimizeWindow
+    MaximizeWindow
     Quit
 }
 
@@ -301,6 +305,15 @@ priv fn companion_apply_resize(mut st: HistoryUiState, snap: SettingsSnap, a: i3
 
 /// Applies one normalized `ui.HostEvent` to the companion window and returns the host action.
 priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap, ev: ui.engine.HostEvent) -> HistoryUiAction needs { ui.WindowHost } {
+    let (clicked, theirs) = chrome_pointer(mut st, ev)
+    match clicked {
+        .None => ()
+        .Minimize => return .MinimizeWindow
+        .Maximize => return .MaximizeWindow
+        // Closed as if the desktop had asked, whatever is open in the window.
+        .Close => return companion_dispatch(mut st, host, snap, ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0, a: 0, b: 0, t_ns: ev.t_ns })
+    }
+    if theirs { return .None }
     if !snap.recording_hotkey && ev.kind == ui.engine.EV_KEY && ev.mods == 1u32 && (ev.a == 119i32 || ev.a == 87i32) {
         return .Close
     }
@@ -395,15 +408,15 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         track_pointer(mut st, ev.a, ev.b, true)
         let x = st.pointer.hover_x
         let y = st.pointer.hover_y
-        if !snap.recording_hotkey && rect_contains(sidebar_search_rect(), x, y) {
+        if !snap.recording_hotkey && rect_contains(sidebar_search_rect(st), x, y) {
             st.pointer.mouse_down = false
             st.blur_fields()
             st.find.open_reset()
             st.dirty = true
             return .FindOpened
         }
-        if sidebar_hit(x, y) is .Some(t) { return set_tab(mut st, t) }
-        if !snap.recording_hotkey && sidebar_shortcuts_visible(st.height) && rect_contains(sidebar_shortcuts_rect(st.height), x, y) {
+        if sidebar_hit(st, x, y) is .Some(t) { return set_tab(mut st, t) }
+        if !snap.recording_hotkey && sidebar_shortcuts_visible(st) && rect_contains(sidebar_shortcuts_rect(st.height), x, y) {
             st.pointer.mouse_down = false
             st.find.close()
             st.blur_fields()

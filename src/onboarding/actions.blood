@@ -80,9 +80,7 @@ priv fn start_live_onboarding_in_window(mut app: LiveRuntime, reset: bool, mut d
     if app.history.width < ONB_WINDOW_W || app.history.height < ONB_WINDOW_H {
         // Sync logical size immediately (matching leave_live_onboarding): Windows only emits
         // EV_RESIZE from set_logical_size when the monitor work area clamps the requested size.
-        app.history.width = ONB_WINDOW_W
-        app.history.height = ONB_WINDOW_H
-        app.companion.set_logical_size(ONB_WINDOW_W.to_u32(), ONB_WINDOW_H.to_u32())
+        resize_companion(mut app, (ONB_WINDOW_W, ONB_WINDOW_H))
         if std.os.linux() { fit_companion_to_display(mut app) }
     }
     begin_live_onboarding(mut app, step, true, mut db)
@@ -106,9 +104,7 @@ priv fn open_live_onboarding(mut app: LiveRuntime, reset: bool, mut db: bsqlite.
 priv fn leave_live_onboarding(mut app: LiveRuntime, mut db: bsqlite.Database) needs { ui.WindowHost, std.sys.Fs } {
     onboarding_save_done(mut db)
     let _ = set_tab(mut app.history, .General)
-    app.history.width = app.history.onboarding.home_w
-    app.history.height = app.history.onboarding.home_h
-    app.companion.set_logical_size(app.history.width.to_u32(), app.history.height.to_u32())
+    resize_companion(mut app, (app.history.onboarding.home_w, app.history.onboarding.home_h))
 }
 
 priv fn close_companion_after_onboarding(mut app: LiveRuntime)

@@ -33,7 +33,7 @@ test "vocab v2 modes segmented control switches Terms and Replacements" {
     let labels = vocab_mode_labels()
     assert labels.len() == 2 && labels[0] == "Terms" && labels[1] == "Replacements"
     let st = HistoryUiState.new()
-    let mode = vocab_mode_rect(st.width)
+    let mode = vocab_mode_rect(st)
     assert vocab_click(mut st, mode.x + 12.0, mode.y + mode.h * 0.5) == .SetVocabMode { mode: .Terms }
     assert vocab_click(mut st, mode.x + mode.w - 12.0, mode.y + mode.h * 0.5) == .SetVocabMode { mode: .Replacements }
 }
@@ -71,8 +71,10 @@ test "edit_vocab_row in Terms succeeds when legacy rules list is empty and heade
     st.edit_vocab_row(0, VocabField.Spoken)
     assert st.vocab_spoken.value == "Nyx"
     assert st.vocab_replace.value == "bloodex"
-    let vm = vocab_mode_rect(712.0)
+    st.width = 712.0
+    let vm = vocab_mode_rect(st)
     assert vm.x >= pane_content_x(712.0) && vm.x + vm.w <= pane_content_x(712.0) + pane_content_w(712.0)
-    let vm_min = vocab_mode_rect(660.0)
+    st.width = 660.0
+    let vm_min = vocab_mode_rect(st)
     assert vm_min.x >= pane_content_x(660.0) + 92.0 && vm_min.x + vm_min.w <= pane_content_x(660.0) + pane_content_w(660.0)
 }

@@ -699,3 +699,54 @@ priv fn linux_state_soon(pid: u64, state: str) -> bool needs { std.sys.Fs, std.s
     }
     false
 }
+
+priv fn xs_put(mut to: Vec<u8>, n: u64, bytes: u64, big: bool) {
+    for i in 0..bytes {
+        let at = if big { bytes - 1 - i } else { i }
+        to.push(((n >> (at * 8)) & 255).to_u8())
+    }
+}
+
+priv fn xs_put_text(mut to: Vec<u8>, text: str) {
+    for i in 0..text.len() { to.push(text.byte(i)) }
+    while to.len() % 4 != 0 { to.push(0u8) }
+}
+
+priv fn xs_put_name(mut to: Vec<u8>, kind: u8, name: str, big: bool) {
+    to.push(kind)
+    to.push(0u8)
+    xs_put(mut to, name.len(), 2, big)
+    xs_put_text(mut to, name)
+    xs_put(mut to, 7, 4, big)
+}
+
+/// An `_XSETTINGS_SETTINGS` property with a number, a color and two texts.
+priv fn xsettings_sample(big: bool) -> Vec<u8> {
+    let out: Vec<u8> = [if big { 1u8 } else { 0u8 }, 0u8, 0u8, 0u8]
+    xs_put(mut out, 3, 4, big)
+    xs_put(mut out, 4, 4, big)
+    xs_put_name(mut out, 0u8, "Xft/DPI", big)
+    xs_put(mut out, 98_304, 4, big)
+    xs_put_name(mut out, 2u8, "Some/Color", big)
+    xs_put(mut out, 0, 8, big)
+    for t in [("Net/ThemeName", "Adwaita-dark"), ("Gtk/DecorationLayout", "close,minimize:menu")] {
+        xs_put_name(mut out, 1u8, t.0, big)
+        xs_put(mut out, t.1.len(), 4, big)
+        xs_put_text(mut out, t.1)
+    }
+    out
+}
+
+test "linux host: the button order is read from a desktop's shared settings in either byte order" {
+    for big in [false, true] {
+        let raw = xsettings_sample(big)
+        assert xsetting_text(raw, "Gtk/DecorationLayout") == "close,minimize:menu"
+        assert xsetting_text(raw, "Net/ThemeName") == "Adwaita-dark"
+        assert xsetting_text(raw, "Gtk/Missing") == "" && xsetting_text(raw, "Xft/DPI") == ""
+        // Cut short anywhere, it never reads past the end.
+        for n in 0..raw.len() {
+            let got = xsetting_text(raw[0..n], "Gtk/DecorationLayout")
+            assert got == "" || got == "close,minimize:menu"
+        }
+    }
+}

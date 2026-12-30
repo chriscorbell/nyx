@@ -32,7 +32,7 @@ static const wchar_t k_default_menu_tsv[] =
 typedef struct { uint64_t tags[HX_CMD_MAP_MAX]; size_t count; } HxCmdMap;
 typedef struct { float hx, hy, hw, hh, end_w; uint64_t interactive; } HxHudHit;
 typedef struct {
-    HWND     hwnd, app_icon_hwnd, titlebar_hwnd;
+    HWND     hwnd, app_icon_hwnd;
     UINT     msg_taskbar_created;
     bool     nid_added, menu_open, closing, light_theme;
     uint64_t mode, ring[HX_RING_CAP];
@@ -448,27 +448,13 @@ static LRESULT CALLBACK hx_tray_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// ---- Dynamic Companion app icon & unified titlebar (weakly linked to pkg/ui/win/shell_win.c) ----
-#define BLOOD_WIN_TITLEBAR_SYSMENU 0x2u
-#define BLOOD_WIN_TITLEBAR_NO_F11  0x4u
-extern uint32_t blood_win_set_titlebar(void *hwnd, float height_pt, uint32_t flags,
-                                       const float *client_rects_xywh, uint32_t rect_count);
+// ---- Dynamic Companion app icon (weakly linked to pkg/ui/win/shell_win.c) ----
 extern uint32_t blood_win_set_window_icon(void *hwnd, const uint8_t *rgba, uint32_t w, uint32_t h);
-uint32_t hx_blood_win_set_titlebar_fallback(void *h, float hp, uint32_t f, const float *r, uint32_t n) {
-    (void)h; (void)hp; (void)f; (void)r; (void)n; return 0u;
-}
 uint32_t hx_blood_win_set_window_icon_fallback(void *h, const uint8_t *px, uint32_t w, uint32_t ht) {
     (void)h; (void)px; (void)w; (void)ht; return 0u;
 }
-#pragma comment(linker, "/alternatename:blood_win_set_titlebar=hx_blood_win_set_titlebar_fallback")
 #pragma comment(linker, "/alternatename:blood_win_set_window_icon=hx_blood_win_set_window_icon_fallback")
 uint64_t hex_mac_icon_rgba(const uint8_t *name, uint64_t len, uint64_t side, uint8_t *out, uint64_t cap);
-
-static void hx_sync_companion_titlebar(HxStatus *st, HWND comp) {
-    if (!comp || GetWindowThreadProcessId(comp, NULL) != GetCurrentThreadId()) return;
-    if (blood_win_set_titlebar((void *)comp, 36.0f, BLOOD_WIN_TITLEBAR_NO_F11 | BLOOD_WIN_TITLEBAR_SYSMENU, NULL, 0u) == 1u)
-        st->titlebar_hwnd = comp;
-}
 
 static bool hx_push_host_window_icon(const HxStatus *st, HWND comp, const HICON prev[2]) {
     if (!comp || !st->app_icon_slug[0] || GetWindowThreadProcessId(comp, NULL) != GetCurrentThreadId()) return false;
@@ -493,7 +479,6 @@ static void hx_apply_companion_icon(HxStatus *st, HWND comp, const HICON prev[2]
     static const WPARAM wk[2] = { ICON_BIG, ICON_SMALL };
     static const int ck[2] = { GCLP_HICON, GCLP_HICONSM };
     HWND cls = comp ? comp : hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, HX_HUD_TITLE, NULL);
-    hx_sync_companion_titlebar(st, comp);
     bool host_icon = hx_push_host_window_icon(st, comp, prev);
     for (int i = 0; i < 2; i++) {
         if (cls) (void)SetClassLongPtrW(cls, ck[i], (LONG_PTR)st->app_icon[i]);
@@ -544,7 +529,6 @@ uint64_t hex_mac_status_open(void) {
     hx_win_note_ui_thread(st->hwnd);
     hx_set_menu_mode(1); // AllowDark so native dialogs follow the app theme
     hx_tray_refresh_icon(st, hx_tray_dpi(st->hwnd), true);
-    hx_sync_companion_titlebar(st, hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, HX_HUD_TITLE));
     return (uint64_t)(uintptr_t)st;
 }
 
@@ -560,7 +544,6 @@ uint64_t hex_mac_status_set_icon(uint64_t handle, const uint8_t *name, uint64_t 
     if (!handle || !hx_valid_slug(name, len, slug)) return 0;
     HxStatus *st = (HxStatus *)(uintptr_t)handle;
     HWND comp = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, HX_HUD_TITLE);
-    hx_sync_companion_titlebar(st, comp);
     UINT dpi = comp ? GetDpiForWindow(comp) : GetDpiForSystem();
     if (dpi < 48u) dpi = 96u;
     int px[2] = { hx_clamp_i(GetSystemMetricsForDpi(SM_CXICON, dpi), 16, 256),
@@ -626,12 +609,8 @@ uint64_t hex_mac_status_set_menu(uint64_t handle, const uint8_t *spec, uint64_t 
     free(old);
     hx_tray_sync_tip(st);
     bool need_icon = (st->app_icon[0] || st->app_icon[1]) && (!st->app_icon_hwnd || !IsWindow(st->app_icon_hwnd));
-    bool need_tb = !st->titlebar_hwnd || !IsWindow(st->titlebar_hwnd);
-    if (need_icon || need_tb) {
-        HWND comp = hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, HX_HUD_TITLE);
-        if (comp && need_icon) hx_apply_companion_icon(st, comp, NULL);
-        else if (comp) hx_sync_companion_titlebar(st, comp);
-    }
+    HWND comp = need_icon ? hx_win_find_own_hwnd(HX_BLOOD_UI_CLASS, NULL, HX_HUD_TITLE) : NULL;
+    if (comp) hx_apply_companion_icon(st, comp, NULL);
     return 1u;
 }
 

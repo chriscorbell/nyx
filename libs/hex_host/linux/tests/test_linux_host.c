@@ -681,6 +681,17 @@ static void test_wayland_output_index_headless(void) {
     else { assert(unsetenv("XDG_RUNTIME_DIR") == 0); }
 }
 
+static void test_title_bar_without_x11(void) {
+    const float zones[5] = { 40.0f, 900.0f, 600.0f, 52.0f, 8.0f };
+    uint8_t buf[64];
+    assert(unsetenv("DISPLAY") == 0 && unsetenv("WAYLAND_DISPLAY") == 0);
+    assert(hex_mac_linux_frame_offered() == 0 && hex_mac_linux_frame_offered() == 0);
+    assert(hex_mac_linux_frame_take((const uint8_t *)"Nyx", 3, 40.0f) == 0);
+    assert(hex_mac_linux_frame_state() == 0 && hex_mac_linux_frame_button(1) == 0);
+    assert(hex_mac_linux_frame_zones(zones, 5) == 0 && hex_mac_linux_frame_zones(zones, 4) == 0);
+    assert(hex_mac_linux_frame_settings(buf, sizeof(buf)) == 0);
+}
+
 #include "test_kde_linux.h"
 int main(void) {
     test_clocks_and_anchor();
@@ -697,6 +708,7 @@ int main(void) {
     test_sni_mode_mapping_and_dbus();
     test_spawn_write_stdin_and_mic_apps();
     test_media_pauses_what_plays_and_resumes_only_that();
+    test_title_bar_without_x11();
     printf("ok: all Linux C host unit tests passed\n");
     return 0;
 }

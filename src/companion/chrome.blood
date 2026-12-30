@@ -1,0 +1,410 @@
+/// The title bar Nyx draws itself on Windows and most Linux desktops. The page header doubles as
+/// the title bar, with the window's buttons at its end. On Linux the rounded corners and the shadow
+/// are Nyx's too, drawn in a see-through margin around the window. The Mac has its own buttons, and
+/// a desktop that can't hand the frame over keeps its title bar.
+namespace hex
+
+@derive(Copy, Eq, Show)
+pub enum ChromeButton {
+    None
+    Minimize
+    Maximize
+    Close
+}
+
+/// Whose buttons these look like. `None` leaves the title bar to the system.
+@derive(Copy, Eq, Show)
+pub enum ChromeLook {
+    None
+    Windows
+    Linux
+}
+
+@derive(Copy, Eq)
+pub struct WindowChrome {
+    look: ChromeLook = ChromeLook.None
+    /// Each side from left to right. Unused places stay `None`.
+    left: [ChromeButton; 3] = [ChromeButton.None, ChromeButton.None, ChromeButton.None]
+    right: [ChromeButton; 3] = [ChromeButton.None, ChromeButton.None, ChromeButton.None]
+    maximized: bool = false
+    /// It fills the screen or a part of it: square corners and no shadow.
+    fitted: bool = false
+    /// Room for the shadow on every side, in points. It stays there, unused, while the window is
+    /// fitted, so the window never has to change its size behind the desktop's back.
+    margin: f32 = 0.0
+    hot: ChromeButton = ChromeButton.None
+    pressed: ChromeButton = ChromeButton.None
+}
+
+/// As wide as the buttons of every other Windows app.
+priv const CHROME_WIN_W: f32 = 46.0
+/// Nyx's small icon buttons, as far from the window's side as from its top.
+priv const CHROME_LIN_W: f32 = 28.0
+priv const CHROME_LIN_GAP: f32 = 4.0
+priv const CHROME_LIN_INSET: f32 = (DS_HEADER_BAR_H - CHROME_LIN_W) * 0.5
+/// Room for the shadow around a Linux window, and the corners inside it.
+priv const CHROME_MARGIN: f32 = 40.0
+priv const CHROME_RADIUS: f32 = 12.0
+/// What the header's controls keep from the window's buttons.
+priv const CHROME_CLEAR: f32 = 12.0
+
+@budget(max_heap_allocs: 0)
+priv fn chrome_count(side: [ChromeButton; 3]) -> u64 {
+    let n: u64 = 0
+    for b in side { if !(b is .None) { n += 1 } }
+    n
+}
+
+/// How much of the title bar `side` takes, measured from the window's edge.
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.side_w(c: WindowChrome, side: [ChromeButton; 3]) -> f32 {
+    let n = chrome_count(side).to_f32()
+    if n == 0.0 { return 0.0 }
+    match c.look {
+        .None => 0.0
+        .Windows => CHROME_WIN_W * n
+        .Linux => CHROME_LIN_INSET + CHROME_LIN_W * n + CHROME_LIN_GAP * (n - 1.0)
+    }
+}
+
+/// How far down buttons on the left push the sidebar, as the Mac's do.
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.nav_dy(c: WindowChrome) -> f32 {
+    if c.side_w(c.left) > 0.0 { DS_HEADER_BAR_H - DS_NAV_SEARCH_Y } else { 0.0 }
+}
+
+/// Where the header's controls end: at the page column's edge, or short of the window's buttons.
+@budget(max_heap_allocs: 0)
+priv fn header_right(st: HistoryUiState) -> f32 {
+    let column = pane_content_x(st.width) + pane_content_w(st.width)
+    let taken = st.chrome.side_w(st.chrome.right)
+    if taken == 0.0 { column } else { min_f32(column, st.width - taken - CHROME_CLEAR) }
+}
+
+/// The whole area that belongs to a button. Together they leave no gaps, and reach the window's
+/// top and side, so throwing the mouse into the corner of a maximized window hits the last one.
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.zone(c: WindowChrome, w_pt: f32, which: ChromeButton) -> ui.Rect {
+    if which is .None { return ui.Rect.zero() }
+    for on_left in [true, false] {
+        let side = if on_left { c.left } else { c.right }
+        let n = chrome_count(side)
+        for i in 0..n {
+            if side[i] != which { continue }
+            let from = if on_left { 0.0 } else { w_pt - c.side_w(side) }
+            if c.look is .Windows { return ui.Rect.new(from + CHROME_WIN_W * i.to_f32(), 0.0, CHROME_WIN_W, DS_HEADER_BAR_H) }
+            let pad = CHROME_LIN_GAP * 0.5
+            let at = from + (CHROME_LIN_W + CHROME_LIN_GAP) * i.to_f32() + (if on_left { CHROME_LIN_INSET } else { 0.0 })
+            let x0 = if on_left && i == 0 { 0.0 } else { at - pad }
+            let x1 = if !on_left && i == n - 1 { w_pt } else { at + CHROME_LIN_W + pad }
+            return ui.Rect.new(x0, 0.0, x1 - x0, DS_HEADER_BAR_H)
+        }
+    }
+    ui.Rect.zero()
+}
+
+/// The part of a button that lights up.
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.face(c: WindowChrome, w_pt: f32, which: ChromeButton) -> ui.Rect {
+    let z = c.zone(w_pt, which)
+    if !(c.look is .Linux) || z.w == 0.0 { return z }
+    let x = if z.x == 0.0 { CHROME_LIN_INSET } else { z.x + CHROME_LIN_GAP * 0.5 }
+    ui.Rect.new(x, CHROME_LIN_INSET, CHROME_LIN_W, CHROME_LIN_W)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.hit(c: WindowChrome, w_pt: f32, x: f32, y: f32) -> ChromeButton {
+    for b in [ChromeButton.Minimize, ChromeButton.Maximize, ChromeButton.Close] {
+        let z = c.zone(w_pt, b)
+        if z.w > 0.0 && x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h { return b }
+    }
+    .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chrome_button_named(name: str) -> ChromeButton {
+    if name == "minimize" { .Minimize } else if name == "maximize" { .Maximize } else if name == "close" { .Close } else { .None }
+}
+
+/// Reads a desktop's button order, such as "appmenu:minimize,maximize,close": what stands before the
+/// colon goes left. A desktop that doesn't say gets all three on the right.
+pub fn WindowChrome.arrange(mut c: WindowChrome, layout: str) {
+    let none = [ChromeButton.None, ChromeButton.None, ChromeButton.None]
+    c.left = none
+    c.right = none
+    let text = if layout.trim().len() == 0 { ":minimize,maximize,close" } else { layout.trim() }
+    let on_left = true
+    let n: u64 = 0
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        let ends_side = i < text.len() && text.byte(i) == ':'
+        if i < text.len() && text.byte(i) != ',' && !ends_side { continue }
+        let b = chrome_button_named(text[from..i].trim())
+        if !(b is .None) && n < 3 {
+            if on_left { c.left[n] = b } else { c.right[n] = b }
+            n += 1
+        }
+        from = i + 1
+        if ends_side {
+            on_left = false
+            n = 0
+        }
+    }
+}
+
+/// An event as the window inside the margin sees it, or none for a press out there.
+@budget(max_heap_allocs: 0)
+priv fn chrome_event(st: HistoryUiState, ev: ui.engine.HostEvent) -> Option<ui.engine.HostEvent> {
+    let m = (st.chrome.margin * 16.0).to_i32()
+    if m == 0i32 { return .Some(ev) }
+    let seen = ev
+    if ev.kind == ui.engine.EV_RESIZE {
+        seen.a = ev.a - m * 2i32
+        seen.b = ev.b - m * 2i32
+        return .Some(seen)
+    }
+    if ev.kind != ui.engine.EV_MOVE && ev.kind != ui.engine.EV_DOWN && ev.kind != ui.engine.EV_UP { return .Some(ev) }
+    seen.a = ev.a - m
+    seen.b = ev.b - m
+    let inside = seen.a >= 0i32 && seen.b >= 0i32 && seen.a < (st.width * 16.0).to_i32() && seen.b < (st.height * 16.0).to_i32()
+    if inside { return .Some(seen) }
+    if ev.kind == ui.engine.EV_DOWN { return .None }
+    // Dragging a selection or a slider goes on out there. Otherwise the mouse has left.
+    if !st.pointer.mouse_down {
+        seen.a = -16i32
+        seen.b = -16i32
+    }
+    .Some(seen)
+}
+
+/// Handles the mouse on the window's buttons where Nyx sees it (Linux: Windows tells Nyx what the
+/// mouse does up there). Returns the button that was clicked, and whether the event was theirs.
+priv fn chrome_pointer(mut st: HistoryUiState, ev: ui.engine.HostEvent) -> (ChromeButton, bool) {
+    if !(st.chrome.look is .Linux) { return (.None, false) }
+    let moved = ev.kind == ui.engine.EV_MOVE
+    if !moved && ev.kind != ui.engine.EV_DOWN && ev.kind != ui.engine.EV_UP { return (.None, false) }
+    let at = if ev.a < 0i32 || ev.b < 0i32 { ChromeButton.None } else { st.chrome.hit(st.width, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) }
+    // A button pressed elsewhere, such as while selecting text, doesn't light these up.
+    let hot = if st.pointer.mouse_down { ChromeButton.None } else { at }
+    if hot != st.chrome.hot {
+        st.chrome.hot = hot
+        st.dirty = true
+    }
+    let held = st.chrome.pressed
+    if moved { return (.None, !(held is .None)) }
+    if ev.kind == ui.engine.EV_DOWN {
+        if at is .None { return (.None, false) }
+        st.chrome.pressed = at
+        st.dirty = true
+        return (.None, true)
+    }
+    if held is .None { return (.None, false) }
+    st.chrome.pressed = .None
+    st.dirty = true
+    (if at == held { held } else { .None }, true)
+}
+
+/// The header controls that take clicks themselves. Everywhere else, the header moves the window.
+priv fn chrome_controls(st: HistoryUiState, snap: SettingsSnap) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    if st.chrome.look is .Linux {
+        for b in [ChromeButton.Minimize, ChromeButton.Maximize, ChromeButton.Close] {
+            let z = st.chrome.zone(st.width, b)
+            if z.w > 0.0 { out.push(z) }
+        }
+    }
+    if st.find.open || st.shortcuts.open {
+        // A click anywhere beside a pop-up closes it.
+        let from = st.chrome.side_w(st.chrome.left)
+        out.push(ui.Rect.new(from, 0.0, st.width - from - st.chrome.side_w(st.chrome.right), DS_HEADER_BAR_H))
+        return out
+    }
+    if st.onboarding.active {
+        for r in onboarding_header_rects(st, snap) { out.push(r) }
+        return out
+    }
+    out.push(sidebar_search_rect(st))
+    match st.tab {
+        WindowTab.AppIcon => out.push(scope_preview_button_rect(st))
+        WindowTab.Vocabulary => out.push(slop(vocab_mode_rect(st), 2.0))
+        WindowTab.History => {
+            if !hist_is_split(st.width) {
+                out.push(history_search_rect(st))
+                out.push(history_view_mode_rect(st))
+            }
+        }
+        WindowTab.Meetings => if !meetings_is_setup_mode(st) {
+            out.push(slop(meeting_header_settings_rect(st), 3.0))
+            if meeting_header_record_visible(st) { out.push(meeting_header_record_rect(st, 0)) }
+        }
+        WindowTab.General | WindowTab.Modes => ()
+    }
+    out
+}
+
+/// How far out of the window its edges can be grabbed, or into it (below zero) where there's no
+/// margin to grab.
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.grip(c: WindowChrome) -> f32 {
+    if c.maximized { 0.0 } else if c.margin > 0.0 { 8.0 } else { -4.0 }
+}
+
+/// Whether the window floats: rounded, over its own shadow.
+@budget(max_heap_allocs: 0)
+pub fn WindowChrome.floats(c: WindowChrome) -> bool { c.margin > 0.0 && !c.fitted }
+
+/// What the system needs to know to move and resize the window: the margin, the window's size
+/// inside it, the title bar's height, the edges' grip, and the rects in the bar that take clicks.
+priv fn chrome_zones(st: HistoryUiState, snap: SettingsSnap) -> Vec<f32> {
+    let out: Vec<f32> = [st.chrome.margin, st.width, st.height, DS_HEADER_BAR_H, st.chrome.grip()]
+    for r in chrome_controls(st, snap) {
+        out.push(r.x)
+        out.push(r.y)
+        out.push(r.w)
+        out.push(r.h)
+    }
+    out
+}
+
+// --- Drawing ---------------------------------------------------------------------------------
+
+/// The page's backdrop, with the shadow under it when the window floats.
+priv fn draw_chrome_backdrop(mut fb: ui.engine.FrameBuffers, st: HistoryUiState, full: ui.Rect, pal: Palette) {
+    if !st.chrome.floats() {
+        fill_rect(mut fb, full, full, 0.0, pal.vibrancy_standin)
+        return
+    }
+    // A wide soft shadow for depth, and a tight one that sets the edge off from what's behind.
+    let depth: f32 = if st.window_active { 0.42 } else { 0.24 }
+    let open = ui.Rect.zero()
+    fb.quads.push(ui.engine.quad(full, open, ui.engine.QUAD_RECT, 0u32, CHROME_RADIUS, 0.0, pal.vibrancy_standin, ui.Color.clear(), 13.0, 6.0, depth, 1.0))
+    fb.quads.push(ui.engine.quad(full, open, ui.engine.QUAD_RECT, 0u32, CHROME_RADIUS, 0.0, pal.vibrancy_standin, ui.Color.clear(), 2.0, 1.0, depth * 0.6, 1.0))
+}
+
+/// The window's buttons, over everything else in the window.
+priv fn draw_chrome_buttons(mut fb: ui.engine.FrameBuffers, st: HistoryUiState, full: ui.Rect, pal: Palette) {
+    let c = st.chrome
+    for b in [ChromeButton.Minimize, ChromeButton.Maximize, ChromeButton.Close] {
+        let r = c.face(st.width, b)
+        if r.w == 0.0 { continue }
+        let pressed = c.pressed == b && c.hot == b
+        let lit = c.hot == b && (c.pressed is .None || pressed)
+        // A red close button is the custom on Windows only.
+        let red = lit && b is .Close && c.look is .Windows
+        if lit {
+            let fill = if red { pal.danger_fill } else if pressed { pal.group_border } else { pal.button_hover }
+            fill_rect(mut fb, r, full, if c.look is .Linux { DS_R_CONTROL } else { 0.0 }, fill)
+        }
+        let ink = if red { pal.knob } else if st.window_active || lit { pal.label_primary } else { pal.label_tertiary }
+        draw_chrome_glyph(mut fb, b, c.maximized, (r.x + r.w * 0.5, r.y + r.h * 0.5), full, ink)
+    }
+}
+
+/// One-point lines on whole points, so they are sharp on every screen.
+priv fn draw_chrome_glyph(mut fb: ui.engine.FrameBuffers, which: ChromeButton, maximized: bool, center: (f32, f32), full: ui.Rect, ink: ui.Color) {
+    let (cx, cy) = center
+    let pen = IconPen { ox: cx, oy: cy, u: 1.0, sw: 1.0, clip: full, clip_ix: ic_clip_slot(mut fb, full), ink }
+    match which {
+        .None => ()
+        .Minimize => fill_rect(mut fb, ui.Rect.new(cx - 5.0, cy, 10.0, 1.0), full, 0.0, ink)
+        .Maximize => {
+            if maximized {
+                ic_box(mut fb, pen, -4.5, -2.5, 7.0, 7.0, 1.5)
+                ic_line(mut fb, pen, -2.0, -4.5, 3.0, -4.5)
+                ic_curve(mut fb, pen, 3.0, -4.5, 4.5, -4.5, 4.5, -3.0)
+                ic_line(mut fb, pen, 4.5, -3.0, 4.5, 2.0)
+            } else {
+                ic_box(mut fb, pen, -4.5, -4.5, 9.0, 9.0, 1.5)
+            }
+        }
+        .Close => {
+            ic_line(mut fb, pen, -4.5, -4.5, 4.5, 4.5)
+            ic_line(mut fb, pen, -4.5, 4.5, 4.5, -4.5)
+        }
+    }
+}
+
+/// Gives a finished frame the window's rounded corners and its rim, and moves it into the margin.
+priv fn chrome_float(mut fb: ui.engine.FrameBuffers, st: HistoryUiState, full: ui.Rect, pal: Palette) {
+    if st.chrome.floats() {
+        chrome_round(mut fb, full)
+        let rim = ui.engine.quad(full, ui.Rect.zero(), ui.engine.QUAD_RECT, ui.engine.QUAD_OVERLAY, CHROME_RADIUS, 1.0, ui.Color.clear(), pal.modal_rim, 0.0, 0.0, 0.0, 1.0)
+        fb.quads.push(rim)
+    }
+    if st.chrome.margin > 0.0 { chrome_shift(mut fb, st.chrome.margin) }
+}
+
+/// Clips whatever reaches into a corner of the window: clips that end there, and plain surfaces.
+/// Nothing else gets that far.
+priv fn chrome_round(mut fb: ui.engine.FrameBuffers, full: ui.Rect) {
+    let r = CHROME_RADIUS
+    for i in 0..fb.clips.len() {
+        let c = std.simd.f32x4.to_array(fb.clips[i].rect)
+        let radii = std.simd.f32x4.to_array(fb.clips[i].radii)
+        if radii[0] + radii[1] + radii[2] + radii[3] > 0.0 || (c[2] == 0.0 && c[3] == 0.0) { continue }
+        fb.clips[i] = chrome_corner_clip(ui.Rect.new(c[0], c[1], c[2], c[3]), full)
+    }
+    let last_clip = ui.Rect.zero()
+    let last_slot: u32 = 0
+    for i in 0..fb.quads.len() {
+        let q = fb.quads[i]
+        if (q.flags & ui.engine.QUAD_CLIP_INDEX) != 0u32 { continue }
+        let a = std.simd.f32x4.to_array(q.rect)
+        let near_x = a[0] < full.x + r || a[0] + a[2] > full.x + full.w - r
+        let near_y = a[1] < full.y + r || a[1] + a[3] > full.y + full.h - r
+        let c = std.simd.f32x4.to_array(q.clip)
+        // The backdrop has no clip: it's round already, and its shadow has to get out.
+        if !near_x || !near_y || (c[2] == 0.0 && c[3] == 0.0) { continue }
+        let clip = rect_intersect(ui.Rect.new(c[0], c[1], c[2], c[3]), full)
+        if clip != last_clip || last_slot == 0u32 {
+            if fb.clips.len() >= ui.engine.MAX_CLIPS { return }
+            fb.clips.push(chrome_corner_clip(clip, full))
+            last_clip = clip
+            last_slot = fb.clips.len().to_u32()
+        }
+        fb.quads[i] = q.with_clip_ix(last_slot - 1u32)
+    }
+}
+
+/// `clip`, rounded where it shares a corner with the window.
+@budget(max_heap_allocs: 0)
+priv fn chrome_corner_clip(clip: ui.Rect, full: ui.Rect) -> ui.engine.ClipRect {
+    let near: f32 = 2.0
+    let l = clip.x - full.x < near
+    let t = clip.y - full.y < near
+    let rt = full.x + full.w - clip.x - clip.w < near
+    let b = full.y + full.h - clip.y - clip.h < near
+    let r = CHROME_RADIUS
+    ui.engine.clip_rect_rounded(clip, if t && l { r } else { 0.0 }, if t && rt { r } else { 0.0 }, if b && rt { r } else { 0.0 }, if b && l { r } else { 0.0 })
+}
+
+/// Moves a finished frame right and down by `m` points.
+priv fn chrome_shift(mut fb: ui.engine.FrameBuffers, m: f32) {
+    let by = std.simd.f32x4.from_array([m, m, 0.0, 0.0])
+    for i in 0..fb.quads.len() {
+        fb.quads[i].rect = fb.quads[i].rect + by
+        if (fb.quads[i].flags & ui.engine.QUAD_CLIP_INDEX) == 0u32 { fb.quads[i].clip = chrome_shift_clip(fb.quads[i].clip, by) }
+    }
+    for i in 0..fb.images.len() {
+        fb.images[i].rect = fb.images[i].rect + by
+        if (fb.images[i].flags & ui.engine.IMAGE_CLIP_INDEX) == 0u32 { fb.images[i].clip = chrome_shift_clip(fb.images[i].clip, by) }
+    }
+    for i in 0..fb.runs.len() {
+        fb.runs[i].rect = fb.runs[i].rect + by
+        if (fb.runs[i].align & ui.engine.RUN_CLIP_INDEX) == 0u8 { fb.runs[i].clip = chrome_shift_clip(fb.runs[i].clip, by) }
+    }
+    for i in 0..fb.icons.len() {
+        fb.icons[i].rect = fb.icons[i].rect + by
+        if (fb.icons[i].kind & ui.engine.ICON_CLIP_INDEX) == 0u8 { fb.icons[i].clip = chrome_shift_clip(fb.icons[i].clip, by) }
+    }
+    for i in 0..fb.strokes.len() { fb.strokes[i] = ui.canvas.shifted(fb.strokes[i], m, m) }
+    for i in 0..fb.tris.len() { fb.tris[i] = ui.canvas.tri_shifted(fb.tris[i], m, m) }
+    for i in 0..fb.clips.len() { fb.clips[i].rect = chrome_shift_clip(fb.clips[i].rect, by) }
+}
+
+/// A clip of all zeros means there is none, so it stays.
+@budget(max_heap_allocs: 0)
+priv fn chrome_shift_clip(clip: simd<f32, 4>, by: simd<f32, 4>) -> simd<f32, 4> {
+    let c = std.simd.f32x4.to_array(clip)
+    if c[0] == 0.0 && c[1] == 0.0 && c[2] == 0.0 && c[3] == 0.0 { clip } else { clip + by }
+}

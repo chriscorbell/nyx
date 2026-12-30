@@ -1,0 +1,85 @@
+/// A title bar of Nyx's own on Linux: what the desktop is asked, and the order it wants the buttons in.
+namespace hex_host
+
+@target(os: "linux")
+@export("hex_mac_frame_act")
+pub fn linux_frame_act(what: u64) -> u64 {
+    provide { LinuxShim } {
+        match what {
+            FRAME_OFFERED => LinuxShim.frame_offered()
+            FRAME_STATE => LinuxShim.frame_state()
+            FRAME_MINIMIZE => LinuxShim.frame_button(0)
+            FRAME_MAXIMIZE => LinuxShim.frame_button(1)
+            _ => 0
+        }
+    }
+}
+
+@target(os: "linux")
+@export("hex_mac_frame_take")
+pub fn linux_frame_take(title: [u8], margin: f32) -> u64 {
+    provide { LinuxShim } { LinuxShim.frame_take(title, margin) }
+}
+
+@target(os: "linux")
+@export("hex_mac_frame_zones")
+pub fn linux_frame_zones(numbers: [f32]) -> u64 {
+    provide { LinuxShim } { LinuxShim.frame_zones(numbers) }
+}
+
+@target(os: "linux")
+@export("hex_mac_frame_buttons")
+pub fn linux_frame_buttons(mut out: [u8]) -> u64 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.os.Libc, LinuxShim } {
+        let raw: Vec<u8> = Vec.filled(65_536, 0u8)
+        let n = LinuxShim.frame_settings(mut raw)
+        let order = if n <= raw.len() { xsetting_text(raw[0..n], "Gtk/DecorationLayout") } else { "" }
+        // GNOME only starts what shares its settings with X11 apps once one is running.
+        if order.len() == 0 && linux_on_gnome() && linux_has_cmd("gsettings") { order = linux_button_layout() }
+        linux_write_utf8(order, mut out)
+    }
+}
+
+priv fn linux_button_layout() -> str needs { std.sys.Process } {
+    let args: [str; 3] = ["get", "org.gnome.desktop.wm.preferences", "button-layout"]
+    let .Some(raw) = linux_spawn_capture("gsettings", args, 256, 500) else { return "" }
+    let .Ok(text) = try std.text.from_utf8(raw) else { return "" }
+    text.replace("'", "").trim().clone()
+}
+
+/// Reads a text setting out of an `_XSETTINGS_SETTINGS` property: a byte that says which way its
+/// numbers run, a serial and a count, then each setting's type, name and value, padded to 4 bytes.
+priv fn xsetting_text(raw: [u8], name: str) -> str {
+    if raw.len() < 12 { return "" }
+    let big = raw[0] == 1u8
+    let count = xsetting_number(raw, 8, 4, big)
+    let at: u64 = 12
+    for _ in 0..count {
+        if at + 4 > raw.len() { return "" }
+        let kind = raw[at]
+        let name_len = xsetting_number(raw, at + 2, 2, big)
+        let name_at = at + 4
+        let value_at = name_at + xsetting_padded(name_len) + 4
+        if value_at + 4 > raw.len() { return "" }
+        if kind != 1u8 {
+            at = value_at + (if kind == 0u8 { 4 } else { 8 })
+            continue
+        }
+        let len = xsetting_number(raw, value_at, 4, big)
+        let text_at = value_at + 4
+        if len > raw.len() || text_at + len > raw.len() { return "" }
+        if slice_to_str(raw[name_at..raw.len()], name_len) == name { return slice_to_str(raw[text_at..raw.len()], len) }
+        at = text_at + xsetting_padded(len)
+    }
+    ""
+}
+
+@budget(max_heap_allocs: 0)
+priv fn xsetting_padded(n: u64) -> u64 { (n + 3) / 4 * 4 }
+
+@budget(max_heap_allocs: 0)
+priv fn xsetting_number(raw: [u8], at: u64, bytes: u64, big: bool) -> u64 {
+    let n: u64 = 0
+    for i in 0..bytes { n = (n << 8) | raw[at + (if big { i } else { bytes - 1 - i })].to_u64() }
+    n
+}
