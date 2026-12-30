@@ -146,13 +146,27 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           set -euo pipefail
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-upgrade \
-            build-essential clang clang-19 cmake ninja-build pkg-config \
-            curl unzip jq \
-            libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
-            libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+          # GitHub's own mirror sometimes crawls for half an hour, and apt stays with it for as long as anything
+          # arrives (actions/runner-images#14823). So everything that uses the network gets three short tries, and
+          # the later ones use Ubuntu's servers. Only the last step changes the system, and nothing interrupts it.
+          fetch() {
+            for try in 1 2 3; do
+              sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=5 90 apt-get "$@" && return
+              echo "::warning::apt-get $1 failed or took too long (try $try of 3)"
+              sudo sed -i '/priority:1$/d' /etc/apt/apt-mirrors.txt
+            done
+            return 1
+          }
+          packages=(
+            build-essential clang clang-19 cmake ninja-build pkg-config
+            curl unzip jq
+            libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev
             libvulkan-dev mesa-vulkan-drivers
+          )
+          fetch update
+          fetch install -y --download-only --no-install-recommends --no-upgrade "${packages[@]}"
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-upgrade "${packages[@]}"
           clang-19 --version
           cache_dir="$RUNNER_TEMP/blood-cache"
           mkdir -p "$cache_dir"
