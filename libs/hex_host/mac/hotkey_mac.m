@@ -1,4 +1,5 @@
 #import "hex_host.h"
+#import "tap_keys.h"
 #import <Carbon/Carbon.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -502,6 +503,8 @@ static CGEventRef on_cg_event(CGEventTapProxy proxy, CGEventType type, CGEventRe
     return ev;
 }
 
+static atomic_bool g_hk_deaf; // Accessibility is on, yet macOS holds ordinary keys back
+
 static void *hk_thread_main(void *arg) {
     HexHotkey *h = (HexHotkey *)arg;
     CGEventMask mask = CGEventMaskBit(kCGEventKeyDown)
@@ -521,7 +524,8 @@ static void *hk_thread_main(void *arg) {
     CFMachPortRef tap = NULL;
     if (AXIsProcessTrusted()) {
         tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, on_cg_event, h);
-        active = (tap != NULL);
+        active = tap && tap_hears_keys();
+        atomic_store_explicit(&g_hk_deaf, tap && !active, memory_order_release);
     }
     if (!tap) {
         tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly, mask, on_cg_event, h);
@@ -580,7 +584,8 @@ static void *hk_thread_main(void *arg) {
 }
 
 uint64_t hex_mac_hotkey_trusted(void) {
-    return (CGPreflightListenEventAccess() || AXIsProcessTrusted()) ? 1u : 0u;
+    // macOS can call the app trusted and still hold keys back, so with Accessibility on the tap decides.
+    return AXIsProcessTrusted() ? !atomic_load_explicit(&g_hk_deaf, memory_order_acquire) : CGPreflightListenEventAccess();
 }
 
 uint64_t hex_mac_hotkey_is_active(uint64_t handle) {
