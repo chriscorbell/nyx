@@ -1,5 +1,5 @@
-/// Unit tests for `win_icons`: PNG CRC-32 & round-trip, ICNS extraction, DIB/ICO headers,
-/// cropping/feathering, Lanczos-3 downsampling, CLI parsing, and end-to-end temp-dir output.
+/// Unit tests for `win_icons`: PNG CRC-32 & round-trip, DIB/ICO headers,
+/// Lanczos-3 downsampling, CLI parsing, and end-to-end temp-dir output.
 namespace win_icons
 
 priv fn read_le16(data: [u8], at: u64) -> u16 {
@@ -24,24 +24,12 @@ priv fn make_test_icon(side: u64, margin: u64) -> RgbaImage {
                 px[p + 2] = 180
                 px[p + 3] = 255
             } else {
-                // Soft outer drop shadow tail to exercise edge feathering.
+                // A faint margin, so transparency reaches the encoders.
                 px[p + 3] = 40
             }
         }
     }
     RgbaImage { width: side, height: side, pixels: px }
-}
-
-priv fn wrap_icns_ic10(png: [u8]) -> Vec<u8> {
-    let chunk_len = 8 + png.len()
-    let total_len = 8 + chunk_len
-    let out = std.bytes.Bytes.with_capacity(total_len)
-    out.push_str("icns")
-    out.push_u32_be(total_len.to_u32())
-    out.push_str("ic10")
-    out.push_u32_be(chunk_len.to_u32())
-    out.push_bytes(png)
-    std.bytes.Bytes.into_vec(move out)
 }
 
 test "dib 32 encoding writes bottom-up BGRA and DWORD-aligned AND mask" {
@@ -73,20 +61,12 @@ test "dib 32 encoding writes bottom-up BGRA and DWORD-aligned AND mask" {
     assert dv[60] == 0x40 && dv[61] == 0 && dv[62] == 0 && dv[63] == 0
 }
 
-test "round_even_u64, crop feathering, and sRGB round-trip" {
+test "round_even_u64 and sRGB round-trip" {
     assert round_even_u64(0.5) == 0
     assert round_even_u64(1.5) == 2
     assert round_even_u64(2.5) == 2
     assert round_even_u64(3.5) == 4
     assert round_even_u64(412.0 / 0.92) == 448
-
-    let src = make_test_icon(128, 16)
-    let cropped = crop_with_padding(src, 0.04)?
-    // Outer corner shadow pixel must be feathered to exactly 0.
-    assert cropped.data[3] == 0.0
-    // Center pixel remains opaque.
-    let mid = cropped.side / 2
-    assert cropped.data[(mid * cropped.side + mid) * 4 + 3] == 1.0
 
     for v in 0..=255u64 {
         let s = v.to_f64() / 255.0
@@ -96,32 +76,21 @@ test "round_even_u64, crop feathering, and sRGB round-trip" {
 }
 
 test "ico header, entry sizes, DIB vs PNG split, and CLI flags" {
-    let opts = parse_cli(["--out-dir", "out", "--pad=0.05", "--dib-max", "48", "--root=."])?
+    let opts = parse_cli(["--out-dir", "out", "--dib-max", "48", "--root=."])?
     assert (opts.out_dir ?? "") == "out"
     assert (opts.root ?? "") == "."
     assert opts.dib_max == 48
-    assert opts.pad > 0.049 && opts.pad < 0.051
     assert !opts.help
-    assert (try parse_cli(["--pad", "0.0"])) is .Ok
-    assert (try parse_cli(["--pad", "0.25"])) is .Ok
-    assert (try parse_cli(["--pad", "0.26"])) is .Err
-    let .Err(pad_err) = try parse_cli(["--pad", "0.49"]) else {
-        assert false
-        return
-    }
-    assert pad_err.message.contains("0.25") && pad_err.message.contains("0.49")
-    assert (try parse_cli(["--pad", "0.5"])) is .Err
-    assert (try parse_cli(["--pad", "-0.01"])) is .Err
-    assert (try parse_cli(["--pad", "nan"])) is .Err
-    assert (try crop_with_padding(make_test_icon(16, 2), 0.49)) is .Err
+    let lopsided = RgbaImage { width: 2, height: 1, pixels: Vec.filled<u8>(8, 255) }
+    assert (try to_float(lopsided, "lopsided")) is .Err
     assert (try parse_cli(["--bogus"])) is .Err
 
     let src = make_test_icon(64, 6)
-    let cropped = crop_with_padding(src, PAD_FRACTION)?
-    to_premul_linear(mut cropped)
+    let master = to_float(src, "test")?
+    to_premul_linear(mut master)
     let imgs: Vec<RgbaImage> = []
     for sz in SIZES {
-        imgs.push(downsample_premul_linear(cropped, sz))
+        imgs.push(downsample_premul_linear(master, sz))
     }
     let ico = encode_ico(imgs.view_of(), DIB_MAX_SIZE)
     let iv = ico.view_of()
@@ -155,35 +124,32 @@ test "ico header, entry sizes, DIB vs PNG split, and CLI flags" {
     assert expected_off == iv.len()
 }
 
-test "run_all writes both .ico files into a temp directory" {
+test "run_all writes both files, with the small drawing up to 32 px" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
         let tmp = std.r#test.TempDir.with_prefix("win-icons-test")?
         let base = tmp.path()
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let res_dir = std.path.join(base, "resources")
-        let icons_dir = std.path.join(res_dir, "icons")
+        let master = std.path.join(base, "master.png")
+        let small = std.path.join(base, "small.png")
         let out_dir = std.path.join(base, "out")
-        std.sys.Fs.make_dir_all(icons_dir)?
+        std.sys.Fs.write(master, encode_png_rgba(RgbaImage { width: 64, height: 64, pixels: Vec.filled<u8>(64 * 64 * 4, 255) }))?
+        let black = Vec.filled<u8>(64 * 64 * 4, 0)
+        for i in 0..64 * 64 { black[i * 4 + 3] = 255 }
+        std.sys.Fs.write(small, encode_png_rgba(RgbaImage { width: 64, height: 64, pixels: black }))?
 
-        let sample = make_test_icon(32, 4)
-        let sample_png = encode_png_rgba(sample)
-        let icns = wrap_icns_ic10(sample_png.view_of())
-        std.sys.Fs.write(std.path.join(res_dir, "Nyx.icns"), icns)?
-        for slug in variants() {
-            std.sys.Fs.write(std.path.join(icons_dir, "${slug}.png"), sample_png)?
+        let total = run_all(master, small, out_dir, DIB_MAX_SIZE)?
+        for name in OUTPUTS {
+            let bytes = std.sys.Fs.read(std.path.join(out_dir, name))?
+            assert bytes.len() == total
+            let iv = bytes.view_of()
+            assert read_le16(iv, 2) == 1
+            assert read_le16(iv, 4) == 9
+            // The first pixel after each DIB's 40-byte header: black up to 32 px, white above.
+            for i in 0..7 {
+                let at = read_le32(iv, 6 + i * 16 + 12).to_u64() + 40
+                let want: u8 = if SIZES[i] <= 32 { 0 } else { 255 }
+                assert iv[at] == want && iv[at + 3] == 255
+            }
         }
-
-        let total = run_all(res_dir, out_dir, PAD_FRACTION, DIB_MAX_SIZE)?
-        assert total > 0
-        let expected: Vec<str> = ["Nyx", "ruby"]
-        let sum: u64 = 0
-        for name in expected {
-            let bytes = std.sys.Fs.read(std.path.join(out_dir, "${name}.ico"))?
-            assert read_le16(bytes.view_of(), 0) == 0
-            assert read_le16(bytes.view_of(), 2) == 1
-            assert read_le16(bytes.view_of(), 4) == 9
-            sum += bytes.len()
-        }
-        assert sum == total
     }
 }
