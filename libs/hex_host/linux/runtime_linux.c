@@ -523,18 +523,26 @@ static bool sni_handle_prop_get_all(const HxDbusApi *db, void *conn, void *m, ui
     return sni_send_and_unref(db, conn, reply);
 }
 
-// Tells the tray its menu changed.
+// Tells the tray its menu changed: the items in it, and what each one says. Without the second
+// signal a tray keeps the old text of every item it has seen before.
 static void sni_sync_menu(const HxDbusApi *db, void *conn, HexStatus *s, uint32_t *last_rev) {
+    if (!db->msg_sig || !sni_has_iter(db)) return;
     pthread_mutex_lock(&s->mu);
     uint32_t rev = s->menu_rev;
+    void *props = rev != *last_rev ? hx_menu_changed(db, s->menu) : NULL;
     pthread_mutex_unlock(&s->mu);
-    if (rev == *last_rev || !db->msg_sig) return;
+    if (rev == *last_rev) return;
     *last_rev = rev;
-    void *sig = db->msg_sig(HX_MENU_PATH, HX_MENU_IFACE, "LayoutUpdated");
+    void *layout = db->msg_sig(HX_MENU_PATH, HX_MENU_IFACE, "LayoutUpdated");
     int32_t parent = 0;
-    if (!sig) return;
-    if (db->msg_append(sig, 'u', &rev, 'i', &parent, 0)) (void)db->conn_send(conn, sig, NULL);
-    db->msg_unref(sig);
+    if (layout) {
+        if (db->msg_append(layout, 'u', &rev, 'i', &parent, 0)) (void)db->conn_send(conn, layout, NULL);
+        db->msg_unref(layout);
+    }
+    if (props) {
+        (void)db->conn_send(conn, props, NULL);
+        db->msg_unref(props);
+    }
     if (db->conn_flush) db->conn_flush(conn);
 }
 

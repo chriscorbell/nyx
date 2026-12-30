@@ -122,7 +122,7 @@ Nothing you say leaves your computer. Nyx goes online only to download the model
 
 ## When something goes wrong
 
-The first line of the Nyx menu, in the menu bar or tray, says what Nyx is doing. Look there first.
+Open the Nyx menu in the menu bar or tray first. When something keeps Nyx from listening, its first line says what.
 
 ### Nothing happens when I press the shortcut
 

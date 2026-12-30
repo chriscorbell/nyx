@@ -20,19 +20,12 @@ priv const MENU_TAG_HISTORY: u64 = 2
 priv const MENU_TAG_SETTINGS: u64 = 3
 priv const MENU_TAG_QUIT: u64 = 4
 priv const MENU_TAG_PASTE_LAST: u64 = 5
-priv const MENU_TAG_COPY_LAST: u64 = 6
-priv const MENU_TAG_VOCAB: u64 = 7
-priv const MENU_TAG_SCOPE: u64 = 8
-priv const MENU_TAG_TOGGLE_CLEANUP: u64 = 9
-priv const MENU_TAG_TOGGLE_SFX: u64 = 10
-priv const MENU_TAG_TOGGLE_LOGIN: u64 = 11
-priv const MENU_TAG_MEETINGS: u64 = 12
+priv const MENU_TAG_MEETING_RECORD: u64 = 12
 priv const MENU_TAG_MEETING_STOP: u64 = 13
-priv const MENU_TAG_PASTE_PICKER: u64 = 20
 priv const MENU_TAG_TOGGLE_PAUSE: u64 = 22
 priv const MENU_TAG_UPDATE: u64 = 24
 priv const MENU_TAG_RECENT_BASE: u64 = 1_000
-priv const MENU_TAG_MODEL_BASE: u64 = 2_000
+priv const MENU_TAG_RECENT_END: u64 = 2_000
 priv const MENU_TAG_MIC_DEFAULT: u64 = 2_999
 priv const MENU_TAG_MIC_BASE: u64 = 3_000
 priv const MENU_TAG_UPCOMING_BASE: u64 = 4_000
@@ -41,25 +34,17 @@ priv const MENU_TAG_UPCOMING_BASE: u64 = 4_000
 priv enum MenuBarAction {
     None
     ToggleDictate
-    PasteLast
-    OpenPastePicker
-    CopyLast
-    TogglePause
-    OpenHistory
-    OpenMeetings
+    RecordMeeting
     StopMeeting
-    OpenVocab
-    OpenScope
-    OpenSettings
-    ToggleCleanup
-    ToggleSfx
-    ToggleLogin
-    UpdateAction
+    PasteLast
     CopyRecent { index: u64 }
-    SelectModel { index: u64 }
+    OpenHistory
     SelectMicDefault
     SelectMic { index: u64 }
+    TogglePause
     OpenUpcoming { index: u64 }
+    UpdateAction
+    OpenSettings
     Quit
 }
 
@@ -68,27 +53,17 @@ priv enum MenuBarAction {
 priv fn decode_menu_bar_tag(tag: u64) -> MenuBarAction {
     if tag == 0 { return .None }
     if tag == MENU_TAG_TOGGLE_DICTATE { return .ToggleDictate }
-    if tag == MENU_TAG_MEETINGS { return .OpenMeetings }
+    if tag == MENU_TAG_MEETING_RECORD { return .RecordMeeting }
     if tag == MENU_TAG_MEETING_STOP { return .StopMeeting }
     if tag == MENU_TAG_HISTORY { return .OpenHistory }
     if tag == MENU_TAG_SETTINGS { return .OpenSettings }
     if tag == MENU_TAG_QUIT { return .Quit }
     if tag == MENU_TAG_PASTE_LAST { return .PasteLast }
-    if tag == MENU_TAG_PASTE_PICKER { return .OpenPastePicker }
-    if tag == MENU_TAG_COPY_LAST { return .CopyLast }
     if tag == MENU_TAG_TOGGLE_PAUSE { return .TogglePause }
-    if tag == MENU_TAG_VOCAB { return .OpenVocab }
-    if tag == MENU_TAG_SCOPE { return .OpenScope }
-    if tag == MENU_TAG_TOGGLE_CLEANUP { return .ToggleCleanup }
-    if tag == MENU_TAG_TOGGLE_SFX { return .ToggleSfx }
-    if tag == MENU_TAG_TOGGLE_LOGIN { return .ToggleLogin }
     if tag == MENU_TAG_UPDATE { return .UpdateAction }
     if tag == MENU_TAG_MIC_DEFAULT { return .SelectMicDefault }
-    if tag >= MENU_TAG_RECENT_BASE && tag < MENU_TAG_MODEL_BASE {
+    if tag >= MENU_TAG_RECENT_BASE && tag < MENU_TAG_RECENT_END {
         return .CopyRecent { index: tag - MENU_TAG_RECENT_BASE }
-    }
-    if tag >= MENU_TAG_MODEL_BASE && tag < MENU_TAG_MIC_DEFAULT {
-        return .SelectModel { index: tag - MENU_TAG_MODEL_BASE }
     }
     if tag >= MENU_TAG_MIC_BASE && tag < MENU_TAG_MIC_BASE + 256 {
         return .SelectMic { index: tag - MENU_TAG_MIC_BASE }
@@ -99,21 +74,37 @@ priv fn decode_menu_bar_tag(tag: u64) -> MenuBarAction {
     .None
 }
 
+/// What the menu offers for meetings.
+@derive(Copy, Eq, Show)
+priv enum MenuMeeting {
+    Idle
+    /// A call is going on that isn't recorded.
+    Offer
+    Recording
+    /// Starting, stopping or transcribing: nothing to choose until that's done.
+    Busy
+}
+
+priv fn menu_meeting(state: MeetingMenuState, offer: bool) -> MenuMeeting {
+    match state {
+        MeetingMenuState.Idle => if offer { .Offer } else { .Idle }
+        MeetingMenuState.Recording { stopping, .. } => if stopping { .Busy } else { .Recording }
+        MeetingMenuState.Starting | MeetingMenuState.Transcribing => .Busy
+    }
+}
+
 priv struct StatusMenuSnapshot {
-    status_line: str
-    is_dictating: bool
-    recording_meeting: bool = false
-    call_offer: bool = false
-    has_last_transcript: bool
-    hotkey_label: str
-    cleanup_enabled: bool
-    sfx_enabled: bool
-    launch_at_login: bool
-    recents: Vec<str>
-    model_names: Vec<str>
-    active_model_idx: Option<u64>
-    mic_names: Vec<str>
-    active_mic_idx: Option<u64>
+    /// What the user should know first, or nothing when Nyx is ready.
+    notice: str = ""
+    is_dictating: bool = false
+    meeting: MenuMeeting = .Idle
+    has_last_transcript: bool = false
+    /// How to dictate without the menu: "hold Fn".
+    dictate_hint: str = ""
+    paste_last: Option<HotkeyBinding> = .None
+    recents: Vec<str> = []
+    mic_names: Vec<str> = []
+    active_mic_idx: Option<u64> = .None
     upcoming_meetings: Vec<str> = []
     shortcuts_paused: bool = false
     update_item_label: str = ""
@@ -135,13 +126,8 @@ priv fn menu_flag(b: bool) -> str {
     if b { "1" } else { "0" }
 }
 
-/// Builds a concise single-line menu status header from live app state.
-priv fn build_status_header_line(
-    mode: HudMode,
-    model_name: str,
-    warming_name: str,
-    secure_input: bool,
-) -> str {
+/// Why Nyx can't listen right now, or nothing when it can.
+priv fn build_menu_notice(model_name: str, warming_name: str, secure_input: bool) -> str {
     if secure_input {
         if std.os.macos() { return "Secure Input active · Hotkeys paused by macOS" }
         if std.os.windows() { return "Protected input active · Hotkeys paused" }
@@ -153,72 +139,39 @@ priv fn build_status_header_line(
     if model_name.len() == 0 {
         return "No speech model installed"
     }
-    match mode {
-        HudMode.Listening => "Listening… · ${model_name}"
-        HudMode.Processing => "Transcribing… · ${model_name}"
-        HudMode.Error => "Error · ${model_name}"
-        HudMode.Hidden => "Ready · ${model_name}"
-    }
+    ""
+}
+
+/// A binding's key and modifiers as the menus write them (`c`, `o`, `s`), when it's one letter or
+/// digit with modifiers every system's menu can show.
+priv fn menu_key_for(b: HotkeyBinding) -> Option<(str, str)> {
+    let key = key_code_name(b.key_code?)
+    let (main, other) = if std.os.macos() { (b.cmd, b.ctrl) } else { (b.ctrl, b.cmd) }
+    if key.len() != 1 || b.fn_key || !(other is .Off) { return .None }
+    let mods = ""
+    if !(main is .Off) { mods.push("c") }
+    if !(b.opt is .Off) { mods.push("o") }
+    let shift = !(b.shift is .Off)
+    if shift { mods.push("s") }
+    .Some((if shift { key } else { std.text.lower(key) }, mods))
 }
 
 /// Serializes `StatusMenuSnapshot` into the declarative TSV spec consumed by `hex_mac_status_set_menu`.
+/// The menu holds what's done from anywhere, and what's going on. Anything set once is in Settings.
 priv fn build_status_menu_spec(snap: StatusMenuSnapshot) -> str {
     let out = ""
-    out.push("H\t${sanitize_menu_field(snap.status_line)}\n")
-    if snap.recording_meeting {
-        out.push("I\t${MENU_TAG_MEETING_STOP}\t0\t1\t\t\tStop Meeting Recording\tstop.circle\n")
+    if snap.notice.len() > 0 { out.push("H\t${sanitize_menu_field(snap.notice)}\n") }
+    if snap.meeting is .Recording {
+        out.push("I\t${MENU_TAG_MEETING_STOP}\t0\t1\t\t\tStop Recording\n")
     }
-    let dict_title = if snap.is_dictating {
-        "Stop Dictation"
-    } else if snap.hotkey_label.len() > 0 {
-        "Start Dictation (${snap.hotkey_label})"
-    } else {
-        "Start Dictation"
+    let dictate = if snap.is_dictating { "Stop Dictation" } else { "Start Dictation" }
+    // Paused, the keys do nothing, but this row still works.
+    let hint = if snap.shortcuts_paused { "" } else { sanitize_menu_field(snap.dictate_hint) }
+    out.push("I\t${MENU_TAG_TOGGLE_DICTATE}\t0\t1\t\t\t${dictate}\t${hint}\n")
+    if !(snap.meeting is .Recording) {
+        let record = if snap.meeting is .Offer { "Record This Call" } else { "Record Meeting" }
+        out.push("I\t${MENU_TAG_MEETING_RECORD}\t0\t${menu_flag(!(snap.meeting is .Busy))}\t\t\t${record}\n")
     }
-    out.push("I\t${MENU_TAG_TOGGLE_DICTATE}\t0\t1\t\t\t${sanitize_menu_field(dict_title)}\twaveform\n")
-    out.push("S\n")
-
-    let has_last = menu_flag(snap.has_last_transcript)
-    out.push("I\t${MENU_TAG_PASTE_LAST}\t0\t${has_last}\tV\tos\tPaste Last Transcript\tdoc.on.clipboard\n")
-    out.push("I\t${MENU_TAG_PASTE_PICKER}\t0\t1\t\t\tPaste Last Picker…\tlist.bullet\n")
-    out.push("I\t${MENU_TAG_COPY_LAST}\t0\t${has_last}\t\t\tCopy Last Transcript\ttext.alignleft\n")
-
-    if snap.recents.len() > 0 {
-        out.push("B\tRecent Transcripts\tclock.arrow.circlepath\n")
-        let limit = if snap.recents.len() > 5 { 5 } else { snap.recents.len() }
-        for i in 0..limit {
-            let tag = MENU_TAG_RECENT_BASE + i
-            out.push("I\t${tag}\t0\t1\t\t\t${sanitize_menu_field(snap.recents[i])}\n")
-        }
-        out.push("E\n")
-    }
-    out.push("S\n")
-
-    if snap.model_names.len() > 0 {
-        out.push("B\tSpeech Model\twaveform.badge.mic\n")
-        for i in 0..snap.model_names.len() {
-            let is_act = snap.active_model_idx == .Some(i)
-            let tag = MENU_TAG_MODEL_BASE + i
-            out.push("I\t${tag}\t${menu_flag(is_act)}\t1\t\t\t${sanitize_menu_field(snap.model_names[i])}\n")
-        }
-        out.push("E\n")
-    }
-
-    out.push("B\tMicrophone\tmic\n")
-    let def_act = snap.active_mic_idx is .None
-    out.push("I\t${MENU_TAG_MIC_DEFAULT}\t${menu_flag(def_act)}\t1\t\t\tSystem Default\n")
-    for i in 0..snap.mic_names.len() {
-        let is_act = snap.active_mic_idx == .Some(i)
-        let tag = MENU_TAG_MIC_BASE + i
-        out.push("I\t${tag}\t${menu_flag(is_act)}\t1\t\t\t${sanitize_menu_field(snap.mic_names[i])}\n")
-    }
-    out.push("E\n")
-
-    out.push("I\t${MENU_TAG_TOGGLE_CLEANUP}\t${menu_flag(snap.cleanup_enabled)}\t1\t\t\tSmart Cleanup\n")
-    out.push("I\t${MENU_TAG_TOGGLE_SFX}\t${menu_flag(snap.sfx_enabled)}\t1\t\t\tSound Effects\n")
-    let pause_lbl = if snap.shortcuts_paused { "Resume Shortcuts" } else { "Pause Shortcuts" }
-    let pause_sym = if snap.shortcuts_paused { "play.circle" } else { "pause.circle" }
-    out.push("I\t${MENU_TAG_TOGGLE_PAUSE}\t${menu_flag(snap.shortcuts_paused)}\t1\t\t\t${pause_lbl}\t${pause_sym}\n")
     out.push("S\n")
 
     if snap.upcoming_meetings.len() > 0 {
@@ -230,19 +183,39 @@ priv fn build_status_menu_spec(snap: StatusMenuSnapshot) -> str {
         }
         out.push("S\n")
     }
-    let meetings = if snap.call_offer { "Call Detected · Meetings…" } else { "Meetings…" }
-    out.push("I\t${MENU_TAG_MEETINGS}\t0\t1\t\t\t${meetings}\tmic\n")
-    out.push("I\t${MENU_TAG_HISTORY}\t0\t1\t\t\tHistory\tclock.arrow.circlepath\n")
-    out.push("I\t${MENU_TAG_VOCAB}\t0\t1\t\t\tVocabulary\ttext.book.closed\n")
 
+    let (paste_key, paste_mods) = if snap.paste_last is .Some(b) { menu_key_for(b) ?? ("", "") } else { ("", "") }
+    out.push("I\t${MENU_TAG_PASTE_LAST}\t0\t${menu_flag(snap.has_last_transcript)}\t${paste_key}\t${paste_mods}\tPaste Last Transcript\n")
+    if snap.recents.len() > 0 {
+        out.push("B\tRecent Transcripts\n")
+        let limit = if snap.recents.len() > 5 { 5 } else { snap.recents.len() }
+        for i in 0..limit {
+            let tag = MENU_TAG_RECENT_BASE + i
+            out.push("I\t${tag}\t0\t1\t\t\t${sanitize_menu_field(snap.recents[i])}\n")
+        }
+        out.push("S\n")
+        out.push("I\t${MENU_TAG_HISTORY}\t0\t1\t\t\tShow All…\n")
+        out.push("E\n")
+    }
     out.push("S\n")
-    out.push("I\t${MENU_TAG_SCOPE}\t0\t1\t\t\tAppearance\n")
-    out.push("I\t${MENU_TAG_SETTINGS}\t0\t1\t,\tc\tSettings…\n")
-    out.push("I\t${MENU_TAG_TOGGLE_LOGIN}\t${menu_flag(snap.launch_at_login)}\t1\t\t\tLaunch at Login\n")
+
+    out.push("B\tMicrophone\n")
+    let def_act = snap.active_mic_idx is .None
+    out.push("I\t${MENU_TAG_MIC_DEFAULT}\t${menu_flag(def_act)}\t1\t\t\tSystem Default\n")
+    for i in 0..snap.mic_names.len() {
+        let is_act = snap.active_mic_idx == .Some(i)
+        let tag = MENU_TAG_MIC_BASE + i
+        out.push("I\t${tag}\t${menu_flag(is_act)}\t1\t\t\t${sanitize_menu_field(snap.mic_names[i])}\n")
+    }
+    out.push("E\n")
+    let pause_lbl = if snap.shortcuts_paused { "Resume Shortcuts" } else { "Pause Shortcuts" }
+    out.push("I\t${MENU_TAG_TOGGLE_PAUSE}\t0\t1\t\t\t${pause_lbl}\n")
+    out.push("S\n")
+
     if snap.update_item_label.len() > 0 {
         out.push("I\t${MENU_TAG_UPDATE}\t0\t${menu_flag(snap.update_item_enabled)}\t\t\t${sanitize_menu_field(snap.update_item_label)}\n")
     }
-    out.push("S\n")
+    out.push("I\t${MENU_TAG_SETTINGS}\t0\t1\t,\tc\tSettings…\n")
     let app_lbl = if snap.app_name.len() > 0 { sanitize_menu_field(snap.app_name) } else { "Nyx" }
     out.push("I\t${MENU_TAG_QUIT}\t0\t1\tq\tc\tQuit ${app_lbl}\n")
     out

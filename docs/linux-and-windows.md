@@ -113,7 +113,7 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 - **Desktop entries.** The portals only listen to an app with a desktop entry. `scripts/install.sh` and the packages
   install the ones in `packaging/linux`, and Nyx adds its own when it finds none.
 - **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
-  `com.canonical.dbusmenu` (`menu_linux.c`).
+  `com.canonical.dbusmenu` (`menu_linux.c`). Trays draw no hints beside an item, so "hold Right Alt" goes in its label.
 
 ## The title bar on Windows
 

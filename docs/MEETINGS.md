@@ -1,10 +1,10 @@
 # Meetings
 
-Open **Meetings…** from the Nyx icon in the menu bar or tray. On a Mac, allow **Microphone** for your side and **System audio** for the other side. **Record Now** starts a single recording. **Enable Meetings** also lets Nyx notice calls. By default it asks before recording. You can change that for Slack, Zoom, Microsoft Teams and calls in a browser.
+Choose **Record Meeting** from the Nyx icon in the menu bar or tray to start recording. The first time, it opens the Meetings page instead. On a Mac, allow **Microphone** for your side there and **System audio** for the other side. Then **Record Now** starts a single recording, and **Enable Meetings** also lets Nyx notice calls. By default it asks before recording. You can change that for Slack, Zoom, Microsoft Teams and calls in a browser.
 
 A recording you start yourself during a call, or up to a minute before one, takes the name of the call app and ends with the call too.
 
-While recording, a small pill in the corner of the screen shows the time. Point at it to stop, pause or mute your microphone, or drag it to another corner. You can also choose **Stop Meeting Recording** in the menu, or Stop in Meetings. You can dictate during a call. Dictation takes priority on the recognizer while both meeting tracks continue recording.
+While recording, a small pill in the corner of the screen shows the time. Point at it to stop, pause or mute your microphone, or drag it to another corner. You can also choose **Stop Recording** in the menu, or Stop in Meetings. You can dictate during a call. Dictation takes priority on the recognizer while both meeting tracks continue recording.
 
 ### Which calls it notices
 

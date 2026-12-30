@@ -127,14 +127,11 @@ priv fn updater_menu_item(snap: UpdaterSnap) -> (str, bool) {
     if !snap.enabled { return ("", false) }
     if snap.pending_restart { return ("Restarting to Update…", false) }
     match snap.phase {
-        UpdaterPhase.Idle => ("Check for Updates…", true)
-        UpdaterPhase.Checking => ("Checking for Updates…", false)
-        UpdaterPhase.UpToDate => ("Check for Updates…", true)
         UpdaterPhase.Available => ("Update to ${snap.available_version}…", true)
         UpdaterPhase.Downloading => ("Downloading Update…", false)
         UpdaterPhase.ReadyToRestart => ("Restart to Update…", true)
         UpdaterPhase.Applying => ("Installing Update…", false)
-        UpdaterPhase.Error => ("Retry Update Check…", true)
+        UpdaterPhase.Idle | UpdaterPhase.Checking | UpdaterPhase.UpToDate | UpdaterPhase.Error => ("", false)
     }
 }
 

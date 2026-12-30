@@ -85,7 +85,7 @@ test "updater menu item, Settings Updates row, and status menu TSV stay hidden w
     assert updater_menu_item(UpdaterSnap {}) == ("", false)
     assert updater_next_cmd(UpdaterSnap {}) == .None
     let u = UpdaterSnap { enabled: true, phase: .Idle, current_version: "4.0.0-beta.1" }
-    assert updater_menu_item(u) == ("Check for Updates…", true)
+    assert updater_menu_item(u) == ("", false)
     assert updater_next_cmd(u) == .Check
     u.phase = .Available
     u.available_version = "4.0.0-beta.2"
@@ -110,11 +110,7 @@ test "updater menu item, Settings Updates row, and status menu TSV stay hidden w
     let btn = updater_button_rect(row, snap.updater)
     assert general_click(mut st, snap, btn.x + btn.w * 0.5, btn.y + btn.h * 0.5) == .UpdaterAction
 
-    let msnap = StatusMenuSnapshot {
-        status_line: "Ready", is_dictating: false, has_last_transcript: false,
-        hotkey_label: "Hold ⌥", cleanup_enabled: false, sfx_enabled: false, launch_at_login: false,
-        recents: [], model_names: [], active_model_idx: .None, mic_names: [], active_mic_idx: .None,
-    }
+    let msnap = StatusMenuSnapshot {}
     assert !build_status_menu_spec(msnap).contains("I\t24\t")
     msnap.update_item_label = "Check for Updates…"
     msnap.update_item_enabled = true
