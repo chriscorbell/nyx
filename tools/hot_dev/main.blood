@@ -1,7 +1,7 @@
 /// Resident Nyx hot-reload watcher.
 ///
 /// Default (`./scripts/dev.sh --hot`):
-///   - `shaders/{hex_hud,app_icon,keycap}.metal` edits -> instant `hex_reload_shader_and_wait`
+///   - `shaders/{hex_hud,app_icon}.metal` edits -> instant `hex_reload_shader_and_wait`
 ///     (0 ms hitch, GPU model keeps running)
 ///   - `.blood` edits -> fast incremental rebuild (`build.sh --dev --fast`) + relaunch
 ///   - `.m` / `.c` / `.h` edits -> incremental rebuild + relaunch
@@ -563,28 +563,28 @@ exit 2
         hd_write_exec("${root}/scripts/ctl.sh", mock_ctl)?
         let sock = "${root}/ctl.sock"
 
-        // 1. Keycap-only edit waits past busy -> companion error, returns false, HUD gen stays 1.
+        // 1. Icon-only edit waits past busy -> companion error, returns false, HUD gen stays 1.
         std.sys.write_text("${root}/calls.log", "")?
         std.sys.write_text("${root}/idx", "0")?
         std.sys.write_text("${root}/reload.rc", "0")?
         std.sys.write_text("${root}/reload.out", "ok companion shader reload\n")?
         std.sys.write_text("${root}/statuses", "status=ok gen=1 | companion: status=ok gen=1\nstatus=ok gen=1 | companion: status=busy gen=1\nstatus=ok gen=1 | companion: status=error gen=2 msg=syntax error\n")?
-        assert !reload_shaders(root, sock, ["shaders/keycap.metal"])
+        assert !reload_shaders(root, sock, ["shaders/app_icon.metal"])
         assert std.sys.Fs.read_text("${root}/idx")? == "3"
         let log1 = std.sys.Fs.read_text("${root}/calls.log")?
-        assert log1.contains("reload-shaders ${root}/shaders/keycap.metal")
+        assert log1.contains("reload-shaders ${root}/shaders/app_icon.metal")
 
-        // 2. Repaired keycap-only edit waits past busy -> ok and returns true.
+        // 2. Repaired icon-only edit waits past busy -> ok and returns true.
         std.sys.write_text("${root}/idx", "0")?
         std.sys.write_text("${root}/statuses", "status=ok gen=1 | companion: status=error gen=2\nstatus=ok gen=1 | companion: status=busy gen=2\nstatus=ok gen=1 | companion: status=ok gen=3\n")?
-        assert reload_shaders(root, sock, ["shaders/keycap.metal"])
+        assert reload_shaders(root, sock, ["shaders/app_icon.metal"])
         assert std.sys.Fs.read_text("${root}/idx")? == "3"
 
         // 3. HUD + companion reload fails when HUD succeeds but companion fails.
         std.sys.write_text("${root}/idx", "0")?
         std.sys.write_text("${root}/reload.out", "ok queued\n")?
         std.sys.write_text("${root}/statuses", "status=ok gen=1 | companion: status=ok gen=3\nstatus=ok gen=2 | companion: status=busy gen=3\nstatus=ok gen=2 | companion: status=error gen=4 msg=bad\n")?
-        assert !reload_shaders(root, sock, ["shaders/hex_hud.metal", "shaders/keycap.metal"])
+        assert !reload_shaders(root, sock, ["shaders/hex_hud.metal", "shaders/app_icon.metal"])
         assert std.sys.Fs.read_text("${root}/idx")? == "3"
 
         // 4. Enqueue failure propagates immediately without waiting.
@@ -592,7 +592,7 @@ exit 2
         std.sys.write_text("${root}/reload.rc", "1")?
         std.sys.write_text("${root}/reload.out", "err companion shader reload\n")?
         std.sys.write_text("${root}/statuses", "status=ok gen=2 | companion: status=ok gen=4\n")?
-        assert !reload_shaders(root, sock, ["shaders/keycap.metal"])
+        assert !reload_shaders(root, sock, ["shaders/app_icon.metal"])
         assert std.sys.Fs.read_text("${root}/idx")? == "1"
 
         // 5. Closed companion succeeds without polling.
@@ -650,11 +650,11 @@ cat "$MOCK_STATE/reply"
         assert rc11 == 0
 
         // reload-shaders resolves relative paths to absolute and propagates enqueue errors.
-        let (rc12, _, w12) = hd_run_ctl_mock(env, "ok queued\n", 0, ["reload-shaders", "shaders/keycap.metal"])?
+        let (rc12, _, w12) = hd_run_ctl_mock(env, "ok queued\n", 0, ["reload-shaders", "shaders/app_icon.metal"])?
         let w12_abs = w12.starts_with("reload-shaders /")
             || (std.os.windows() && w12.len() > 18 && w12.starts_with("reload-shaders ") && w12.byte(16) == ':' && w12.byte(17) == '/')
-        assert rc12 == 0 && w12_abs && w12.ends_with("/shaders/keycap.metal\n")
-        let (rc13, _, _) = hd_run_ctl_mock(env, "err companion shader reload\n", 0, ["reload-shaders", "shaders/keycap.metal"])?
+        assert rc12 == 0 && w12_abs && w12.ends_with("/shaders/app_icon.metal\n")
+        let (rc13, _, _) = hd_run_ctl_mock(env, "err companion shader reload\n", 0, ["reload-shaders", "shaders/app_icon.metal"])?
         assert rc13 == 1
     }
 }

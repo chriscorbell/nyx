@@ -1,64 +1,27 @@
-/// The first-run guide's controls: line icons, key chips, push buttons, radios, tags and the live voice
+/// The first-run guide's controls: icons, key chips, push buttons, radios, tags and the live voice
 /// pill, drawn like the settings window's.
 namespace hex
 
 // --- Icons -----------------------------------------------------------------------------------
 
-/// The guide's line icons, drawn on a 16-unit grid with a one-unit pen.
 @derive(Copy, Eq)
-priv enum OnbIcon { ArrowRight, Check, ChevronLeft, ChevronDown, Mic, Cursor, Keyboard, Lock }
+priv enum OnbIcon { ArrowRight, Check, Mic, Cursor, Keyboard, Lock }
+
+@budget(max_heap_allocs: 0)
+priv fn OnbIcon.symbol(i: OnbIcon) -> str {
+    match i {
+        .ArrowRight => "arrow.right"
+        .Check => "checkmark"
+        .Mic => "mic"
+        .Cursor => "text.cursor"
+        .Keyboard => "keyboard"
+        .Lock => "lock"
+    }
+}
 
 /// `icon` in the square of side `size` at (`x`, `y`).
-priv fn onb_icon(mut fb: ui.engine.FrameBuffers, p: OnbPaint, icon: OnbIcon, x: f32, y: f32, size: f32, ink: ui.Color) {
-    let m = onb_mark(fb)
-    match icon {
-        .ArrowRight => {
-            onb_line(mut fb, p, 2.5, 8.0, 13.5, 8.0, 1.0, ink)
-            onb_line(mut fb, p, 9.0, 3.5, 13.5, 8.0, 1.0, ink)
-            onb_line(mut fb, p, 13.5, 8.0, 9.0, 12.5, 1.0, ink)
-        }
-        .Check => {
-            onb_line(mut fb, p, 3.536, 8.179, 6.393, 11.75, 1.0, ink)
-            onb_line(mut fb, p, 6.393, 11.75, 12.464, 4.25, 1.0, ink)
-        }
-        .ChevronLeft => {
-            onb_line(mut fb, p, 9.5, 5.0, 6.5, 8.0, 1.0, ink)
-            onb_line(mut fb, p, 6.5, 8.0, 9.5, 11.0, 1.0, ink)
-        }
-        .ChevronDown => {
-            onb_line(mut fb, p, 5.0, 6.5, 8.0, 9.5, 1.0, ink)
-            onb_line(mut fb, p, 8.0, 9.5, 11.0, 6.5, 1.0, ink)
-        }
-        .Mic => {
-            onb_box(mut fb, p, ui.Rect.new(5.0, 1.0, 6.0, 9.0), 3.0, ui.Color.clear(), 1.0, ink)
-            onb_arc(mut fb, p, 8.0, 7.5, 4.5, 0.0, ONB_TAU * 0.5, 1.0, ink)
-            onb_line(mut fb, p, 3.5, 7.0, 3.5, 7.5, 1.0, ink)
-            onb_line(mut fb, p, 12.5, 7.0, 12.5, 7.5, 1.0, ink)
-            onb_line(mut fb, p, 8.0, 12.0, 8.0, 14.5, 1.0, ink)
-            onb_line(mut fb, p, 5.5, 14.5, 10.5, 14.5, 1.0, ink)
-        }
-        .Cursor => {
-            onb_line(mut fb, p, 5.5, 2.5, 10.5, 2.5, 1.0, ink)
-            onb_line(mut fb, p, 8.0, 2.5, 8.0, 13.5, 1.0, ink)
-            onb_line(mut fb, p, 5.5, 13.5, 10.5, 13.5, 1.0, ink)
-        }
-        .Keyboard => {
-            onb_box(mut fb, p, ui.Rect.new(1.0, 3.0, 14.0, 10.0), 2.0, ui.Color.clear(), 1.0, ink)
-            for i in 0..3u64 {
-                let kx = 4.5 + i.to_f32() * 3.0
-                onb_line(mut fb, p, kx, 6.5, kx + 1.0, 6.5, 1.0, ink)
-            }
-            onb_line(mut fb, p, 5.5, 9.5, 10.5, 9.5, 1.0, ink)
-        }
-        .Lock => {
-            onb_box(mut fb, p, ui.Rect.new(3.0, 6.5, 10.0, 8.0), 1.5, ui.Color.clear(), 1.0, ink)
-            onb_line(mut fb, p, 5.5, 7.0, 5.5, 4.5, 1.0, ink)
-            onb_arc(mut fb, p, 8.0, 4.5, 2.5, ONB_TAU * 0.5, ONB_TAU * 0.5, 1.0, ink)
-            onb_line(mut fb, p, 10.5, 4.5, 10.5, 7.0, 1.0, ink)
-            onb_line(mut fb, p, 8.0, 10.0, 8.0, 11.5, 1.0, ink)
-        }
-    }
-    onb_settle(mut fb, m, OnbPose { scale: size / 16.0, dx: x, dy: y })
+priv fn onb_icon(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, icon: OnbIcon, x: f32, y: f32, size: f32, ink: ui.Color) {
+    if icon_run(mut tb, ui.Rect.new(x, y, size, size), ui.Rect.zero(), icon.symbol(), size, ink) is .Some(run) { fb.runs.push(p.layered(run)) }
 }
 
 // --- Key chips -------------------------------------------------------------------------------
@@ -92,13 +55,7 @@ priv fn onb_keys(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, x
 /// The keycap labels of a shortcut for `p`, reading a sided modifier out in full.
 priv fn onb_key_labels_for(b: HotkeyBinding, p: KeycapPlatform) -> Vec<str> {
     let out: Vec<str> = []
-    for cap in hotkey_keycaps_for(b, p) {
-        out.push(match cap.side {
-            .Left => "Left ${cap.label}"
-            .Right => "Right ${cap.label}"
-            _ => cap.label.clone()
-        })
-    }
+    for cap in hotkey_keycaps_for(b, p) { out.push(cap.legend()) }
     if out.len() == 0 { out.push(p.opt()) }
     out
 }
@@ -175,7 +132,7 @@ priv fn onb_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint,
     let x = r.x + (r.w - tw - tail) * 0.5
     onb_text(mut fb, mut tb, p, x, r.y + (r.h - b.font.line) * 0.5, label, b.font, ink)
     if b.arrow > 0.0 {
-        onb_icon(mut fb, p, .ArrowRight, x + tw + b.gap, r.y + (r.h - b.arrow) * 0.5, b.arrow, ink)
+        onb_icon(mut fb, mut tb, p, .ArrowRight, x + tw + b.gap, r.y + (r.h - b.arrow) * 0.5, b.arrow, ink)
     }
 }
 

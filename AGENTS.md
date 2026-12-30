@@ -83,8 +83,10 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 - **Headless debugging & silent audio:** never wake displays, steal focus, or play real audio in tests. Use `--headless-daemon --socket ...` with `scripts/ctl.sh` and `--audio-fixture clip.wav`.
 - **One design system:** everything Nyx draws, Settings, the guide, the pill and the floating windows alike, is Vercel's
   Geist: colors from `src/theme.blood`, sizes, corners and buttons from `src/design_system.blood` and `src/mac_controls.blood`,
-  fonts from `resources/icons/geist`. The accent is the logo's indigo. Windows drawn in C take the same values from
-  `libs/hex_host/mac/geist_host.h`, which `src/geist_tests.blood` compares with the palette.
+  fonts from `resources/icons/geist`. The accent is the logo's indigo. Icons are Lucide's on every system, from one font:
+  add one in `scripts/icon-font.py` and draw it with `push_symbol`, never with a system's own icons. Windows drawn in C
+  take the same values from `libs/hex_host/mac/geist_host.h`, which `src/geist_tests.blood` compares with the palette
+  and the font.
 - **Visual craft & file hygiene:** `<= 800` lines per `.blood`, `.m`, and `.c` file (outside `vendor/`); semantic color tokens only (`color-lint audit src --allow 0`); tie the 120 Hz display link to every active animation/meter flag; keep discrete list selection instant; no sparkle icons anywhere in UI.
 - **Benchmarks & parity:** prove `libs/hex_dsp` changes against `transcribe.cpp` numerically (tolerance tests) and with `scripts/verify-dsp.sh` before wiring replacements.
 - **Privacy:** no personal recordings, transcripts, local home paths, or private data in commits, fixtures, screenshots, or issues.

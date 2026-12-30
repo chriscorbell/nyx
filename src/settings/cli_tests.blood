@@ -450,11 +450,9 @@ test "Microphone row clamps long device names so the 3-bar meter clears the labe
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
     draw_mic_row(mut fb, mut tb, st, lay, snap, 0.0, rm, Palette.dark())
-    // On Linux, the leading "mic" vector fallback pushes 1 capsule quad before the 3 meter bars.
-    let icon_quads: u64 = if has_native_symbols() { 0 } else { 1 }
-    assert fb.quads.len() == icon_quads + 3
-    for i in icon_quads..fb.quads.len() {
-        let r = std.simd.f32x4.to_array(fb.quads[i].rect)
+    assert fb.quads.len() == 3
+    for q in fb.quads {
+        let r = std.simd.f32x4.to_array(q.rect)
         assert r[0] >= rm.x + MIC_ROW_LABEL_END
         assert r[0] + r[2] <= lvx - DS_SPACE_2 + 0.01
     }

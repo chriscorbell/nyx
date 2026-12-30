@@ -170,7 +170,7 @@ priv fn draw_onb_permits(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: Onb
         let r = row.rect
         let mid = r.y + r.h * 0.5
         if i > 0 { onb_fill(mut fb, p, ui.Rect.new(r.x + 1.0, r.y - 1.0, r.w - 2.0, 1.0), 0.0, c.border_weak) }
-        onb_icon(mut fb, p, if row.pane is .Microphone { OnbIcon.Mic } else { OnbIcon.Cursor }, r.x + 16.0, mid - 8.0, 16.0, c.muted)
+        onb_icon(mut fb, mut tb, p, if row.pane is .Microphone { OnbIcon.Mic } else { OnbIcon.Cursor }, r.x + 16.0, mid - 8.0, 16.0, c.muted)
         let y = mid - (20.0 + row.lines.len().to_f32() * PERMIT_LINE) * 0.5
         let row_title = if row.pane is .Microphone { "Microphone" } else if std.os.linux() { "Shortcuts & paste" } else { "Accessibility" }
         onb_text(mut fb, mut tb, p, r.x + 44.0, y, row_title, ONB_UI_MEDIUM, c.text)
@@ -184,7 +184,7 @@ priv fn draw_onb_permits(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: Onb
         }
         let ok = onb_mark(fb)
         let x = r.x + r.w - 22.0 - onb_text_w(ALLOWED, ONB_UI_MEDIUM)
-        onb_icon(mut fb, p, .Check, x - 21.0, mid - 8.0, 16.0, c.success)
+        onb_icon(mut fb, mut tb, p, .Check, x - 21.0, mid - 8.0, 16.0, c.success)
         onb_text(mut fb, mut tb, p, x, mid - 10.0, ALLOWED, ONB_UI_MEDIUM, c.success)
         onb_settle(mut fb, ok, v.arrive(granted, x + 10.0, mid))
     }

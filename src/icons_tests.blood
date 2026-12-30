@@ -1,0 +1,186 @@
+/// Tests for the icons (`src/icons.blood`) and `KeycapPlatform`'s display labels.
+namespace hex
+
+/// The part of an icon's name before its first dot.
+priv fn icon_family(name: str) -> str { name[0..name.find(".") ?? name.len()] }
+
+/// Names in `txt` that read like an icon's but have none in the font.
+priv fn icons_missing(txt: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split(txt, "\"") {
+        if part.len() > 48 || !part.contains(".") || part.ends_with(".") || part.ends_with(".wav") { continue }
+        let plain = true
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.') { plain = false }
+        }
+        if !plain || icon_code(part) is .Some { continue }
+        for row in ICON_TABLE {
+            if row.0.contains(".") && icon_family(row.0) == icon_family(part) {
+                out.push(part.clone())
+                break
+            }
+        }
+    }
+    out
+}
+
+test "icons: every one a view asks for is in the font" {
+    assert icons_missing("push_symbol(\"text.quote\", \"text.nothing\", \"xmark\")") == ["text.nothing"]
+    for i in 0..WINDOW_TAB_COUNT { assert icon_code(window_tab_at(i).symbol()) is .Some }
+    provide { std.sys.Host } {
+        let stack: Vec<str> = ["src"]
+        let missing: Vec<str> = []
+        let scanned: u64 = 0
+        while !stack.is_empty() {
+            let dir = stack.pop()?
+            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+            for e in entries {
+                let path = "${dir}/${e.name}"
+                if e.kind is std.sys.FileKind.Dir { stack.push(path) }
+                else if e.name.ends_with(".blood") && !e.name.ends_with("_tests.blood") {
+                    scanned += 1
+                    let txt = std.sys.Fs.read_text(path)?
+                    for name in icons_missing(txt) { missing.push("${path}: ${name}") }
+                }
+            }
+        }
+        assert scanned >= 180 && std.text.join(missing, ", ") == ""
+    }
+}
+
+test "icons: one character of the icon font in the middle of its box, on whichever layer it belongs" {
+    let pal = Palette.dark()
+    let clip = ui.Rect.new(0.0, 0.0, 100.0, 100.0)
+    let fb = ui.engine.FrameBuffers.new()
+    let tb: Vec<u8> = []
+    push_symbol(mut fb, mut tb, ui.Rect.new(10.0, 20.0, 16.0, 16.0), clip, "gearshape", 13.0, pal.label_primary)
+    assert fb.runs.len() == 1 && fb.icons.is_empty() && fb.quads.is_empty() && fb.strokes.is_empty()
+    assert fb.runs[0].face == ICON_FACE && fb.runs[0].size_milli == 256
+    let r = std.simd.f32x4.to_array(fb.runs[0].rect)
+    assert r[0] + r[2] * 0.5 == 18.0 && r[1] + r[3] * 0.5 == 28.0
+    // Wide enough for the icon, and low enough that it stays one line.
+    assert r[2] >= 16.0 && r[3] >= 16.0 && r[3] <= 35.2
+    let code = icon_code("gearshape") ?? 0
+    assert code >= 0xE000 && code <= 0xF8FF
+    assert tb.len() == 3 && (tb[0] & 0x0Fu8).to_u32() * 4096 + (tb[1] & 0x3Fu8).to_u32() * 64 + (tb[2] & 0x3Fu8).to_u32() == code
+
+    // Never larger than its box; nothing for a name it lacks or ink that can't be seen.
+    push_symbol(mut fb, mut tb, ui.Rect.new(0.0, 0.0, 10.0, 12.0), clip, "xmark", 14.0, pal.label_primary)
+    assert fb.runs.len() == 2 && fb.runs[1].size_milli == 160
+    push_symbol(mut fb, mut tb, clip, clip, "nonexistent.symbol.test", 13.0, pal.label_primary)
+    push_symbol(mut fb, mut tb, clip, clip, "xmark", 13.0, ui.Color.clear())
+    assert fb.runs.len() == 2 && tb.len() == 6
+
+    let mark = FrameMark.of(fb)
+    push_symbol(mut fb, mut tb, clip, clip, "play.fill", 13.0, pal.label_primary)
+    mark.promote(mut fb)
+    assert (fb.runs[2].align & 0x80u8) != 0u8 && (fb.runs[0].align & 0x80u8) == 0u8
+
+    // Without the fonts, the system would draw a box at these characters.
+    geist_set_faces(mut fb, GeistFonts {})
+    for run in fb.runs { assert run.rgba[3] == 0u8 }
+}
+
+test "keycap platform: Mac, Linux, and Windows labels, badges, and unchanged slugs" {
+    assert KeycapPlatform.Mac.cmd() == "⌘" && KeycapPlatform.Mac.opt() == "⌥"
+    assert KeycapPlatform.Mac.shift() == "⇧" && KeycapPlatform.Mac.ctrl() == "⌃"
+    assert KeycapPlatform.Mac.fn_cap() == "fn" && KeycapPlatform.Mac.backspace() == "⌫" && KeycapPlatform.Mac.enter() == "↩"
+    assert KeycapPlatform.Mac.primary_chord("K") == "⌘K" && KeycapPlatform.Mac.primary_chord("/") == "⌘/"
+
+    assert KeycapPlatform.Linux.cmd() == "Super" && KeycapPlatform.Linux.opt() == "Alt"
+    assert KeycapPlatform.Linux.shift() == "Shift" && KeycapPlatform.Linux.ctrl() == "Ctrl"
+    assert KeycapPlatform.Linux.fn_cap() == "Fn" && KeycapPlatform.Linux.backspace() == "Bksp" && KeycapPlatform.Linux.enter() == "Enter"
+    assert KeycapPlatform.Linux.primary_chord("K") == "Ctrl+K" && KeycapPlatform.Linux.primary_chord("/") == "Ctrl+/"
+
+    assert KeycapPlatform.Windows.cmd() == "Win" && KeycapPlatform.Windows.opt() == "Alt"
+    assert KeycapPlatform.Windows.shift() == "Shift" && KeycapPlatform.Windows.ctrl() == "Ctrl"
+    assert KeycapPlatform.Windows.fn_cap() == "Fn" && KeycapPlatform.Windows.backspace() == "Bksp" && KeycapPlatform.Windows.enter() == "Enter"
+    assert KeycapPlatform.Windows.primary_chord("K") == "Ctrl+K" && KeycapPlatform.Windows.primary_chord("/") == "Ctrl+/"
+
+    let ck = HotkeyBinding.from_preset("custom:ctrl+opt+K") ?? HotkeyBinding.default()
+    assert ck.short_keys_for(.Mac) == "⌃ ⌥ K"
+    assert ck.short_keys_for(.Linux) == "Ctrl+Alt+K"
+    assert ck.short_keys_for(.Windows) == "Ctrl+Alt+K"
+    assert ck.slug() == "custom:ctrl+opt+K"
+
+    let cs = HotkeyBinding.cmd_shift()
+    assert cs.label_for(.Mac) == "Hold ⌘ + ⇧ to dictate"
+    assert cs.label_for(.Linux) == "Hold Super + Shift to dictate"
+    assert cs.label_for(.Windows) == "Hold Win + Shift to dictate"
+    assert cs.slug() == "cmd-shift"
+
+    let ro = HotkeyBinding.right_option()
+    assert ro.label_for(.Mac) == "Hold Right ⌥ to dictate"
+    assert ro.label_for(.Linux) == "Hold Right Alt to dictate"
+    assert ro.label_for(.Windows) == "Hold Right Alt to dictate"
+    assert HotkeyBinding.default().slug() == (if std.os.macos() { "option-auto" } else { "right-option-auto" })
+    assert (HotkeyBinding { opt: .Any, mode: .HoldOrDoubleTap }).slug() == "option-auto"
+
+    // Return key persists as "Return" in slugs, displays as "Enter" on Linux/Windows.
+    let ret = HotkeyBinding.from_preset("custom:ctrl+Return") ?? HotkeyBinding.default()
+    assert ret.slug() == "custom:ctrl+Return"
+    assert ret.short_keys_for(.Mac) == "⌃ Return"
+    assert ret.short_keys_for(.Linux) == "Ctrl+Enter"
+    assert ret.short_keys_for(.Windows) == "Ctrl+Enter"
+
+    // Keys say their side in words, on every system.
+    assert hotkey_keycaps_for(HotkeyBinding { opt: .Any }, .Linux)[0].legend() == "Alt"
+    assert hotkey_keycaps_for(HotkeyBinding { opt: .Right }, .Linux)[0].legend() == "Right Alt"
+    assert hotkey_keycaps_for(HotkeyBinding { cmd: .Left }, .Windows)[0].legend() == "Left Win"
+    assert hotkey_keycaps_for(HotkeyBinding { opt: .Right }, .Mac)[0].legend() == "Right ⌥"
+    let lfn = hotkey_keycaps_for(HotkeyBinding.fn_hold(), .Linux)
+    assert lfn.len() == 1 && lfn[0].label == "Fn" && lfn[0].symbol.is_empty()
+
+    // Permission banner copy adapts off macOS.
+    assert privacy_pane_title_for(.InputMonitoring, .Mac) == "Input Monitoring"
+    assert privacy_pane_title_for(.InputMonitoring, .Linux) == "Shortcut"
+    assert privacy_pane_title_for(.InputMonitoring, .Windows) == "Global hotkey"
+    let none = PermissionsSnap { ax_ok: false, input_ok: false }
+    for kp in [KeycapPlatform.Mac, .Windows] {
+        assert privacy_pane_ask(.InputMonitoring, none, "Nyx", kp).button == "Open Settings"
+    }
+    assert privacy_pane_ask(.Microphone, none, "Nyx", .Linux).button == "Open Settings"
+
+    // Sidebar badge width stays 22 pt on Mac and fits Ctrl+K / Ctrl+/ without clipping elsewhere.
+    assert sidebar_badge_w("⌘K", .Mac) == 22.0
+    assert sidebar_badge_w("Ctrl+K", .Linux) > approx_text_w("Ctrl+K", DS_FONT_MICRO) + 4.0
+    assert sidebar_badge_w("Ctrl+/", .Windows) > approx_text_w("Ctrl+/", DS_FONT_MICRO) + 4.0
+
+    // Shortcuts sheet & Find popover switch badges per platform.
+    let snap = SettingsSnap.of(.HexPearl, cs)
+    let sc_lin = shortcuts_build_entries_for(snap, "Delete transcript", .Linux)
+    assert sc_lin.len() == 2 && sc_lin[1].keys == "Ctrl+Bksp"
+    let sc_win = shortcuts_build_entries_for(snap, "Quick Find", .Windows)
+    assert sc_win.len() == 4 && sc_win[1].title == "Quick Find" && sc_win[1].keys == "Ctrl+K"
+    let sc_mac = shortcuts_build_entries_for(snap, "Delete transcript", .Mac)
+    assert sc_mac.len() == 2 && sc_mac[1].keys == "⌘⌫"
+
+    let st = HistoryUiState.new()
+    let fp_lin = find_build_entries_for(st, .Linux)
+    assert fp_lin[0].subtitle == "Pane  Ctrl+1"
+    let fp_win = find_build_entries_for(st, .Windows)
+    assert fp_win[5].subtitle == "Pane  Ctrl+6"
+
+    // Onboarding deck legends and key highlighting work across all three platforms.
+    let cmd_cap = OnbCap { id: ONB_KEY_COMMAND, units: 1.25, legend: "⌘" }
+    assert onb_cap_legend(cmd_cap, .Mac) == "⌘"
+    assert onb_cap_legend(cmd_cap, .Linux) == "Super"
+    assert onb_cap_legend(cmd_cap, .Windows) == "Win"
+    let opt_cap = OnbCap { id: ONB_KEY_OPTION, units: 1.0, legend: "⌥" }
+    assert onb_cap_legend(opt_cap, .Linux) == "Alt"
+    let ctrl_cap = OnbCap { id: ONB_KEY_CONTROL, units: 1.0, legend: "⌃" }
+    assert onb_cap_legend(ctrl_cap, .Windows) == "Ctrl"
+    let fn_cap = OnbCap { id: ONB_KEY_FN, units: 1.0, legend: "fn", at: .Left }
+    assert onb_cap_legend(fn_cap, .Linux) == "Fn"
+    assert onb_key_labels_for(HotkeyBinding {}, .Mac)[0] == "⌥"
+    assert onb_key_labels_for(HotkeyBinding {}, .Linux)[0] == "Alt"
+    assert onb_join_keys(onb_key_labels_for(cs, .Mac), .Mac) == "⌘⇧"
+    assert onb_join_keys(onb_key_labels_for(cs, .Linux), .Linux) == "Super+Shift"
+    assert onb_join_keys(onb_key_labels_for(cs, .Windows), .Windows) == "Win+Shift"
+    let deck_keys = onb_deck_keys(HotkeyBinding { cmd: .Any, shift: .Right, opt: .Left, ctrl: .Any, fn_key: true })
+    assert deck_keys.len() == 5
+    assert deck_keys.contains(ONB_KEY_FN) && deck_keys.contains(ONB_KEY_CONTROL)
+    assert deck_keys.contains(ONB_KEY_OPTION) && deck_keys.contains(ONB_KEY_SHIFT_RIGHT)
+    assert deck_keys.contains(ONB_KEY_COMMAND)
+}

@@ -8,10 +8,6 @@ priv const TEXT_ALIGN_LEFT: u8 = 0u8
 priv const TEXT_ALIGN_CENTER: u8 = 1u8
 priv const TEXT_ALIGN_RIGHT: u8 = 2u8
 
-/// Named SF Symbol weights matching `ui.IconRun.weight`.
-priv const ICON_WEIGHT_REGULAR: u8 = 1u8
-priv const ICON_WEIGHT_MEDIUM: u8 = 2u8
-
 /// The appearance people pick in Settings. The voice pill stays dark in all of them.
 @derive(Copy, Eq, Show)
 pub enum ThemeMode {
@@ -61,7 +57,7 @@ priv struct Palette {
     /// Off knobs are a soft light gray, on knobs pure white.
     knob_off: ui.Color
     knob: ui.Color
-    /// Dark edge shared by the keycaps and pressed button states.
+    /// What a switch darkens toward while it is pressed.
     key_rim: ui.Color
 
     button_fill: ui.Color
@@ -158,7 +154,7 @@ priv struct Palette {
     silk_counter: ui.Color
     horizon_axis: ui.Color
 
-    // Typography & SF Symbol icons (linear internally; converted back to sRGB bytes on TextRun/IconRun)
+    // Text and icons (linear internally; converted back to sRGB bytes on TextRun)
     ink_primary: ui.Color
     ink_secondary: ui.Color
     ink_muted: ui.Color
@@ -350,7 +346,7 @@ priv fn color_with_alpha(c: ui.Color, alpha: f32) -> ui.Color {
     ui.Color.with_alpha(c, ui.clamp01(alpha))
 }
 
-/// Converts a linear RGB channel in `ui.Color` back to perceptual sRGB `0..255` for `TextRun`/`IconRun`.
+/// Converts a linear RGB channel in `ui.Color` back to perceptual sRGB `0..255` for `TextRun`.
 @budget(max_heap_allocs: 0)
 priv fn linear_to_srgb_u8(v: f32) -> u8 {
     let cl = hex_dsp.f32_clamp(v, 0.0, 1.0)
@@ -429,55 +425,6 @@ priv fn push_text_shifted(
         linear_to_srgb_u8(col.b),
         alpha_to_u8(col.a),
     ).shifted(dx, dy, loose))
-}
-
-/// Appends an SF Symbol `name` to `tb` and pushes a `ui.IconRun` when `native_icons` is true,
-/// or draws the shared geometric vector fallback (`src/icon_fallback.blood`) otherwise.
-priv fn push_symbol_for(
-    mut fb: ui.engine.FrameBuffers,
-    mut tb: Vec<u8>,
-    rect: ui.Rect,
-    clip: ui.Rect,
-    name: str,
-    size_pt: f32,
-    weight: u8,
-    col: ui.Color,
-    native_icons: bool,
-) {
-    if name.len() == 0 { return }
-    if !native_icons {
-        let _ = draw_symbol_fallback(mut fb, rect, clip, name, size_pt, weight, col)
-        return
-    }
-    let off = tb.len().to_u32()
-    tb.push_str(name)
-    fb.icons.push(ui.engine.icon_symbol(
-        rect,
-        clip,
-        off,
-        name.len().to_u32(),
-        size_pt,
-        weight,
-        false,
-        linear_to_srgb_u8(col.r),
-        linear_to_srgb_u8(col.g),
-        linear_to_srgb_u8(col.b),
-        alpha_to_u8(col.a),
-    ))
-}
-
-/// Draws an SF Symbol `name`: native `ui.IconRun` on macOS/Windows, vector fallback on Linux.
-priv fn push_symbol(
-    mut fb: ui.engine.FrameBuffers,
-    mut tb: Vec<u8>,
-    rect: ui.Rect,
-    clip: ui.Rect,
-    name: str,
-    size_pt: f32,
-    weight: u8,
-    col: ui.Color,
-) {
-    push_symbol_for(mut fb, mut tb, rect, clip, name, size_pt, weight, col, has_native_symbol(name))
 }
 
 /// The first-run guide's colors: the same steps as `Palette`, under the names its drawing kit works with.

@@ -2,7 +2,7 @@
 namespace hex
 
 /// Physical identities, not positions in the row: adding a modifier can reorder the chord.
-priv struct KeyToken {
+pub struct KeyToken {
     label: str
     symbol: str = ""
     side: ModSide = ModSide.Any
@@ -39,36 +39,21 @@ priv fn hotkey_keycaps(b: HotkeyBinding) -> Vec<KeyToken> {
     hotkey_keycaps_for(b, KeycapPlatform.current())
 }
 
-/// Number of characters (UTF-8 lead bytes) in `s`.
-@budget(max_heap_allocs: 0)
-priv fn glyph_count(s: str) -> u64 {
-    let n: u64 = 0
-    for i in 0..s.len() {
-        if (s.byte(i) & 0xC0u8) != 0x80u8 { n += 1 }
+/// What the key says: its name, with the side where that matters.
+pub fn KeyToken.legend(t: KeyToken) -> str {
+    match t.side {
+        .Left => "Left ${t.label}"
+        .Right => "Right ${t.label}"
+        _ => t.label.clone()
     }
-    n
 }
 
-/// Long chords fit even when both sides of every modifier are bound.
+/// How far a key's symbol pushes its name to the right.
 @budget(max_heap_allocs: 0)
-priv fn keycap_font(t: KeyToken) -> f32 {
-    if t.symbol.len() > 0 { return DS_FONT_BODY }
-    let sided = t.side is .Left || t.side is .Right
-    let n = glyph_count(t.label)
-    if n > 1 {
-        // Scaled by DS_KEY_ROW_H / DS_KEY_H (0.6): 19 -> 11.4 pt for Alt/Ctrl/Win/Super,
-        // 16 -> 9.6 pt when stacked above Left/Right or for longer names like Return.
-        return if sided || n > 5 { DS_FONT_KEY - 6.0 } else { DS_FONT_KEY - 3.0 }
-    }
-    if sided { return DS_FONT_KEY - 3.0 }
-    DS_FONT_KEY
-}
+priv fn keycap_symbol_w(t: KeyToken) -> f32 { if t.symbol.len() > 0 { DS_KEY_SYMBOL + DS_SPACE_1 } else { 0.0 } }
 
-@budget(max_heap_allocs: 0)
 priv fn keycap_w(t: KeyToken) -> f32 {
-    let min_w = if t.side is .Left || t.side is .Right || t.symbol.len() > 0 { DS_KEY_SIDE_W } else { DS_KEY_MIN_W }
-    if glyph_count(t.label) == 1 || t.symbol.len() > 0 { return min_w }
-    hex_dsp.f32_max(min_w, approx_text_w(t.label, keycap_font(t)) + DS_KEY_PAD_X * 2.0)
+    hex_dsp.f32_max(DS_KEY_H, keycap_symbol_w(t) + approx_text_w(t.legend(), DS_FONT_SUB) * GEIST_MEDIUM + DS_KEY_PAD_X * 2.0)
 }
 
 @budget(max_heap_allocs: 0)
@@ -76,70 +61,37 @@ priv fn snap_half(v: f32) -> f32 {
     std.f32.floor(v * 2.0 + 0.5) * 0.5
 }
 
+/// Key `i` of the row that ends `right_pad` from the stage's right edge. Long chords shrink to fit,
+/// even when both sides of every modifier are bound.
 priv fn stage_keycap_rect_pad(stage: ui.Rect, caps: Vec<KeyToken>, i: u64, right_pad: f32) -> ui.Rect {
-    let n = caps.len()
-    let total_w: f32 = 0.0
-    for c in caps { total_w += keycap_w(c) }
-    let base_scale = DS_KEY_ROW_H / DS_KEY_H
-    let gaps = if n > 1 { (n - 1).to_f32() * DS_KEY_ROW_GAP } else { 0.0 }
-    let avail = hex_dsp.f32_max(stage.w * 0.52 - right_pad - gaps, 24.0)
-    let fit = if total_w > 0.0 { avail / total_w } else { base_scale }
-    let scale = if fit < base_scale { fit } else { base_scale }
-    let gap = hex_dsp.f32_max(DS_KEY_ROW_GAP * (scale / base_scale), 2.5)
-    let row_w = total_w * scale + (if n > 1 { (n - 1).to_f32() * gap } else { 0.0 })
-    let x = stage.x + stage.w - right_pad - row_w
-    for k in 0..i { x += keycap_w(caps[k]) * scale + gap }
+    let row_w: f32 = 0.0 - DS_KEY_GAP
+    for c in caps { row_w += keycap_w(c) + DS_KEY_GAP }
+    let avail = hex_dsp.f32_max(stage.w * 0.52 - right_pad, 24.0)
+    let scale = if row_w > avail { avail / row_w } else { 1.0f32 }
+    let x = stage.x + stage.w - right_pad - row_w * scale
+    for k in 0..i { x += (keycap_w(caps[k]) + DS_KEY_GAP) * scale }
     let h = snap_half(DS_KEY_H * scale)
-    ui.Rect.new(snap_half(x), snap_half(stage.y + (stage.h - h) * 0.5), hex_dsp.f32_max(snap_half(keycap_w(caps[i]) * scale), 8.0), h)
+    ui.Rect.new(snap_half(x), snap_half(stage.y + (stage.h - h) * 0.5), snap_half(keycap_w(caps[i]) * scale), h)
 }
 
 priv fn stage_keycap_rect(stage: ui.Rect, caps: Vec<KeyToken>, i: u64) -> ui.Rect {
     stage_keycap_rect_pad(stage, caps, i, DS_ROW_PX)
 }
 
-/// The face and legend share the same orthographic projection. The switch
-/// travels straight into the deck; the lamp follows a nearby pointer.
-priv fn draw_keycap(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, r: ui.Rect, clip: ui.Rect, cap: KeyToken, press: f32, pal: Palette) {
+/// One key of the shortcut, lit while it is held down (`press` from 0 to 1).
+priv fn draw_keycap(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, cap: KeyToken, press: f32, pal: Palette) {
     let scale = r.h / DS_KEY_H
-    let cx = r.x + r.w * 0.5
+    let fill = color_lerp(pal.control_well, pal.button_press, press)
+    let rim = color_lerp(pal.group_border, pal.label_tertiary, press)
+    fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, DS_R_CONTROL * scale, 1.0, fill, rim, 0.0, 0.0, 0.0, 1.0))
     let cy = r.y + r.h * 0.5
-    let travel = DS_KEY_TRAVEL * press
-    let face_y = snap_half(cy + (travel - 1.6) * scale)
-    let dx = (st.pointer.hover_x - cx) / r.w
-    let dy = (st.pointer.hover_y - cy) / r.h
-    let near = if st.pointer.pointer_inside { hex_dsp.f32_max(0.0, 1.0 - dx*dx - dy*dy) } else { 0.0f32 }
-    let resin = color_lerp(pal.control_thumb, pal.knob, near * 0.012)
-    if st.companion_shader_ready {
-        let pad = 12.0 * scale
-        let bounds = ui.Rect.new(r.x - pad, r.y - pad, r.w + 2.0 * pad, r.h + 2.0 * pad)
-        let q = ui.engine.quad(bounds, clip, QUAD_KEYCAP, 0, 0.0, 0.0, resin, ui.Color.clear(), 0.0, 0.0, 0.0, 1.0)
-        q.border = std.simd.f16x4.from_array([travel.to_f16(), scale.to_f16(), (near * dx * 0.55).to_f16(), (near * dy * 0.4).to_f16()])
-        fb.quads.push(q)
-    } else {
-        // During asynchronous pipeline compilation draw the same silhouette.
-        let face = ui.Rect.new(r.x, r.y + travel * scale, r.w, r.h - DS_KEY_TRAVEL * scale)
-        fill_rect(mut fb, r, clip, DS_R_KEYCAP, pal.key_rim)
-        fill_rect(mut fb, face, clip, DS_R_KEYCAP, resin)
-    }
-    let ink = pal.label_primary
-    let size = keycap_font(cap) * scale
-    let sided = cap.side is .Left || cap.side is .Right
-    let center = if sided { face_y - 6.0 * scale } else { face_y }
-    let dy = if cap.label == "⌃" { size * 0.09 } else { 0.0 - size * 0.065 }
-    let x = r.x
-    if cap.symbol.len() > 0 {
+    let size = DS_FONT_SUB * scale
+    let lead = keycap_symbol_w(cap) * scale
+    if lead > 0.0 {
         let g = DS_KEY_SYMBOL * scale
-        x = cx - (g + DS_SPACE_1 * scale + approx_text_w(cap.label, size)) * 0.5
-        push_symbol(mut fb, mut tb, ui.Rect.new(x, center - g * 0.5, g, g), clip, cap.symbol, g - 2.0, ICON_WEIGHT_REGULAR, ink)
-        x += g + DS_SPACE_1 * scale
+        push_symbol(mut fb, mut tb, ui.Rect.new(r.x + DS_KEY_PAD_X * scale, cy - g * 0.5, g, g), clip, cap.symbol, g, pal.label_primary)
     }
-    let align = if cap.symbol.len() > 0 { TEXT_ALIGN_LEFT } else { TEXT_ALIGN_CENTER }
-    push_text(mut fb, mut tb, text_line(x, center + dy, r.x + r.w - x, size), clip, cap.label, size, ui.FACE_REGULAR, align, ink)
-    if sided {
-        let side = if cap.side is .Left { "Left" } else { "Right" }
-        let font = DS_FONT_MICRO * scale
-        push_text(mut fb, mut tb, text_line(r.x, face_y + 10.0 * scale, r.w, font), clip, side, font, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, pal.label_secondary)
-    }
+    push_text(mut fb, mut tb, text_line(r.x + lead, cy, r.w - lead, size), clip, cap.legend(), size, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, pal.label_primary)
 }
 
 /// Self-explanatory shortcut trigger labels (matches Hex's four trigger modes).
@@ -305,7 +257,7 @@ priv fn hotkey_verb_keys(b: HotkeyBinding) -> str {
     hotkey_verb_keys_for(b, KeycapPlatform.current())
 }
 
-/// Draws the compact top Shortcut card: Row 1 = Dictation shortcut + sculpted keycaps (+ reset),
+/// Draws the compact top Shortcut card: Row 1 = Dictation shortcut + its keys (+ reset),
 /// Row 2 = explicit Shortcut mode label, dynamic description, and Hold | Tap | Auto | 2x control.
 priv fn draw_hotkey_section(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, stage: ui.Rect, snap: SettingsSnap, anim: CompanionAnim, ptr: Pointer, clip: ui.Rect, pal: Palette) {
     let card = ui.Rect.new(stage.x, stage.y, stage.w, shortcut_card_h(snap.hotkey))
@@ -339,7 +291,7 @@ priv fn draw_hotkey_section(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st:
         let caps = hotkey_keycaps(hotkey_stage_binding(snap))
         for i in 0..caps.len() {
             let kr = if show_reset { stage_keycap_rect_pad(stage, caps, i, right_pad) } else { stage_keycap_rect(stage, caps, i) }
-            draw_keycap(mut fb, mut tb, st, kr, clip, caps[i], anim.key_travel(caps[i].mask), pal)
+            draw_keycap(mut fb, mut tb, kr, clip, caps[i], anim.key_travel(caps[i].mask), pal)
         }
     }
     if show_reset {
@@ -349,7 +301,7 @@ priv fn draw_hotkey_section(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st:
             Interact.Press => pal.label_secondary
         }
         let g: f32 = 15.0
-        push_symbol(mut fb, mut tb, ui.Rect.new(rr.x + (rr.w - g) * 0.5, rr.y + (rr.h - g) * 0.5, g, g), clip, "xmark.circle.fill", DS_FONT_BODY, ICON_WEIGHT_REGULAR, ink)
+        push_symbol(mut fb, mut tb, ui.Rect.new(rr.x + (rr.w - g) * 0.5, rr.y + (rr.h - g) * 0.5, g, g), clip, "xmark.circle.fill", DS_FONT_BODY, ink)
     }
 
     let mrow = hotkey_mode_row(stage)

@@ -22,7 +22,7 @@ DIR="${NYX_MAC_DIR:-.nyx-build}"
 # 24: a temporary file was gone before it was copied, which other tools working in .git cause.
 rsync -az --delete \
   --exclude=/.toolchain --exclude=/.build --exclude=/.blood --exclude=/pkg --exclude=/std \
-  --exclude=/libs/hex_host/vendor --exclude=/artifacts --exclude=/.git/worktrees \
+  --exclude=/libs/hex_host/vendor --exclude=/artifacts --exclude=/.git/worktrees --exclude='/.git/objects/tmp_*' \
   "$ROOT/" "$HOST:$DIR/" || (( $? == 24 ))
 
 if [[ "$1" == "setup" ]]; then

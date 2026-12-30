@@ -74,11 +74,8 @@ priv fn hs_path_has_name(path: str, name: str) -> bool {
 
 priv fn hs_is_companion_fragment_path(path: str) -> bool {
     hs_path_has_name(path, "app_icon.metal")
-        || hs_path_has_name(path, "keycap.metal")
         || hs_path_has_name(path, "app_icon.hlsl")
-        || hs_path_has_name(path, "keycap.hlsl")
         || hs_path_has_name(path, "app_icon.wgsl")
-        || hs_path_has_name(path, "keycap.wgsl")
 }
 
 priv fn hs_is_complete_hud_msl(source: str) -> bool {
@@ -172,9 +169,8 @@ priv fn await_hud_shader(sh: ui.Window) -> bool needs { ui.WindowHost, hex_host.
     }
 }
 
-/// The companion owns a small shader extension, separate from the resident
-/// dictation HUD. Never synchronously wait for the compiler in the live loop.
-priv const QUAD_KEYCAP: u32 = 11
+// The companion owns a small shader extension, separate from the resident dictation HUD. Never
+// synchronously wait for the compiler in the live loop.
 
 /// Routes the companion icon flag inside pkg/ui's `image_fs`, after its clip test, so a rounded
 /// clip (`IMAGE_CLIP_INDEX` -> `clip_cov`) still discards outside fragments and feathers the edge
@@ -193,17 +189,13 @@ priv fn splice_icon_image_fs(library: str) -> Option<str> {
     .Some("${library[0..b]}${thumb}\n    ${library[b..library.len()]}")
 }
 
-/// Splices the companion keycap and app-icon shaders into `base` (already spliced with
+/// Splices the companion app-icon shader into `base` (already spliced with
 /// `hex_hud.metal` when present), keeping `image_fs`'s `IMAGE_CLIP_INDEX` / `clip_cov` rounded-clip
 /// check and default sampling body intact for ordinary images.
-priv fn splice_companion_msl(base: str, keys: str, icons: str) -> Option<str> {
+priv fn splice_companion_msl(base: str, icons: str) -> Option<str> {
     let fragment = "fragment QuadFOut quad_fs("
-    let branch = "if (q.kind == 1u) {"
-    if !base.contains(fragment) || !base.contains(branch) { return .None }
-    let dispatch = "if (q.kind == ${QUAD_KEYCAP}u) return hex_keycap(q, p, 1.f / max(1.f, u.scale));"
-    let body = base.replace(branch, "${dispatch}\n    ${branch}")
-    let with_keys = body.replace(fragment, "${keys}\n${icons}\n${fragment}")
-    splice_icon_image_fs(with_keys)
+    if !base.contains(fragment) { return .None }
+    splice_icon_image_fs(base.replace(fragment, "${icons}\n${fragment}"))
 }
 
 /// Adds the first-run guide's own quad kinds, `QUAD_HALO` and `QUAD_BURN`, to a companion library.
@@ -258,7 +250,6 @@ priv fn hs_read_companion_fragment(shader_dir: str, resources: str, name: str) -
 priv fn hs_build_companion_library_msl(resources: str) -> Option<str> needs { std.sys.Fs } {
     let dir = if resources.len() > 0 { resources.clone() } else { "pkg/ui/mac" }
     let shader_dir = hs_dev_shader_dir(resources)
-    let .Some(keys) = hs_read_companion_fragment(shader_dir, resources, "keycap.metal") else { return .None }
     let .Some(icons) = hs_read_companion_fragment(shader_dir, resources, "app_icon.metal") else { return .None }
     let .Some(types) = hud_msl_text("${dir}/ui_types.metal.inc") else { return .None }
     if types.len() == 0 {
@@ -272,7 +263,7 @@ priv fn hs_build_companion_library_msl(resources: str) -> Option<str> needs { st
     } else {
         raw_base
     }
-    let .Some(library) = splice_companion_msl(base, keys, icons) else { return .None }
+    let .Some(library) = splice_companion_msl(base, icons) else { return .None }
     let art_dir = if resources.len() > 0 { resources.clone() } else { "resources" }
     let guide = hud_msl_text("${art_dir}/icons/onboarding/guide.metal") ?? ""
     .Some("${types}\n${splice_guide_msl(library, guide) ?? library}")
@@ -330,16 +321,12 @@ priv fn splice_icon_image_fs_hlsl(library: str) -> Option<str> {
     .Some("${library[0..open_at]}${derivs}${library[open_at..b]}${thumb}\n    ${library[b..library.len()]}")
 }
 
-/// Splices the companion keycap and app-icon HLSL shaders into `base` (already spliced with
+/// Splices the companion app-icon HLSL shader into `base` (already spliced with
 /// `hex_hud.hlsl` when present), preserving `image_fs`'s rounded-clip gate and default sampling.
-priv fn splice_companion_hlsl(base: str, keys: str, icons: str) -> Option<str> {
+priv fn splice_companion_hlsl(base: str, icons: str) -> Option<str> {
     let fragment = "float4 quad_fs("
-    let branch = "if (q.kind == 1u) {"
-    if !base.contains(fragment) || !base.contains(branch) { return .None }
-    let dispatch = "if (q.kind == ${QUAD_KEYCAP}u) return hex_keycap(q, p, 1.0f / max(1.0f, scale)) * clip_cov;"
-    let body = base.replace(branch, "${dispatch}\n    ${branch}")
-    let with_keys = body.replace(fragment, "${keys}\n${icons}\n${fragment}")
-    splice_icon_image_fs_hlsl(with_keys)
+    if !base.contains(fragment) { return .None }
+    splice_icon_image_fs_hlsl(base.replace(fragment, "${icons}\n${fragment}"))
 }
 
 /// Adds the first-run guide's `QUAD_HALO` and `QUAD_BURN` HLSL quad kinds to a companion library.
@@ -406,7 +393,6 @@ priv fn hs_build_hud_library_hlsl(path: str, resources: str) -> Option<str> need
 
 priv fn hs_build_companion_library_hlsl(resources: str) -> Option<str> needs { std.sys.Fs } {
     let shader_dir = hs_dev_shader_dir(resources)
-    let .Some(keys) = hs_read_staged_fragment(shader_dir, resources, "keycap.hlsl") else { return .None }
     let .Some(icons) = hs_read_staged_fragment(shader_dir, resources, "app_icon.hlsl") else { return .None }
     let .Some(raw_base) = hs_read_hlsl_base(resources) else { return .None }
     if raw_base.len() == 0 {
@@ -419,7 +405,7 @@ priv fn hs_build_companion_library_hlsl(resources: str) -> Option<str> needs { s
     } else {
         raw_base
     }
-    let .Some(library) = splice_companion_hlsl(base, keys, icons) else { return .None }
+    let .Some(library) = splice_companion_hlsl(base, icons) else { return .None }
     let art_dir = if resources.len() > 0 { resources.clone() } else { "resources" }
     let guide = hud_msl_text("${art_dir}/icons/onboarding/guide.hlsl") ?? ""
     .Some(splice_guide_hlsl(library, guide) ?? library)

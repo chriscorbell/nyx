@@ -119,7 +119,7 @@ static NSPoint cap_win_origin_for_pill(NSPoint pillScreenOrigin, NSSize winSize,
 
 typedef struct { NSRect rect; uint32_t tag; } CapHit;
 typedef struct {
-    NSRect rect; uint32_t tag; CapIconKind icon; const char *label;
+    NSRect rect; uint32_t tag; UniChar icon; const char *label;
     BOOL lead, highlighted, success, warning;
 } CapRowSpec;
 
@@ -259,7 +259,7 @@ typedef struct {
     if (prs || hov || fillRest) {
         cap_fill_rrect(ctx, NSRectToCGRect(r), kCapRowRadius, geist_color(prs || hov ? GEIST_PRESS : GEIST_HOVER, dark));
     }
-    cap_draw_icon(ctx, kCapIconClose, NSMakeRect(NSMidX(r) - 8.0, NSMidY(r) - 8.0, 16.0, 16.0), geist_color(GEIST_MUTED, dark), 1.0, NO);
+    cap_draw_icon(ctx, GEIST_ICON_CLOSE, NSMakeRect(NSMidX(r) - 8.0, NSMidY(r) - 8.0, 16.0, 16.0), geist_color(GEIST_MUTED, dark), 1.0);
 }
 - (void)drawRow:(CapRowSpec)row ctx:(CGContextRef)ctx alpha:(CGFloat)alpha {
     if (alpha <= 0.01) return;
@@ -273,7 +273,7 @@ typedef struct {
     NSColor *ink = geist_color(row.success ? GEIST_DONE : (row.warning ? GEIST_WARNING : (row.lead ? GEIST_TEXT : GEIST_MUTED)), YES);
     BOOL bold = row.lead || row.highlighted;
     NSRect ir = NSMakeRect(NSMinX(row.rect) + kCapRowPx, NSMidY(row.rect) - 8.0, 16.0, 16.0);
-    cap_draw_icon(ctx, row.icon, ir, ink, 1.0, bold);
+    cap_draw_icon(ctx, row.icon, ir, ink, 1.0);
     NSRect tr = NSMakeRect(NSMaxX(ir) + 8.0, NSMinY(row.rect), NSWidth(row.rect) - kCapRowPx * 2.0 - 24.0, NSHeight(row.rect));
     cap_draw_text([NSString stringWithUTF8String:row.label], tr, geist_font(GEIST_PT_SUB, bold ? NSFontWeightMedium : NSFontWeightRegular, NO), ink, NSTextAlignmentLeft);
     CGContextRestoreGState(ctx);
@@ -283,7 +283,7 @@ typedef struct {
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
     if (!ctx || NSWidth(self.bounds) < 1.0 || NSHeight(self.bounds) < 1.0 || _kind == 0) return;
 
-    // Fast path: repaint only the tiny waveform strip when steady at rest (skips shadow, text, and SF symbols).
+    // Fast path: repaint only the tiny waveform strip when steady at rest (skips shadow, text and icons).
     if (!_snapshotMode && _kind == 1 && !_stageMoving && _animPresence >= 0.999 &&
         !NSIsEmptyRect(_lastWaveRect) && NSContainsRect(NSInsetRect(_lastWaveRect, -2.0, -2.0), dirtyRect)) {
         CGContextSetFillColorWithColor(ctx, geist_color(GEIST_CARD, YES).CGColor);
@@ -347,14 +347,14 @@ typedef struct {
             CGFloat rw = fullW - 2.0 * kCapPad;
             CGFloat y = bottom ? (py + ah - fullH + kCapPad) : (py + kCapHeaderH);
             CapRowSpec specs[6]; int k = 0;
-            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagStop, kCapIconStop, "Stop", YES, NO, NO, NO }; y += step;
+            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagStop, GEIST_ICON_STOP, "Stop", YES, NO, NO, NO }; y += step;
             if (sw) {
-                specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagPause, paused ? kCapIconPlay : kCapIconPause, paused ? "Resume" : "Pause", YES, NO, NO, paused }; y += step;
-                specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagMute, muted ? kCapIconMic : kCapIconMicOff, muted ? "Unmute mic" : "Mute mic", YES, NO, NO, muted }; y += step;
+                specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagPause, paused ? GEIST_ICON_PLAY : GEIST_ICON_PAUSE, paused ? "Resume" : "Pause", YES, NO, NO, paused }; y += step;
+                specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagMute, muted ? GEIST_ICON_MIC : GEIST_ICON_MIC_OFF, muted ? "Unmute mic" : "Mute mic", YES, NO, NO, muted }; y += step;
             }
-            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagCopyPrompt, cPr ? kCapIconCheck : kCapIconTerminal, cPr ? "Copied agent prompt" : "Copy agent prompt", NO, NO, cPr, NO }; y += step;
-            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagCopy, cMd ? kCapIconCheck : kCapIconCopy, cMd ? "Copied transcript" : "Copy transcript", NO, NO, cMd, NO }; y += step;
-            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagOpen, kCapIconOpenSquare, "Open in Nyx", NO, NO, NO, NO };
+            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagCopyPrompt, cPr ? GEIST_ICON_CHECK : GEIST_ICON_TERMINAL, cPr ? "Copied agent prompt" : "Copy agent prompt", NO, NO, cPr, NO }; y += step;
+            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagCopy, cMd ? GEIST_ICON_CHECK : GEIST_ICON_COPY, cMd ? "Copied transcript" : "Copy transcript", NO, NO, cMd, NO }; y += step;
+            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagOpen, GEIST_ICON_OPEN, "Open in Nyx", NO, NO, NO, NO };
             for (int i = 0; i < k; i++) {
                 int ord = bottom ? (k - 1 - i) : i;
                 CGFloat ra = _snapshotMode ? 1.0 : (CGFloat)_rowAlpha[ord];
@@ -373,7 +373,7 @@ typedef struct {
         NSString *tStr = _titleText.length > 0 ? _titleText : @"Meeting";
         CGFloat maxTW = NSWidth(linkR) - 2.0 * kCapRowPx - 20.0, measTW = fmin(cap_measure_w(tStr, fMed), maxTW);
         cap_draw_text(tStr, NSMakeRect(cx0 + kCapPad + kCapRowPx, hdrY + 3.5, maxTW, 20.0), fMed, cText, NSTextAlignmentLeft);
-        cap_draw_icon(ctx, kCapIconArrowUR, NSMakeRect(cx0 + kCapPad + kCapRowPx + measTW + 6.0, hdrY + 6.0, 14.0, 14.0), cMuted, _hoveredTag == kCapTagOpen ? 1.0 : 0.6, NO);
+        cap_draw_icon(ctx, GEIST_ICON_ARROW_OUT, NSMakeRect(cx0 + kCapPad + kCapRowPx + measTW + 6.0, hdrY + 6.0, 14.0, 14.0), cMuted, _hoveredTag == kCapTagOpen ? 1.0 : 0.6);
         cap_draw_text(cap_elapsed_string(_elapsedSec), NSMakeRect(cx0 + kCapPad + kCapRowPx, hdrY + kCapDetailCy - 8.0, NSWidth(linkR) - 2.0 * kCapRowPx, 16.0),
                       geist_font(GEIST_PT_CAPTION, NSFontWeightRegular, YES), cMuted, NSTextAlignmentLeft);
         NSRect closeR = NSMakeRect(cx0 + fullW - kCapPad - kCapCloseBox, hdrY, kCapCloseBox, kCapCloseBox);
@@ -381,8 +381,8 @@ typedef struct {
         hex_draw_countdown_ring(ctx, NSRectToCGRect(closeR), 1.5, kCapRowRadius - 0.75, (CGFloat)_stayPast, cLine.CGColor, cMuted.CGColor);
         BOOL cPr = (_flags & kCapFlagCopiedPrompt) != 0, cMd = (_flags & kCapFlagCopiedMd) != 0;
         CGFloat rw = fullW - 2.0 * kCapPad;
-        [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY, rw, kCapRowH), kCapTagCopyPrompt, cPr ? kCapIconCheck : kCapIconTerminal, cPr ? "Copied" : "Copy agent prompt", YES, YES, cPr, NO } ctx:ctx alpha:1.0];
-        [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY + step, rw, kCapRowH), kCapTagCopy, cMd ? kCapIconCheck : kCapIconCopy, cMd ? "Copied" : "Copy transcript", NO, NO, cMd, NO } ctx:ctx alpha:1.0];
+        [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY, rw, kCapRowH), kCapTagCopyPrompt, cPr ? GEIST_ICON_CHECK : GEIST_ICON_TERMINAL, cPr ? "Copied" : "Copy agent prompt", YES, YES, cPr, NO } ctx:ctx alpha:1.0];
+        [self drawRow:(CapRowSpec){ NSMakeRect(cx0 + kCapPad, rowsY + step, rw, kCapRowH), kCapTagCopy, cMd ? GEIST_ICON_CHECK : GEIST_ICON_COPY, cMd ? "Copied" : "Copy transcript", NO, NO, cMd, NO } ctx:ctx alpha:1.0];
     } else if (_kind == 6) {
         CGFloat fullW = _targetSize.width, cx0 = right ? (px + aw - fullW) : px;
         CGContextSetFillColorWithColor(ctx, geist_color(GEIST_WARNING, dark).CGColor);

@@ -237,7 +237,7 @@ static void pp_draw_rail(PpState *st, HgGfx *g, bool has_q, float hair) {
         if (!has_q && fi < 9u) {
             wchar_t ds[2] = { (wchar_t)(L'1' + fi), 0 }; if (sel) hg_fill_rrect(g, kr, GEIST_R_BADGE, pp_fade(lc, 0.10f));
             hg_draw_text(g, ds, kr, GEIST_PT_CAPTION, 500u, lc, 2, 2, 0, 0);
-        } else hg_draw_icon(g, 0xE9B2, kr, GEIST_PT_CAPTION, lc);
+        } else hg_draw_icon(g, GEIST_ICON_QUOTE, kr, 14, lc);
         hg_draw_text(g, r->disp_title, hg_rc(PP_TX, ty, tw, th), GEIST_PT_SUB, sel ? 500u : 400u, pp_c(d, GEIST_TEXT), 0, 0, HG_TF_WRAP | HG_TF_ELLIPSIS | HG_TF_CLIP, PP_LH);
         const wchar_t *lead = r->app_name[0] ? r->app_name : r->subtitle; wchar_t meta[256];
         if (r->app_name[0] && r->subtitle[0]) _snwprintf(meta, 256, L"%ls \u00B7 %ls", lead, r->subtitle);
@@ -291,7 +291,7 @@ static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
     }
     HgRect f = hg_rc(PP_IN, PP_IN, PP_W - PP_IN * 2, PP_SH - PP_IN * 2); st->search_r = f; pp_card(g, d, f, hair);
     if (st->search_focused) { hg_stroke_rrect(g, hg_inset(f, -1.5f, -1.5f), GEIST_R_CONTROL + 1.5f, 3, pp_c(d, GEIST_FOCUS_RING)); pp_line_in(g, f, hair, pp_c(d, GEIST_FOCUS)); }
-    hg_draw_icon(g, 0xE721, hg_rc(f.l + PP_RPX, f.t, PP_DIG, hg_rh(f)), GEIST_PT_SUB, pp_c(d, GEIST_FAINT)); float rx = f.r - PP_CHIN;
+    hg_draw_icon(g, GEIST_ICON_SEARCH, hg_rc(f.l + PP_RPX, f.t, PP_DIG, hg_rh(f)), 16, pp_c(d, GEIST_FAINT)); float rx = f.r - PP_CHIN;
     bool has_q = st->query[0] != 0; wchar_t cnt[40];
     if (has_q) _snwprintf(cnt, 40, L"%u of %u", st->filt_n, st->row_n);
     else _snwprintf(cnt, 40, st->row_n == 1 ? L"1 item" : L"%u items", st->row_n);
@@ -299,7 +299,7 @@ static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
     hg_draw_text(g, cnt, hg_rc(rx, f.t, cw + 2, hg_rh(f)), GEIST_PT_CAPTION, 400u, pp_c(d, GEIST_FAINT), 0, 2, 0, 0); float qr = rx - 8;
     if (has_q) {
         HgRect cr = hg_rc(qr - 20, f.t + (hg_rh(f) - 20) * 0.5f, 20, 20); pp_add_hit(st, cr, PP_HIT_CLEAR);
-        hg_draw_icon(g, 0xE711, cr, GEIST_PT_CAPTION, pp_c(d, st->hov_hit == PP_HIT_CLEAR ? GEIST_TEXT : GEIST_FAINT)); qr -= 24; }
+        hg_draw_icon(g, GEIST_ICON_CLEAR, cr, 14, pp_c(d, st->hov_hit == PP_HIT_CLEAR ? GEIST_TEXT : GEIST_FAINT)); qr -= 24; }
     if (qr > PP_TX + 8) {
         hg_draw_text(g, has_q ? st->query : L"Type to filter", hg_rc(PP_TX, f.t, qr - PP_TX, hg_rh(f)), GEIST_PT_BODY, 400u, pp_c(d, has_q ? GEIST_TEXT : GEIST_FAINT), 0, 2, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
         if (st->search_focused) {
@@ -310,7 +310,7 @@ static void pp_draw(PpState *st, HgGfx *g, float dpi, bool standalone_frame) {
     }
     st->rail_r = hg_rc(0, PP_SH, PP_RW, PP_BH); st->insp_r = hg_rc(PP_RW, PP_SH, PP_W - PP_RW - PP_IN, PP_H - PP_SH - PP_IN); st->insp_body_r = hg_rc(0, 0, 0, 0);
     if (!st->filt_n) {
-        float cy = roundf(PP_SH + PP_BH * 0.5f); hg_draw_icon(g, 0xE721, hg_rc(0, cy - 44, PP_W, 28), 24, pp_c(d, GEIST_FAINT));
+        float cy = roundf(PP_SH + PP_BH * 0.5f); hg_draw_icon(g, GEIST_ICON_SEARCH, hg_rc(0, cy - 44, PP_W, 28), 28, pp_c(d, GEIST_FAINT));
         hg_draw_text(g, st->row_n ? L"No matches" : L"Nothing here yet", hg_rc(0, cy - 4, PP_W, 22), GEIST_PT_EMPTY, 500u, pp_c(d, GEIST_TEXT), 2, 2, 0, 0);
         if (st->row_n) hg_draw_text(g, L"Press Esc to clear filter", hg_rc(0, cy + 20, PP_W, 17), GEIST_PT_CAPTION, 400u, pp_c(d, GEIST_FAINT), 2, 2, 0, 0);
     } else { pp_draw_rail(st, g, has_q, hair); pp_draw_insp(st, g, hair); }

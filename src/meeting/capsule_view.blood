@@ -173,75 +173,38 @@ priv fn mcap_pen(mut fb: ui.engine.FrameBuffers, box: ui.Rect, clip: ui.Rect, sw
     IconPen { ox: box.x, oy: box.y, u, sw: sw_16 * u, clip, clip_ix: ic_clip_slot(mut fb, clip), ink }
 }
 
-priv fn mcap_draw_icon(mut fb: ui.engine.FrameBuffers, kind: CapIconKind, box: ui.Rect, clip: ui.Rect, col: ui.Color, alpha: f32, bold: bool) {
-    let a = col.a * ui.clamp01(alpha)
-    if a <= 0.008 { return }
-    let ink = color_with_alpha(col, a)
-    let sw: f32 = if kind is .Check { 1.55 } else if bold { 1.45 } else { 1.3 }
-    let p = mcap_pen(mut fb, box, clip, sw, ink)
-    if p.clip_ix == ui.engine.MAX_CLIPS.to_u32() { return }
-    match kind {
-        .Stop => ic_fill(mut fb, p, 3.2, 3.2, 9.6, 9.6, 1.8)
-        .Terminal => {
-            ic_box(mut fb, p, 1.8, 2.8, 12.4, 10.4, 2.0)
-            ic_line(mut fb, p, 4.4, 6.0, 6.8, 8.0)
-            ic_line(mut fb, p, 6.8, 8.0, 4.4, 10.0)
-            ic_line(mut fb, p, 8.4, 10.0, 11.4, 10.0)
-        }
-        .Copy => {
-            ic_box(mut fb, p, 5.4, 5.2, 8.6, 8.6, 1.6)
-            ic_poly(mut fb, p, [(3.6, 10.6), (2.0, 10.6), (2.0, 2.2), (10.4, 2.2), (10.4, 3.6)], false)
-        }
-        .OpenSquare => {
-            ic_poly(mut fb, p, [(7.2, 2.4), (2.2, 2.4), (2.2, 13.6), (13.4, 13.6), (13.4, 8.4)], false)
-            ic_poly(mut fb, p, [(9.6, 2.4), (13.4, 2.4), (13.4, 6.2)], false)
-            ic_line(mut fb, p, 13.2, 2.6, 7.6, 8.2)
-        }
-        .ArrowUR => {
-            ic_poly(mut fb, p, [(4.8, 3.6), (12.2, 3.6), (12.2, 11.0)], false)
-            ic_line(mut fb, p, 12.0, 3.8, 3.8, 12.0)
-        }
-        .Close => ic_xmark(mut fb, p, 3.7)
-        .Check => ic_check(mut fb, p, 3.2, 8.4, 6.5, 11.7, 12.8, 4.6)
-        .Pause => {
-            ic_fill(mut fb, p, 4.1, 3.0, 2.8, 10.0, 1.0)
-            ic_fill(mut fb, p, 9.1, 3.0, 2.8, 10.0, 1.0)
-        }
-        .Play => {
-            ic_tri(mut fb, p, 4.6, 3.4, 12.4, 8.0, 4.6, 12.6, 1.0)
-            let pe = mcap_pen(mut fb, box, clip, 0.9, ink)
-            ic_poly(mut fb, pe, [(4.6, 3.4), (12.4, 8.0), (4.6, 12.6)], true)
-        }
-        .Mic => {
-            ic_box(mut fb, p, 5.5, 1.9, 5.0, 7.4, 2.5)
-            ic_arc(mut fb, p, 8.0, 7.4, 4.1, 0.0, SCOPE_PI)
-            ic_line(mut fb, p, 8.0, 11.5, 8.0, 14.0)
-            ic_line(mut fb, p, 5.5, 14.0, 10.5, 14.0)
-        }
-        .MicOff => {
-            ic_box(mut fb, p, 5.5, 1.9, 5.0, 7.4, 2.5)
-            ic_arc(mut fb, p, 8.0, 7.4, 4.1, 0.0, SCOPE_PI)
-            ic_line(mut fb, p, 8.0, 11.5, 8.0, 14.0)
-            ic_line(mut fb, p, 5.5, 14.0, 10.5, 14.0)
-            ic_line(mut fb, p, 2.6, 2.6, 13.4, 13.4)
-        }
+@budget(max_heap_allocs: 0)
+priv fn CapIconKind.symbol(k: CapIconKind) -> str {
+    match k {
+        .Stop => "stop.fill"
+        .Terminal => "terminal"
+        .Copy => "doc.on.doc"
+        .OpenSquare => "arrow.up.right.square"
+        .ArrowUR => "arrow.up.right"
+        .Close => "xmark"
+        .Check => "checkmark"
+        .Pause => "pause.fill"
+        .Play => "play.fill"
+        .MicOff => "mic.slash"
+        .Mic => "mic"
     }
+}
+
+priv fn mcap_draw_icon(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, kind: CapIconKind, box: ui.Rect, clip: ui.Rect, col: ui.Color, alpha: f32) {
+    push_symbol(mut fb, mut tb, box, clip, kind.symbol(), box.w, color_with_alpha(col, col.a * ui.clamp01(alpha)))
 }
 
 priv fn mcap_is_known_provider(lo: str) -> bool {
     lo.contains("slack") || lo.contains("teams") || lo.contains("zoom") || lo.contains("meet") || lo.contains("webex")
 }
 
-priv fn mcap_draw_provider_glyph(mut fb: ui.engine.FrameBuffers, hint: str, box: ui.Rect, clip: ui.Rect, ink: ui.Color, cut: ui.Color, on_web: bool) {
+priv fn mcap_draw_provider_glyph(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, hint: str, box: ui.Rect, clip: ui.Rect, ink: ui.Color, cut: ui.Color, on_web: bool) {
     if ink.a <= 0.008 { return }
     let lo = std.text.lower(hint)
     let p = mcap_pen(mut fb, box, clip, 1.25, ink)
     if p.clip_ix == ui.engine.MAX_CLIPS.to_u32() { return }
     if on_web && !mcap_is_known_provider(lo) {
-        ic_ring(mut fb, p, 8.0, 8.0, 6.2)
-        ic_curve(mut fb, p, 8.0, 1.8, 3.8, 8.0, 8.0, 14.2)
-        ic_curve(mut fb, p, 8.0, 1.8, 12.2, 8.0, 8.0, 14.2)
-        ic_line(mut fb, p, 1.8, 8.0, 14.2, 8.0)
+        push_symbol(mut fb, mut tb, box, clip, "globe", box.w, ink)
     } else if lo.contains("slack") {
         // 4-pill + 4-dot octothorpe (reads cleanly as Slack at 15 pt without crossing bars).
         ic_fill(mut fb, p, 4.8, 1.2, 2.4, 6.0, 1.2)
@@ -428,12 +391,12 @@ priv fn mcap_fx(st: MeetingCapsuleState, tag: u64) -> Interact {
     if st.pressed_tag == tag { .Press } else if st.hovered_tag == tag { .Hover } else { .Idle }
 }
 
-priv fn mcap_draw_dismiss(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui.Rect, fill_rest: bool, st: MeetingCapsuleState, pal: Palette, op: f32) {
+priv fn mcap_draw_dismiss(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, fill_rest: bool, st: MeetingCapsuleState, pal: Palette, op: f32) {
     let resting = mcap_fx(st, MCAP_TAG_DISMISS) is .Idle
     if !resting || fill_rest {
         fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, MCAP_ROW_RADIUS, 0.0, if resting { pal.row_hover } else { pal.button_press }, ui.Color.clear(), 0.0, 0.0, 0.0, op))
     }
-    mcap_draw_icon(mut fb, .Close, ui.Rect.new(r.x + r.w * 0.5 - 7.5, r.y + r.h * 0.5 - 7.5, 15.0, 15.0), clip, pal.label_secondary, op, false)
+    mcap_draw_icon(mut fb, mut tb, .Close, ui.Rect.new(r.x + r.w * 0.5 - 7.5, r.y + r.h * 0.5 - 7.5, 15.0, 15.0), clip, pal.label_secondary, op)
 }
 
 priv fn mcap_draw_row(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row: CapRowSpec, label: str, clip: ui.Rect, st: MeetingCapsuleState, pal: Palette, alpha: f32) {
@@ -446,19 +409,19 @@ priv fn mcap_draw_row(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row: CapR
     }
     let base_ink = if row.success { pal.diff_added_ink } else if row.warning { pal.warning } else if row.lead { pal.label_primary } else { pal.label_secondary }
     let bold = row.lead || row.highlighted
-    let ir = ui.Rect.new(row.rect.x + MCAP_ROW_PX, row.rect.y + (row.rect.h - 15.0) * 0.5, 15.0, 15.0)
-    mcap_draw_icon(mut fb, row.icon, ir, clip, base_ink, alpha, bold)
-    let tx = ir.x + ir.w + 9.0
+    let ir = ui.Rect.new(row.rect.x + MCAP_ROW_PX, row.rect.y + (row.rect.h - 16.0) * 0.5, 16.0, 16.0)
+    mcap_draw_icon(mut fb, mut tb, row.icon, ir, clip, base_ink, alpha)
+    let tx = ir.x + ir.w + 8.0
     let tw = hex_dsp.f32_max(row.rect.x + row.rect.w - MCAP_ROW_PX - tx, 10.0)
     let face = if bold { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
     push_text(mut fb, mut tb, text_line(tx, row.rect.y + row.rect.h * 0.5, tw, DS_FONT_SUB), clip, label, DS_FONT_SUB, face, TEXT_ALIGN_LEFT, color_with_alpha(base_ink, base_ink.a * alpha))
 }
 
-priv fn mcap_draw_app_tile(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui.Rect, rad: f32, hint: str, pal: Palette, op: f32) {
+priv fn mcap_draw_app_tile(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, rad: f32, hint: str, pal: Palette, op: f32) {
     let bg = pal.row_hover
     fb.quads.push(ui.engine.quad(r, clip, ui.engine.QUAD_RECT, 0u32, rad, 1.0, bg, pal.group_border, 0.0, 0.0, 0.0, op))
     let gr = ui.Rect.new(r.x + (r.w - 15.0) * 0.5, r.y + (r.h - 15.0) * 0.5, 15.0, 15.0)
-    mcap_draw_provider_glyph(mut fb, hint, gr, clip, color_with_alpha(pal.label_secondary, op), color_with_alpha(bg, op), false)
+    mcap_draw_provider_glyph(mut fb, mut tb, hint, gr, clip, color_with_alpha(pal.label_secondary, op), color_with_alpha(bg, op), false)
 }
 
 /// Paints `st` into `fb`/`tb` for a tight-fit live surface (`demo_backdrop = false`) or a
@@ -560,10 +523,10 @@ priv fn mcap_paint_body(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Mee
         let tx = link_r.x + MCAP_ROW_PX
         push_text(mut fb, mut tb, text_line(tx, hdr_y + 13.5, max_tw, DS_FONT_SUB), clip, shown_t, DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, c_text)
         let arr_a = (if st.hovered_tag == MCAP_TAG_OPEN { 1.0 } else { 0.62 }) * op
-        mcap_draw_icon(mut fb, .ArrowUR, ui.Rect.new(tx + meas_tw + 5.0, hdr_y + 7.0, 13.0, 13.0), clip, pal.label_secondary, arr_a, false)
+        mcap_draw_icon(mut fb, mut tb, .ArrowUR, ui.Rect.new(tx + meas_tw + 5.0, hdr_y + 7.0, 13.0, 13.0), clip, pal.label_secondary, arr_a)
         push_text(mut fb, mut tb, text_line(tx, hdr_y + 30.5, link_r.w - 2.0 * MCAP_ROW_PX, DS_FONT_CAPTION), clip, mcap_elapsed_string(st.elapsed_sec), DS_FONT_CAPTION, ui.FACE_TABULAR_MONO, TEXT_ALIGN_LEFT, c_muted)
         let close_r = ui.Rect.new(cx0 + st.target_w - MCAP_PAD - MCAP_CLOSE_BOX, hdr_y, MCAP_CLOSE_BOX, MCAP_CLOSE_BOX)
-        mcap_draw_dismiss(mut fb, close_r, clip, true, st, pal, op)
+        mcap_draw_dismiss(mut fb, mut tb, close_r, clip, true, st, pal, op)
         mcap_draw_countdown_ring(mut fb, close_r, clip, 1.5, MCAP_ROW_RADIUS - 0.75, st.stay_past, pal.group_border, pal.label_secondary, op)
         let c_pr = (st.flags & CAPSULE_FLAG_COPIED_PROMPT) != 0
         let c_md = (st.flags & CAPSULE_FLAG_COPIED_MD) != 0
@@ -583,7 +546,7 @@ priv fn mcap_paint_body(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Mee
         }
         let hint = "${st.url} ${if !st.subtitle.is_empty() { st.subtitle } else { st.title }}"
         let gr = ui.Rect.new(slot.x + 3.0, slot.y + 3.0, 18.0, 18.0)
-        mcap_draw_provider_glyph(mut fb, hint, gr, clip, c_muted, color_with_alpha(pal.group_bg, op), on_web)
+        mcap_draw_provider_glyph(mut fb, mut tb, hint, gr, clip, c_muted, color_with_alpha(pal.group_bg, op), on_web)
         if oa > 0.01 {
             let pclip = rect_intersect(clip, ui.Rect.new(pr.x + 38.0, pr.y, hex_dsp.f32_max(0.0, pr.w - 38.0), pr.h))
             let lx = cx0 + MCAP_OFFER_MARK_X + MCAP_OFFER_MARK_SZ + MCAP_OFFER_MARK_GAP
@@ -633,7 +596,7 @@ priv fn mcap_paint_body(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Mee
             lx = cx0 + pl + MCAP_RING_SIZE + MCAP_BODY_GAP
         }
         let (ti, ts, tr): (f32, f32, f32) = if has_cd { (10.0, 24.0, DS_R_BADGE) } else { (MCAP_ICON_INSET, MCAP_ICON_TILE, DS_R_CONTROL) }
-        mcap_draw_app_tile(mut fb, ui.Rect.new(cx0 + ti, pr.y + ti, ts, ts), clip, tr, st.title, pal, op)
+        mcap_draw_app_tile(mut fb, mut tb, ui.Rect.new(cx0 + ti, pr.y + ti, ts, ts), clip, tr, st.title, pal, op)
         let rx = cx0 + st.target_w - MCAP_PAD
         let s_lbl = if has_cd { "Stop now" } else { "Stop & transcribe" }
         let s_w = if has_cd { mcap_btn_w(s_lbl, m.btn_stop_now_w, 24.0, sc) } else { mcap_btn_w(s_lbl, m.btn_stop_tx_w, 24.0, sc) }
@@ -652,7 +615,7 @@ priv fn mcap_paint_body(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Mee
         let lx = cx0 + 16.0 + 6.0 + MCAP_BODY_GAP
         let rx = cx0 + st.target_w - MCAP_PAD
         let dr = mcap_take_right(mut rx, pr.y + MCAP_PAD, MCAP_ROW_H, MCAP_ROW_H, MCAP_PAD)
-        mcap_draw_dismiss(mut fb, dr, clip, false, st, pal, op)
+        mcap_draw_dismiss(mut fb, mut tb, dr, clip, false, st, pal, op)
         let rr = mcap_take_right(mut rx, pr.y + MCAP_PAD, mcap_btn_w("Record", m.btn_rec_banner_w, 24.0, sc), MCAP_ROW_H, MCAP_PAD)
         mcap_draw_btn(mut fb, mut tb, rr, clip, "Record", .Accent, MCAP_TAG_RECORD, st, pal, op)
         if !st.url.is_empty() {
@@ -670,7 +633,7 @@ priv fn mcap_paint_body(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Mee
         fb.quads.push(ui.engine.quad(ui.Rect.new(cx0 + MCAP_REST_PX, pr.y + (MCAP_BANNER_H - MCAP_DOT_SIZE) * 0.5, MCAP_DOT_SIZE, MCAP_DOT_SIZE), clip, ui.engine.QUAD_RECT, 0u32, MCAP_DOT_SIZE * 0.5, 0.0, pal.warning, ui.Color.clear(), 0.0, 0.0, 0.0, op))
         let rx = cx0 + st.target_w - MCAP_PAD
         let dr = mcap_take_right(mut rx, pr.y + MCAP_PAD, MCAP_ROW_H, MCAP_ROW_H, MCAP_PAD)
-        mcap_draw_dismiss(mut fb, dr, clip, false, st, pal, op)
+        mcap_draw_dismiss(mut fb, mut tb, dr, clip, false, st, pal, op)
         let lx = cx0 + MCAP_REST_PX + MCAP_DOT_SIZE + MCAP_BODY_GAP
         let lw = hex_dsp.f32_max(20.0, rx + MCAP_PAD - MCAP_BODY_GAP - lx)
         push_text(mut fb, mut tb, text_line(lx, pr.y + MCAP_TITLE_CY, lw, DS_FONT_SUB), clip, st.title, DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, c_text)
