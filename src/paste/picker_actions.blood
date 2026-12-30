@@ -20,6 +20,8 @@ priv struct LivePastePickerRuntime {
     open: bool = false
     use_blood_ui: bool = std.os.linux()
     win: Option<PastePickerWin> = .None
+    /// Where the app's own files are, for the picker's fonts.
+    resources: str = ""
     target_bundle: str = ""
     last_dictation_ms: i64 = 0
     pending_item: Option<PendingPickerPaste> = .None
@@ -130,11 +132,11 @@ priv fn open_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, n
     let transcripts: Vec<TranscriptEntry> = (try history_recent(mut db, 32i64)).ok() ?? []
     let rows = build_paste_picker_rows(transcripts.view_of(), now_ms, 32u64)
     if rows.len() == 0 { return false }
+    if app.history.theme_mode is .System { app.history.system_dark = host_system_is_dark() }
     if app.paste_picker.use_blood_ui {
         if app.paste_picker.win is .Some { close_live_paste_picker(mut app.paste_picker) }
-        if app.history.theme_mode is .System { app.history.system_dark = host_system_is_dark() }
         let headless = !app.panel.is_open() || app.panel.mode is ui.SurfaceMode.Headless
-        let .Some(w) = ppw_open(rows.view_of(), 0u64, app.panel, companion_ui_theme(app.history), companion_palette(app.history), headless) else {
+        let .Some(w) = ppw_open(rows.view_of(), 0u64, app.panel, companion_ui_theme(app.history), companion_palette(app.history), app.paste_picker.resources, headless) else {
             app.history.status_note = "Could not open paste picker."
             app.history.dirty = true
             return false
@@ -142,7 +144,7 @@ priv fn open_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, n
         app.paste_picker.win = .Some(move w)
     } else {
         let tsv = serialize_paste_picker_rows_tsv(rows.view_of())
-        if !host_paste_picker_open(tsv, 0u64) { return false }
+        if !host_paste_picker_open(tsv, 0u64, companion_is_light(app.history)) { return false }
     }
     app.paste_picker.rows = rows
     app.paste_picker.open = true

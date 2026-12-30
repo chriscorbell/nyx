@@ -52,6 +52,9 @@ pub struct WordAsk {
     priv tb: Vec<u8> = []
     /// Set once the app has its windows. Tests and headless runs never open one.
     priv allow_window: bool = false
+    priv geist: GeistFonts = GeistFonts {}
+    /// Where the app's own files are, for the fonts.
+    priv resources: str = ""
     priv w: f32 = 0.0
     priv h: f32 = 0.0
 }
@@ -158,22 +161,20 @@ priv fn build_word_ask_frame(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, a:
     let op = ui.clamp01(a.shown.x)
     if op <= 0.004 { return }
     let box = ask_box(a, w)
-    let body = mcap_shell_body(pal, true)
-    let rim = color_with_alpha(pal.pill_rim, 0.16)
-    fb.quads.push(ui.engine.quad(box, full, ui.engine.QUAD_RECT, ui.engine.QUAD_SQUIRCLE, MCAP_RADIUS, 0.75, body, rim, 9.0, 3.0, 0.34, op))
+    fb.quads.push(ui.engine.quad(box, full, ui.engine.QUAD_RECT, 0u32, MCAP_RADIUS, 1.0, pal.group_bg, pal.modal_rim, 9.0, 3.0, 0.34, op))
     let x = box.x + ASK_TEXT_X
     let detail = ask_detail(a)
     let mid = box.y + ASK_H * 0.5
     if a.saved {
         mcap_draw_icon(mut fb, .Check, ui.Rect.new(x - 2.0, mid - 7.5, 15.0, 15.0), full, pal.diff_added_ink, op, true)
-        push_text(mut fb, mut tb, text_line(x + 20.0, mid, a.widths.text + 8.0, SYS_FONT_BODY), full, ask_title(a), SYS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
+        push_text(mut fb, mut tb, text_line(x + 20.0, mid, a.widths.text + 8.0, DS_FONT_SUB), full, ask_title(a), DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
         return
     }
     let yes = ask_button_rect(box, a.widths, .Yes)
     let no = ask_button_rect(box, a.widths, .No)
     let room = no.x - ASK_GAP * 0.5 - x
-    push_text(mut fb, mut tb, text_line(x, box.y + 15.0, room, SYS_FONT_BODY), full, ask_title(a), SYS_FONT_BODY, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
-    push_text(mut fb, mut tb, text_line(x, box.y + 30.5, room, SYS_FONT_MICRO), full, detail, SYS_FONT_MICRO, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_secondary, op))
+    push_text(mut fb, mut tb, text_line(x, box.y + MCAP_TITLE_CY, room, DS_FONT_SUB), full, ask_title(a), DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
+    push_text(mut fb, mut tb, text_line(x, box.y + MCAP_DETAIL_CY, room, DS_FONT_CAPTION), full, detail, DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_secondary, op))
     ask_draw_button(mut fb, mut tb, no, full, a, .No, pal, op)
     ask_draw_button(mut fb, mut tb, yes, full, a, .Yes, pal, op)
 }
@@ -182,9 +183,9 @@ priv fn build_word_ask_frame(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, a:
 priv fn ask_label(which: AskButton) -> str { if which is .Yes { "Remember" } else { "No" } }
 
 priv fn ask_draw_button(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, a: AskState, which: AskButton, pal: Palette, op: f32) {
-    let yes = which is .Yes
-    mcap_draw_btn_bg(mut fb, r, clip, MCAP_ROW_RADIUS, if yes { .Submit } else { .Neutral }, true, a.hover == which, a.pressed == which, pal, op)
-    push_text(mut fb, mut tb, text_line(r.x, r.y + r.h * 0.5, r.w, SYS_FONT_CONTROL), clip, ask_label(which), SYS_FONT_CONTROL, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, color_with_alpha(if yes { pal.page_bg } else { pal.label_primary }, op))
+    let fx: Interact = if a.pressed == which { .Press } else if a.hover == which { .Hover } else { .Idle }
+    let ink = draw_button_surface(mut fb, r, clip, if which is .Yes { .Accent } else { .Plain }, fx, pal, op)
+    push_text(mut fb, mut tb, text_line(r.x, r.y + r.h * 0.5, r.w, DS_FONT_SUB), clip, ask_label(which), DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, ink)
 }
 
 /// The question for offscreen pictures.
@@ -218,20 +219,21 @@ priv fn ask_demo(shot: AskShot) -> AskState {
 }
 
 /// Measures the texts with the real font, or an estimate without a window. Returns the size of the window.
-priv fn ask_measure(mut a: AskState, handle: u64) -> (f32, f32) needs { ui.WindowHost } {
-    let title = ask_line_w(handle, ask_title(a), SYS_FONT_BODY, ui.FACE_MEDIUM)
-    let detail = ask_line_w(handle, ask_detail(a), SYS_FONT_MICRO, ui.FACE_REGULAR)
+priv fn ask_measure(mut a: AskState, handle: u64, geist: GeistFonts) -> (f32, f32) needs { ui.WindowHost } {
+    let medium = geist.face(ui.FACE_MEDIUM)
+    let title = ask_line_w(handle, ask_title(a), DS_FONT_SUB, medium)
+    let detail = ask_line_w(handle, ask_detail(a), DS_FONT_CAPTION, geist.face(ui.FACE_REGULAR))
     a.widths = AskWidths {
         text: hex_dsp.f32_max(title, detail),
-        no: ask_line_w(handle, ask_label(.No), SYS_FONT_CONTROL, ui.FACE_MEDIUM) + 28.0,
-        yes: ask_line_w(handle, ask_label(.Yes), SYS_FONT_CONTROL, ui.FACE_MEDIUM) + 24.0,
+        no: ask_line_w(handle, ask_label(.No), DS_FONT_SUB, medium) + 28.0,
+        yes: ask_line_w(handle, ask_label(.Yes), DS_FONT_SUB, medium) + 24.0,
     }
     (ask_width(a.widths, a.saved) + ASK_ROOM * 2.0, ASK_H + ASK_ROOM * 2.0)
 }
 
 priv fn ask_line_w(handle: u64, text: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } {
     let real = mcap_measure(handle, text, size, face)
-    std.f32.ceil(if real > 0.0 { real } else { system_text_w(text, size) * 1.12 }) + 2.0
+    std.f32.ceil(if real > 0.0 { real } else { approx_text_w(text, size) * GEIST_SEMIBOLD }) + 2.0
 }
 
 /// Opens the window at the size of the question, where the pill was. False when it can't be shown.
@@ -243,7 +245,8 @@ priv fn ask_place(mut a: WordAsk, anchor: Option<HudAnchor>) -> bool needs { ui.
         let _ = a.win.set_window_level(.Floating)
         let _ = a.win.set_screen_share_private(true)
     }
-    let (w, h) = ask_measure(mut a.now, a.win.host_handle())
+    a.geist.load(mut a.win, a.resources)
+    let (w, h) = ask_measure(mut a.now, a.win.host_handle(), a.geist)
     if w != a.w || h != a.h {
         a.win.set_logical_size(w.to_u32(), h.to_u32())
         a.w = w
@@ -330,6 +333,7 @@ priv fn ask_paint(mut a: WordAsk, gone: bool) needs { ui.WindowHost } {
     }
     if !a.now.dirty { return }
     build_word_ask_frame(mut a.win.core.fb, mut a.tb, a.now, a.w, a.h)
+    geist_set_faces(mut a.win.core.fb, a.geist)
     let _ = a.win.flush(a.tb.view_of(), ui.engine.FrameKind.Paint, a.now.leaving || a.now.shown.x < 1.0)
     a.win.set_visible(true)
     a.now.dirty = false

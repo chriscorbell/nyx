@@ -144,18 +144,22 @@ priv fn is_prefix_extension(old_tok: str, next_tok: str) -> bool {
     true
 }
 
-/// Measures one caption string using real CoreText metrics at `FACE_MEDIUM`,
-/// falling back to `system_text_w` in headless unit tests.
-priv fn measure_live_str(panel_handle: u64, s: str) -> f32 needs { ui.WindowHost } {
+/// Measures one caption string in `face` (the medium weight), falling back to `approx_text_w` in
+/// headless unit tests.
+priv fn measure_live_str(panel_handle: u64, s: str, face: u8) -> f32 needs { ui.WindowHost } {
     if s.len() == 0 { return 0.0 }
     if panel_handle != 0u64 {
         let empty_b = std.bytes.of_str("")
         let sb = std.bytes.of_str(s)
-        let mw = ui.WindowHost.measure_text(panel_handle, sb.view_of(), LIVE_CAP_FONT_PT, ui.FACE_MEDIUM.to_u64(), empty_b.view_of())
+        let mw = ui.WindowHost.measure_text(panel_handle, sb.view_of(), LIVE_CAP_FONT_PT, face.to_u64(), empty_b.view_of())
         if mw > 0.1 { return mw }
     }
-    system_text_w(s, LIVE_CAP_FONT_PT)
+    live_word_w(s)
 }
+
+/// Estimated width of one caption word.
+@budget(max_heap_allocs: 0)
+priv fn live_word_w(s: str) -> f32 { approx_text_w(s, LIVE_CAP_FONT_PT) * GEIST_MEDIUM }
 
 priv fn clone_live_word(old: LiveWord) -> LiveWord {
     LiveWord {
@@ -248,14 +252,14 @@ pub fn LiveCaptionState.set_text_approx(mut st: LiveCaptionState, text: str) {
     let from = live_merge_from(st, tokens)
     let widths: Vec<f32> = []
     for i in from..tokens.len() {
-        widths.push(system_text_w(tokens[i], LIVE_CAP_FONT_PT))
+        widths.push(live_word_w(tokens[i]))
     }
     live_merge_apply(mut st, tokens, from, widths, 4.0)
 }
 
 /// Monotonic CoreText-measured live-words update (same merge as `set_text_approx`, including
 /// clearing on empty text), measuring only the re-glowing trailing word and new appends.
-pub fn LiveCaptionState.set_text_measured(mut st: LiveCaptionState, panel_handle: u64, text: str) needs { ui.WindowHost } {
+pub fn LiveCaptionState.set_text_measured(mut st: LiveCaptionState, panel_handle: u64, text: str, geist: GeistFonts) needs { ui.WindowHost } {
     // Steady frames usually already have the canonical single-line text.
     if text == st.raw_flat { return }
     if panel_handle == 0u64 {
@@ -264,10 +268,11 @@ pub fn LiveCaptionState.set_text_measured(mut st: LiveCaptionState, panel_handle
     }
     let tokens = live_merge_tokens(mut st, text)
     if tokens.len() == 0 { return }
+    let face = geist.face(ui.FACE_MEDIUM)
     if !st.space_measured {
-        let ab = measure_live_str(panel_handle, "a b")
-        let a = measure_live_str(panel_handle, "a")
-        let b = measure_live_str(panel_handle, "b")
+        let ab = measure_live_str(panel_handle, "a b", face)
+        let a = measure_live_str(panel_handle, "a", face)
+        let b = measure_live_str(panel_handle, "b", face)
         let sp = ab - a - b
         st.space_w = if sp > 2.0 && sp < 9.0 { sp } else { 4.0 }
         st.space_measured = true
@@ -275,7 +280,7 @@ pub fn LiveCaptionState.set_text_measured(mut st: LiveCaptionState, panel_handle
     let from = live_merge_from(st, tokens)
     let widths: Vec<f32> = []
     for i in from..tokens.len() {
-        widths.push(measure_live_str(panel_handle, tokens[i]))
+        widths.push(measure_live_str(panel_handle, tokens[i], face))
     }
     let sw = st.space_w
     live_merge_apply(mut st, tokens, from, widths, sw)

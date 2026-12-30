@@ -313,54 +313,31 @@ static inline CGFloat cap_clamp_rrect_rad(CGRect r, CGFloat rad) {
     return maxR > 0.0 ? fmax(0.0, fmin(rad, maxR)) : 0.0;
 }
 
-// Draws Rust Hex's exact smoked-glass shell shadow (when `drawShadow`) + outer seal + opaque body.
+// The capsule's body, on two soft shadows when `drawShadow`.
 static inline void cap_draw_shell_bg(CGContextRef ctx, CGRect cr, CGFloat rad, BOOL dark, BOOL drawShadow) {
-    CGFloat r = cap_clamp_rrect_rad(cr, rad);
+    CGFloat r = cap_clamp_rrect_rad(cr, rad), lift = (CGFloat)cap_anim_smooth(((float)CGRectGetHeight(cr) - 44.0f) / 36.0f);
     CGPathRef p = CGPathCreateWithRoundedRect(cr, r, r, NULL);
-    NSColor *body = dark ? cap_rgb(25, 25, 28, 1.0) : cap_gray(255, 1.0);
-    if (drawShadow) {
-        CGFloat lift = (CGFloat)cap_anim_smooth(((float)CGRectGetHeight(cr) - 44.0f) / 36.0f);
-        CGFloat ambY = dark ? (2.4 + 3.6 * lift) : (2.5 + 2.5 * lift);
-        CGFloat ambB = dark ? (7.0 + 11.0 * lift) : (8.0 + 8.0 * lift);
-        CGFloat ambA = dark ? (0.14 + 0.10 * lift) : (0.10 + 0.05 * lift);
-        CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, ambY), ambB, cap_gray(0, ambA).CGColor);
-        CGContextSetFillColorWithColor(ctx, body.CGColor);
+    const struct { CGFloat dy, blur, a; } shade[2] = { { 2.5 + 3.0 * lift, 8.0 + 9.0 * lift, (dark ? 0.24 : 0.10) + 0.06 * lift }, { 1.0, 2.5, dark ? 0.30 : 0.08 } };
+    CGContextSaveGState(ctx);
+    CGContextSetFillColorWithColor(ctx, geist_color(GEIST_CARD, dark).CGColor);
+    for (int i = 0; i < (drawShadow ? 2 : 1); i++) {
+        if (drawShadow) CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, shade[i].dy), shade[i].blur, geist_rgb(0x000000, shade[i].a).CGColor);
         CGContextAddPath(ctx, p); CGContextFillPath(ctx);
-        CGContextRestoreGState(ctx);
-
-        CGContextSaveGState(ctx);
-        CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, dark ? 0.9 : 1.0), dark ? 2.6 : 2.5,
-                                    cap_gray(0, dark ? 0.30 : 0.10).CGColor);
-        CGContextSetFillColorWithColor(ctx, body.CGColor);
-        CGContextAddPath(ctx, p); CGContextFillPath(ctx);
-        CGContextRestoreGState(ctx);
     }
-    if (dark) {
-        CGRect sealR = CGRectInset(cr, -0.25, -0.25);
-        cap_stroke_rrect(ctx, sealR, cap_clamp_rrect_rad(sealR, r + 0.25), 0.5, cap_gray(0, 0.46));
-    }
-    CGContextSetFillColorWithColor(ctx, body.CGColor);
-    CGContextAddPath(ctx, p); CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
     CGPathRelease(p);
 }
 
-static inline void cap_draw_shell_rim(CGContextRef ctx, CGRect cr, CGFloat rad, BOOL dark, CGFloat hair) {
-    if (dark) {
-        CGRect ir = CGRectInset(cr, 0.25, 0.25);
-        cap_stroke_grad_rrect(ctx, ir, cap_clamp_rrect_rad(ir, rad - 0.25), 0.5,
-                              cap_rgb(242, 247, 255, 0.40), cap_rgb(242, 247, 255, 0.045));
-    } else {
-        CGRect ir = CGRectInset(cr, hair * 0.5, hair * 0.5);
-        cap_stroke_rrect(ctx, ir, cap_clamp_rrect_rad(ir, rad - hair * 0.5), hair, cap_gray(229, 1.0));
-    }
+static inline void cap_draw_shell_rim(CGContextRef ctx, CGRect cr, CGFloat rad, BOOL dark) {
+    CGRect ir = CGRectInset(cr, 0.5, 0.5);
+    cap_stroke_rrect(ctx, ir, cap_clamp_rrect_rad(ir, rad - 0.5), 1.0, geist_color(GEIST_LINE, dark));
 }
 
 // Feathers moving edges into the opaque shell body so the expanding/collapsing border never hard-slices labels.
 static inline void cap_draw_edge_veil(CGContextRef ctx, CGRect cr, BOOL right, BOOL bottom,
                                       CGFloat vx, CGFloat vy, BOOL dark) {
     if (vx <= 0.25 && vy <= 0.25) return;
-    NSColor *solid = dark ? cap_rgb(25, 25, 28, 1.0) : cap_gray(255, 1.0);
+    NSColor *solid = geist_color(GEIST_CARD, dark);
     NSColor *clear = [solid colorWithAlphaComponent:0.0];
     CGFloat locs[2] = { 0.0, 1.0 };
     CGGradientRef g = CGGradientCreateWithColors(cap_srgb_space(), (__bridge CFArrayRef)@[ (__bridge id)solid.CGColor, (__bridge id)clear.CGColor ], locs);

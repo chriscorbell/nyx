@@ -40,6 +40,7 @@ pub struct LiveHudState {
     priv w: u32 = HUD_WIN_W
     priv h: u32 = HUD_WIN_H
     priv scale: f32 = 2.0
+    priv geist: GeistFonts = GeistFonts {}
     priv scope_style: ScopeStyle = ScopeStyle.HexPearl
     priv motion_preset: HudMotionPreset = HudMotionPreset.GlassSonar
     priv pill_height_pt: f32 = 28.0
@@ -185,6 +186,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         LiveStartupFlags { right_alt_types: host_right_alt_types(), model_pinned: launch.model_pinned, no_model, shader_pending, cleanup_available: false, use_env_hex_dirs: true },
     )
     hs.clicks = clicks
+    hs.geist.load(mut hud, resources)
     hs.layer_shell = init_layer_shell
     hs.layer_top = hud_wayland_is_top(init_anchor)
     hs.layer_output = init_wl_out
@@ -271,7 +273,9 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         status,
         menu: LiveStatusState.new(),
     }
-    init_blood_meeting_capsule(mut app.meetings, env_or("NYX_BLOOD_CAPSULE", ""))
+    init_blood_meeting_capsule(mut app.meetings, env_or("NYX_BLOOD_CAPSULE", ""), resources)
+    app.word_ask.resources = resources.clone()
+    app.paste_picker.resources = resources.clone()
     app.word_ask.allow_window = !std.os.linux()
     app.word_ask.declined = declined_read(load_text_setting(mut db, DECLINED_KEY) ?? "")
     load_appearance(mut app.history, status, mut db)

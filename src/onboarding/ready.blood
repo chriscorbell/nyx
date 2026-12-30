@@ -1,10 +1,10 @@
 /// The guide's last page: the mark, how to dictate from now on, where the app lives, and whether it
-/// should start with the Mac.
+/// should start with the computer.
 namespace hex
 
 priv const LOGO_BOX: f32 = 88.0
 priv const LOGO: f32 = 64.0
-priv const NEXT_LOGIN_LINE: f32 = 36.0
+priv const NEXT_LOGIN_LINE: f32 = 42.0
 
 /// Whether launching at login is offered here, and on.
 @derive(Copy, Eq, Show)
@@ -50,8 +50,8 @@ pub struct OnbReady {
 
 priv fn onb_ready(v: OnbCanvas, login: OnbLogin, brand: str) -> OnbReady {
     let cx = v.w * 0.5
-    let ask: f32 = if login is .Hidden { 0.0 } else { 68.0 }
-    let top = (v.h - (284.0 + ask)) * 0.5
+    let ask: f32 = if login is .Hidden { 0.0 } else { 74.0 }
+    let top = (v.h - (288.0 + ask)) * 0.5
     let copy_y = top + LOGO_BOX + 24.0
     let home_w = 58.5 + onb_text_w(onb_home_label(), ONB_SMALL)
     let home = ui.Rect.new(cx - home_w * 0.5, copy_y + 94.0, home_w, 30.0)
@@ -96,7 +96,7 @@ priv fn draw_login(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas
     let p = v.p
     let c = p.c
     let on = lay.login is .On
-    onb_text(mut fb, mut tb, p, lay.ask_x, lay.ask_y + 3.5, lay.login.question(brand), ONB_BODY, if on { c.muted } else { c.text })
+    onb_text(mut fb, mut tb, p, lay.ask_x, lay.ask_y + 5.5, lay.login.question(brand), ONB_BODY, if on { c.muted } else { c.text })
     let r = lay.toggle
     let cx = r.x + r.w * 0.5
     let cy = r.y + r.h * 0.5
@@ -106,11 +106,11 @@ priv fn draw_login(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCanvas
     let label = lay.login.button()
     let look = OnbButtonSpec { kind: .Neutral }
     if on {
-        onb_button(mut fb, mut tb, p, r, "", look, v.ptr.on(r), c.bg_deep)
-        onb_icon(mut fb, p, .Check, r.x + 11.0, r.y + 6.0, 16.0, c.text)
-        onb_text(mut fb, mut tb, p, r.x + 33.0, r.y + 4.0, label, ONB_UI_MEDIUM, c.text)
+        onb_button(mut fb, mut tb, p, r, "", look, v.ptr.on(r))
+        onb_icon(mut fb, p, .Check, r.x + 11.0, r.y + 8.0, 16.0, c.text)
+        onb_text(mut fb, mut tb, p, r.x + 33.0, r.y + 6.0, label, ONB_UI_MEDIUM, c.text)
     } else {
-        onb_button(mut fb, mut tb, p, r, label, look, v.ptr.on(r), c.bg_deep)
+        onb_button(mut fb, mut tb, p, r, label, look, v.ptr.on(r))
     }
     let u = ui.clamp01(since / 0.45)
     onb_settle(mut fb, m, OnbPose { ox: cx, oy: cy, scale: if popping { 1.0 + 0.12 * std.f32.sin(ONB_TAU * 0.5 * u) * (1.0 - u) } else { 1.0 } })
@@ -140,10 +140,9 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
     onb_settle(mut fb, copy, v.rise(1.0, 8.0))
     let home = onb_mark(fb)
     let r = lay.home
-    onb_lift(mut fb, p, r, 15.0, .Raised, c.bg_deep)
-    onb_box(mut fb, p, r, 15.0, c.surface_raised, 0.5, c.border_weak)
+    onb_box(mut fb, p, r, 15.0, c.bg_base, 1.0, c.border_weak)
     onb_orb_meter(mut fb, p, r.x + 12.0, r.y + 8.0, 14.0, 1.0)
-    onb_fill(mut fb, p, ui.Rect.new(r.x + 36.0, r.y + 9.0, 0.5, 12.0), 0.0, c.hairline(c.surface_raised, 0.063))
+    onb_fill(mut fb, p, ui.Rect.new(r.x + 36.0, r.y + 9.0, 1.0, 12.0), 0.0, c.border_weak)
     onb_text(mut fb, mut tb, p, r.x + 46.5, r.y + 9.0, onb_home_label(), ONB_SMALL, c.muted)
     onb_settle(mut fb, home, v.rise(2.0, 8.0))
     if !(lay.login is .Hidden) {
@@ -152,7 +151,7 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
         onb_settle(mut fb, ask, v.arrive(v.now, cx, lay.ask_y + 24.0))
     }
     let next = onb_mark(fb)
-    for s in lay.next { s.draw(mut fb, mut tb, v, c.bg_deep) }
+    for s in lay.next { s.draw(mut fb, mut tb, v) }
     if later.len() > 0 { onb_text_mid(mut fb, mut tb, p, cx, lay.later_y, later, ONB_SMALL, c.muted) }
     onb_settle(mut fb, next, v.arrive(v.now, cx, lay.next[0].rect.y + 14.0))
 }

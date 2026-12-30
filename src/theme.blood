@@ -1,5 +1,5 @@
-/// Semantic dark-mode color tokens for Nyx (Liquid Glass HUD pill & native macOS companion window).
-/// Single token registry (`theme.blood`); every view references `Palette` fields only so
+/// Every color Nyx draws with: the steps of Vercel's Geist (https://vercel.com/geist/colors) and the
+/// indigo of Nyx's own logo. Views name `Palette` and `OnbColors` fields only, so
 /// `color-lint audit src --allow 0` stays clean across the codebase.
 namespace hex
 
@@ -12,7 +12,7 @@ priv const TEXT_ALIGN_RIGHT: u8 = 2u8
 priv const ICON_WEIGHT_REGULAR: u8 = 1u8
 priv const ICON_WEIGHT_MEDIUM: u8 = 2u8
 
-/// Companion window appearance preference (HUD pill stays smoked dark glass).
+/// The appearance people pick in Settings. The voice pill stays dark in all of them.
 @derive(Copy, Eq, Show)
 pub enum ThemeMode {
     Dark
@@ -41,8 +41,6 @@ pub fn ThemeMode.from_index(i: u64) -> ThemeMode {
 }
 
 priv struct Palette {
-    // Native macOS Tahoe dark companion window (Klack-measured, 1 px = 1 pt): one vibrancy
-    // material behind the whole window, cards lift +12, rims +22, sidebar selection +8.
     /// Matte backdrop for offscreen HUD inspection renders.
     window_bg: ui.Color
     /// Offscreen stand-in for the live window-wide NSVisualEffectView.
@@ -60,7 +58,7 @@ priv struct Palette {
     control_well: ui.Color
     control_thumb: ui.Color
     switch_off: ui.Color
-    /// Off knobs are a soft light gray (Klack 226); on knobs are pure white.
+    /// Off knobs are a soft light gray, on knobs pure white.
     knob_off: ui.Color
     knob: ui.Color
     /// Dark edge shared by the keycaps and pressed button states.
@@ -86,9 +84,7 @@ priv struct Palette {
     label_tertiary: ui.Color
     status_ok: ui.Color
     tile_gray: ui.Color
-    tile_indigo: ui.Color
     tile_blue: ui.Color
-    tile_amber: ui.Color
     /// Pointer feedback: inset hover pills inside cards and over the sidebar material, and
     /// opaque hover / press fills for small push buttons.
     row_hover: ui.Color
@@ -133,7 +129,7 @@ priv struct Palette {
     chip_border: ui.Color
     divider: ui.Color
 
-    // Liquid Glass floating HUD pill (matches Hex `rune_hud.wgsl` calm single-tone dark plate)
+    // The floating voice pill
     pill_fill: ui.Color
     pill_shadow: ui.Color
     pill_rim: ui.Color
@@ -142,9 +138,8 @@ priv struct Palette {
 
     // Linear emission under the Smoked Whisper Obsidian lens.
     pure_pearl: ui.Color
-    glacier_ice: ui.Color
 
-    // Exact Hex Dot Scope dark palette (`Hex/src/rune_hud/dot_scope/scope.rs:palette`)
+    // The waveform's dots: pearl while listening, agent while working on the text, coral for an error
     pearl_base: ui.Color
     pearl_core: ui.Color
     agent_base: ui.Color
@@ -152,192 +147,162 @@ priv struct Palette {
     coral_base: ui.Color
     coral_core: ui.Color
 
-    // Warm tungsten amber variant (`hex-ember` / secondary filament)
+    // Warm amber variant (`hex-ember`)
     ember_base: ui.Color
     ember_core: ui.Color
     ember_glow: ui.Color
     agent_glow: ui.Color
     coral_glow: ui.Color
 
-    // Soft glass hairline highlights & curved-lens chromatic dispersion fringes
+    // The waveform's second line and its middle
     silk_counter: ui.Color
     horizon_axis: ui.Color
-    prism_red: ui.Color
-    prism_cyan: ui.Color
 
     // Typography & SF Symbol icons (linear internally; converted back to sRGB bytes on TextRun/IconRun)
     ink_primary: ui.Color
     ink_secondary: ui.Color
     ink_muted: ui.Color
     accent_warm: ui.Color
-    accent_err: ui.Color
 }
 
+/// One step of a Geist scale: its color on a light page and on a dark one.
 @budget(max_heap_allocs: 0)
-pub fn Palette.dark() -> Palette {
+priv fn geist_step(light: bool, on_light: u32, on_dark: u32) -> ui.Color {
+    ui.Color.from_rgb(if light { on_light } else { on_dark }, 1.0)
+}
+
+/// Nyx's accent, the indigo the logo's crystal ball is mostly made of, in the steps Geist gives its own
+/// accent. All keep the logo's hue (279 degrees in OKLCH); as text they reach 6:1 on the page.
+priv const INDIGO: u32 = 0x5a4fee
+/// Words, on a light page and on a dark one.
+priv const INDIGO_INK_LIGHT: u32 = 0x4f41e1
+priv const INDIGO_INK_DARK: u32 = 0x909afe
+/// A tint to lie behind words, its border, and selected text.
+priv const INDIGO_TINT_LIGHT: u32 = 0xedeffe
+priv const INDIGO_TINT_DARK: u32 = 0x181a3f
+priv const INDIGO_RIM_LIGHT: u32 = 0xd6dcfe
+priv const INDIGO_RIM_DARK: u32 = 0x2a2a6e
+priv const INDIGO_SELECT_DARK: u32 = 0x393796
+/// The waveform's dots while Nyx works on the text, and the brightest of them.
+priv const INDIGO_DOT: u32 = 0x7b82fd
+priv const INDIGO_DOT_BRIGHT: u32 = 0xc6cdfe
+
+@budget(max_heap_allocs: 0)
+pub fn Palette.dark() -> Palette { Palette.of(false) }
+
+@budget(max_heap_allocs: 0)
+pub fn Palette.light() -> Palette { Palette.of(true) }
+
+/// The colors of a light or a dark window. Geist gives each step of a scale a job: 1 to 3 fill
+/// components at rest, hovered and pressed, 4 is every border, 7 and 8 are solid fills, 9 is secondary
+/// text and 10 primary text. The page is Background 2 and cards are Background 1. The voice pill's
+/// colors are the same in both.
+@budget(max_heap_allocs: 0)
+pub fn Palette.of(light: bool) -> Palette {
+    let page = geist_step(light, 0xfafafa, 0x000000)
+    let card = geist_step(light, 0xffffff, 0x0a0a0a)
+    let gray_1 = geist_step(light, 0xf2f2f2, 0x1a1a1a)
+    let gray_2 = geist_step(light, 0xebebeb, 0x1f1f1f)
+    let gray_4 = geist_step(light, 0xebebeb, 0x2e2e2e)
+    let gray_10 = geist_step(light, 0x171717, 0xededed)
+    let secondary = geist_step(light, 0x4d4d4d, 0xa1a1a1)
+    let tertiary = geist_step(light, 0x666666, 0x888888)
+    let danger = geist_step(light, 0xd8001b, 0xff6166)
+    let accent = ui.Color.from_rgb(INDIGO, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
     Palette {
-        // Hex 3.8.1 × OpenCode pure neutral obsidian hierarchy: #080808 outer/sidebar,
-        // #161616 framed inset body (#282828 rim), #1c1c1c grouped cards (#2e2e2e rim),
-        // #212121 active sidebar pill, crisp neutral typography, cobalt-blue accent.
-        window_bg: ui.Color.srgb(8u8, 8u8, 8u8, 1.0),
-        page_bg: ui.Color.srgb(22u8, 22u8, 22u8, 1.0),
-        accent_ink: ui.Color.srgb(255u8, 146u8, 158u8, 1.0),
-        garnet: ui.Color.srgb(206u8, 69u8, 89u8, 1.0),
-        vibrancy_standin: ui.Color.srgb(8u8, 8u8, 8u8, 1.0),
-        sidebar_sel: ui.Color.srgb(39u8, 28u8, 31u8, 1.0),
-        split_divider: ui.Color.srgb(40u8, 40u8, 40u8, 1.0),
-        group_bg: ui.Color.srgb(28u8, 28u8, 28u8, 1.0),
-        group_border: ui.Color.srgb(46u8, 46u8, 46u8, 1.0),
-        row_sep: ui.Color.srgb(42u8, 42u8, 42u8, 1.0),
-        accent: ui.Color.srgb(78u8, 110u8, 245u8, 1.0),
-        list_sel: ui.Color.srgb(54u8, 34u8, 39u8, 1.0),
-        control_well: ui.Color.srgb(17u8, 17u8, 17u8, 1.0),
-        control_thumb: ui.Color.srgb(52u8, 52u8, 52u8, 1.0),
-        switch_off: ui.Color.srgb(92u8, 92u8, 92u8, 1.0),
-        knob_off: ui.Color.srgb(238u8, 238u8, 238u8, 1.0),
-        knob: ui.Color.srgb(252u8, 252u8, 252u8, 1.0),
-        key_rim: ui.Color.srgb(12u8, 12u8, 12u8, 1.0),
+        window_bg: page
+        vibrancy_standin: page
+        page_bg: page
+        accent_ink: gray_10
+        garnet: geist_step(light, 0xffd7d6, 0x671e21)
+        sidebar_sel: gray_2
+        split_divider: gray_4
+        group_bg: card
+        group_border: gray_4
+        row_sep: gray_4
+        accent
+        list_sel: gray_2
+        control_well: card
+        control_thumb: gray_1
+        switch_off: gray_4
+        knob_off: geist_step(light, 0xffffff, 0xcecece)
+        knob: white
+        key_rim: geist_step(light, 0xc9c9c9, 0x000000)
 
-        button_fill: ui.Color.srgb(30u8, 30u8, 30u8, 1.0),
-        field_bg: ui.Color.srgb(18u8, 18u8, 18u8, 1.0),
-        primary_fill: ui.Color.srgb(78u8, 110u8, 245u8, 1.0),
-        primary_ink: ui.Color.srgb(252u8, 252u8, 252u8, 1.0),
-        focus_rim: ui.Color.srgb(255u8, 146u8, 158u8, 1.0),
-        focus_ring: ui.Color.clear(),
-        link: ui.Color.srgb(78u8, 110u8, 245u8, 1.0),
-        field_sel: ui.Color.srgb(255u8, 146u8, 158u8, 0.30),
-        accent_soft: ui.Color.srgb(16u8, 35u8, 61u8, 1.0),
-        accent_soft_rim: ui.Color.srgb(13u8, 56u8, 104u8, 1.0),
-        label_primary: ui.Color.srgb(240u8, 240u8, 240u8, 1.0),
-        label_secondary: ui.Color.srgb(166u8, 166u8, 166u8, 1.0),
-        label_tertiary: ui.Color.srgb(133u8, 133u8, 133u8, 1.0),
-        status_ok: ui.Color.srgb(52u8, 211u8, 106u8, 1.0),
-        tile_gray: ui.Color.srgb(118u8, 118u8, 124u8, 1.0),
-        tile_indigo: ui.Color.srgb(138u8, 92u8, 232u8, 1.0),
-        tile_blue: ui.Color.srgb(78u8, 110u8, 245u8, 1.0),
-        tile_amber: ui.Color.srgb(245u8, 146u8, 52u8, 1.0),
-        row_hover: ui.Color.srgb(36u8, 36u8, 36u8, 1.0),
-        button_hover: ui.Color.srgb(44u8, 44u8, 44u8, 1.0),
-        button_press: ui.Color.srgb(24u8, 24u8, 24u8, 1.0),
-        button_card_fill: ui.Color.srgb(40u8, 40u8, 40u8, 1.0),
+        button_fill: card
+        field_bg: card
+        primary_fill: gray_10
+        primary_ink: card
+        focus_rim: geist_step(light, 0xa8a8a8, 0x878787)
+        focus_ring: geist_step(light, 0xdbdbdb, 0x333333)
+        link: geist_step(light, INDIGO_INK_LIGHT, INDIGO_INK_DARK)
+        field_sel: geist_step(light, INDIGO_RIM_LIGHT, INDIGO_SELECT_DARK)
+        accent_soft: geist_step(light, INDIGO_TINT_LIGHT, INDIGO_TINT_DARK)
+        accent_soft_rim: geist_step(light, INDIGO_RIM_LIGHT, INDIGO_RIM_DARK)
+        label_primary: gray_10
+        label_secondary: secondary
+        label_tertiary: tertiary
+        status_ok: geist_step(light, 0x28a948, 0x45a557)
+        tile_gray: geist_step(light, 0x8f8f8f, 0x8f8f8f)
+        tile_blue: accent
+        row_hover: gray_1
+        button_hover: gray_1
+        button_press: gray_2
+        button_card_fill: card
+        meter_off: geist_step(light, 0xc9c9c9, 0x454545)
+        picker_well: page
+        warning: geist_step(light, 0xaa4d00, 0xf2a20d)
+        warning_surface: geist_step(light, 0xfff6de, 0x291800)
+        warning_border: geist_step(light, 0xffdc73, 0x573300)
+        danger
+        danger_fill: geist_step(light, 0xea001d, 0xd93036)
+        diff_removed_ink: danger
+        diff_removed_fill: geist_step(light, 0xffe8ea, 0x3c1618)
+        diff_added_ink: geist_step(light, 0x107d32, 0x62c073)
+        diff_added_fill: geist_step(light, 0xe5fce7, 0x0f2e18)
+        modal_scrim: ui.Color.from_rgb(0x000000, if light { 0.32 } else { 0.70 })
+        modal_rim: gray_4
+        modal_shadow: ui.Color.from_rgb(0x000000, if light { 0.16 } else { 0.62 })
+        traffic_close: ui.Color.from_rgb(0xff5f57, 1.0)
+        traffic_min: ui.Color.from_rgb(0xfebc2e, 1.0)
+        traffic_zoom: ui.Color.from_rgb(0x28c840, 1.0)
 
-        meter_off: ui.Color.srgb(68u8, 68u8, 68u8, 1.0),
-        picker_well: ui.Color.srgb(20u8, 20u8, 20u8, 1.0),
-        warning: ui.Color.srgb(245u8, 166u8, 35u8, 1.0),
-        warning_surface: ui.Color.srgb(40u8, 32u8, 20u8, 1.0),
-        warning_border: ui.Color.srgb(74u8, 56u8, 30u8, 1.0),
-        danger: ui.Color.srgb(248u8, 113u8, 113u8, 1.0),
-        danger_fill: ui.Color.srgb(196u8, 56u8, 52u8, 1.0),
-        diff_removed_ink: ui.Color.srgb(236u8, 134u8, 128u8, 1.0),
-        diff_removed_fill: ui.Color.srgb(248u8, 113u8, 113u8, 0.13),
-        diff_added_ink: ui.Color.srgb(136u8, 226u8, 164u8, 1.0),
-        diff_added_fill: ui.Color.srgb(52u8, 211u8, 106u8, 0.15),
-        modal_scrim: ui.Color.srgb(0u8, 0u8, 0u8, 0.78),
-        modal_rim: ui.Color.srgb(64u8, 64u8, 64u8, 1.0),
-        modal_shadow: ui.Color.srgb(0u8, 0u8, 0u8, 0.62),
-        traffic_close: ui.Color.srgb(255u8, 95u8, 87u8, 1.0),
-        traffic_min: ui.Color.srgb(254u8, 188u8, 46u8, 1.0),
-        traffic_zoom: ui.Color.srgb(40u8, 200u8, 64u8, 1.0),
+        canvas_top: ui.Color.from_rgb(0x0a0a0a, 1.0)
+        canvas_bottom: ui.Color.from_rgb(0x000000, 1.0)
+        card_bg: ui.Color.from_rgb(0x0a0a0a, 0.96)
+        card_border: ui.Color.from_rgb(0x2e2e2e, 0.85)
+        card_border_selected: ui.Color.from_rgb(0xa1a1a1, 0.65)
+        chip_bg: ui.Color.from_rgb(0x1a1a1a, 0.95)
+        chip_border: ui.Color.from_rgb(0x2e2e2e, 0.82)
+        divider: ui.Color.from_rgb(0x2e2e2e, 0.90)
 
-        canvas_top: ui.Color.srgb(14u8, 15u8, 19u8, 1.0),
-        canvas_bottom: ui.Color.srgb(9u8, 10u8, 13u8, 1.0),
-        card_bg: ui.Color.srgb(20u8, 22u8, 28u8, 0.96),
-        card_border: ui.Color.srgb(46u8, 50u8, 62u8, 0.85),
-        card_border_selected: ui.Color.srgb(219u8, 212u8, 196u8, 0.65),
-        chip_bg: ui.Color.srgb(30u8, 33u8, 42u8, 0.95),
-        chip_border: ui.Color.srgb(56u8, 61u8, 74u8, 0.82),
-        divider: ui.Color.srgb(40u8, 44u8, 54u8, 0.90),
+        pill_fill: ui.Color.from_rgb(0x0a0a0a, 0.94)
+        pill_shadow: ui.Color.from_rgb(0x000000, 0.54)
+        pill_rim: ui.Color.from_rgb(0xffffff, 0.16)
+        pill_rim_active: ui.Color.from_rgb(0xffffff, 0.24)
+        pill_rim_error: ui.Color.from_rgb(0xff6166, 0.42)
+        pure_pearl: ui.Color.from_rgb(0xffffff, 1.0)
 
-        // Calm smoked capsule plate matching Hex `(17, 17, 20, 0.94)` with razor subtle rim
-        pill_fill: ui.Color.srgb(17u8, 17u8, 20u8, 0.94),
-        pill_shadow: ui.Color.srgb(0u8, 0u8, 0u8, 0.54),
-        pill_rim: ui.Color.srgb(242u8, 247u8, 255u8, 0.16),
-        pill_rim_active: ui.Color.srgb(242u8, 242u8, 242u8, 0.24),
-        pill_rim_error: ui.Color.srgb(255u8, 112u8, 96u8, 0.42),
+        pearl_base: ui.Color.from_rgb(0xd4d4d4, 1.0)
+        pearl_core: ui.Color.from_rgb(0xf5f5f5, 1.0)
+        agent_base: ui.Color.from_rgb(INDIGO_DOT, 1.0)
+        agent_core: ui.Color.from_rgb(INDIGO_DOT_BRIGHT, 1.0)
+        coral_base: ui.Color.from_rgb(0xff614f, 1.0)
+        coral_core: ui.Color.from_rgb(0xffa899, 1.0)
+        ember_base: ui.Color.from_rgb(0xee945a, 1.0)
+        ember_core: ui.Color.from_rgb(0xfff4e6, 1.0)
+        ember_glow: ui.Color.from_rgb(0xf28e52, 0.55)
+        agent_glow: ui.Color.from_rgb(INDIGO, 0.60)
+        coral_glow: ui.Color.from_rgb(0xff5e4e, 0.52)
+        silk_counter: ui.Color.from_rgb(0xbbbbbb, 0.72)
+        horizon_axis: ui.Color.from_rgb(0xd4d4d4, 0.22)
 
-        pure_pearl: ui.Color { r: 1.00, g: 0.996, b: 0.99, a: 1.0 },
-        glacier_ice: ui.Color { r: 0.78, g: 0.90, b: 1.00, a: 1.0 },
-
-        // Neutral pearl (recording), cool agent blue (processing), coral (error). Upstream's pearl is
-        // cream; these have its luminance without the tint, so the dots match Live Words.
-        pearl_base: ui.Color.srgb(212u8, 212u8, 212u8, 1.0),
-        pearl_core: ui.Color.srgb(245u8, 245u8, 245u8, 1.0),
-        agent_base: ui.Color.srgb(178u8, 199u8, 230u8, 1.0),
-        agent_core: ui.Color.srgb(235u8, 242u8, 255u8, 1.0),
-        coral_base: ui.Color.srgb(255u8, 97u8, 79u8, 1.0),
-        coral_core: ui.Color.srgb(255u8, 168u8, 153u8, 1.0),
-
-        // Tungsten amber alternative
-        ember_base: ui.Color.srgb(238u8, 148u8, 90u8, 1.0),
-        ember_core: ui.Color.srgb(255u8, 244u8, 230u8, 1.0),
-        ember_glow: ui.Color.srgb(242u8, 142u8, 82u8, 0.55),
-        agent_glow: ui.Color.srgb(148u8, 184u8, 238u8, 0.45),
-        coral_glow: ui.Color.srgb(255u8, 94u8, 78u8, 0.52),
-
-        silk_counter: ui.Color.srgb(187u8, 187u8, 187u8, 0.72),
-        horizon_axis: ui.Color.srgb(212u8, 212u8, 212u8, 0.22),
-        prism_red: ui.Color.srgb(255u8, 138u8, 118u8, 1.0),
-        prism_cyan: ui.Color.srgb(126u8, 224u8, 255u8, 1.0),
-
-        ink_primary: ui.Color.srgb(242u8, 244u8, 249u8, 1.0),
-        ink_secondary: ui.Color.srgb(186u8, 192u8, 206u8, 1.0),
-        ink_muted: ui.Color.srgb(126u8, 133u8, 149u8, 1.0),
-        accent_warm: ui.Color.srgb(240u8, 178u8, 128u8, 1.0),
-        accent_err: ui.Color.srgb(255u8, 114u8, 104u8, 1.0),
+        ink_primary: gray_10
+        ink_secondary: secondary
+        ink_muted: tertiary
+        accent_warm: ui.Color.from_rgb(0xf2a20d, 1.0)
     }
-}
-
-/// Native macOS Tahoe light companion palette; shares all semantic token slots with `Palette.dark()`.
-@budget(max_heap_allocs: 0)
-pub fn Palette.light() -> Palette {
-    let p = Palette.dark()
-    p.window_bg = ui.Color.srgb(243u8, 243u8, 245u8, 1.0)
-    p.page_bg = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-    p.vibrancy_standin = ui.Color.srgb(243u8, 243u8, 245u8, 1.0)
-    p.accent_ink = ui.Color.srgb(168u8, 30u8, 54u8, 1.0)
-    p.field_sel = ui.Color.srgb(168u8, 30u8, 54u8, 0.30)
-    p.garnet = ui.Color.srgb(186u8, 42u8, 66u8, 1.0)
-    p.sidebar_sel = ui.Color.srgb(232u8, 224u8, 227u8, 1.0)
-    p.split_divider = ui.Color.srgb(226u8, 226u8, 230u8, 1.0)
-    p.group_bg = ui.Color.srgb(250u8, 250u8, 251u8, 1.0)
-    p.group_border = ui.Color.srgb(226u8, 226u8, 230u8, 1.0)
-    p.row_sep = ui.Color.srgb(235u8, 235u8, 238u8, 1.0)
-    p.accent = ui.Color.srgb(62u8, 92u8, 230u8, 1.0)
-    p.list_sel = ui.Color.srgb(244u8, 230u8, 234u8, 1.0)
-    p.control_well = ui.Color.srgb(238u8, 238u8, 241u8, 1.0)
-    p.control_thumb = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-    p.switch_off = ui.Color.srgb(198u8, 198u8, 204u8, 1.0)
-    p.knob_off = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-    p.knob = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-    p.key_rim = ui.Color.srgb(206u8, 206u8, 212u8, 1.0)
-    p.button_fill = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-    p.field_bg = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-    p.label_primary = ui.Color.srgb(20u8, 20u8, 22u8, 1.0)
-    p.label_secondary = ui.Color.srgb(92u8, 92u8, 100u8, 1.0)
-    p.label_tertiary = ui.Color.srgb(110u8, 110u8, 120u8, 1.0)
-    p.status_ok = ui.Color.srgb(24u8, 158u8, 62u8, 1.0)
-    p.row_hover = ui.Color.srgb(238u8, 238u8, 242u8, 1.0)
-    p.button_hover = ui.Color.srgb(244u8, 244u8, 247u8, 1.0)
-    p.button_press = ui.Color.srgb(234u8, 234u8, 239u8, 1.0)
-    p.button_card_fill = ui.Color.srgb(242u8, 242u8, 246u8, 1.0)
-    p.meter_off = ui.Color.srgb(210u8, 210u8, 216u8, 1.0)
-    p.picker_well = ui.Color.srgb(242u8, 242u8, 245u8, 1.0)
-    p.warning = ui.Color.srgb(186u8, 108u8, 0u8, 1.0)
-    p.warning_surface = ui.Color.srgb(255u8, 246u8, 230u8, 1.0)
-    p.warning_border = ui.Color.srgb(240u8, 212u8, 168u8, 1.0)
-    p.danger = ui.Color.srgb(204u8, 42u8, 36u8, 1.0)
-    p.danger_fill = ui.Color.srgb(214u8, 48u8, 42u8, 1.0)
-    p.diff_removed_ink = ui.Color.srgb(192u8, 52u8, 46u8, 1.0)
-    p.diff_removed_fill = ui.Color.srgb(220u8, 38u8, 38u8, 0.14)
-    p.diff_added_ink = ui.Color.srgb(22u8, 124u8, 60u8, 1.0)
-    p.diff_added_fill = ui.Color.srgb(22u8, 163u8, 74u8, 0.13)
-    p.modal_scrim = ui.Color.srgb(0u8, 0u8, 0u8, 0.34)
-    p.modal_rim = ui.Color.srgb(214u8, 214u8, 220u8, 1.0)
-    p.modal_shadow = ui.Color.srgb(0u8, 0u8, 0u8, 0.22)
-    p.ink_primary = ui.Color.srgb(20u8, 20u8, 22u8, 1.0)
-    p.ink_secondary = ui.Color.srgb(92u8, 92u8, 100u8, 1.0)
-    p.ink_muted = ui.Color.srgb(110u8, 110u8, 120u8, 1.0)
-    p
 }
 
 @budget(max_heap_allocs: 0)
@@ -349,85 +314,11 @@ priv fn companion_is_light(st: HistoryUiState) -> bool {
     }
 }
 
-/// One step of a Geist scale: its color on a light page and on a dark one.
-@budget(max_heap_allocs: 0)
-priv fn geist_step(light: bool, on_light: u32, on_dark: u32) -> ui.Color {
-    ui.Color.from_rgb(if light { on_light } else { on_dark }, 1.0)
-}
-
-/// The gray, blue and status steps of Vercel's Geist that the settings window draws with
-/// (https://vercel.com/geist/colors, read off the live page). Geist gives each step a job: 1 to 3
-/// fill components at rest, hovered and pressed, 4 is every border, 7 and 8 are solid fills, 9 is
-/// secondary text and 10 primary text. The page is Background 2 and cards are Background 1.
-@budget(max_heap_allocs: 0)
-priv fn Palette.geist(light: bool) -> Palette {
-    let p = if light { Palette.light() } else { Palette.dark() }
-    let page = geist_step(light, 0xfafafa, 0x000000)
-    let card = geist_step(light, 0xffffff, 0x0a0a0a)
-    let gray_1 = geist_step(light, 0xf2f2f2, 0x1a1a1a)
-    let gray_2 = geist_step(light, 0xebebeb, 0x1f1f1f)
-    let gray_4 = geist_step(light, 0xebebeb, 0x2e2e2e)
-    let gray_10 = geist_step(light, 0x171717, 0xededed)
-    p.window_bg = page
-    p.vibrancy_standin = page
-    p.page_bg = page
-    p.group_bg = card
-    p.group_border = gray_4
-    p.split_divider = gray_4
-    p.row_sep = gray_4
-    p.row_hover = gray_1
-    p.sidebar_sel = gray_2
-    p.list_sel = gray_2
-    p.picker_well = page
-    p.field_bg = card
-    p.focus_rim = geist_step(light, 0xa8a8a8, 0x878787)
-    p.focus_ring = geist_step(light, 0xdbdbdb, 0x333333)
-    p.control_well = card
-    p.control_thumb = gray_1
-    p.switch_off = gray_4
-    p.knob_off = geist_step(light, 0xffffff, 0xcecece)
-    p.knob = geist_step(light, 0xffffff, 0xffffff)
-    p.button_fill = card
-    p.button_card_fill = card
-    p.button_hover = gray_1
-    p.button_press = gray_2
-    p.primary_fill = gray_10
-    p.primary_ink = card
-    p.label_primary = gray_10
-    p.label_secondary = geist_step(light, 0x4d4d4d, 0xa1a1a1)
-    p.label_tertiary = geist_step(light, 0x666666, 0x888888)
-    p.accent = geist_step(light, 0x006bff, 0x0072f5)
-    p.accent_ink = gray_10
-    p.link = geist_step(light, 0x005ff2, 0x52a8ff)
-    p.accent_soft = geist_step(light, 0xe9f4ff, 0x10233d)
-    p.accent_soft_rim = geist_step(light, 0xcae7ff, 0x0d3868)
-    p.field_sel = geist_step(light, 0xcae7ff, 0x0a4380)
-    p.status_ok = geist_step(light, 0x28a948, 0x45a557)
-    p.meter_off = geist_step(light, 0xc9c9c9, 0x454545)
-    p.warning = geist_step(light, 0xaa4d00, 0xf2a20d)
-    p.warning_surface = geist_step(light, 0xfff6de, 0x291800)
-    p.warning_border = geist_step(light, 0xffdc73, 0x573300)
-    p.danger = geist_step(light, 0xd8001b, 0xff6166)
-    p.danger_fill = geist_step(light, 0xea001d, 0xd93036)
-    p.diff_removed_ink = p.danger
-    p.diff_removed_fill = geist_step(light, 0xffe8ea, 0x3c1618)
-    p.diff_added_ink = geist_step(light, 0x107d32, 0x62c073)
-    p.diff_added_fill = geist_step(light, 0xe5fce7, 0x0f2e18)
-    p.tile_gray = geist_step(light, 0x8f8f8f, 0x8f8f8f)
-    p.tile_blue = p.accent
-    p.tile_indigo = geist_step(light, 0x8e4ec6, 0x8e4ec6)
-    p.tile_amber = geist_step(light, 0xff9300, 0xff990a)
-    p.modal_scrim = ui.Color.from_rgb(0x000000, if light { 0.32 } else { 0.70 })
-    p.modal_rim = gray_4
-    p.modal_shadow = ui.Color.from_rgb(0x000000, if light { 0.16 } else { 0.62 })
-    p
-}
-
-/// The settings window's colors. The voice pill keeps its own dark palette in every theme.
+/// The settings window's colors.
 @budget(max_heap_allocs: 0)
 priv fn companion_palette(st: HistoryUiState) -> Palette {
     let light = companion_is_light(st)
-    let pal = Palette.geist(light)
+    let pal = Palette.of(light)
     if std.os.windows() && !st.opaque_sidebar {
         // Translucent active pill over live DWM Mica so the selected row stays distinct from
         // ~#202020 dark / ~#F3F3F3 light Mica while keeping sidebar text on grayscale AA.
@@ -589,49 +480,44 @@ priv fn push_symbol(
     push_symbol_for(mut fb, mut tb, rect, clip, name, size_pt, weight, col, has_native_symbol(name))
 }
 
-/// The first-run guide keeps the theme Hex introduced it with, token for token, so it reads the
-/// same whatever accent or palette the rest of the companion wears.
+/// The first-run guide's colors: the same steps as `Palette`, under the names its drawing kit works with.
 pub struct OnbColors {
     priv dark: bool
     priv white: ui.Color
     priv black: ui.Color
+    /// Cards, fields and everything raised, over the page behind them.
     priv bg_base: ui.Color
     priv bg_deep: ui.Color
     priv layer_01: ui.Color
     priv layer_02: ui.Color
     priv layer_03: ui.Color
     priv layer_04: ui.Color
-    priv bg_contrast: ui.Color
-    priv surface_raised: ui.Color
+    /// The one solid button on a page, and its label.
+    priv primary: ui.Color
+    priv on_primary: ui.Color
     priv border_weak: ui.Color
     priv text: ui.Color
     priv muted: ui.Color
     priv faint: ui.Color
-    priv text_accent: ui.Color
-    priv icon_base: ui.Color
-    priv icon_faint: ui.Color
     priv accent: ui.Color
-    priv ember: ui.Color
+    priv text_accent: ui.Color
+    /// A chip or bubble in the accent's color, and its border.
+    priv accent_soft: ui.Color
+    priv accent_soft_rim: ui.Color
     priv success_bg: ui.Color
     priv success: ui.Color
     priv success_border: ui.Color
     priv warning_bg: ui.Color
     priv warning: ui.Color
-    priv warning_border: ui.Color
     priv danger_bg: ui.Color
     priv danger: ui.Color
     priv danger_border: ui.Color
-    priv info: ui.Color
-    priv info_bg: ui.Color
-    priv info_border: ui.Color
     priv focus: ui.Color
-    /// Your own bubbles in the guide's chats.
-    priv bubble: ui.Color
-    priv bubble_rim: ui.Color
     /// A word that has just landed, from glowing down to nearly cold.
     priv text_strong: ui.Color
     priv ember_top: ui.Color
     priv ember_high: ui.Color
+    priv ember: ui.Color
     priv ember_low: ui.Color
     priv messages_top: ui.Color
     priv messages_bottom: ui.Color
@@ -640,94 +526,43 @@ pub struct OnbColors {
 
 @budget(max_heap_allocs: 0)
 pub fn OnbColors.of(light: bool) -> OnbColors {
-    if light {
-        return OnbColors {
-            dark: false
-            white: ui.Color.from_rgb(0xffffff, 1.0)
-            black: ui.Color.from_rgb(0x000000, 1.0)
-            bg_base: ui.Color.from_rgb(0xffffff, 1.0)
-            bg_deep: ui.Color.from_rgb(0xfafafa, 1.0)
-            layer_01: ui.Color.from_rgb(0xfafafa, 1.0)
-            layer_02: ui.Color.from_rgb(0xf2f2f2, 1.0)
-            layer_03: ui.Color.from_rgb(0xeeeeee, 1.0)
-            layer_04: ui.Color.from_rgb(0xdbdbdb, 1.0)
-            bg_contrast: ui.Color.from_rgb(0x242424, 1.0)
-            surface_raised: ui.Color.from_rgb(0xffffff, 1.0)
-            border_weak: ui.Color.from_rgb(0xdbdbdb, 1.0)
-            text: ui.Color.from_rgb(0x161616, 1.0)
-            muted: ui.Color.from_rgb(0x5c5c5c, 1.0)
-            faint: ui.Color.from_rgb(0x6e6e6e, 1.0)
-            text_accent: ui.Color.from_rgb(0x3b5cf6, 1.0)
-            icon_base: ui.Color.from_rgb(0x3a3a3a, 1.0)
-            icon_faint: ui.Color.from_rgb(0xaeaeae, 1.0)
-            accent: ui.Color.from_rgb(0x3b5cf6, 1.0)
-            ember: ui.Color.from_rgb(0xfc533a, 1.0)
-            success_bg: ui.Color.from_rgb(0xe7f9ea, 1.0)
-            success: ui.Color.from_rgb(0x198b43, 1.0)
-            success_border: ui.Color.from_rgb(0xb8e9c1, 1.0)
-            warning_bg: ui.Color.from_rgb(0xfefaec, 1.0)
-            warning: ui.Color.from_rgb(0xcb9f34, 1.0)
-            warning_border: ui.Color.from_rgb(0xf7e5b5, 1.0)
-            danger_bg: ui.Color.from_rgb(0xfceceb, 1.0)
-            danger: ui.Color.from_rgb(0xb82d35, 1.0)
-            danger_border: ui.Color.from_rgb(0xf2bbb7, 1.0)
-            info: ui.Color.from_rgb(0x3250df, 1.0)
-            info_bg: ui.Color.from_rgb(0xecf1fe, 1.0)
-            info_border: ui.Color.from_rgb(0xc3d4fd, 1.0)
-            focus: ui.Color.from_rgb(0x7698fd, 1.0)
-            bubble: ui.Color.from_rgb(0xeaf2ff, 1.0)
-            bubble_rim: ui.Color.from_rgb(0xb4d2ff, 1.0)
-            text_strong: ui.Color.from_rgb(0x171717, 1.0)
-            ember_top: ui.Color.from_rgb(0xef442a, 1.0)
-            ember_high: ui.Color.from_rgb(0xda3319, 1.0)
-            ember_low: ui.Color.from_rgb(0xffb7a6, 1.0)
-            messages_top: ui.Color.from_rgb(0x12c905, 1.0)
-            messages_bottom: ui.Color.from_rgb(0x00bd00, 1.0)
-            slack: ui.Color.from_rgb(0x2f1e31, 1.0)
-        }
-    }
+    let p = Palette.of(light)
     OnbColors {
-        dark: true
+        dark: !light
         white: ui.Color.from_rgb(0xffffff, 1.0)
         black: ui.Color.from_rgb(0x000000, 1.0)
-        bg_base: ui.Color.from_rgb(0x161616, 1.0)
-        bg_deep: ui.Color.from_rgb(0x080808, 1.0)
-        layer_01: ui.Color.from_rgb(0x242424, 1.0)
-        layer_02: ui.Color.from_rgb(0x2e2e2e, 1.0)
-        layer_03: ui.Color.from_rgb(0x3a3a3a, 1.0)
-        layer_04: ui.Color.from_rgb(0x5c5c5c, 1.0)
-        bg_contrast: ui.Color.from_rgb(0x5c5c5c, 1.0)
-        surface_raised: ui.Color.from_rgb(0x191919, 1.0)
-        border_weak: ui.Color.from_rgb(0x282828, 1.0)
-        text: ui.Color.from_rgb(0xfafafa, 1.0)
-        muted: ui.Color.from_rgb(0xaeaeae, 1.0)
-        faint: ui.Color.from_rgb(0x808080, 1.0)
-        text_accent: ui.Color.from_rgb(0xa2bcff, 1.0)
-        icon_base: ui.Color.from_rgb(0xdbdbdb, 1.0)
-        icon_faint: ui.Color.from_rgb(0x5c5c5c, 1.0)
-        accent: ui.Color.from_rgb(0x3b5cf6, 1.0)
-        ember: ui.Color.from_rgb(0xfc533a, 1.0)
-        success_bg: ui.Color.from_rgb(0x14361d, 1.0)
-        success: ui.Color.from_rgb(0x6bd586, 1.0)
-        success_border: ui.Color.from_rgb(0x1d783c, 1.0)
-        warning_bg: ui.Color.from_rgb(0x4b4025, 1.0)
-        warning: ui.Color.from_rgb(0xf2cf76, 1.0)
-        warning_border: ui.Color.from_rgb(0xac8833, 1.0)
-        danger_bg: ui.Color.from_rgb(0x461516, 1.0)
-        danger: ui.Color.from_rgb(0xf17471, 1.0)
-        danger_border: ui.Color.from_rgb(0x97252b, 1.0)
-        info: ui.Color.from_rgb(0x7698fd, 1.0)
-        info_bg: ui.Color.from_rgb(0x021945, 1.0)
-        info_border: ui.Color.from_rgb(0x2c47c8, 1.0)
-        focus: ui.Color.from_rgb(0xa2bcff, 1.0)
-        bubble: ui.Color.from_rgb(0x0c2a74, 1.0)
-        bubble_rim: ui.Color.from_rgb(0x204cb1, 1.0)
-        text_strong: ui.Color.from_rgb(0xededed, 1.0)
-        ember_top: ui.Color.from_rgb(0xededed, 1.0)
-        ember_high: ui.Color.from_rgb(0xff917b, 1.0)
-        ember_low: ui.Color.from_rgb(0x742216, 1.0)
+        bg_base: p.group_bg
+        bg_deep: p.page_bg
+        layer_01: p.row_hover
+        layer_02: p.sidebar_sel
+        layer_03: geist_step(light, 0xe6e6e6, 0x292929)
+        layer_04: p.meter_off
+        primary: p.primary_fill
+        on_primary: p.primary_ink
+        border_weak: p.group_border
+        text: p.label_primary
+        muted: p.label_secondary
+        faint: p.label_tertiary
+        accent: p.accent
+        text_accent: p.link
+        accent_soft: p.accent_soft
+        accent_soft_rim: p.accent_soft_rim
+        success_bg: p.diff_added_fill
+        success: p.diff_added_ink
+        success_border: geist_step(light, 0xb9f5bc, 0x0c451b)
+        warning_bg: p.warning_surface
+        warning: p.warning
+        danger_bg: p.diff_removed_fill
+        danger: p.danger
+        danger_border: geist_step(light, 0xffd7d6, 0x671e21)
+        focus: p.focus_rim
+        text_strong: p.label_primary
+        ember_top: geist_step(light, INDIGO, 0xededed)
+        ember_high: p.link
+        ember: p.accent
+        ember_low: geist_step(light, 0xbec6ff, 0x2c2a79)
         messages_top: ui.Color.from_rgb(0x12c905, 1.0)
-        messages_bottom: ui.Color.from_rgb(0x17bb0d, 1.0)
+        messages_bottom: ui.Color.from_rgb(0x00bd00, 1.0)
         slack: ui.Color.from_rgb(0x2f1e31, 1.0)
     }
 }

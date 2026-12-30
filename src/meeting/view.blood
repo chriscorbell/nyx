@@ -45,18 +45,8 @@ priv fn meeting_format_length(ms: u64) -> str {
 
 /// UTF-8-safe single-line truncation with an ellipsis, by the widths Geist sets in.
 priv fn meeting_truncate_w(text: str, max_w: f32, font_pt: f32, scale: f32) -> str {
-    truncate_to_w(text, max_w, font_pt, scale, false)
-}
-
-/// The same for windows set in the system font (the meeting capsule).
-priv fn system_truncate_w(text: str, max_w: f32, font_pt: f32, scale: f32) -> str {
-    truncate_to_w(text, max_w, font_pt, scale, true)
-}
-
-priv fn truncate_to_w(text: str, max_w: f32, font_pt: f32, scale: f32, system: bool) -> str {
     let flat = flatten_single_line(text)
-    let dots = if system { system_text_w("…", font_pt) } else { approx_text_w("…", font_pt) }
-    let limit = hex_dsp.f32_max(max_w - dots * scale, 0.0)
+    let limit = hex_dsp.f32_max(max_w - approx_text_w("…", font_pt) * scale, 0.0)
     let acc: f32 = 0.0
     let best: u64 = 0
     let pos: u64 = 0
@@ -66,8 +56,7 @@ priv fn truncate_to_w(text: str, max_w: f32, font_pt: f32, scale: f32, system: b
         let next = pos + step
         let b = flat.byte(pos)
         let is_dot = step == 2 && b == 0xC2u8 && flat.byte(pos + 1) == 0xB7u8
-        let em_w = if system { system_text_w(flat[pos..next], font_pt) } else { approx_text_w(flat[pos..next], font_pt) }
-        acc += (if is_dot { 0.28 * font_pt } else { em_w }) * scale
+        acc += (if is_dot { 0.28 * font_pt } else { approx_text_w(flat[pos..next], font_pt) }) * scale
         let separator = is_dot || b == ' ' || b == '.' || b == ',' || b == '-'
         if acc <= limit && !separator { best = next }
         if acc > max_w { break }

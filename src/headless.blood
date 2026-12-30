@@ -27,6 +27,8 @@ priv fn cmd_headless_render(
         ((std.f32.ceil(ms.target_w + MCAP_DEMO_PAD * 2.0)).to_u64(), (std.f32.ceil(ms.target_h + MCAP_DEMO_PAD * 2.0)).to_u64())
     } else if demo.word_question is .Some {
         (320, 68)
+    } else if demo.paste_list is .Some {
+        ((PP_W + PP_DEMO_PAD * 2.0).to_u64(), (PP_H + PP_DEMO_PAD * 2.0).to_u64())
     } else if demo.onboarding is .Some {
         (ONB_WINDOW_W.to_u64(), ONB_WINDOW_H.to_u64())
     } else if companion_pane is .Some && demo.small {
@@ -38,7 +40,7 @@ priv fn cmd_headless_render(
     } else {
         (296, 124)
     }
-    let theme = if (companion_pane is .Some || demo.meeting_capsule is .Some) && demo.light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    let theme = if (companion_pane is .Some || demo.meeting_capsule is .Some || demo.paste_list is .Some) && demo.light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
     let sh = ui.Window.open(w.to_f32(), h.to_f32(), "Nyx", theme, ui.SurfaceMode.Headless {})
     if !sh.is_open() {
         let backend = if std.os.windows() { "D3D12" } else if std.os.linux() { "wgpu" } else { "Metal" }
@@ -47,12 +49,14 @@ priv fn cmd_headless_render(
     }
     defer { sh.close() }
     let tb: Vec<u8> = []
+    let geist = GeistFonts {}
+    geist.load(mut sh, host_bundle_resources_dir() ?? "")
     if scope_options {
         build_scope_options_frame(mut sh.core.fb, mut tb, w.to_f32(), h.to_f32())
     } else if showcase {
         build_hud_showcase_frame(mut sh.core.fb, mut tb, scope_style, w.to_f32(), h.to_f32())
     } else if move mcap_demo is .Some(ms) {
-        sync_capsule_text_metrics(mut ms, sh.host_handle())
+        sync_capsule_text_metrics(mut ms, sh.host_handle(), geist)
         ms.snap_to_target()
         let nw = (std.f32.ceil(ms.target_w + MCAP_DEMO_PAD * 2.0)).to_u64()
         let nh = (std.f32.ceil(ms.target_h + MCAP_DEMO_PAD * 2.0)).to_u64()
@@ -68,11 +72,18 @@ priv fn cmd_headless_render(
         build_meeting_capsule_frame(mut sh.core.fb, mut tb, ms, w.to_f32(), h.to_f32(), true)
     } else if demo.word_question is .Some(shot) {
         let ask = ask_demo(shot)
-        let size = ask_measure(mut ask, sh.host_handle())
+        let size = ask_measure(mut ask, sh.host_handle(), geist)
         w = size.0.to_u64()
         h = size.1.to_u64()
         sh.set_logical_size(w.to_u32(), h.to_u32())
         build_word_ask_frame(mut sh.core.fb, mut tb, ask, size.0, size.1)
+    } else if demo.paste_list is .Some(shot) {
+        let st = paste_picker_demo(shot)
+        let card = ui.Rect.new(PP_DEMO_PAD, PP_DEMO_PAD, PP_W, PP_H)
+        let plat = KeycapPlatform.current()
+        if demo.pointer.pointer_inside { let _ = paste_picker_dispatch_for(mut st, sh.host_handle(), card, plat, demo_move(demo.pointer), 0) }
+        paste_picker_layout_field(mut st, sh.host_handle(), card, plat, geist.face(ui.FACE_REGULAR))
+        build_paste_picker_frame(mut sh.core.fb, mut tb, st, card, ui.Rect.new(0.0, 0.0, w.to_f32(), h.to_f32()), Palette.of(demo.light), plat)
     } else if companion_pane is .Some(pane) {
         let st = HistoryUiState.new()
         if (pane is .General || pane is .AppIcon) && sh.caps.has(ui.CAP_SHADER_RELOAD) {
@@ -85,7 +96,7 @@ priv fn cmd_headless_render(
         }
         st.tab = pane
         load_app_mark(mut st, mut sh)
-        st.geist.load(mut sh)
+        st.geist = geist
         st.width = w.to_f32()
         st.height = h.to_f32()
         st.opaque_sidebar = true
@@ -141,6 +152,7 @@ priv fn cmd_headless_render(
         build_single_pill_frame(mut sh.core.fb, mut tb, sc, scope_style, w.to_f32(), h.to_f32(), 2.0, .MattePreview, live_text)
     }
 
+    geist_set_faces(mut sh.core.fb, geist)
     {
         let _ = sh.flush_offscreen(tb.view_of(), ui.engine.FrameKind.Paint, false)
     }

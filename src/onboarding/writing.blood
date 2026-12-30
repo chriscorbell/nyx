@@ -81,17 +81,17 @@ priv fn draw_onb_writing(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: Onb
         let r = lay.row(i)
         let offered = slot is .None || polish.offers(slot ?? 0)
         let fx = if offered { v.ptr.on(r) } else { Interact.Idle }
-        if i > 0 { onb_fill(mut fb, p, ui.Rect.new(lay.card.x + 16.0, r.y - 0.5, lay.card.w - 32.0, 0.5), 0.0, c.hairline(c.bg_base, 0.078)) }
-        if !(fx is .Idle) { onb_fill(mut fb, p, r, 6.0, c.hairline(c.bg_base, if c.dark { 0.059 } else { 0.039 })) }
+        if i > 0 { onb_fill(mut fb, p, ui.Rect.new(lay.card.x + 1.0, r.y - 1.0, lay.card.w - 2.0, 1.0), 0.0, c.border_weak) }
+        if !(fx is .Idle) { onb_fill(mut fb, p, r, DS_R_LIST_SEL, c.layer_01) }
         if offered { onb_radio(mut fb, p, r.x + 12.0, r.y + 13.5, picked == slot) }
         onb_text(mut fb, mut tb, p, r.x + 36.0, r.y + 11.0, polish_choice_name(slot), ONB_UI, if offered { c.text } else { c.faint })
         onb_text(mut fb, mut tb, p, r.x + 36.0, r.y + 37.0, onb_writing_about(polish, slot), ONB_SMALL, if offered { c.muted } else { c.faint })
-        if slot is .Some && slot == suggested { onb_badge(mut fb, mut tb, p, r.x + r.w - 12.0, r.y + 11.0, "Recommended") }
+        if slot is .Some && slot == suggested { onb_badge(mut fb, mut tb, p, r.x + r.w - 12.0, r.y + 21.0, "Recommended") }
     }
     onb_settle(mut fb, list, v.rise(1.0, 8.0))
     let foot = onb_mark(fb)
     onb_text_mid(mut fb, mut tb, p, v.w * 0.5, lay.note_y, onb_writing_note(polish), ONB_SMALL, c.muted)
-    for s in lay.next { s.draw(mut fb, mut tb, v, c.bg_deep) }
+    for s in lay.next { s.draw(mut fb, mut tb, v) }
     onb_settle(mut fb, foot, v.arrive(v.now, v.w * 0.5, lay.card.y + lay.card.h + 38.0))
 }
 

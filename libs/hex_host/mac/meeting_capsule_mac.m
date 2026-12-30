@@ -52,7 +52,7 @@ static void capsule_push_action(uint32_t tag) {
 @property (nonatomic, assign) double stayLeft, hoverExitDeadline;
 @property (nonatomic, assign) CFTimeInterval lastTickTime, elapsedBaseTime, countdownBaseTime, stayResumeTime;
 @property (nonatomic, assign) uint64_t kind, corner, flags, elapsedBaseSec, countdownBaseSec;
-@property (nonatomic, assign) BOOL expanded, pinnedExpanded, exiting, stageMoving, elapsedValid, countdownValid, stayRunning, appearanceSet, appearanceDark;
+@property (nonatomic, assign) BOOL expanded, pinnedExpanded, exiting, stageMoving, elapsedValid, countdownValid, stayRunning;
 @property (nonatomic, assign) float level;
 @property (nonatomic, assign) NSSize contentSize, boxSize;
 @property (nonatomic, weak, nullable) NSScreen *glideScreen;
@@ -272,17 +272,13 @@ static void capsule_push_action(uint32_t tag) {
     _surface.countdownRem = [self currentCountdownRemAt:now];
     _surface.stayPast = (_kind == 5) ? [self currentStayPastAt:now] : 0.0;
     _surface.titleText = _titleText; _surface.subtitleText = _subtitleText; _surface.urlText = _urlText;
-    BOOL wantDark = (_kind == 1 || _kind == 5);
-    if (!_appearanceSet || _appearanceDark != wantDark) {
-        _panel.appearance = wantDark ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : nil;
-        _appearanceSet = YES; _appearanceDark = wantDark;
-    }
+    _surface.light = (_flags & kCapFlagLight) != 0;
     _contentSize = cap_compute_size(_kind, _expanded, _flags, el, _titleText, _subtitleText);
 }
 - (void)applyKind:(uint64_t)kind corner:(uint64_t)corner flags:(uint64_t)flags elapsed:(uint64_t)elapsed
         countdown:(uint64_t)countdown level:(float)level title:(NSString *)title subtitle:(NSString *)subtitle url:(NSString *)url {
     uint64_t nc = corner & 3u;
-    uint64_t nf = (kind == 1 || kind == 5) ? (flags & kCapFlagMask) : ((kind == 2) ? (flags & kCapFlagOfferMask) : 0u);
+    uint64_t nf = (kind == 1 || kind == 5) ? (flags & kCapFlagMask) : (((kind == 2) ? (flags & kCapFlagOfferMask) : 0u) | (flags & kCapFlagLight));
     NSString *nt = title ?: @"", *ns = subtitle ?: @"", *nu = url ?: @"";
     if (!_exiting && _kind == kind && kind == 1 && _panel.isVisible && _corner == nc && _flags == nf &&
         _elapsedValid && [nt isEqualToString:_titleText] && [ns isEqualToString:_subtitleText] && [nu isEqualToString:_urlText]) {
@@ -495,11 +491,9 @@ NSView *hex_snap_meeting_capsule(uint64_t kind, BOOL expanded, BOOL dark, uint64
     HexCapsuleSurfaceView *v = [[HexCapsuleSurfaceView alloc] initWithFrame:NSMakeRect(0, 0, sz.width, sz.height)];
     v.snapshotMode = YES; v.kind = kind; v.corner = 1; v.flags = (kind == 2) ? (flags & kCapFlagOfferMask) : (flags & kCapFlagMask); v.expanded = expanded;
     v.targetSize = sz; v.animSize = sz; v.animRadius = kCapRadius; v.animScale = 1.0; v.animPresence = 1.0;
-    v.forceDarkSet = YES; v.forceDark = dark; v.elapsedSec = elapsed_sec;
+    v.light = !dark; v.elapsedSec = elapsed_sec;
     v.countdownSec = countdown_sec; v.countdownRem = (double)countdown_sec; v.stayPast = 0.0;
     v.titleText = t; v.subtitleText = s; v.urlText = u;
-    BOOL effDark = (kind == 1 || kind == 5) ? YES : dark;
-    v.appearance = [NSAppearance appearanceNamed:(effDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     if (kind == 1) {
         CGFloat fw = sz.width - kCapRestPl - kCapRestPx - kCapMeterGap - cap_timer_width(elapsed_sec);
         v.animFieldW = fw;
@@ -509,7 +503,6 @@ NSView *hex_snap_meeting_capsule(uint64_t kind, BOOL expanded, BOOL dark, uint64
     v.layer.contentsScale = 2.0;
     NSView *wrap = [[NSView alloc] initWithFrame:v.bounds];
     wrap.wantsLayer = YES; wrap.layer.backgroundColor = nil; wrap.layer.opaque = NO; wrap.layer.contentsScale = 2.0;
-    wrap.appearance = v.appearance;
     [wrap addSubview:v];
     v.needsDisplay = YES; [v.layer setNeedsDisplay]; [wrap displayIfNeeded]; [v.layer displayIfNeeded];
     return wrap;

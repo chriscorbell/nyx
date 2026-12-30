@@ -159,7 +159,7 @@ priv fn onb_demo_skip(st: HistoryUiState, v: OnbCanvas, f: OnbFacts) -> (OnbSpot
         .Some(play) if !(onb.had_model && f.granted) => play.typing + SKIP_AFTER
         _ => 0.0
     }
-    let on = OnbButtonSpec { kind: .Faint, font: ONB_SMALL, h: 24.0, px: 9.0, radius: 4.0, arrow: 12.0, gap: 4.0 }
+    let on = OnbButtonSpec { kind: .Faint, font: ONB_SMALL, h: 24.0, px: 9.0, radius: DS_R_BADGE, arrow: 12.0, gap: 4.0 }
     (onb_button_spot(.Continue, (v.w - on.width("Skip")) * 0.5, demo_y(v) + 640.0, "Skip", on), v.now - from)
 }
 
@@ -305,7 +305,7 @@ priv fn draw_onb_page(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histo
             let (skip, up) = onb_demo_skip(st, v, f)
             if up >= 0.0 {
                 let m = onb_mark(fb)
-                skip.draw(mut fb, mut tb, OnbCanvas { p: v.p.up(PAGE_BANDS - 1), ..v }, v.p.c.bg_deep)
+                skip.draw(mut fb, mut tb, OnbCanvas { p: v.p.up(PAGE_BANDS - 1), ..v })
                 onb_settle(mut fb, m, OnbPose { alpha: onb_spring(up, 0.6, 0.0) })
             }
         }
@@ -373,7 +373,7 @@ priv fn draw_onboarding_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     let g = st.onboarding.stage
     let clip = fb.clips.len().to_u32()
     fb.clips.push(ui.engine.clip_rect_uniform(full, 0.0))
-    let p = OnbPaint { c: OnbColors.of(companion_is_light(st)), clip, band: 0, fonts: g.art.fonts, photo: g.art.photo, lit: st.companion_shader_ready }
+    let p = OnbPaint { c: OnbColors.of(companion_is_light(st)), clip, band: 0, fonts: g.art.fonts, photo: g.art.photo, mark: g.art.mark, logo: g.art.logo, lit: st.companion_shader_ready }
     let c = p.c
     onb_fill(mut fb, p, full, 0.0, c.bg_deep)
     let m = onb_mark(fb)
@@ -408,14 +408,14 @@ priv fn draw_onboarding_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     }
     for s in onb_chrome(st, bar, f, g.page) {
         let m = onb_mark(fb)
-        s.draw(mut fb, mut tb, bar, c.bg_deep)
+        s.draw(mut fb, mut tb, bar)
         if s.act is .Back && !st.onboarding.backs(g.last) { onb_settle(mut fb, m, bar.arrive(v.now, s.rect.x + s.rect.w * 0.5, s.rect.y + s.rect.h * 0.5)) }
     }
     let (_, demo_up) = onb_demo_skip(st, bar, f)
     if g.page is .Demo && demo_up >= 0.0 && demo_up < 0.6 {
         // The top Skip fades out as the demo's own `Skip →` springs in below.
         let m = onb_mark(fb)
-        onb_top_skip(st, bar).draw(mut fb, mut tb, bar, c.bg_deep)
+        onb_top_skip(st, bar).draw(mut fb, mut tb, bar)
         onb_settle(mut fb, m, OnbPose { alpha: 1.0 - onb_spring(demo_up, 0.6, 0.0) })
     }
     onb_settle(mut fb, m, OnbPose { scale: onb_scale(st.width, st.height) })

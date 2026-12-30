@@ -1,5 +1,5 @@
-/// Drawing kit for the first-run guide: text in the guide's own faces, boxes with their light and
-/// shadows, keycaps, buttons and the motion curves. A caller puts its clip and draw band in one
+/// Drawing kit for the first-run guide: text in Geist, boxes with their light and shadows, key chips,
+/// buttons and the motion curves. A caller puts its clip and draw band in one
 /// `OnbPaint`; a finished group can be moved, scaled or faded as a whole with `onb_settle`.
 namespace hex
 
@@ -12,10 +12,13 @@ pub struct OnbPaint {
     /// Slot in `FrameBuffers.clips` everything is cut to.
     priv clip: u32
     priv band: u32
-    /// The guide's own fonts are loaded; without them it falls back to the system face.
+    /// Geist is loaded; without it the guide falls back to the system face.
     priv fonts: bool
     /// Jay's photo, if it loaded.
     priv photo: ui.ImageId
+    /// Nyx's mark in the size of a line of text and in the size of a page's logo.
+    priv mark: ui.ImageId = ui.ImageId.none()
+    priv logo: ui.ImageId = ui.ImageId.none()
     /// Boxes get continuous corners.
     priv soft: bool = false
     /// The window's shaders hold the guide's own quad kinds.
@@ -116,12 +119,6 @@ priv fn onb_veil(bg: ui.Color, ink: ui.Color, a: f32) -> ui.Color {
     let k: f32 = if r >= g && r >= b { std.f32.abs(to.r - bg.r) / hex_dsp.f32_max(r, 0.0001) } else if g >= b { std.f32.abs(to.g - bg.g) / hex_dsp.f32_max(g, 0.0001) } else { std.f32.abs(to.b - bg.b) / hex_dsp.f32_max(b, 0.0001) }
     color_with_alpha(ink, ui.clamp01(k))
 }
-
-@budget(max_heap_allocs: 0)
-pub fn OnbColors.title_font(c: OnbColors) -> OnbFont { if c.dark { ONB_TITLE_DARK } else { ONB_TITLE_LIGHT } }
-
-@budget(max_heap_allocs: 0)
-pub fn OnbColors.name_font(c: OnbColors) -> OnbFont { if c.dark { ONB_NAME_DARK } else { ONB_NAME_LIGHT } }
 
 /// The theme's translucent hairlines, resolved over `bg`.
 @budget(max_heap_allocs: 0)
@@ -360,63 +357,11 @@ priv fn onb_arc(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, r
     fb.strokes.push(ui.engine.stroke_inst(cx, cy, a0, a0 + sweep, radius, 0.0, width * 0.5, len, 0.0, 1.0, 0.0, 0.0, 0, ui.engine.STROKE_ARC, ui.CAP_ROUND, ink, 1.0, p.clip).with_band(p.band))
 }
 
-/// How a surface stands off the page: a light line along its top edge, a hairline ring around it
-/// and two soft drops.
-@derive(Copy, Eq)
-priv enum OnbLift { Neutral, Contrast, Raised, Floating, Overlay }
-
-/// One drop shadow of a lifted surface: its offset, blur, and alpha in each appearance.
-@derive(Copy)
-priv struct OnbDrop {
-    dy: f32
-    blur: f32
-    dark: f32
-    light: f32
-}
-
-/// The ring, top line and drops of `lift` around `r`; draw the surface itself over it. `bg` is
-/// what it stands on.
-priv fn onb_lift(mut fb: ui.engine.FrameBuffers, p: OnbPaint, r: ui.Rect, radius: f32, lift: OnbLift, bg: ui.Color) {
-    let c = p.c
-    let key = lift is .Neutral || lift is .Contrast
-    let near = match lift {
-        .Neutral => OnbDrop { dy: 1.0, blur: if c.dark { 2.0 } else { 1.5 }, dark: 0.4, light: 0.102 }
-        .Contrast => OnbDrop { dy: 1.0, blur: if c.dark { 2.0 } else { 1.5 }, dark: 0.4, light: 0.2 }
-        .Raised => OnbDrop { dy: 1.0, blur: 2.0, dark: 0.302, light: 0.04 }
-        .Floating => OnbDrop { dy: 4.0, blur: 8.0, dark: 0.302, light: 0.078 }
-        .Overlay => OnbDrop { dy: 8.0, blur: 16.0, dark: 0.302, light: 0.078 }
-    }
-    if !key {
-        onb_shadow(mut fb, p, r, radius, near.dy * 2.0, near.blur * 2.0, if c.dark { near.dark } else { 0.039 })
-    }
-    onb_shadow(mut fb, p, r, radius, near.dy, near.blur, if c.dark { near.dark } else { near.light })
-    let ring: f32 = if lift is .Contrast { 0.4 } else if lift is .Neutral { if c.dark { 0.2 } else { 0.141 } } else if c.dark { 0.161 } else { 0.122 }
-    // See-through, so the drops darken it where they show from under the surface.
-    let edge = if lift is .Contrast && !c.dark { c.icon_base } else { onb_veil(bg, if c.dark { c.white } else { c.black }, ring) }
-    // Hollow, so nothing shines through the surface while it fades in or out.
-    onb_box(mut fb, p, ui.Rect.new(r.x - 0.5, r.y - 0.5, r.w + 1.0, r.h + 1.0), radius + 0.5, ui.Color.clear(), 1.0, edge)
-    if c.dark {
-        let top: f32 = if lift is .Contrast { 0.302 } else if lift is .Neutral { 0.102 } else { 0.059 }
-        onb_box(mut fb, p, ui.Rect.new(r.x, r.y - 0.5, r.w, r.h), radius, ui.Color.clear(), 1.0, onb_over(c.hairline(bg, ring), c.white, top))
-    }
-}
-
-/// Shades the inside edge of `r` as if light fell from above: nested boxes from the rim inward,
-/// each a step lighter, over a surface running from `top` to `bottom`.
-priv fn onb_well(mut fb: ui.engine.FrameBuffers, p: OnbPaint, r: ui.Rect, radius: f32, dy: f32, blur: f32, a: f32, top: ui.Color, bottom: ui.Color) {
-    let cut = onb_clipped(mut fb, p, r, radius)
-    let sigma = hex_dsp.f32_max(blur * 0.5, 0.25)
-    let steps: u64 = 9
-    for i in 0..steps {
-        // Darkness of a blurred edge at depth `d`, from outside the rim to well inside it.
-        let d = onb_mix(-1.6, 2.0, i.to_f32() / (steps - 1).to_f32()) * sigma
-        let dark = a * (1.0 - 1.0 / (1.0 + std.f32.exp(-1.7 * d / sigma)))
-        let in_x = d - sigma * 0.225
-        let inner = ui.Rect.new(r.x + in_x, r.y + dy + in_x, r.w - in_x * 2.0, r.h - in_x * 2.0)
-        let layer = if i == 0 { r } else { inner }
-        if layer.w <= 0.0 || layer.h <= 0.0 { continue }
-        onb_shaded(mut fb, cut, layer, hex_dsp.f32_max(radius - in_x, 0.0), onb_over(top, p.c.black, dark), onb_over(bottom, p.c.black, dark))
-    }
+/// The shadow under a sheet that floats over the page. Cards lie flat on it and have a border only.
+priv fn onb_float(mut fb: ui.engine.FrameBuffers, p: OnbPaint, r: ui.Rect, radius: f32) {
+    onb_shadow(mut fb, p, r, radius, 1.0, 1.0, if p.c.dark { 0.3 } else { 0.02 })
+    onb_shadow(mut fb, p, r, radius, 4.0, 8.0, if p.c.dark { 0.3 } else { 0.04 })
+    onb_shadow(mut fb, p, r, radius, 12.0, 24.0, if p.c.dark { 0.3 } else { 0.06 })
 }
 
 // --- Groups ----------------------------------------------------------------------------------

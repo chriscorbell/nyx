@@ -5,9 +5,9 @@ priv fn host_loopback_http(method: str, host: str, port: u64, path: str, auth_he
     hex_net.loopback_http_str(method, host, port, path, auth_header, body, timeout_ms)
 }
 
-priv fn host_paste_picker_open(rows_tsv: str, selected_idx: u64) -> bool needs { hex_host.StatusHost } {
+priv fn host_paste_picker_open(rows_tsv: str, selected_idx: u64, light: bool) -> bool needs { hex_host.StatusHost } {
     let rb = std.bytes.of_str(rows_tsv)
-    hex_host.StatusHost.paste_picker_open(rb.view_of(), selected_idx) != 0
+    hex_host.StatusHost.paste_picker_open(rb.view_of(), selected_idx, if light { 1u64 } else { 0u64 }) != 0
 }
 
 priv fn host_paste_picker_close() needs { hex_host.StatusHost } {
