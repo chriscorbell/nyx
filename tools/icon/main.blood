@@ -1,16 +1,14 @@
-/// Generate Windows multi-size `.ico` files from the checked-in macOS icon masters.
+/// Generate Windows multi-size `.ico` files from the icon masters that `tools/icon/render.py` draws.
 ///
-///     blood run win_icons.main -- [--out-dir DIR] [--pad FLOAT] [--dib-max INT] [--root DIR]
+///     blood run win_icons.main -- [--out-dir DIR] [--dib-max INT] [--root DIR]
 ///
-/// Reads the 1024x1024 `ic10` PNG chunk from `resources/Nyx.icns` for `Nyx.ico` and the 512x512
-/// `resources/icons/ruby.png` for `ruby.ico`, which the running app loads.
+/// Reads `resources/icons/ruby.png` for the entries above 32 px and `tools/icon/small.png`, a bolder
+/// drawing of the same icon, for the rest. Writes them as `Nyx.ico`, the program's own icon, and
+/// `ruby.ico`, which the running app loads.
 ///
-/// Each master carries a ~10% macOS transparent margin around its centered opaque squircle face
-/// (824/1024 or 412/512). This tool crops to the opaque face (alpha >= 128) with a balanced 4%
-/// padding per side (92.0% fill), smoothly feathers any outer drop-shadow tail to zero before the
-/// crop edge so shadows never clip on light surfaces, and downsamples in premultiplied linear light
-/// (IEC 61966-2-1 sRGB) with a separable Lanczos-3 filter so thin glowing rails stay crisp with
-/// zero dark fringes or white halos.
+/// The masters are square and already fill their canvas. They are downsampled in premultiplied linear
+/// light (IEC 61966-2-1 sRGB) with a separable Lanczos-3 filter, so edges stay crisp with no dark
+/// fringes or white halos.
 ///
 /// Output entries (16, 20, 24, 32, 40, 48, 64, 128, 256 px):
 /// - 16..64 px: uncompressed 32-bit BGRA BI_RGB DIB (straight alpha, bottom-up) with a
@@ -21,9 +19,10 @@ namespace win_icons
 
 priv const SIZES: [u64; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 priv const DIB_MAX_SIZE: u64 = 64
-priv const PAD_FRACTION: f64 = 0.04
-priv const MAX_PAD_FRACTION: f64 = 0.25
-priv const FACE_ALPHA_THRESHOLD: u8 = 128
+priv const SMALL_MAX_SIZE: u64 = 32
+priv const OUTPUTS: [str; 2] = ["Nyx.ico", "ruby.ico"]
+/// The least alpha that the 1-bit mask counts as opaque.
+priv const OPAQUE_ALPHA: u8 = 128
 priv const LANCZOS_LOBES: u64 = 3
 
 @derive(Eq, Show)
@@ -57,13 +56,8 @@ priv struct LanczosKernel {
 priv struct CliOptions {
     priv root: Option<str>,
     priv out_dir: Option<str>,
-    priv pad: f64,
     priv dib_max: u64,
     priv help: bool,
-}
-
-priv fn variants() -> Vec<str> {
-    ["ruby"]
 }
 
 /// IEEE 754 round-to-nearest-even for non-negative finite floats (matches Python `round`/`np.rint`).
@@ -87,100 +81,16 @@ priv fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
     if x < lo { lo } else if x > hi { hi } else { x }
 }
 
-/// Crops tightly around the opaque face (alpha >= 128) with symmetric padding and feathered shadow edges.
-priv fn crop_with_padding(img: RgbaImage, pad_fraction: f64) -> FloatImage fails { IconError } {
-    if !std.f64.is_finite(pad_fraction) || pad_fraction < 0.0 || pad_fraction > MAX_PAD_FRACTION {
-        fail IconError { message: "pad fraction must be in [0.0, 0.25]" }
+/// A square image as straight-alpha floats from 0 to 1.
+priv fn to_float(img: RgbaImage, label: str) -> FloatImage fails { IconError } {
+    if img.width != img.height {
+        fail IconError { message: "${label}: ${img.width}x${img.height} is not square" }
     }
-    let w = img.width
-    let h = img.height
-    let px = img.pixels.view_of()
-    let found = false
-    let x0: u64 = w
-    let x1: u64 = 0
-    let y0: u64 = h
-    let y1: u64 = 0
-    for y in 0..h {
-        let row = y * w * 4
-        for x in 0..w {
-            if px[row + x * 4 + 3] >= FACE_ALPHA_THRESHOLD {
-                if !found {
-                    x0 = x
-                    x1 = x
-                    y0 = y
-                    y1 = y
-                    found = true
-                } else {
-                    if x < x0 { x0 = x }
-                    if x > x1 { x1 = x }
-                    if y < y0 { y0 = y }
-                    if y > y1 { y1 = y }
-                }
-            }
-        }
+    let data: Vec<f64> = Vec.with_capacity(img.pixels.len())
+    for v in img.pixels {
+        data.push(v.to_f64() / 255.0)
     }
-    if !found {
-        fail IconError { message: "source icon has no opaque pixels" }
-    }
-
-    let fw = x1 - x0 + 1
-    let fh = y1 - y0 + 1
-    let face = if fw >= fh { fw } else { fh }
-    // Keep (crop_size - face) even so the squircle stays centered on both axes.
-    let crop_size = round_even_u64(face.to_f64() / (1.0 - 2.0 * pad_fraction))
-    if (crop_size - face) % 2 != 0 {
-        crop_size += 1
-    }
-    let margin = (crop_size - face) / 2
-    let cx0 = x0.to_i64() - ((face - fw) / 2).to_i64() - margin.to_i64()
-    let cy0 = y0.to_i64() - ((face - fh) / 2).to_i64() - margin.to_i64()
-    let cs_i = crop_size.to_i64()
-    let sx0 = if cx0 > 0 { cx0 } else { 0 }
-    let sy0 = if cy0 > 0 { cy0 } else { 0 }
-    let sx1 = if cx0 + cs_i < w.to_i64() { cx0 + cs_i } else { w.to_i64() }
-    let sy1 = if cy0 + cs_i < h.to_i64() { cy0 + cs_i } else { h.to_i64() }
-
-    let canvas = Vec.filled<f64>(crop_size * crop_size * 4, 0.0)
-    let sy = sy0
-    while sy < sy1 {
-        let dy = (sy - cy0).to_u64()
-        let sy_u = sy.to_u64()
-        let sx = sx0
-        while sx < sx1 {
-            let dx = (sx - cx0).to_u64()
-            let sp = (sy_u * w + sx.to_u64()) * 4
-            let dp = (dy * crop_size + dx) * 4
-            canvas[dp] = px[sp].to_f64() / 255.0
-            canvas[dp + 1] = px[sp + 1].to_f64() / 255.0
-            canvas[dp + 2] = px[sp + 2].to_f64() / 255.0
-            canvas[dp + 3] = px[sp + 3].to_f64() / 255.0
-            sx += 1
-        }
-        sy += 1
-    }
-
-    // Feather only the outer shadow margin, leaving the opaque face and its
-    // 3-pixel (scaled) anti-aliased skirt untouched.
-    let guard_raw = round_even_u64(crop_size.to_f64() * 3.0 / 448.0)
-    let aa_guard = if guard_raw > 2 { guard_raw } else { 2 }
-    if margin > aa_guard + 1 {
-        let fade_w = (margin - aa_guard).to_f64()
-        let ramp = Vec.with_capacity<f64>(crop_size)
-        for i in 0..crop_size {
-            let rev = (crop_size - 1) - i
-            let dist = (if i < rev { i } else { rev }).to_f64()
-            let t = clamp_f64(dist / fade_w, 0.0, 1.0)
-            ramp.push(t * t * (3.0 - 2.0 * t))
-        }
-        for y in 0..crop_size {
-            let ry = ramp[y]
-            let row = y * crop_size * 4
-            for x in 0..crop_size {
-                canvas[row + x * 4 + 3] *= ry * ramp[x]
-            }
-        }
-    }
-    FloatImage { side: crop_size, data: canvas }
+    FloatImage { side: img.width, data: data }
 }
 
 priv fn srgb_to_linear(c: f64) -> f64 {
@@ -219,9 +129,8 @@ priv fn sinc(x: f64) -> f64 {
     }
 }
 
-/// Builds sparse Lanczos-N resampling rows with transparent (zero) borders.
-/// Weights are normalized against the full unbounded kernel support so samples outside the canvas
-/// act as transparent (0, 0, 0, 0) rather than brightening the border.
+/// Builds sparse Lanczos-N resampling rows. Weights are normalized over the samples inside the canvas,
+/// so a drawing that touches its edge stays solid there.
 priv fn lanczos_weights(src_len: u64, dst_len: u64, lobes: u64) -> LanczosKernel {
     let scale = src_len.to_f64() / dst_len.to_f64()
     let filter_scale = if scale > 1.0 { scale } else { 1.0 }
@@ -244,7 +153,7 @@ priv fn lanczos_weights(src_len: u64, dst_len: u64, lobes: u64) -> LanczosKernel
             let au = if u < 0.0 { -u } else { u }
             let w = if au < lobes_f { sinc(u) * sinc(u / lobes_f) } else { 0.0 }
             scratch.push(w)
-            total += w
+            if k >= 0 && k < src_i { total += w }
             k += 1
         }
         let offset = weights.len()
@@ -336,26 +245,12 @@ priv fn downsample_premul_linear(premul: FloatImage, size: u64) -> RgbaImage {
     RgbaImage { width: size, height: size, pixels: out }
 }
 
-priv fn build_one(
-    src: RgbaImage,
-    out_path: str,
-    pad_fraction: f64,
-    dib_max_size: u64,
-) -> u64 needs { std.sys.Fs } fails { IconError, std.sys.IoError } {
-    let cropped = crop_with_padding(src, pad_fraction)?
-    to_premul_linear(mut cropped)
-    let images: Vec<RgbaImage> = Vec.with_capacity(SIZES.len())
-    for size in SIZES {
-        images.push(downsample_premul_linear(cropped, size))
-    }
-    let data = encode_ico(images.view_of(), dib_max_size)
-    let nbytes = data.len()
-    let parent = std.path.parent(out_path) ?? ""
-    if !parent.is_empty() {
-        std.sys.Fs.make_dir_all(parent)?
-    }
-    std.sys.Fs.write(out_path, data)?
-    nbytes
+/// Reads a master, ready to downsample.
+priv fn read_master(path: str) -> FloatImage needs { std.sys.Fs } fails { IconError, std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    let img = to_float(decode_png_rgba(raw.view_of(), path)?, path)?
+    to_premul_linear(mut img)
+    img
 }
 
 priv fn pad_right(s: str, width: u64) -> str {
@@ -391,24 +286,13 @@ priv fn out_line(s: str) needs { std.sys.Stdio } {
 }
 
 priv fn print_help() needs { std.sys.Stdio } {
-    out_line("usage: win-icons [--out-dir DIR] [--pad FLOAT] [--dib-max INT] [--root DIR] [-h]")
+    out_line("usage: win-icons [--out-dir DIR] [--dib-max INT] [--root DIR] [-h]")
     out_line("")
-    out_line("Generate Windows multi-size .ico files from the checked-in macOS icon masters.")
+    out_line("Generate Windows multi-size .ico files from the icon masters.")
     out_line("  --out-dir DIR   Output directory (default: <root>/resources/windows)")
-    out_line("  --pad FLOAT     Padding fraction per side in [0.0, 0.25] (default: 0.04)")
     out_line("  --dib-max INT   Largest side encoded as 32bpp DIB instead of PNG (default: 64)")
     out_line("  --root DIR      Repository root (default: NYX_ROOT or current directory)")
     out_line("  -h, --help      Show this help and exit")
-}
-
-priv fn parse_pad(raw: str) -> f64 fails { IconError } {
-    let .Ok(v) = try std.num.parse_f64(raw) else {
-        fail IconError { message: "invalid --pad value: ${raw}" }
-    }
-    if !std.f64.is_finite(v) || v < 0.0 || v > MAX_PAD_FRACTION {
-        fail IconError { message: "--pad must be in [0.0, 0.25], got ${raw}" }
-    }
-    v
 }
 
 priv fn parse_dib_max(raw: str) -> u64 fails { IconError } {
@@ -422,7 +306,6 @@ priv fn parse_dib_max(raw: str) -> u64 fails { IconError } {
 priv fn parse_cli(args: [str]) -> CliOptions fails { IconError } {
     let root: Option<str> = .None
     let out_dir: Option<str> = .None
-    let pad = PAD_FRACTION
     let dib_max = DIB_MAX_SIZE
     let help = false
     let i: u64 = 0
@@ -442,12 +325,6 @@ priv fn parse_cli(args: [str]) -> CliOptions fails { IconError } {
             root = .Some(args[i].clone())
         } else if a.starts_with("--root=") {
             root = .Some(a[7..a.len()].clone())
-        } else if a == "--pad" {
-            if i + 1 >= args.len() { fail IconError { message: "missing value for --pad" } }
-            i += 1
-            pad = parse_pad(args[i])?
-        } else if a.starts_with("--pad=") {
-            pad = parse_pad(a[6..a.len()])?
         } else if a == "--dib-max" {
             if i + 1 >= args.len() { fail IconError { message: "missing value for --dib-max" } }
             i += 1
@@ -459,45 +336,34 @@ priv fn parse_cli(args: [str]) -> CliOptions fails { IconError } {
         }
         i += 1
     }
-    CliOptions { root: root, out_dir: out_dir, pad: pad, dib_max: dib_max, help: help }
+    CliOptions { root: root, out_dir: out_dir, dib_max: dib_max, help: help }
 }
 
 priv fn run_all(
-    resources_dir: str,
+    master_path: str,
+    small_path: str,
     out_dir: str,
-    pad: f64,
     dib_max: u64,
 ) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { IconError, std.sys.IoError } {
-    let icns_path = std.path.join(resources_dir, "Nyx.icns")
-    let icns_bytes = std.sys.Fs.read(icns_path)?
-    let main_img = extract_icns_png(icns_bytes.view_of(), icns_path)?
-
-    let names: Vec<str> = ["Nyx"]
-    let imgs: Vec<RgbaImage> = [move main_img]
-    let icons_dir = std.path.join(resources_dir, "icons")
-    for slug in variants() {
-        let p = std.path.join(icons_dir, "${slug}.png")
-        let raw = std.sys.Fs.read(p)?
-        let img = decode_png_rgba(raw.view_of(), p)?
-        names.push(slug.clone())
-        imgs.push(move img)
+    let master = read_master(master_path)?
+    let small = read_master(small_path)?
+    let images: Vec<RgbaImage> = Vec.with_capacity(SIZES.len())
+    for size in SIZES {
+        if size <= SMALL_MAX_SIZE {
+            images.push(downsample_premul_linear(small, size))
+        } else {
+            images.push(downsample_premul_linear(master, size))
+        }
     }
-
-    let total: u64 = 0
-    for i in 0..names.len() {
-        let fname = "${names[i]}.ico"
-        let dest = std.path.join(out_dir, fname)
-        let w = imgs[i].width
-        let h = imgs[i].height
-        let nbytes = build_one(imgs[i], dest, pad, dib_max)?
-        total += nbytes
-        let col_name = pad_right(fname, 14)
-        let col_size = pad_left("${nbytes}", 7)
-        out_line("${col_name} ${col_size} bytes (${w}x${h} -> ${SIZES.len()} sizes)")
+    let data = encode_ico(images.view_of(), dib_max)
+    std.sys.Fs.make_dir_all(out_dir)?
+    for name in OUTPUTS {
+        std.sys.Fs.write(std.path.join(out_dir, name), data)?
+        let col_name = pad_right(name, 14)
+        let col_size = pad_left("${data.len()}", 7)
+        out_line("${col_name} ${col_size} bytes (${format_kib_1(data.len())} KiB, ${SIZES.len()} sizes)")
     }
-    let tot_str = pad_left("${total}", 7)
-    out_line("total          ${tot_str} bytes (${format_kib_1(total)} KiB)")
-    total
+    data.len()
 }
 
 pub fn main() -> u8 {
@@ -519,7 +385,8 @@ pub fn main() -> u8 {
         let resources_dir = std.path.join(root, "resources")
         let out_dir = opts.out_dir ?? std.path.join(resources_dir, "windows")
         let ok = try {
-            let _ = run_all(resources_dir, out_dir, opts.pad, opts.dib_max)?
+            let small_path = std.path.join(root, "tools/icon/small.png")
+            let _ = run_all(std.path.join(resources_dir, "icons/ruby.png"), small_path, out_dir, opts.dib_max)?
             true
         } catch {
             IconError { message } => {

@@ -1,5 +1,5 @@
 /// Pure-Blood binary codecs for `win_icons`: 8-bit PNG decode/encode (via `std.compress.deflate`
-/// and `std.hash.crc32`), `.icns` `ic10` extraction, 32-bit BI_RGB DIB + AND mask, and `.ico`.
+/// and `std.hash.crc32`), 32-bit BI_RGB DIB + AND mask, and `.ico`.
 namespace win_icons
 
 priv const MAX_PNG_DIM: u64 = 4096
@@ -303,29 +303,6 @@ priv fn encode_png_rgba(img: RgbaImage) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-/// Extracts and decodes the PNG-encoded `ic10` chunk from an `.icns` container.
-priv fn extract_icns_png(data: [u8], label: str) -> RgbaImage fails { IconError } {
-    if data.len() < 8 || !tag_is(data, 0, 'i', 'c', 'n', 's') {
-        fail IconError { message: "${label}: not an icns file" }
-    }
-    let offset: u64 = 8
-    while offset + 8 <= data.len() {
-        let length = read_be32(data, offset + 4).to_u64()
-        if length < 8 || length > data.len() - offset {
-            fail IconError { message: "${label}: truncated icns chunk at ${offset}" }
-        }
-        if tag_is(data, offset, 'i', 'c', '1', '0') {
-            let payload = data[offset + 8 .. offset + length]
-            if !has_png_sig(payload) {
-                fail IconError { message: "${label}: chunk ic10 is not PNG-encoded" }
-            }
-            return decode_png_rgba(payload, "${label}:ic10")?
-        }
-        offset += length
-    }
-    fail IconError { message: "${label}: missing ic10 chunk" }
-}
-
 /// Encodes a straight-alpha RGBA8 image as an ICO 32bpp BI_RGB DIB + DWORD-aligned 1-bit AND mask.
 priv fn encode_dib_32(img: RgbaImage) -> Vec<u8> {
     let w = img.width
@@ -370,7 +347,7 @@ priv fn encode_dib_32(img: RgbaImage) -> Vec<u8> {
             let byte: u8 = 0
             for bit in 0..8u64 {
                 let x = bi * 8 + bit
-                if x < w && px[row + x * 4 + 3] < FACE_ALPHA_THRESHOLD {
+                if x < w && px[row + x * 4 + 3] < OPAQUE_ALPHA {
                     byte = byte | (1u8 << (7 - bit).to_u8())
                 }
             }

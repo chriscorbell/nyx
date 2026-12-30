@@ -504,21 +504,21 @@ test "linux host: icon_rgba rejects bad slugs/bounds/symlinks and decodes PNGs t
 
             // The bundled 512x512 RGBA8 app icon decodes and downsamples cleanly to 64x64.
             assert linux_icon_rgba_from_dir("resources/icons", "ruby", 64, mut buf64) == 1
-            // Outer corner of the 512x512 padded icon is transparent; center is opaque.
+            // Outer corner of the 512x512 icon is transparent; center is opaque.
             assert buf64[3] == 0u8
             let mid: u64 = (32 * 64 + 32) * 4
             assert buf64[mid + 3] == 255u8
 
-            // Native 512x512 fast path for ruby.png: a purple ball with a white glare, transparent corner.
+            // Native 512x512 fast path for ruby.png: white bars in an indigo ball, transparent corner.
             let buf512: [u8] = std.slice.new<u8>(512 * 512 * 4, 0u8)
             assert linux_icon_rgba_from_dir("resources/icons", "ruby", 512, mut buf512) == 1
             assert buf512[3] == 0u8
             let mid512: u64 = (256 * 512 + 256) * 4
             assert buf512[mid512 + 3] == 255u8
-            let light512: u64 = (270 * 512 + 310) * 4
-            assert buf512[light512 + 2] > buf512[light512] + 30u8 && buf512[light512] > buf512[light512 + 1]
-            let glare512: u64 = (190 * 512 + 216) * 4
-            assert buf512[glare512] > 200u8 && buf512[glare512 + 1] > 200u8 && buf512[glare512 + 2] > 200u8
+            let glass512: u64 = (272 * 512 + 192) * 4
+            assert buf512[glass512 + 2] > buf512[glass512] + 30u8 && buf512[glass512] > buf512[glass512 + 1]
+            let bar512: u64 = (208 * 512 + 256) * 4
+            assert buf512[bar512] > 200u8 && buf512[bar512 + 1] > 200u8 && buf512[bar512 + 2] > 200u8
 
             // RGB8 (color type 2) icon decodes with opaque alpha 255.
             assert linux_icon_rgba_from_dir("resources/icons", "jay", 64, mut buf64) == 1
