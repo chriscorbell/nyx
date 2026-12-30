@@ -181,6 +181,11 @@ uint64_t hex_mac_hud_set_alpha(float alpha);
 uint64_t hex_mac_hud_set_glass_pills(
     float px, float py, float pw, float ph, float pr, float pa,
     float cx, float cy, float cw, float ch, float cr, float ca);
+// A title bar of Nyx's own on Windows and Linux (see `FRAME_*` in host.blood).
+uint64_t hex_mac_frame_act(uint64_t what);
+uint64_t hex_mac_frame_take(const uint8_t *title, uint64_t len, float margin);
+uint64_t hex_mac_frame_zones(const float *numbers, uint64_t count);
+uint64_t hex_mac_frame_buttons(uint8_t *out, uint64_t cap);
 uint64_t hex_mac_hud_poll_hover(
     float hx, float hy, float hw, float hh, float end_width, uint64_t interactive, float *out_xy, uint64_t cap);
 // 0=regular(smoked 0.22), 1=clear(0.12), 2=smoked(clear 0.34), 3=pure(regular nil), 4=crystal(clear nil)

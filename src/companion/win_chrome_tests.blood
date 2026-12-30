@@ -11,33 +11,24 @@ priv fn wct_has_quad_rect(fb: ui.engine.FrameBuffers, x: f32, y: f32, w: f32, h:
     false
 }
 
-test "companion chrome clears Windows 36 pt unified titlebar and keeps the page flush elsewhere" {
-    let body = page_body_rect(DS_WINDOW_W, DS_WINDOW_H)
-    let sr = sidebar_search_rect()
-    let acc = pane_header_accessory_rect(DS_WINDOW_W, 88.0, DS_BUTTON_H)
+test "the page header is the title bar, and pop-ups stay below it" {
     let st = HistoryUiState.new()
-    let meet_rec = meeting_header_record_rect(st, 0)
-    let meet_sr = meeting_search_rect(DS_WINDOW_W)
+    let body = page_body_rect(DS_WINDOW_W, DS_WINDOW_H)
+    let sr = sidebar_search_rect(st)
+    let acc = pane_header_accessory_rect(st, 88.0, DS_BUTTON_H)
     let fp_min = find_popover_card(DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)
     let sc_min = shortcuts_sheet_card(DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)
-    assert body.y + body.h == DS_WINDOW_H - DS_BODY_INSET
+    assert body.y == 0.0 && body.y + body.h == DS_WINDOW_H - DS_BODY_INSET
     assert body.x + body.w == DS_WINDOW_W - DS_BODY_INSET
-    if std.os.windows() {
-        assert DS_BODY_TOP == 36.0 && body.y == 36.0
-        assert sr.y == 46.0 && sr.y >= DS_WIN_TITLEBAR_H
-        assert sidebar_row_rect(0).y == 88.0
-        assert acc.y >= DS_WIN_TITLEBAR_H
-        assert meet_rec.y >= DS_WIN_TITLEBAR_H && meet_sr.y == 104.0
-        assert fp_min.y >= DS_WIN_TITLEBAR_H + 8.0 && sc_min.y >= DS_WIN_TITLEBAR_H + 8.0
-        assert fp_min.y + fp_min.h <= DS_WINDOW_MIN_H && sc_min.y + sc_min.h <= DS_WINDOW_MIN_H
-    } else if std.os.macos() {
-        assert DS_BODY_TOP == DS_BODY_INSET && body.y == 0.0
-        assert sr.y == 52.0 && sidebar_row_rect(0).y == 94.0
-        assert meet_sr.y == DS_HEADER_H
+    assert acc.y + acc.h * 0.5 == DS_HEADER_CY && DS_HEADER_CY * 2.0 == DS_HEADER_BAR_H
+    assert meeting_search_rect(DS_WINDOW_W).y == DS_HEADER_H
+    assert fp_min.y + fp_min.h <= DS_WINDOW_MIN_H && sc_min.y + sc_min.h <= DS_WINDOW_MIN_H
+    if std.os.macos() {
+        // Below the traffic lights.
+        assert sr.y == 52.0 && sidebar_row_rect(st, 0).y == 94.0
     } else {
-        assert DS_BODY_TOP == DS_BODY_INSET && body.y == 0.0
-        assert sr.y == 10.0 && sidebar_row_rect(0).y == 52.0
-        assert meet_sr.y == DS_HEADER_H
+        assert sr.y == 10.0 && sidebar_row_rect(st, 0).y == 52.0
+        assert fp_min.y >= DS_HEADER_BAR_H + 8.0 && sc_min.y >= DS_HEADER_BAR_H + 8.0
     }
 }
 
@@ -86,20 +77,7 @@ test "companion backdrop stays clear for live Windows Mica and opaque for ClearT
     assert !companion_uses_opaque_sidebar(false, true)
 }
 
-test "onboarding top row clears Windows titlebar at every scale and deck uses Windows bottom row" {
-    let st = HistoryUiState.new()
-    for scale in [1.0f32, 0.85f32, 0.6f32] {
-        st.width = ONB_WINDOW_W * scale
-        st.height = ONB_WINDOW_H * scale
-        let k = onb_scale(st.width, st.height)
-        let win_y = onb_top_row_y(st) * k
-        if std.os.windows() {
-            assert win_y >= DS_WIN_TITLEBAR_H + 3.9 && win_y <= DS_WIN_TITLEBAR_H + 4.1
-        } else {
-            assert std.f32.abs(onb_top_row_y(st) - TOP_ROW_Y) < 0.01
-        }
-    }
-
+test "setup draws the bottom row of a Windows keyboard on Windows" {
     let win_bottom: Vec<u8> = []
     let mac_bottom: Vec<u8> = []
     let win_units: f32 = 0.0

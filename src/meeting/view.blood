@@ -161,17 +161,20 @@ priv fn meeting_header_settings_rect(st: HistoryUiState) -> ui.Rect {
 @budget(max_heap_allocs: 0)
 priv fn meeting_header_record_visible(st: HistoryUiState) -> bool { (st.meetings.subview is .Settings) || st.meetings.items.len() > 0 || !(st.meetings.menu_state is .Idle) }
 
-priv fn meeting_header_record_label(state: MeetingMenuState, w_pt: f32) -> str {
+/// `room` is what the header has left for the button and the recording's length beside it.
+priv fn meeting_header_record_label(state: MeetingMenuState, room: f32) -> str {
+    let long = "Stop & transcribe"
     match state {
-        MeetingMenuState.Recording { stopping, .. } => if stopping { "" } else if w_pt < 760.0 { "Stop" } else { "Stop & transcribe" }
+        MeetingMenuState.Recording { stopping, .. } => if stopping { "" } else if room < push_button_w("", long) + 64.0 { "Stop" } else { long }
         MeetingMenuState.Idle => "Record"
         _ => ""
     }
 }
 
 priv fn meeting_header_record_rect(st: HistoryUiState, _now_ms: i64) -> ui.Rect {
-    let lbl = meeting_header_record_label(st.meetings.menu_state, st.width)
-    let right = meeting_pane_x(st.width) + meeting_pane_w(st.width)
+    let right = min_f32(meeting_pane_x(st.width) + meeting_pane_w(st.width), header_right(st))
+    let tabs = meeting_header_settings_rect(st)
+    let lbl = meeting_header_record_label(st.meetings.menu_state, right - tabs.x - tabs.w)
     let top = MEETING_HDR_CY - MEETING_HDR_CTRL_H * 0.5
     if lbl.len() == 0 { return ui.Rect.new(right, top, 0.0, 0.0) }
     let bw = push_button_w("", lbl)
@@ -424,7 +427,7 @@ priv fn draw_meetings_search(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
 
 priv fn draw_meetings_header_action(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, now_ms: i64, left_limit: f32, full: ui.Rect, pal: Palette) {
     let rec_r = meeting_header_record_rect(st, now_ms)
-    let right = meeting_pane_x(st.width) + meeting_pane_w(st.width)
+    let right = rec_r.x + rec_r.w
     match st.meetings.menu_state {
         MeetingMenuState.Recording { started_at_ms, stopping, .. } => {
             if stopping {

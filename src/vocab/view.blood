@@ -78,11 +78,10 @@ priv fn vocab_mode_labels() -> Vec<str> {
 }
 
 /// Terms | Replacements switch beside the page title. It stays put in every mode, and
-/// stops at the column's right edge when the window is narrow.
-priv fn vocab_mode_rect(w_pt: f32) -> ui.Rect {
+/// stops where the header's controls end when the window is narrow.
+priv fn vocab_mode_rect(st: HistoryUiState) -> ui.Rect {
     let w = segmented_w(vocab_mode_labels())
-    let right = pane_content_x(w_pt) + pane_content_w(w_pt)
-    ui.Rect.new(min_f32(pane_header_tabs_x(pane_content_x(w_pt), WindowTab.Vocabulary), right - w), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
+    ui.Rect.new(min_f32(pane_header_tabs_x(pane_content_x(st.width), WindowTab.Vocabulary), header_right(st) - w), DS_HEADER_CY - DS_SEG_H * 0.5, w, DS_SEG_H)
 }
 
 /// Unscrolled bottom of the Vocabulary page (scroll range).
@@ -103,7 +102,7 @@ priv fn vocab_trash_rect(row: ui.Rect) -> ui.Rect {
 }
 
 priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
-    if segment_at(slop(vocab_mode_rect(st.width), 2.0), vocab_mode_labels(), x, y) is .Some(mi) {
+    if segment_at(slop(vocab_mode_rect(st), 2.0), vocab_mode_labels(), x, y) is .Some(mi) {
         return .SetVocabMode { mode: if mi == 0 { .Terms } else { .Replacements } }
     }
     let lay = vocab_layout(st)
@@ -240,7 +239,7 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
 }
 
 priv fn draw_vocab_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
-    let vm_r = vocab_mode_rect(st.width)
+    let vm_r = vocab_mode_rect(st)
     draw_pane_header_bounded(mut fb, mut tb, st.width, pane_content_x(st.width), vm_r.x, full, WindowTab.Vocabulary, pal)
     let v_idx: f32 = if st.vocab_mode is .Terms { 0.0 } else { 1.0 }
     let v_hov: Option<u64> = if st.pointer.on(vm_r) is .Idle { .None } else { segment_at(vm_r, vocab_mode_labels(), st.pointer.hover_x, st.pointer.hover_y) }

@@ -28,7 +28,7 @@ priv fn companion_live_resize(target_host: u64, ev: ui.engine.HostEvent, raw: u6
     defer std.hot.box_put<CompanionResizeState>(raw, move ctx)
     let handle = ctx.sh.host_handle()
     if handle == 0u64 || target_host != handle { return 0u64 }
-    companion_apply_resize(mut ctx.st, ctx.snap, ev.a, ev.b)
+    if chrome_event(ctx.st, ev) is .Some(seen) { companion_apply_resize(mut ctx.st, ctx.snap, seen.a, seen.b) }
     if ctx.st.tab is .Meetings { sync_meeting_detail_turns_for(mut ctx.st.meetings, meeting_detail_visible(ctx.st)) }
     ctx.st.layout_fields(handle)
     // Skip CoreText binary search across 64 History rows during live drag; build_companion_frame

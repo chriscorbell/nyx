@@ -116,22 +116,30 @@ priv fn OnboardingState.backs(s: OnboardingState, page: OnbPage) -> bool {
     s.listed && (page is .Demo || page is .Writing || page is .Microphone || page is .Waiting || page is .Sketch)
 }
 
-/// Top row `y` in unscaled guide space: on Windows, stays at `40 pt` in window coordinates (below
-/// the 36 pt HTCAPTION drag band and 32 pt Fluent caption buttons) even when the guide scales down.
+/// How far from a side of the window the top row starts, past any window buttons there. Those keep
+/// their size when the guide is scaled down.
 @budget(max_heap_allocs: 0)
-priv fn onb_top_row_y(st: HistoryUiState) -> f32 {
-    if !std.os.windows() { return TOP_ROW_Y }
-    let k = hex_dsp.f32_max(onb_scale(st.width, st.height), 0.1)
-    (DS_WIN_TITLEBAR_H + 4.0) / k
+priv fn onb_top_row_inset(st: HistoryUiState, side: [ChromeButton; 3]) -> f32 {
+    let taken = st.chrome.side_w(side)
+    if taken == 0.0 { return 20.0 }
+    (taken + CHROME_CLEAR) / hex_dsp.f32_max(onb_scale(st.width, st.height), 0.1)
+}
+
+/// How far down buttons `h` tall in the top row start: level with the window's buttons, if Nyx draws
+/// those.
+@budget(max_heap_allocs: 0)
+priv fn onb_top_row_y(st: HistoryUiState, h: f32) -> f32 {
+    if st.chrome.look is .None { return TOP_ROW_Y }
+    DS_HEADER_CY / hex_dsp.f32_max(onb_scale(st.width, st.height), 0.1) - h * 0.5
 }
 
 /// Back and Skip, along the top. The demo hands its top Skip over to its own `Skip →` once
 /// that is offered, and the practice hides Skip once the finished score card is up.
 priv fn onb_chrome(st: HistoryUiState, v: OnbCanvas, f: OnbFacts, page: OnbPage) -> Vec<OnbSpot> {
     let out: Vec<OnbSpot> = []
-    let back_x = if std.os.macos() { BACK_X } else { 20.0 }
-    let top_y = onb_top_row_y(st)
-    if st.onboarding.backs(page) { out.push(onb_button_spot(.Back, back_x, top_y, "Back", OnbButtonSpec { kind: .Plain })) }
+    let back_x = if std.os.macos() { BACK_X } else { onb_top_row_inset(st, st.chrome.left) }
+    let plain = OnbButtonSpec { kind: .Plain }
+    if st.onboarding.backs(page) { out.push(onb_button_spot(.Back, back_x, onb_top_row_y(st, plain.h), "Back", plain)) }
     let show_skip = (page is .Game && !onb_game_score_up(st.onboarding.stage.game, v.now))
         || (page is .Demo && onb_demo_skip(st, v, f).1 < 0.0)
     if show_skip { out.push(onb_top_skip(st, v)) }
@@ -141,7 +149,7 @@ priv fn onb_chrome(st: HistoryUiState, v: OnbCanvas, f: OnbFacts, page: OnbPage)
 /// The quiet Skip in the top-right corner.
 priv fn onb_top_skip(st: HistoryUiState, v: OnbCanvas) -> OnbSpot {
     let quiet = OnbButtonSpec { kind: .Quiet }
-    onb_button_spot(.Skip, v.w - 20.0 - quiet.width("Skip"), onb_top_row_y(st), "Skip", quiet)
+    onb_button_spot(.Skip, v.w - onb_top_row_inset(st, st.chrome.right) - quiet.width("Skip"), onb_top_row_y(st, quiet.h), "Skip", quiet)
 }
 
 /// The demo's own way on, and how long it has been offered; below zero is not yet.
@@ -187,6 +195,18 @@ priv fn onboarding_click(st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32)
         if rect_contains(slop(s.rect, 2.0), x / k, y / k) { return .Onboarding { act: s.act.clone() } }
     }
     .None
+}
+
+/// The guide's buttons that lie in the title bar.
+priv fn onboarding_header_rects(st: HistoryUiState, snap: SettingsSnap) -> Vec<ui.Rect> {
+    let k = onb_scale(st.width, st.height)
+    let v = onb_canvas(st, OnbPaint { c: OnbColors.of(false), clip: 0, band: 0, fonts: false, photo: ui.ImageId.none() })
+    let out: Vec<ui.Rect> = []
+    for s in onb_spots(st, snap, v) {
+        let r = slop(s.rect, 2.0)
+        if r.y * k < DS_HEADER_BAR_H { out.push(ui.Rect.new(r.x * k, r.y * k, r.w * k, r.h * k)) }
+    }
+    out
 }
 
 /// What Return and Escape do on the page on show.

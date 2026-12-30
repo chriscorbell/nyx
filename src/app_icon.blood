@@ -76,7 +76,7 @@ priv fn draw_theme_choice(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
 }
 
 priv fn appearance_click(st: HistoryUiState, pm: AppearancePillMode, x: f32, y: f32) -> HistoryUiAction {
-    if rect_contains(scope_preview_button_rect(st.width), x, y) { return .PreviewHud }
+    if rect_contains(scope_preview_button_rect(st), x, y) { return .PreviewHud }
     if !rect_contains(page_clip(st.width, st.height), x, y) { return .None }
     let labels = theme_labels()
     if segment_at(row_segmented_rect(theme_row(st, pm), labels), labels, x, y) is .Some(i) {
@@ -95,7 +95,7 @@ priv fn appearance_key(key: i32) -> HistoryUiAction {
 priv fn draw_appearance_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, snap: SettingsSnap, anim: CompanionAnim, preview_scope: DotScope, full: ui.Rect, pal: Palette) {
     draw_pane_header(mut fb, mut tb, st.width, full, .AppIcon, pal)
     let (btn_sym, btn_label) = if snap.preview_active { ("stop.fill", "Stop") } else { ("play.fill", "Preview") }
-    let pb = scope_preview_button_rect(st.width)
+    let pb = scope_preview_button_rect(st)
     draw_push_button(mut fb, mut tb, pb, full, btn_sym, btn_label, ButtonTone.Plain, st.pointer.on(pb), pal)
     let clip = page_clip(st.width, st.height)
     let pm = appearance_pill_mode(snap)

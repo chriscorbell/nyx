@@ -536,6 +536,7 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
     needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost }
 {
     poll_companion_shader(mut app.history, app.companion)
+    if host_frame_changed(mut app.history.chrome) { app.history.dirty = true }
     let live_scope = appearance_scope_visible(app.history, app.settings.hud_visible, app.settings.live_preview)
     if live_scope {
         // The always-warm mic drives the stage and every style preview from the user's real voice (demo without a mic).
@@ -604,6 +605,7 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
         app.history.sync_fields(mut app.companion)
         build_companion_frame(mut app.companion.core.fb, mut st.hist_tb, app.history, fsnap, st.preview_scope, app.settings.model_label, epoch_now)
         let shown_us = app.companion.flush(st.hist_tb.view_of(), ui.engine.FrameKind.Paint, live_scope || st.anim_live)
+        if !(app.history.chrome.look is .None) { host_frame_zones(chrome_zones(app.history, fsnap)) }
         st.settings_pace.painted(start_ns, host_now_ns())
         // A Linux desktop can turn a frame down. Without another try, an animation would stop halfway.
         st.hist_refused = if std.os.linux() && shown_us == 0 { st.hist_refused + 1 } else { 0 }

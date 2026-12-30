@@ -287,12 +287,12 @@ test "Appearance keeps Theme in its Window card, and Light and Dark share one ac
     provide { ui.WindowHost } {
         let _ = companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 50, b: 0, t_ns: 0 })
         assert st.tab is .AppIcon
-        let sr = sidebar_search_rect()
+        let sr = sidebar_search_rect(st)
         assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: ((sr.x + 12.0) * 16.0).to_i32(), b: ((sr.y + 12.0) * 16.0).to_i32(), t_ns: 0 }) == .FindOpened
         assert st.find.open && !st.pointer.mouse_down
         st.find.close()
         // Sidebar row boundary is half-open, matching Pointer.on hover.
-        assert sidebar_hit(60.0, DS_NAV_TOP + DS_NAV_ROW_H) == .Some(WindowTab.AppIcon)
+        assert sidebar_hit(st, 60.0, DS_NAV_TOP + DS_NAV_ROW_H) == .Some(WindowTab.AppIcon)
 
         let labels = theme_labels()
         assert labels == ["Dark", "Light", "System"]

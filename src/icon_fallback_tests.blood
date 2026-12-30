@@ -158,15 +158,10 @@ test "icon fallback: native mode preserves IconRun, clip slots reuse, off-clip c
 
     // Overlay promotion marks fallback quads, strokes, and triangles.
     fb.clear()
-    let q0 = fb.quads.len()
-    let r0 = fb.runs.len()
-    let i0 = fb.icons.len()
-    let m0 = fb.images.len()
-    let s0 = fb.strokes.len()
-    let t0 = fb.tris.len()
+    let mark = FrameMark.of(fb)
     push_symbol_for(mut fb, mut tb, rect, clip, "play.fill", 13.0, ICON_WEIGHT_MEDIUM, pal.label_primary, false)
     push_symbol_for(mut fb, mut tb, rect, clip, "magnifyingglass", 13.0, ICON_WEIGHT_MEDIUM, pal.label_primary, false)
-    promote_frame_overlay(mut fb, q0, r0, i0, m0, s0, t0)
+    mark.promote(mut fb)
     assert !fb.quads.is_empty() && !fb.strokes.is_empty() && !fb.tris.is_empty()
     for q in fb.quads { assert (q.flags & ui.engine.QUAD_OVERLAY) != 0u32 }
     for s in fb.strokes { assert (std.simd.u32x4.to_array(s.meta)[2] & ui.canvas.STROKE_OVERLAY) != 0u32 }

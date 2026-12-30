@@ -1,0 +1,51 @@
+/// The title bar and frame Nyx draws around its window where the system lets it.
+namespace hex
+
+/// How the next window can look: whose buttons it gets, in what order, and room for a shadow.
+priv fn host_frame_offered() -> WindowChrome needs { hex_host.StatusHost } {
+    let c = WindowChrome {}
+    let offers = hex_host.StatusHost.frame_act(hex_host.FRAME_OFFERED)
+    if (offers & hex_host.FRAME_OFFERS_BAR) == 0 { return c }
+    c.look = if std.os.windows() { .Windows } else { .Linux }
+    if (offers & hex_host.FRAME_OFFERS_MARGIN) != 0 { c.margin = CHROME_MARGIN }
+    let buf: Vec<u8> = Vec.filled(256, 0u8)
+    let n = hex_host.StatusHost.frame_buttons(mut buf)
+    c.arrange(hex_host.slice_to_str(buf, n))
+    c
+}
+
+/// Takes the frame of the window called `title`, before it's shown.
+priv fn host_frame_take(title: str, margin: f32) -> bool needs { hex_host.StatusHost } {
+    hex_host.StatusHost.frame_take(title, margin) != 0
+}
+
+priv fn host_frame_zones(zones: [f32]) needs { hex_host.StatusHost } {
+    let _ = hex_host.StatusHost.frame_zones(zones)
+}
+
+/// What became of the window since. True if it has to be drawn again.
+priv fn host_frame_changed(mut c: WindowChrome) -> bool needs { hex_host.StatusHost } {
+    if c.look is .None { return false }
+    let bits = hex_host.StatusHost.frame_act(hex_host.FRAME_STATE)
+    let was = c
+    c.maximized = (bits & hex_host.FRAME_IS_MAXIMIZED) != 0
+    c.fitted = (bits & hex_host.FRAME_IS_FITTED) != 0
+    if c.look is .Windows {
+        c.hot = host_frame_button((bits >> 8) & 3)
+        c.pressed = host_frame_button((bits >> 10) & 3)
+    }
+    c != was
+}
+
+@budget(max_heap_allocs: 0)
+priv fn host_frame_button(n: u64) -> ChromeButton {
+    match n { 1 => .Minimize, 2 => .Maximize, 3 => .Close, _ => .None }
+}
+
+priv fn host_frame_minimize() needs { hex_host.StatusHost } {
+    let _ = hex_host.StatusHost.frame_act(hex_host.FRAME_MINIMIZE)
+}
+
+priv fn host_frame_maximize() needs { hex_host.StatusHost } {
+    let _ = hex_host.StatusHost.frame_act(hex_host.FRAME_MAXIMIZE)
+}

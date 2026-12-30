@@ -73,6 +73,13 @@ uint64_t hex_mac_linux_screen_reading(uint64_t what);
 uint64_t hex_mac_linux_pill_hover(float hx, float hy, float hw, float hh, float end_w,
                                   uint64_t interactive, float *out_xy, uint64_t cap);
 float    hx_x11_scale(const char *resources);
+// A title bar of Nyx's own (frame_linux.c). Offered: 0 no, 1 without a margin, 3 with one.
+uint64_t hex_mac_linux_frame_offered(void);
+uint64_t hex_mac_linux_frame_take(const uint8_t *title, uint64_t len, float margin);
+uint64_t hex_mac_linux_frame_state(void);
+uint64_t hex_mac_linux_frame_button(uint64_t maximize);
+uint64_t hex_mac_linux_frame_zones(const float *z, uint64_t n);
+uint64_t hex_mac_linux_frame_settings(uint8_t *out, uint64_t cap);
 
 // Pure hotkey helpers exposed for unit tests.
 // Matches mac/hotkey_mac.m: emit MiddleDrag (1) once when dx^2 + dy^2 >= 16 while held.

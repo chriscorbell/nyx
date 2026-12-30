@@ -72,6 +72,7 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 | Asks to press keys | Once | Once, and says so at every start | Never |
 | Shows the pill through | X11 (Xwayland), and not at all without it | Layer shell | X11 |
 | Tray icon | Needs the AppIndicator extension, which Ubuntu has | Yes | Yes |
+| Title bar | Nyx's own | KDE's | Nyx's own |
 
 - **Shortcuts.** A Wayland app can't see keys pressed in other apps. The desktop's `GlobalShortcuts` portal watches Nyx's
   for it (`libs/hex_host/linux/shortcuts_linux.c`, `src/hotkey/desktop.blood`). The user can change the keys later in the
@@ -102,10 +103,24 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
   keyboard there. Nyx's windows use X11 on GNOME (`libs/hex_host/linux/windows_linux.c`). `NYX_WAYLAND_DISPLAY` keeps the
   name of the Wayland display for everything else. When X11 doesn't answer there, Nyx leaves the pill out: it would take
   the keyboard, and the text would be pasted into it.
+- **The title bar.** The page header is the title bar: it holds the window's buttons and moves the window
+  (`src/companion/chrome.blood`). On X11, which includes GNOME, Nyx tells the desktop to leave its own title bar off and
+  draws the round corners and the shadow in a see-through margin around the window. Only the client that got a press may
+  ask the desktop to move or resize the window, and `pkg/ui` has the window's presses. So
+  `libs/hex_host/linux/frame_linux.c` lays invisible windows over the header and along the edges, with holes for the
+  header's controls. The buttons' order comes from the desktop. A native Wayland window can't hand its frame over without a
+  change in `pkg/ui`, so KDE's title bar stays, and so does that of an X11 desktop without `_NET_WM_MOVERESIZE`.
 - **Desktop entries.** The portals only listen to an app with a desktop entry. `scripts/install.sh` and the packages
   install the ones in `packaging/linux`, and Nyx adds its own when it finds none.
 - **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
   `com.canonical.dbusmenu` (`menu_linux.c`).
+
+## The title bar on Windows
+
+`pkg/ui` can already leave the title bar's buttons to the app. It moves the window, opens the snap layouts over the
+maximize button and acts on clicks, but only on buttons 32 points high. `libs/hex_host/windows/frame_win.c` makes them as
+high as the page header, tells Nyx which one the mouse is on, so it can draw them, and opens the window menu on a right
+click.
 
 ## Call sound on Windows
 
@@ -361,7 +376,7 @@ its answers with saved ones.
 - **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All four custom shaders are ported to WGSL (`shaders/{hex_hud,keycap,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`), and `src/icon_fallback.blood` draws geometric vector fallbacks for SF Symbols. On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `nyx` builds and renders cleanly in fallback mode (without custom HUD optics, 3D keycap bevels, or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all four WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
 - **Remaining 16 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 4 calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
 - **Not tried yet:** Bluetooth headsets, Sway and Hyprland, and AMD or NVIDIA cards.
-- **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super. On X11 the window has no icon of its own in its title bar.
+- **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super.
 - **Live-window `ctl screenshot`:** upstream `pkg/ui/linux` (`f3fc22cb0b`) only allocates a readback `target_tex` for headless surfaces (`pkg/ui/linux/wgpu_linux.c:448-468`), and `ui_gpu_save_png` (`:1899-1900`) / `ui_gpu_read_pixels` (`:1879-1880`) return false/`0` when `!g->headless` (and `UI_PRESENT_OFFSCREEN` returns `ENOSYS` on windowed surfaces at `pkg/ui/linux/shell_linux.c:1636-1642`). `--headless-render` and `--headless-daemon` `ctl screenshot` work; live Wayland/X11 window screenshots need upstream `pkg/ui/linux` readback support.
 - **AT-SPI context & wake hook:** names from the window being typed in, caret prefix and fixes after a paste through AT-SPI, which [call windows](#names-in-calls) already use (it could also tell which app has the keyboard on GNOME), adding `dbus-1` include paths (`-I/usr/include/dbus-1.0` and multiarch `dbus-1.0/include`) in upstream `pkg/ui/package.blood` so `<dbus/dbus.h>` is detected, and exporting `blood_linux_wake_ui` in upstream `pkg/ui` for instant cross-thread wakeups.
 - **Calendar:** doesn't work on Linux yet.

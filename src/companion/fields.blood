@@ -19,8 +19,8 @@ priv fn vocab_viewport(r: ui.Rect) -> ui.Rect {
     ui.Rect.new(r.x + DS_SPACE_3, text_top(r.y, r.h, DS_FONT_CONTROL), r.w - DS_SPACE_3 * 2.0, DS_FONT_CONTROL * DS_LINE)
 }
 
-priv fn search_viewport(w: f32) -> ui.Rect {
-    let r = history_search_rect(w)
+priv fn search_viewport(st: HistoryUiState) -> ui.Rect {
+    let r = history_search_rect(st)
     ui.Rect.new(r.x + DS_SEARCH_TEXT_X, text_top(r.y, r.h, DS_FONT_CONTROL), r.w - DS_SEARCH_TEXT_X - DS_ICON_HIT, DS_FONT_CONTROL * DS_LINE)
 }
 
@@ -130,11 +130,11 @@ pub fn HistoryUiState.field_pointer(mut st: HistoryUiState, ev: ui.engine.HostEv
         handled = if st.modes.focus_right { st.modes.right.pointer_event(vocab_viewport(lay.right), ev) } else { st.modes.left.pointer_event(vocab_viewport(lay.left), ev) }
     } else if st.tab is .History {
         if down {
-            let inside = rect_contains(history_search_rect(st.width), x, y)
+            let inside = rect_contains(history_search_rect(st), x, y)
             st.focus_search(inside)
-            if !inside || (st.query.value.len() > 0 && rect_contains(history_search_clear_rect(st.width), x, y)) { return false }
+            if !inside || (st.query.value.len() > 0 && rect_contains(history_search_clear_rect(st), x, y)) { return false }
         }
-        handled = st.query.pointer_event(search_viewport(st.width), ev)
+        handled = st.query.pointer_event(search_viewport(st), ev)
     } else if meetings_rename_active(st) {
         let fr = meeting_rename_field_rect(st)
         if down && !rect_contains(fr, x, y) { return false }
@@ -242,7 +242,7 @@ pub fn HistoryUiState.layout_fields(mut st: HistoryUiState, host: u64) needs { u
         st.modes.left.layout(host, font, vocab_viewport(lay.left).w)
         st.modes.right.layout(host, font, vocab_viewport(lay.right).w)
     } else if st.tab is .History {
-        st.query.layout(host, font, search_viewport(st.width).w)
+        st.query.layout(host, font, search_viewport(st).w)
     } else if meetings_rename_active(st) {
         st.meetings.title_field.layout(host, font, vocab_viewport(meeting_rename_field_rect(st)).w)
     } else if meetings_search_available(st) {
@@ -290,8 +290,8 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
             st.modes.right.describe(mut sh, AX_MODE_RIGHT, "Apps or hosts", lay.right, fr)
         }
     } else if st.tab is .History {
-        if st.editing() { ime = st.query.ime_cursor(search_viewport(st.width)) }
-        if ax { st.query.describe(mut sh, AX_SEARCH, "Search history", history_search_rect(st.width), st.editing()) }
+        if st.editing() { ime = st.query.ime_cursor(search_viewport(st)) }
+        if ax { st.query.describe(mut sh, AX_SEARCH, "Search history", history_search_rect(st), st.editing()) }
     } else if meetings_rename_active(st) {
         let fr = meeting_rename_field_rect(st)
         if st.editing() { ime = st.meetings.title_field.ime_cursor(vocab_viewport(fr)) }
@@ -331,5 +331,7 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
         let _ = sh.set_ime_cursor(ui.ImeCursor.inactive())
     }
     st.ime_target = next
+    ime.x += st.chrome.margin
+    ime.y += st.chrome.margin
     let _ = sh.set_ime_cursor(ime)
 }

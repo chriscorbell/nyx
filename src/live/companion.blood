@@ -8,7 +8,7 @@ priv fn dispatch_companion_events(mut sh: ui.Window, mut st: HistoryUiState, sna
     let action = HistoryUiAction.None
     if st.tab is .Meetings && n > 0 { sync_meeting_detail_turns_for(mut st.meetings, meeting_detail_visible(st)) }
     for i in 0..n {
-        let ev = evs[i]
+        let .Some(ev) = chrome_event(st, evs[i]) else { continue }
         if action is .QueryChanged && (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_KEY) {
             refresh_filter(mut st, mut db)
             action = .None
@@ -330,9 +330,49 @@ priv fn fit_companion_to_display(mut app: LiveRuntime) needs { ui.WindowHost } {
     let vis = std.simd.f32x4.to_array(dm.visible)
     let (w, h) = window_size_that_fits((app.history.width, app.history.height), (vis[2], vis[3]))
     if w == app.history.width && h == app.history.height { return }
+    resize_companion(mut app, (w, h))
+}
+
+/// Gives the window a new size, not counting the margin around it.
+priv fn resize_companion(mut app: LiveRuntime, size: (f32, f32)) needs { ui.WindowHost } {
+    let (w, h) = size
+    let around = app.history.chrome.margin * 2.0
     app.history.width = w
     app.history.height = h
-    app.companion.set_logical_size(w.to_u32(), h.to_u32())
+    app.companion.set_logical_size((w + around).to_u32(), (h + around).to_u32())
+}
+
+/// Opens the window with Nyx's own title bar where the system allows that, and the system's otherwise.
+priv fn open_companion_surface(mut app: LiveRuntime, title: str, theme: ui.tokens.Theme) needs { ui.WindowHost, hex_host.StatusHost } {
+    app.history.chrome = host_frame_offered()
+    if app.history.chrome.look is .Linux {
+        // Of the windows pkg/ui opens on Linux, only panels can be see-through.
+        let around = app.history.chrome.margin * 2.0
+        app.companion = ui.Window.open(
+            app.history.width + around,
+            app.history.height + around,
+            title,
+            theme,
+            ui.SurfaceMode.FloatingPanel { start_hidden: true, focus: ui.PanelFocus.Activating, min_w_pt: DS_WINDOW_MIN_W + around, min_h_pt: DS_WINDOW_MIN_H + around },
+        )
+        if app.companion.is_open() && host_frame_take(title, app.history.chrome.margin) {
+            fit_companion_to_display(mut app)
+            app.companion.set_visible(true)
+            return
+        }
+        app.companion.close()
+        app.history.chrome = WindowChrome {}
+    }
+    app.companion = ui.Window.open(
+        app.history.width,
+        app.history.height,
+        title,
+        theme,
+        ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: DS_WINDOW_MIN_W, min_h_pt: DS_WINDOW_MIN_H },
+    )
+    if !app.companion.is_open() { return }
+    if app.history.chrome.look is .Windows && !host_frame_take(title, 0.0) { app.history.chrome = WindowChrome {} }
+    if std.os.linux() { fit_companion_to_display(mut app) }
 }
 
 priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsqlite.Database) needs { ui.WindowHost, hex_host.StatusHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Fs, std.sys.Stdio } {
@@ -348,17 +388,10 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
     // Switch to Regular before opening or raising so AppKit activates and focuses the window.
     set_live_dock_icon_visible(mut app, true)
     if !app.history_open {
-        app.companion = ui.Window.open(
-            app.history.width,
-            app.history.height,
-            win_title,
-            theme,
-            ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: DS_WINDOW_MIN_W, min_h_pt: DS_WINDOW_MIN_H },
-        )
+        open_companion_surface(mut app, win_title, theme)
         app.history_open = app.companion.is_open()
         app.companion.core.sidebar_w = 0.0
         if app.history_open {
-            if std.os.linux() { fit_companion_to_display(mut app) }
             app.history.companion_shader_ready = false
             app.history.companion_shader_pending = load_companion_shader(mut app.companion, host_bundle_resources_dir() ?? "")
             load_app_mark(mut app.history, mut app.companion)
