@@ -24,7 +24,7 @@ bool blood_has_sme2(void) {
     static dispatch_once_t once;
     static bool supported = false;
     dispatch_once(&once, ^{
-        const char *dis = getenv("NYX_NO_SME2");
+        const char *dis = getenv("ORPHIC_NO_SME2");
         if (dis && strcmp(dis, "1") == 0) return;
         int v = 0;
         size_t sz = sizeof(v);

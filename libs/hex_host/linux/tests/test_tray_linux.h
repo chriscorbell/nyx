@@ -1,5 +1,5 @@
 // Included exclusively by test_linux_host.c.
-// The tray icon and its menu over a caller-supplied private `dbus-daemon --session` (NYX_TEST_SNI_DBUS=1).
+// The tray icon and its menu over a caller-supplied private `dbus-daemon --session` (ORPHIC_TEST_SNI_DBUS=1).
 #ifndef HEX_TEST_TRAY_LINUX_H
 #define HEX_TEST_TRAY_LINUX_H
 
@@ -30,7 +30,7 @@ static void check_tray_menu(uint64_t tray, const char *dest) {
     static const char spec[] =
         "H\tReady\nS\nI\t1\t0\t1\t\t\tStart Dictation\thold Right_Alt\n"
         "B\tMicrophone\nI\t301\t1\t1\t\t\tDesk_mic\nI\t302\t0\t1\t\t\tHeadset\nE\n"
-        "I\t5\t0\t0\tv\tos\tPaste Last Dictation\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
+        "I\t5\t0\t0\tv\tos\tPaste Last Dictation\nI\t4\t0\t1\tq\tc\tQuit Orphic\n";
     char buf[16384];
     assert(hex_mac_status_set_menu(tray, (const uint8_t *)spec, sizeof(spec) - 1) == 1u);
     assert(menu_dbus_call(dest, "GetLayout", "int32:0", "int32:-1", "array:string:", buf, sizeof(buf)));
@@ -40,7 +40,7 @@ static void check_tray_menu(uint64_t tray, const char *dest) {
     assert(menu_dbus_call(dest, "GetLayout", "int32:0", "int32:1", "array:string:", buf, sizeof(buf)));
     assert(strstr(buf, "\"Microphone\"") && !strstr(buf, "\"Headset\""));
     assert(menu_dbus_call(dest, "GetGroupProperties", "array:int32:302", "array:string:", NULL, buf, sizeof(buf)));
-    assert(strstr(buf, "\"Headset\"") && !strstr(buf, "\"Quit Nyx\""));
+    assert(strstr(buf, "\"Headset\"") && !strstr(buf, "\"Quit Orphic\""));
 
     assert(hex_mac_status_poll(tray) == 0);
     assert(menu_dbus_call(dest, "Event", "int32:302", "string:hovered", "variant:int32:0", buf, sizeof(buf)));
@@ -83,24 +83,24 @@ static void check_menu_ids(uint64_t tray, const char *dest) {
 }
 
 static void test_sni_mode_mapping_and_dbus(void) {
-    assert(strcmp(hx_sni_mode_icon(0), "nyx-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(1), "nyx-active-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(2), "nyx-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(0), "orphic-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(1), "orphic-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(2), "orphic-symbolic") == 0);
     assert(strcmp(hx_sni_mode_icon(3), "dialog-error-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(4), "nyx-active-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(4), "orphic-active-symbolic") == 0);
     assert(strcmp(hx_sni_mode_icon(5), "call-start-symbolic") == 0);
-    assert(strcmp(hx_sni_mode_icon(99), "nyx-symbolic") == 0);
+    assert(strcmp(hx_sni_mode_icon(99), "orphic-symbolic") == 0);
 
-    assert(strcmp(hx_sni_mode_title(0), "Nyx") == 0);
-    assert(strcmp(hx_sni_mode_title(1), "Nyx (Listening)") == 0);
-    assert(strcmp(hx_sni_mode_title(2), "Nyx (Processing)") == 0);
-    assert(strcmp(hx_sni_mode_title(3), "Nyx (Error)") == 0);
-    assert(strcmp(hx_sni_mode_title(4), "Nyx (Recording)") == 0);
-    assert(strcmp(hx_sni_mode_title(5), "Nyx (Call Detected)") == 0);
-    assert(strcmp(hx_sni_mode_title(99), "Nyx") == 0);
+    assert(strcmp(hx_sni_mode_title(0), "Orphic") == 0);
+    assert(strcmp(hx_sni_mode_title(1), "Orphic (Listening)") == 0);
+    assert(strcmp(hx_sni_mode_title(2), "Orphic (Processing)") == 0);
+    assert(strcmp(hx_sni_mode_title(3), "Orphic (Error)") == 0);
+    assert(strcmp(hx_sni_mode_title(4), "Orphic (Recording)") == 0);
+    assert(strcmp(hx_sni_mode_title(5), "Orphic (Call Detected)") == 0);
+    assert(strcmp(hx_sni_mode_title(99), "Orphic") == 0);
 
     // Optional live smoke test against a caller-supplied private dbus-daemon --session.
-    const char *run_dbus = getenv("NYX_TEST_SNI_DBUS");
+    const char *run_dbus = getenv("ORPHIC_TEST_SNI_DBUS");
     if (!run_dbus || strcmp(run_dbus, "1") != 0) return;
     assert(getenv("DBUS_SESSION_BUS_ADDRESS") != NULL);
 
@@ -148,7 +148,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(ready);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
                          "string:org.kde.StatusNotifierItem", "string:IconName", buf, sizeof(buf)));
-    assert(strstr(buf, "\"nyx-symbolic\"") != NULL);
+    assert(strstr(buf, "\"orphic-symbolic\"") != NULL);
 
     int new_icon = 0, new_title = 0;
     // 0 -> 1 (Listening): both IconName and Title change.
@@ -165,7 +165,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(new_icon == 1 && new_title == 1);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.GetAll",
                          "string:org.kde.StatusNotifierItem", NULL, buf, sizeof(buf)));
-    assert(strstr(buf, "nyx-active-symbolic") != NULL && strstr(buf, "Nyx (Listening)") != NULL);
+    assert(strstr(buf, "orphic-active-symbolic") != NULL && strstr(buf, "Orphic (Listening)") != NULL);
     assert(strstr(buf, "IconThemePath") != NULL && strstr(buf, "/MenuBar") != NULL);
     check_tray_menu(tray, dest);
     add_match(obs, "type='signal',interface='com.canonical.dbusmenu',path='/MenuBar'", &err);
@@ -198,7 +198,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(new_icon == 1 && new_title == 2);
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
                          "string:org.kde.StatusNotifierItem", "string:Title", buf, sizeof(buf)));
-    assert(strstr(buf, "Nyx (Recording)") != NULL);
+    assert(strstr(buf, "Orphic (Recording)") != NULL);
 
     // 4 -> 0 (Idle): both IconName and Title change back.
     assert(hex_mac_status_set_mode(tray, 0u) == 1u);

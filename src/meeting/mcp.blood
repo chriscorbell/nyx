@@ -313,11 +313,11 @@ priv fn mmcp_query_notes(args: Option<std.json.Cursor>, root: str, tz_at: u64 ->
     let title = meeting_display_title(m.manifest)
     let out = "${m.manifest.id} \"${title}\" · ${format_meeting_date_iso_offset(m.manifest.created_at_ms, meeting_effective_tz_offset_with(m.manifest, tz_at))}\n"
     if m.manifest.notes is .None {
-        if m.in_progress { out.push("No notes yet: the meeting is still ${m.manifest.status.slug()}. Nyx writes them after the call.\n") }
+        if m.in_progress { out.push("No notes yet: the meeting is still ${m.manifest.status.slug()}. Orphic writes them after the call.\n") }
         else {
             out.push("There are no notes for this meeting.\n")
             if m.manifest.notes_error is .Some(er) { out.push("Last notes attempt failed: ${er}\n") }
-            out.push("This read-only server never writes notes: that happens in Nyx, on the meeting's page. Use get_transcript to read the meeting.\n")
+            out.push("This read-only server never writes notes: that happens in Orphic, on the meeting's page. Use get_transcript to read the meeting.\n")
         }
         return .Ok(out)
     }
@@ -338,7 +338,7 @@ priv fn mmcp_query_chapters(args: Option<std.json.Cursor>, root: str, now_ms: u6
     let out = "${m.manifest.id} \"${title}\" · ${format_meeting_date_iso_offset(m.manifest.created_at_ms, meeting_effective_tz_offset_with(m.manifest, tz_at))}\n"
     let chs = m.manifest.chapters
     if chs.len() == 0 {
-        if m.in_progress { out.push("No chapters yet: Nyx writes them with the notes, after the call.\n") } else { out.push("No chapters are stored for this meeting. This read-only reader never generates them; read the meeting with get_transcript.\n") }
+        if m.in_progress { out.push("No chapters yet: Orphic writes them with the notes, after the call.\n") } else { out.push("No chapters are stored for this meeting. This read-only reader never generates them; read the meeting with get_transcript.\n") }
         return .Ok(out)
     }
     out.push("${chs.len()} chapters:\n")
@@ -432,7 +432,7 @@ priv fn meeting_mcp_handle_line_tz(line: str, meetings_root: str, now_ms: u64, t
     if !has_id { return .None }
     if method == "initialize" {
         let proto = match mmcp_param_string(root, "protocolVersion") { .Some(v) => if v.len() > 0 { v } else { mmcp_DEFAULT_PROTOCOL.clone() }, .None => mmcp_DEFAULT_PROTOCOL.clone() }
-        let result = "{\"protocolVersion\":\"${json_escape_str(proto)}\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"nyx-meetings\",\"version\":\"0.1.0-blood\",\"title\":\"Nyx Meetings\"}}"
+        let result = "{\"protocolVersion\":\"${json_escape_str(proto)}\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"orphic-meetings\",\"version\":\"0.1.0-blood\",\"title\":\"Orphic Meetings\"}}"
         return .Some(mmcp_resp_ok(id_raw, result))
     }
     if method == "ping" { return .Some(mmcp_resp_ok(id_raw, "{}")) }

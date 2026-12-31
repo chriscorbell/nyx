@@ -415,7 +415,7 @@ int main(int argc, char **argv) {
     if (!scratch) {
         DWORD tl = GetTempPathA(MAX_PATH, tmp_dir);
         assert(tl > 0 && tl < MAX_PATH - 32);
-        strcat(tmp_dir, "nyx-test-uia-media");
+        strcat(tmp_dir, "orphic-test-uia-media");
         scratch = tmp_dir;
     }
     CreateDirectoryA(scratch, NULL);

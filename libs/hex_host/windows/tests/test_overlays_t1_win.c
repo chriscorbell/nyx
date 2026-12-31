@@ -125,7 +125,7 @@ static void test_glass_helpers(void) {
     HgGfx g = { 0 }; HgSurface s = { 0 };
     CHECK(hg_gfx_ensure(&g));
     CHECK(g.ui_font);
-    CHECK(hg_has_font(g.geist, L"Geist") && hg_has_font(g.geist, L"Nyx Icons"));
+    CHECK(hg_has_font(g.geist, L"Geist") && hg_has_font(g.geist, L"Orphic Icons"));
     CHECK(!hg_surf_ensure(&s, 0, 10) && !hg_surf_ensure(&s, 9000, 10));
     CHECK(hg_surf_ensure(&s, 120, 60));
     CHECK(hg_gfx_begin(&g, &s, 96.0f));
@@ -285,7 +285,7 @@ static void test_paste_picker_contract(void) {
 }
 
 static void test_handle_leaks(void) {
-    const char *tsv = "1\tHello world\tjust now\tHello world from Nyx\tToday\thello um world\tSlack\t1.8 s\t0\n";
+    const char *tsv = "1\tHello world\tjust now\tHello world from Orphic\tToday\thello um world\tSlack\t1.8 s\t0\n";
     // Warm up once so one-time D2D/DWrite/WNDCLASS caches settle.
     for (int w = 0; w < 2; w++) {
         CHECK(hex_mac_paste_picker_open((const uint8_t *)tsv, strlen(tsv), 0, 0) == 1);

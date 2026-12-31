@@ -31,7 +31,7 @@ pub struct SummaryRuntime {
 /// What the meetings page shows of it.
 @derive(Eq)
 pub struct SummaryUiState {
-    /// This copy of Nyx can write notes, in the language being transcribed.
+    /// This copy of Orphic can write notes, in the language being transcribed.
     priv can_write: bool = false
     priv has_model: bool = false
     /// This computer has room for the model.
@@ -85,8 +85,8 @@ priv fn summary_model_memory() -> str {
 }
 
 /// The model's file, or empty when it isn't on this computer.
-priv fn summary_model_path(nyx_home: str) -> str needs { std.sys.Fs } {
-    let path = polish_model_path(nyx_home, SUMMARY_MODEL_SLOT)
+priv fn summary_model_path(orphic_home: str) -> str needs { std.sys.Fs } {
+    let path = polish_model_path(orphic_home, SUMMARY_MODEL_SLOT)
     if meeting_file_exists(path) { path } else { "" }
 }
 
@@ -137,7 +137,7 @@ priv fn summary_after_call(mut app: LiveRuntime, dir: str) {
 priv fn apply_summary_act(mut app: LiveRuntime, act: SummaryAct, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
     match act {
         .Write { id } => {
-            app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+            app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
             if summary_can_write(app) && app.settings.polish.has(SUMMARY_MODEL_SLOT) { app.summary.add("${app.meetings.meetings_root}/${id}") }
         }
         .GetModel { id } => {
@@ -189,12 +189,12 @@ priv fn step_summary(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild
 priv fn summary_start(mut app: LiveRuntime, busy: bool) -> Option<std.sys.IoChild> needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
     if busy || app.summary.queue.len() == 0 { return .None }
     let dir = app.summary.queue.remove(0) ?? return .None
-    let model = summary_model_path(app.settings.nyx_home)
+    let model = summary_model_path(app.settings.orphic_home)
     if model.len() == 0 { return .None }
     let started = host_spawn_summary_helper(app.polish.exe_path, app.polish.server_path, SummaryJob { model, dir: dir.clone(), names: app.meetings.settings.speaker_names })
     if started is .Some {
         app.summary.dir = dir
-        std.sys.Stdio.eprintln("[nyx] summary started")
+        std.sys.Stdio.eprintln("[orphic] summary started")
     } else {
         summary_save_failure(dir, "the writing engine did not start")
         app.history.meetings.needs_refresh = true
@@ -226,20 +226,20 @@ priv fn summary_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild) -> bool need
 priv fn summary_finish(mut app: LiveRuntime, said: SummarySaid) needs { std.sys.Stdio, std.sys.Fs, hex_host.AsrHost } {
     let dir = app.summary.dir.clone()
     if said.error.len() > 0 {
-        std.sys.Stdio.eprintln("[nyx] summary failed (${said.error})")
+        std.sys.Stdio.eprintln("[orphic] summary failed (${said.error})")
         summary_save_failure(dir, said.error)
         return
     }
     // A line was deleted or a speaker renamed in the meantime, and the notes must not bring it back.
     if summary_load_lines(dir, app.meetings.settings.speaker_names) is .Ok(now) && summary_mark(now.view_of()) != said.read {
-        std.sys.Stdio.eprintln("[nyx] summary starts over, the transcript changed")
+        std.sys.Stdio.eprintln("[orphic] summary starts over, the transcript changed")
         app.summary.queue.push(dir)
         return
     }
     let offset = match read_meeting_manifest(dir) { .Ok(m) => meeting_tz_offset_secs(m), .Err(_) => 0 }
     match summary_save(dir, summary_from_said(said), app.meetings.settings.descriptive_filenames, offset) {
-        .Ok(_) => std.sys.Stdio.eprintln("[nyx] summary saved notes=${said.notes.len()} ms=${said.ms}")
-        .Err(why) => std.sys.Stdio.eprintln("[nyx] summary not saved (${why})")
+        .Ok(_) => std.sys.Stdio.eprintln("[orphic] summary saved notes=${said.notes.len()} ms=${said.ms}")
+        .Err(why) => std.sys.Stdio.eprintln("[orphic] summary not saved (${why})")
     }
 }
 

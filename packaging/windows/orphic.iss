@@ -1,9 +1,9 @@
 ; The Windows installer. scripts/windows-setup.sh compiles it with Inno Setup.
 ;
-; It installs for one person under %LOCALAPPDATA%\Programs\Nyx, so it never asks for an administrator. There is
-; one page with one button, and Nyx opens when it's done. Running a newer one updates Nyx in place.
-; `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /RELAUNCH=1` does that without a window and opens Nyx again afterward.
-; It changes nothing and exits with 8 while Nyx records a meeting. Nyx updates itself that way.
+; It installs for one person under %LOCALAPPDATA%\Programs\Orphic, so it never asks for an administrator. There is
+; one page with one button, and Orphic opens when it's done. Running a newer one updates Orphic in place.
+; `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /RELAUNCH=1` does that without a window and opens Orphic again afterward.
+; It changes nothing and exits with 8 while Orphic records a meeting. Orphic updates itself that way.
 
 #ifndef Version
   #error Pass /DVersion=0.2.0
@@ -14,22 +14,22 @@
 
 [Setup]
 AppId={{6E0B1C1E-6C6B-4C55-9C0A-0B7E2F4B7A51}
-AppName=Nyx
+AppName=Orphic
 AppVersion={#Version}
-AppVerName=Nyx {#Version}
-AppPublisher=Nyx contributors
-AppPublisherURL=https://github.com/chriscorbell/nyx
-AppSupportURL=https://github.com/chriscorbell/nyx/issues
-AppUpdatesURL=https://github.com/chriscorbell/nyx/releases
+AppVerName=Orphic {#Version}
+AppPublisher=Orphic contributors
+AppPublisherURL=https://github.com/chriscorbell/orphic
+AppSupportURL=https://github.com/chriscorbell/orphic/issues
+AppUpdatesURL=https://github.com/chriscorbell/orphic/releases
 VersionInfoVersion={#FileVersion}
 VersionInfoProductTextVersion={#Version}
-VersionInfoDescription=Nyx Setup
+VersionInfoDescription=Orphic Setup
 
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\Nyx
+DefaultDirName={autopf}\Orphic
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; nyx.exe asks for UTF-8 in its manifest, and Windows 10 1903 was the first to know that.
+; orphic.exe asks for UTF-8 in its manifest, and Windows 10 1903 was the first to know that.
 MinVersion=10.0.18362
 
 DisableDirPage=yes
@@ -38,9 +38,9 @@ DisableFinishedPage=yes
 WizardStyle=modern dynamic
 WizardSmallImageFile={#SourcePath}\..\..\resources\icons\ruby.png
 WizardSmallImageFileDynamicDark={#SourcePath}\..\..\resources\icons\ruby.png
-SetupIconFile={#SourcePath}\..\..\resources\windows\Nyx.ico
-UninstallDisplayIcon={app}\nyx.exe
-UninstallDisplayName=Nyx
+SetupIconFile={#SourcePath}\..\..\resources\windows\Orphic.ico
+UninstallDisplayIcon={app}\orphic.exe
+UninstallDisplayName=Orphic
 ; Windows remembers the icon of a program by its path. This makes it look again, so an update can change the icon.
 ChangesAssociations=yes
 
@@ -53,15 +53,15 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
 SetupLogging=yes
-; PrepareToInstall asks Nyx to quit and waits until it has. Windows' own way would close whatever uses these files
+; PrepareToInstall asks Orphic to quit and waits until it has. Windows' own way would close whatever uses these files
 ; without asking, and with it everything in the same console.
 CloseApplications=no
 
 [Messages]
-SetupWindowTitle=Nyx Setup
-ReadyLabel2b=Nyx types what you say into any app and takes notes on your calls.%n%nWhat you say never leaves this computer.
+SetupWindowTitle=Orphic Setup
+ReadyLabel2b=Orphic types what you say into any app and takes notes on your calls.%n%nWhat you say never leaves this computer.
 InstallingLabel=
-ConfirmUninstall=Remove Nyx from this computer?
+ConfirmUninstall=Remove Orphic from this computer?
 
 [InstallDelete]
 ; Nothing of the last version may be left for the new one to load.
@@ -74,14 +74,14 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs crea
 Source: "package"; DestDir: "{app}\resources"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Nyx"; Filename: "{app}\nyx.exe"; Comment: "Local voice dictation and meeting notes"
+Name: "{autoprograms}\Orphic"; Filename: "{app}\orphic.exe"; Comment: "Local voice dictation and meeting notes"
 
 [Run]
-Filename: "{app}\nyx.exe"; Flags: nowait; Check: ShouldOpen
+Filename: "{app}\orphic.exe"; Flags: nowait; Check: ShouldOpen
 
 [Code]
 const
-  // What `nyx --quit` exits with while a meeting is being recorded.
+  // What `orphic --quit` exits with while a meeting is being recorded.
   QuitMeeting = 3;
 
 var
@@ -107,40 +107,40 @@ begin
   end;
 end;
 
-// Nyx stops answering a moment before it has ended, and so does the writing model it started.
+// Orphic stops answering a moment before it has ended, and so does the writing model it started.
 function HasEnded(Folder: String): Boolean;
 var
   Turn: Integer;
 begin
   for Turn := 1 to 300 do begin
-    Result := not IsRunning(Folder + '\nyx.exe') and not IsRunning(Folder + '\nyx.com')
+    Result := not IsRunning(Folder + '\orphic.exe') and not IsRunning(Folder + '\orphic.com')
       and not IsRunning(Folder + '\polish\engine\llama-server.exe');
     if Result then Exit;
     Sleep(100);
   end;
 end;
 
-// Closes the installed Nyx. Returns what is in the way, or nothing.
-function CloseNyx(Folder: String): String;
+// Closes the installed Orphic. Returns what is in the way, or nothing.
+function CloseOrphic(Folder: String): String;
 var
   Code: Integer;
 begin
   Result := '';
-  if not FileExists(Folder + '\nyx.com') then Exit;
-  if not Exec(Folder + '\nyx.com', '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Exit;
+  if not FileExists(Folder + '\orphic.com') then Exit;
+  if not Exec(Folder + '\orphic.com', '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Exit;
   Closed := Code = 0;
   if Code = QuitMeeting then
-    Result := 'Nyx is recording a meeting. Stop the recording, then try again.'
+    Result := 'Orphic is recording a meeting. Stop the recording, then try again.'
   else if not Closed or not HasEnded(Folder) then
-    Result := 'Nyx is still running. Close it, then try again.';
+    Result := 'Orphic is still running. Close it, then try again.';
 end;
 
-function CloseNyxOrAsk(Folder: String; Silent: Boolean): String;
+function CloseOrphicOrAsk(Folder: String; Silent: Boolean): String;
 begin
-  Result := CloseNyx(Folder);
+  Result := CloseOrphic(Folder);
   while (Result <> '') and not Silent do begin
     if MsgBox(Result, mbError, MB_RETRYCANCEL) <> IDRETRY then Exit;
-    Result := CloseNyx(Folder);
+    Result := CloseOrphic(Folder);
   end;
 end;
 
@@ -170,7 +170,7 @@ begin
   Name.Parent := Head;
   Name.Font.Size := 18;
   Name.Font.Style := [fsBold];
-  Name.Caption := 'Nyx';
+  Name.Caption := 'Orphic';
   Name.Left := Middle - Name.Width div 2;
   Name.Top := Icon.Top + Icon.Height + ScaleY(12);
 
@@ -194,7 +194,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := CloseNyxOrAsk(ExpandConstant('{app}'), WizardSilent);
+  Result := CloseOrphicOrAsk(ExpandConstant('{app}'), WizardSilent);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -202,18 +202,18 @@ begin
   if CurStep = ssDone then Finished := True;
 end;
 
-// An update that failed after closing Nyx leaves the person with the Nyx they had.
+// An update that failed after closing Orphic leaves the person with the Orphic they had.
 procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
   if Closed and not Finished and (ExpandConstant('{param:RELAUNCH|0}') = '1') then
-    Exec(ExpandConstant('{app}\nyx.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+    Exec(ExpandConstant('{app}\orphic.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (CurPageID = wpReady) and FileExists(ExpandConstant('{app}\nyx.exe')) then
+  if (CurPageID = wpReady) and FileExists(ExpandConstant('{app}\orphic.exe')) then
     WizardForm.NextButton.Caption := '&Update';
 end;
 
@@ -222,10 +222,10 @@ procedure RemoveLoginItem;
 var
   Command: String;
 begin
-  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Nyx', Command)
-    and (Pos(Lowercase(ExpandConstant('{app}\nyx.exe')), Lowercase(Command)) > 0) then begin
-    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Nyx');
-    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'Nyx');
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Orphic', Command)
+    and (Pos(Lowercase(ExpandConstant('{app}\orphic.exe')), Lowercase(Command)) > 0) then begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Orphic');
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'Orphic');
   end;
 end;
 
@@ -233,11 +233,11 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
 begin
-  // The first step after "Remove Nyx?" was answered with yes.
-  if (CurUninstallStep = usAppMutexCheck) and (CloseNyxOrAsk(ExpandConstant('{app}'), UninstallSilent) <> '') then Abort;
+  // The first step after "Remove Orphic?" was answered with yes.
+  if (CurUninstallStep = usAppMutexCheck) and (CloseOrphicOrAsk(ExpandConstant('{app}'), UninstallSilent) <> '') then Abort;
   if CurUninstallStep = usUninstall then RemoveLoginItem;
   if (CurUninstallStep <> usPostUninstall) or UninstallSilent then Exit;
-  Data := ExpandConstant('{%USERPROFILE}\.nyx');
+  Data := ExpandConstant('{%USERPROFILE}\.orphic');
   if not DirExists(Data) then Exit;
   if TaskDialogMsgBox('Keep your transcripts and recordings?',
     'They are in ' + Data + ', together with your settings and the downloaded models, which can take several gigabytes. Deleting them can''t be undone.',

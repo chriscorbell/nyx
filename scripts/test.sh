@@ -109,7 +109,7 @@ done < <(
 )
 # Blood tests, lint and the native host suites don't depend on each other, so they run side by side.
 # Each part logs to its own file; the logs print in order once all of them finish.
-PART_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nyx-test.XXXXXX")"
+PART_DIR="$(mktemp -d "${TMPDIR:-/tmp}/orphic-test.XXXXXX")"
 
 # Blood 0.0.23 query-v2 tests the captured checkout directly (--store-branch is not accepted by test).
 blood_test() {
@@ -215,8 +215,8 @@ elif [ "$(uname -s)" = Linux ]; then
     -lm -ldl -lxcb -o "$LIN_TEST_DIR/test_portal_linux"
   if command -v dbus-run-session >/dev/null 2>&1; then
     # A private bus with a mock desktop on it: the tray, the shortcuts and the paste permission.
-    NYX_TEST_SNI_DBUS=1 dbus-run-session -- "$LIN_TEST_DIR/test_linux_host"
-    NYX_TEST_PORTAL_DBUS=1 dbus-run-session -- "$LIN_TEST_DIR/test_portal_linux"
+    ORPHIC_TEST_SNI_DBUS=1 dbus-run-session -- "$LIN_TEST_DIR/test_linux_host"
+    ORPHIC_TEST_PORTAL_DBUS=1 dbus-run-session -- "$LIN_TEST_DIR/test_portal_linux"
   else
     "$LIN_TEST_DIR/test_linux_host"
     "$LIN_TEST_DIR/test_portal_linux"

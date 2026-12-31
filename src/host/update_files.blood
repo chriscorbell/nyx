@@ -1,12 +1,12 @@
 /// Fetches, checks and installs updates on Windows and Linux. What fits and what counts as ours is
 /// decided in `src/update_package.blood`.
 ///
-/// Windows runs the new installer, which closes this Nyx and opens the new one. The Linux `.tar.gz` runs
+/// Windows runs the new installer, which closes this Orphic and opens the new one. The Linux `.tar.gz` runs
 /// its own `install.sh`. A Linux package goes to the system's package manager, which needs root: `pkexec`
-/// asks for the password and starts `nyx --internal-update-install`. That one believes nothing it's told.
+/// asks for the password and starts `orphic --internal-update-install`. That one believes nothing it's told.
 /// It copies the file to where only root can write and checks the signature on that copy.
 ///
-/// The helper process does everything but start the Windows installer. Helpers end together with the Nyx
+/// The helper process does everything but start the Windows installer. Helpers end together with the Orphic
 /// that started them on Windows, and so would anything they start.
 namespace hex
 
@@ -28,7 +28,7 @@ priv fn host_update_curl() -> str needs { std.sys.Env } {
 priv fn host_update_fetch(url: str, path: str, max_bytes: u64) -> bool needs { std.sys.Env, std.sys.Process } {
     let cmd = std.sys.command(host_update_curl())
     cmd.args = [
-        "--disable", "--silent", "--fail", "--user-agent", "nyx", "--connect-timeout", "30",
+        "--disable", "--silent", "--fail", "--user-agent", "orphic", "--connect-timeout", "30",
         "--speed-limit", "1024", "--speed-time", "60", "--max-filesize", "${max_bytes}", "--output", path.clone(),
     ]
     let more: Vec<str> = if url.starts_with("https://") {
@@ -40,7 +40,7 @@ priv fn host_update_fetch(url: str, path: str, max_bytes: u64) -> bool needs { s
     cmd.args.push("--")
     cmd.args.push(url.clone())
     cmd.timeout_ns = 3_600_000_000_000
-    // Windows opens a console for a program that shares even one stream with Nyx.
+    // Windows opens a console for a program that shares even one stream with Orphic.
     cmd.stderr = .Null
     host_update_run(cmd) == 0
 }
@@ -88,7 +88,7 @@ priv fn host_update_fresh_dir(dir: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.create_dir_mode(dir, 448)) is .Ok
 }
 
-/// Starts the Windows installer that the helper checked, and doesn't wait for it: it closes this Nyx first.
+/// Starts the Windows installer that the helper checked, and doesn't wait for it: it closes this Orphic first.
 priv fn host_update_run_setup(scratch: str) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command(path_join(path_join(scratch, UPDATE_NEW_DIR), update_file_name(.WindowsSetup)))
     cmd.args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"]
@@ -106,7 +106,7 @@ priv fn host_update_run_setup(scratch: str) -> bool needs { std.sys.Process } {
     }
 }
 
-/// Unpacks the download and lets it install itself over this copy. `install.sh` leaves the running Nyx
+/// Unpacks the download and lets it install itself over this copy. `install.sh` leaves the running Orphic
 /// alone, because it quits by itself when the new one is in place.
 priv fn host_update_run_tar(file: str, dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     let unpack = std.sys.command("tar")
@@ -140,13 +140,13 @@ priv fn host_update_ask_admin(o: UpdateOffer, file: str) -> Option<str> needs { 
     .Some(if code < 0 { "Needs pkexec to install" } else { "The system couldn't install it" })
 }
 
-/// `nyx --internal-update-install FILE TARGET VERSION SIZE SHA256 SIGNATURE`, as root.
+/// `orphic --internal-update-install FILE TARGET VERSION SIZE SHA256 SIGNATURE`, as root.
 priv fn cmd_update_install(args: [str]) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio }
 {
     if args.len() != 6 { return 2 }
     let here = update_look_here(UPDATE_SYSTEM_RESOURCES, update_read_small("${UPDATE_SYSTEM_RESOURCES}/VERSION")) ?? {
-        eprintln("nyx: this Nyx doesn't update itself")
+        eprintln("orphic: this Orphic doesn't update itself")
         return 2
     }
     let offer = UpdateOffer {
@@ -154,23 +154,23 @@ priv fn cmd_update_install(args: [str]) -> u8
         sha256: args[4].clone(), signature: args[5].clone(),
     }
     if !update_needs_admin(here.package) || offer.target != update_target(here.package, release.current_target()) {
-        eprintln("nyx: this update is for another kind of install")
+        eprintln("orphic: this update is for another kind of install")
         return 2
     }
     if !update_may_install(offer, here.public_key, here.version) {
-        eprintln("nyx: this isn't a newer version signed by Nyx")
+        eprintln("orphic: this isn't a newer version signed by Orphic")
         return 2
     }
     let name = std.sys.Random.bytes(12) ?? return 1
-    let dir = "/run/nyx-update-${std.text.to_hex(name)}"
+    let dir = "/run/orphic-update-${std.text.to_hex(name)}"
     if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err {
-        eprintln("nyx: installing an update takes root")
+        eprintln("orphic: installing an update takes root")
         return 1
     }
     defer { let _ = try std.sys.Fs.remove_tree(dir) }
     let file = "${dir}/${update_file_name(here.package)}"
     if !host_update_matches(offer, args[0], .Some(file.clone())) {
-        eprintln("nyx: the file isn't the one that was signed")
+        eprintln("orphic: the file isn't the one that was signed")
         return 1
     }
     let has_zypper = (try std.sys.Fs.exists("/usr/bin/zypper")) == .Ok(true)
@@ -183,7 +183,7 @@ priv fn cmd_update_install(args: [str]) -> u8
     cmd.timeout_ns = UPDATE_ADMIN_TIMEOUT_NS
     let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return 1 }
     if !out.timed_out && out.status is .Code { code: 0 } { return 0 }
-    eprintln("nyx: ${words[0]} could not install the update:\n${out.stdout}")
+    eprintln("orphic: ${words[0]} could not install the update:\n${out.stdout}")
     1
 }
 
@@ -198,7 +198,7 @@ priv fn cmd_update_files(is_stage: bool, args: [str]) -> u8
     }
     let bucket = parse_u64_opt(args[1]) ?? 100
     let here = update_look_here(args[2], args[0]) ?? {
-        write_upd_line("ERROR\tThis copy of Nyx doesn't update itself")
+        write_upd_line("ERROR\tThis copy of Orphic doesn't update itself")
         return 2
     }
     let base = release.parse_base_url(here.feed, true) ?? return 2

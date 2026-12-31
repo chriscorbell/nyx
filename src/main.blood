@@ -1,11 +1,11 @@
-/// Nyx CLI & daemon entry point:
-///   nyx [--hotkey option-auto|option|right-option|both-options|cmd-shift|fn]  Live menu-bar app + HUD
-///   nyx --transcribe-wav FILE [--stream] [--cpu]   Transcribe WAV via Parakeet Metal + DSP stats
-///   nyx --headless-render PNG [--showcase|--scope-options|--settings-view|--oscilloscope-view|--vocabulary-view|--icon-view|--history-view|--demo S --pointer X,Y|--scope S|--mode M --level L]
-///   nyx --headless-daemon --socket PATH            Zero-CUA offscreen Metal daemon
-///   nyx --history [QUERY] [--delete ID] [--db P]   Query/manage SQLite FTS5 dictation history
-///   nyx --setting KEY [VALUE] [--db P]             Read or update persisted setting
-///   nyx --version | --help
+/// Orphic CLI & daemon entry point:
+///   orphic [--hotkey option-auto|option|right-option|both-options|cmd-shift|fn]  Live menu-bar app + HUD
+///   orphic --transcribe-wav FILE [--stream] [--cpu]   Transcribe WAV via Parakeet Metal + DSP stats
+///   orphic --headless-render PNG [--showcase|--scope-options|--settings-view|--oscilloscope-view|--vocabulary-view|--icon-view|--history-view|--demo S --pointer X,Y|--scope S|--mode M --level L]
+///   orphic --headless-daemon --socket PATH            Zero-CUA offscreen Metal daemon
+///   orphic --history [QUERY] [--delete ID] [--db P]   Query/manage SQLite FTS5 dictation history
+///   orphic --setting KEY [VALUE] [--db P]             Read or update persisted setting
+///   orphic --version | --help
 namespace hex
 
 priv const HEX_VERSION: str = "0.1.0-blood"
@@ -18,34 +18,34 @@ priv fn env_or(key: str, fallback: str) -> str needs { std.sys.Env } {
 }
 
 priv fn default_model_path() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
-    let named = env_or("NYX_MODEL", "")
+    let named = env_or("ORPHIC_MODEL", "")
     if named.len() > 0 { named } else { find_in_model_dirs(model_dirs_env(), DEFAULT_MODEL_FILE) }
 }
 
 /// On Linux a package keeps the program in a `bin` folder and a build doesn't.
 priv fn is_linux_release_exe_path(exe_path: str) -> bool {
-    exe_path.ends_with("/bin/nyx") && !exe_path.contains("/.build/") && !exe_path.contains("/nyx-dev")
+    exe_path.ends_with("/bin/orphic") && !exe_path.contains("/.build/") && !exe_path.contains("/orphic-dev")
 }
 
 /// State directory for a run whose own executable is `exe_path`: an installed Release bundle
-/// (`/Applications/Nyx.app/Contents/MacOS/nyx`) keeps its SQLite history, recordings
-/// and `ctl.sock` in `~/.nyx`, while `Nyx Dev.app` and every CLI or test invocation
-/// stay isolated in `~/.nyx-dev`, so a Release install never collides with Dev. The rule
+/// (`/Applications/Orphic.app/Contents/MacOS/orphic`) keeps its SQLite history, recordings
+/// and `ctl.sock` in `~/.orphic`, while `Orphic Dev.app` and every CLI or test invocation
+/// stay isolated in `~/.orphic-dev`, so a Release install never collides with Dev. The rule
 /// matches the bundle directory rather than `/Applications`, so a Gatekeeper-translocated copy of
 /// the same Release build still lands there. Pure — no environment lookup and no filesystem, so
 /// the rule is testable with plain strings.
 ///
 /// On Windows, installed release binaries under `versions\<ver>\`, `Program Files`, or
-/// `AppData\Local\Programs\Nyx` map to `.nyx`; `.build` and dev-named
-/// paths stay in `.nyx-dev`. `NYX_CHANNEL=release|dev` overrides path detection.
+/// `AppData\Local\Programs\Orphic` map to `.orphic`; `.build` and dev-named
+/// paths stay in `.orphic-dev`. `ORPHIC_CHANNEL=release|dev` overrides path detection.
 priv fn is_windows_release_exe_path(exe_path: str) -> bool {
     let low = std.text.lower(exe_path.replace("\\", "/"))
-    if !low.ends_with("/nyx.exe") { return false }
-    if low.contains("/.build/") || low.contains("/nyx-dev") || low.contains("/nyx dev") { return false }
+    if !low.ends_with("/orphic.exe") { return false }
+    if low.contains("/.build/") || low.contains("/orphic-dev") || low.contains("/orphic dev") { return false }
     low.contains("/versions/")
-        || low.contains("/program files/nyx/")
-        || low.contains("/program files (x86)/nyx/")
-        || low.contains("/appdata/local/programs/nyx/")
+        || low.contains("/program files/orphic/")
+        || low.contains("/program files (x86)/orphic/")
+        || low.contains("/appdata/local/programs/orphic/")
 }
 
 priv fn default_home_dir_for_exe_channel(home: str, exe_path: str, channel: str) -> str {
@@ -55,10 +55,10 @@ priv fn default_home_dir_for_exe_channel(home: str, exe_path: str, channel: str)
     } else if ch == "dev" {
         false
     } else {
-        let is_mac_release = exe_path.contains("/Nyx.app/Contents/MacOS/")
+        let is_mac_release = exe_path.contains("/Orphic.app/Contents/MacOS/")
         is_mac_release || is_windows_release_exe_path(exe_path) || is_linux_release_exe_path(exe_path)
     }
-    let leaf = if is_release { ".nyx" } else { ".nyx-dev" }
+    let leaf = if is_release { ".orphic" } else { ".orphic-dev" }
     let flavor: std.path.PathFlavor = if home.contains("\\") {
         .Windows
     } else if home.starts_with("/") {
@@ -75,29 +75,29 @@ priv fn default_home_dir_for_exe(home: str, exe_path: str) -> str {
 
 /// User-facing app name for the running bundle.
 priv fn hex_bundle_display_name(bundle_id: str) -> str {
-    if bundle_id.ends_with(".dev") { "Nyx Dev" } else { "Nyx" }
+    if bundle_id.ends_with(".dev") { "Orphic Dev" } else { "Orphic" }
 }
 
 /// The running program's own path as the OS states it (`_NSGetExecutablePath` canonicalized on
 /// macOS), which is how a Release bundle launched through LaunchServices is told apart from
-/// `Nyx Dev.app` and from a bare CLI binary. An unreadable path answers `""`, keeping the
+/// `Orphic Dev.app` and from a bare CLI binary. An unreadable path answers `""`, keeping the
 /// Dev default rather than splitting state over a transient failure.
 priv fn exe_path() -> str needs { std.os.Libc } {
     std.os.self_path() ?? ""
 }
 
-/// Where this Nyx keeps its database, without touching the disk.
+/// Where this Orphic keeps its database, without touching the disk.
 priv fn find_db_path(explicit: Option<str>) -> Result<str, str> needs { std.sys.Env, std.os.Libc } {
     if explicit is .Some(p) {
         return .Ok(p.clone())
     }
-    let env_home = env_or("NYX_HOME", "")
+    let env_home = env_or("ORPHIC_HOME", "")
     if env_home.len() > 0 { return .Ok(path_join(env_home, "history.sqlite")) }
     let home = std.sys.home_dir() ?? ""
     if home.len() == 0 {
-        return .Err("home directory (HOME/USERPROFILE) and NYX_HOME are unset; pass --db PATH explicitly")
+        return .Err("home directory (HOME/USERPROFILE) and ORPHIC_HOME are unset; pass --db PATH explicitly")
     }
-    let dir = default_home_dir_for_exe_channel(home, exe_path(), env_or("NYX_CHANNEL", ""))
+    let dir = default_home_dir_for_exe_channel(home, exe_path(), env_or("ORPHIC_CHANNEL", ""))
     .Ok(path_join(dir, "history.sqlite"))
 }
 
@@ -419,7 +419,7 @@ pub fn run_main() -> u8
         return 0u8
     }
     if opts.show_version {
-        println("nyx ${host_app_version()}")
+        println("orphic ${host_app_version()}")
         return 0u8
     }
     if opts.run_updater_cli > 0 {
@@ -431,7 +431,7 @@ pub fn run_main() -> u8
     if opts.polish_engine.len() == 2 { return cmd_polish_engine(opts.polish_engine[0], opts.polish_engine[1]) }
     if opts.summary_engine.len() == 4 { return cmd_summary_engine(opts.summary_engine[0], opts.summary_engine[1], opts.summary_engine[2], opts.summary_engine[3] == "names") }
 
-    let model_pinned = opts.model_path is .Some || env_or("NYX_MODEL", "").len() > 0
+    let model_pinned = opts.model_path is .Some || env_or("ORPHIC_MODEL", "").len() > 0
     let model_path = match opts.model_path {
         .Some(mp) => mp
         .None => default_model_path()

@@ -296,9 +296,9 @@ priv fn linux_is_wayland() -> bool needs { std.sys.Env } {
     }
 }
 
-/// Nyx's windows go through X11 in this Wayland session (`linux/windows_linux.c`).
+/// Orphic's windows go through X11 in this Wayland session (`linux/windows_linux.c`).
 priv fn linux_windows_on_x11() -> bool needs { std.sys.Env } {
-    std.sys.Env.var_non_empty("NYX_WAYLAND_DISPLAY") is .Some
+    std.sys.Env.var_non_empty("ORPHIC_WAYLAND_DISPLAY") is .Some
 }
 
 priv fn linux_is_x11() -> bool needs { std.sys.Env } {
@@ -498,11 +498,11 @@ priv fn linux_spawn_detached(prog: str, args: [str]) -> bool
     if linux_has_cmd("setsid") {
         let sargs: Vec<str> = Vec.with_capacity<str>(args.len() + 6)
         sargs.push("-f")
-        // Nyx's own windows may go through X11; the app it opens should use Wayland as usual.
-        if std.sys.Env.var_non_empty("NYX_WAYLAND_DISPLAY") is .Some(wd) {
+        // Orphic's own windows may go through X11; the app it opens should use Wayland as usual.
+        if std.sys.Env.var_non_empty("ORPHIC_WAYLAND_DISPLAY") is .Some(wd) {
             sargs.push("env")
             sargs.push("-u")
-            sargs.push("NYX_WAYLAND_DISPLAY")
+            sargs.push("ORPHIC_WAYLAND_DISPLAY")
             sargs.push("WAYLAND_DISPLAY=${wd}")
         }
         sargs.push(prog.clone())

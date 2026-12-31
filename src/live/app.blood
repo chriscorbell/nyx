@@ -84,7 +84,7 @@ pub struct LiveHudState {
 
 priv struct LiveLaunchOptions {
     model_path: str
-    /// `--model` / `NYX_MODEL` pin the model; otherwise the companion's saved pick wins.
+    /// `--model` / `ORPHIC_MODEL` pin the model; otherwise the companion's saved pick wins.
     model_pinned: bool
     home_dir: str
     db_path: str
@@ -169,12 +169,12 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let resources = host_bundle_resources_dir() ?? ""
     let hud_shader_name = if std.os.windows() { "hex_hud.hlsl" } else if std.os.linux() { "hex_hud.wgsl" } else { "hex_hud.metal" }
     let shader_pending = load_hud_shader(mut hud, resources)
-    if !shader_pending { std.sys.Stdio.eprintln("[nyx] ${hud_shader_name}: failed to queue shader") }
+    if !shader_pending { std.sys.Stdio.eprintln("[orphic] ${hud_shader_name}: failed to queue shader") }
 
     let status = host_status_open()
     defer { host_status_close(status) }
 
-    if !no_model { adopt_shared_models(resolve_nyx_home(env_or("NYX_HOME", ""), db_path)) }
+    if !no_model { adopt_shared_models(resolve_orphic_home(env_or("ORPHIC_HOME", ""), db_path)) }
     let (model_path, ls, hs) = load_live_startup_settings(
         mut db,
         launch.model_path,
@@ -212,7 +212,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     }
 
     let asr: u64 = if no_model || model_path.len() == 0 {
-        if !no_model { std.sys.Stdio.eprintln("[nyx] no speech model installed") }
+        if !no_model { std.sys.Stdio.eprintln("[orphic] no speech model installed") }
         0
     } else {
         match validate_gguf_model_file(model_path) {
@@ -273,7 +273,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         status,
         menu: LiveStatusState.new(),
     }
-    init_blood_meeting_capsule(mut app.meetings, env_or("NYX_BLOOD_CAPSULE", ""), resources)
+    init_blood_meeting_capsule(mut app.meetings, env_or("ORPHIC_BLOOD_CAPSULE", ""), resources)
     app.word_ask.resources = resources.clone()
     app.paste_picker.resources = resources.clone()
     app.word_ask.allow_window = !std.os.linux()
@@ -430,7 +430,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
                 if st.state != ui.SHADER_RELOAD_BUSY {
                     app.hud.shader_pending = false
                     if st.state == ui.SHADER_RELOAD_OK { app.hud.shader_ready = true }
-                    std.sys.Stdio.eprintln("[nyx] ${hud_shader_name}: ${host_shader_status_line(app.panel)}")
+                    std.sys.Stdio.eprintln("[orphic] ${hud_shader_name}: ${host_shader_status_line(app.panel)}")
                 }
             }
             reopen_requested = has_reopen_event(hud_evs, n_ev) || has_reopen_event(comp_evs, n_comp)
@@ -502,9 +502,9 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
             app.menu.last_refresh_ns = 0
             app.history.dirty = true
         }
-        if triggers.slow_resume { std.sys.Stdio.eprintln("[nyx] shortcut resume waiting for neutral keyboard") }
+        if triggers.slow_resume { std.sys.Stdio.eprintln("[orphic] shortcut resume waiting for neutral keyboard") }
         if triggers.caps_reset_failed {
-            std.sys.Stdio.eprintln("[nyx] warning: could not reset Caps Lock state via IOHIDSystem")
+            std.sys.Stdio.eprintln("[orphic] warning: could not reset Caps Lock state via IOHIDSystem")
             app.history.status_note = "Could not reset Caps Lock state"
             app.history.dirty = true
         }

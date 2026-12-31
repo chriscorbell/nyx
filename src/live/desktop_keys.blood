@@ -8,7 +8,7 @@ priv const DESKTOP_SETTING: str = "desktop_shortcuts"
 priv const DESKTOP_CANCEL_SETTING: str = "desktop_cancel"
 /// Where `host_desktop_state` has the answer about that key.
 priv const DESKTOP_CANCEL_BITS: u64 = 0xFF00
-/// A desktop that was only just told about Nyx may need a moment to notice.
+/// A desktop that was only just told about Orphic may need a moment to notice.
 priv const DESKTOP_ENTRY_TRIES: u64 = 4
 priv const DESKTOP_ENTRY_WAIT_NS: u64 = 700_000_000
 /// How often to look for a desktop that can help, when none answered so far.
@@ -59,7 +59,7 @@ priv fn desktop_resume(ls: LiveSettings) needs { hex_host.HotkeyHost } {
     if ls.desktop.cancel_on == .Some(true) { host_desktop_cancel(true) }
 }
 
-/// Whether Escape cancels. On a desktop that has the keys, only once it lends Nyx that one.
+/// Whether Escape cancels. On a desktop that has the keys, only once it lends Orphic that one.
 @budget(max_heap_allocs: 0)
 priv fn live_escape_cancels(ls: LiveSettings) -> bool {
     if ls.desktop.grant.owns_keys() { ls.desktop.grant.cancel is .Allowed } else { ls.cancel_uses_escape }
@@ -78,7 +78,7 @@ priv fn desktop_suggest(ls: LiveSettings) needs { hex_host.HotkeyHost } {
 priv fn desktop_allow(mut ls: LiveSettings, now_ns: u64) needs { hex_host.HotkeyHost } {
     let g = ls.perms.desktop
     ls.perms_checked_ns = 0
-    // The desktop may have been too slow to answer when Nyx started.
+    // The desktop may have been too slow to answer when Orphic started.
     if !g.watches || !g.pastes { ls.desktop.probes = 0 }
     if !ls.perms.input_ok && g.watches {
         if g.keys is .NoKeys {

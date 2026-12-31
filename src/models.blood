@@ -262,11 +262,11 @@ priv fn push_unique_model_dir(mut dirs: Vec<ModelDirSpec>, dir: str, source: Cat
     dirs.push(ModelDirSpec { dir: dir.clone(), source })
 }
 
-/// The folders to look for speech models in, in order: Nyx's own, Hex's, then the one the current
+/// The folders to look for speech models in, in order: Orphic's own, Hex's, then the one the current
 /// model is in.
-priv fn collect_model_search_dirs_in(hex_models_dir: str, nyx_home: str, active_path: str) -> Vec<ModelDirSpec> {
+priv fn collect_model_search_dirs_in(hex_models_dir: str, orphic_home: str, active_path: str) -> Vec<ModelDirSpec> {
     let dirs: Vec<ModelDirSpec> = []
-    push_unique_model_dir(mut dirs, own_models_dir(nyx_home), .Nyx)
+    push_unique_model_dir(mut dirs, own_models_dir(orphic_home), .Orphic)
     push_unique_model_dir(mut dirs, hex_models_dir, .Hex)
     if active_path.len() > 0 {
         let parent = path_dirname(active_path)
@@ -321,11 +321,11 @@ priv fn scan_gguf_models_in_dir(dir: str, mut out: Vec<ScannedModel>) needs { st
     }
 }
 
-/// Finds the installed speech models in Nyx's own folder, Hex's (`hex_models_dir`) and the folder of
+/// Finds the installed speech models in Orphic's own folder, Hex's (`hex_models_dir`) and the folder of
 /// `active_path`, with the active model first.
-priv fn discover_models_in(active_path: str, hex_models_dir: str, nyx_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
+priv fn discover_models_in(active_path: str, hex_models_dir: str, orphic_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
     let scanned: Vec<ScannedModel> = []
-    for spec in collect_model_search_dirs_in(hex_models_dir, nyx_home, active_path) {
+    for spec in collect_model_search_dirs_in(hex_models_dir, orphic_home, active_path) {
         scan_gguf_models_in_dir(spec.dir, mut scanned)
     }
     disambiguate_scanned_names(mut scanned)
@@ -381,9 +381,9 @@ priv fn discover_models_in(active_path: str, hex_models_dir: str, nyx_home: str)
 }
 
 /// `discover_models_in` with Hex's standard folder for `home_dir`.
-priv fn discover_models_with_home(active_path: str, home_dir: str, nyx_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
+priv fn discover_models_with_home(active_path: str, home_dir: str, orphic_home: str) -> Vec<InstalledModel> needs { std.sys.Fs } {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
-    discover_models_in(active_path, hex_models, nyx_home)
+    discover_models_in(active_path, hex_models, orphic_home)
 }
 
 /// Parses `uid\tname\tdefault[\tbt\tbuiltin]\n` lines returned by `host_audio_list_inputs()`.

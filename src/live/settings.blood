@@ -30,9 +30,9 @@ priv struct LiveSettings {
     hex_data_dir: str = ""
     hex_models_dir: str = ""
     temp_dir: str = ""
-    nyx_home: str = ""
+    orphic_home: str = ""
     db_path: str = ""
-    app_name: str = "Nyx"
+    app_name: str = "Orphic"
     retention: HistoryRetention = HistoryRetention.Forever
     cleanup_available: bool = false
     download: ModelDownloadSnap = ModelDownloadSnap {}
@@ -82,8 +82,8 @@ priv struct LiveSettings {
     avoid_bt_hfp: bool = true
     /// Off, the microphone opens when dictation starts and its light stays off in between.
     keep_mic_open: bool = false
-    /// Shows upstream's "Import from Hex" buttons. Nyx never sets it: the import is a command,
-    /// `nyx --import-hex`.
+    /// Shows upstream's "Import from Hex" buttons. Orphic never sets it: the import is a command,
+    /// `orphic --import-hex`.
     hex_import_available: bool = false
     screen_vocab_enabled: bool = true
     ask_words_enabled: bool = true
@@ -182,7 +182,7 @@ priv fn live_hex_models_dir(ls: LiveSettings) -> str {
 }
 
 /// The folders the live app looks for models in: its own, then Hex's.
-priv fn live_model_dirs(ls: LiveSettings) -> Vec<str> { [own_models_dir(ls.nyx_home), live_hex_models_dir(ls)] }
+priv fn live_model_dirs(ls: LiveSettings) -> Vec<str> { [own_models_dir(ls.orphic_home), live_hex_models_dir(ls)] }
 
 @derive(Copy)
 priv struct LiveStartupFlags {
@@ -196,10 +196,10 @@ priv struct LiveStartupFlags {
     use_env_hex_dirs: bool = false
 }
 
-/// Resolves the effective Nyx state directory: explicit `NYX_HOME` when set,
+/// Resolves the effective Orphic state directory: explicit `ORPHIC_HOME` when set,
 /// otherwise `db_path`'s parent directory (e.g. `--db <home>/history.sqlite`).
-/// Preserves a non-empty `NYX_HOME` verbatim (matching `resolve_db_path` and `scripts/run.sh`).
-priv fn resolve_nyx_home(env_home: str, db_path: str) -> str {
+/// Preserves a non-empty `ORPHIC_HOME` verbatim (matching `resolve_db_path` and `scripts/run.sh`).
+priv fn resolve_orphic_home(env_home: str, db_path: str) -> str {
     if env_home.len() > 0 { return env_home.clone() }
     if db_path.len() > 0 { return path_dirname(db_path) }
     ""
@@ -220,12 +220,12 @@ priv fn load_live_startup_settings(
     let no_model = flags.no_model
     let shader_pending = flags.shader_pending
     let cleanup_available = flags.cleanup_available
-    let nyx_home = resolve_nyx_home(env_or("NYX_HOME", ""), db_path)
+    let orphic_home = resolve_orphic_home(env_or("ORPHIC_HOME", ""), db_path)
     let hex_data_dir = if flags.use_env_hex_dirs { shared_hex_data_dir_env() } else { shared_hex_data_dir(home_dir) }
     let hex_models_dir = if flags.use_env_hex_dirs { shared_models_dir_env() } else { shared_models_dir(home_dir) }
     let temp_dir = std.sys.temp_dir()
     // The companion's saved model pick wins unless the CLI / env pinned one (and it still exists).
-    let own_dir = own_models_dir(nyx_home)
+    let own_dir = own_models_dir(orphic_home)
     let model_path: str = if model_pinned { cli_model_path.clone() } else { prefer_own_model(cli_model_path, own_dir, hex_models_dir) }
     if !model_pinned && load_text_setting(mut db, "model_path") is .Some(named) {
         let saved = prefer_own_model(named, own_dir, hex_models_dir)
@@ -243,7 +243,7 @@ priv fn load_live_startup_settings(
             true
         } catch { std.sys.IoError { .. } => false }
         if !present {
-            let catalog = discover_catalog_models_in(hex_models_dir, nyx_home, model_path)
+            let catalog = discover_catalog_models_in(hex_models_dir, orphic_home, model_path)
             for m in catalog {
                 if m.family is .Parakeet || m.family is .Cohere {
                     model_path = m.path.clone()
@@ -271,7 +271,7 @@ priv fn load_live_startup_settings(
         hex_data_dir,
         hex_models_dir,
         temp_dir,
-        nyx_home,
+        orphic_home,
         db_path: db_path.clone(),
         retention: load_retention(mut db, recordings_dir),
         cleanup_available,
@@ -292,7 +292,7 @@ priv fn load_live_startup_settings(
             .Some(v) => MediaPolicy.from_slug(v) ?? MediaPolicy.DoNothing
             .None => MediaPolicy.DoNothing
         },
-        silent_gate: env_or("NYX_SILENT", "") == "1",
+        silent_gate: env_or("ORPHIC_SILENT", "") == "1",
         model_lang: load_text_setting(mut db, "model_lang") ?? "auto",
         compute_device: match load_text_setting(mut db, "compute_device") {
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto

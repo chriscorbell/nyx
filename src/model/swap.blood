@@ -181,9 +181,9 @@ pub fn WarmModelPool.finish_idle_reload(mut m: WarmModelPool, handle: u64) {
 }
 
 /// Returns the first installed streaming-capable Parakeet model path for live-preview draft mode
-/// in Nyx's own folder or Hex's (`hex_models_dir`).
-priv fn discover_streaming_draft_path_in(hex_models_dir: str, nyx_home: str) -> Option<str> needs { std.sys.Fs } {
-    for m in discover_catalog_models_in(hex_models_dir, nyx_home, "") {
+/// in Orphic's own folder or Hex's (`hex_models_dir`).
+priv fn discover_streaming_draft_path_in(hex_models_dir: str, orphic_home: str) -> Option<str> needs { std.sys.Fs } {
+    for m in discover_catalog_models_in(hex_models_dir, orphic_home, "") {
         if m.family is .Parakeet && m.supports_streaming && m.path.len() > 0 {
             return .Some(m.path.clone())
         }
@@ -192,7 +192,7 @@ priv fn discover_streaming_draft_path_in(hex_models_dir: str, nyx_home: str) -> 
 }
 
 /// `discover_streaming_draft_path_in` with Hex's standard folder for `home_dir`.
-priv fn discover_streaming_draft_path_with_home(home_dir: str, nyx_home: str) -> Option<str> needs { std.sys.Fs } {
+priv fn discover_streaming_draft_path_with_home(home_dir: str, orphic_home: str) -> Option<str> needs { std.sys.Fs } {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
-    discover_streaming_draft_path_in(hex_models, nyx_home)
+    discover_streaming_draft_path_in(hex_models, orphic_home)
 }

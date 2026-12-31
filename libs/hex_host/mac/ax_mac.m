@@ -79,7 +79,7 @@ static dispatch_queue_t ax_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
-        q = dispatch_queue_create("com.chriscorbell.nyx.ax", attr);
+        q = dispatch_queue_create("com.chriscorbell.orphic.ax", attr);
     });
     return q;
 }
@@ -90,7 +90,7 @@ static dispatch_queue_t ax_url_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
-        q = dispatch_queue_create("com.chriscorbell.nyx.ax-url", attr);
+        q = dispatch_queue_create("com.chriscorbell.orphic.ax-url", attr);
     });
     return q;
 }
@@ -102,7 +102,7 @@ static dispatch_queue_t ax_window_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
-        q = dispatch_queue_create("com.chriscorbell.nyx.ax-window", attr);
+        q = dispatch_queue_create("com.chriscorbell.orphic.ax-window", attr);
     });
     return q;
 }

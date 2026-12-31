@@ -3,7 +3,7 @@ name: CI
 # Credential-free PR CI gate (lint, Linux x86_64, and Windows x86_64). No secrets, no id-token, and no Actions caches.
 # With a version, `scripts/release.sh build` gets that release's files for Windows and Linux from the same jobs. It
 # finds the run by its name, and signs the files itself.
-run-name: ${{ inputs.version && format('Nyx {0}', inputs.version) || '' }}
+run-name: ${{ inputs.version && format('Orphic {0}', inputs.version) || '' }}
 on:
   push:
     branches: [main]
@@ -229,7 +229,7 @@ jobs:
         if: matrix.part == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nyx-linux-x64
+          name: orphic-linux-x64
           path: ${{ runner.temp }}/packages
           compression-level: 0
           if-no-files-found: error
@@ -314,9 +314,9 @@ jobs:
       - name: Install pinned Blood toolchain and transcribe.cpp
         env:
           GH_TOKEN: ${{ github.token }}
-          NYX_TOOLCHAIN_URL: ${{ vars.NYX_TOOLCHAIN_URL }}
-          NYX_TOOLCHAIN_REPO: ${{ vars.NYX_TOOLCHAIN_REPO }}
-          NYX_TOOLCHAIN_TAG: ${{ vars.NYX_TOOLCHAIN_TAG }}
+          ORPHIC_TOOLCHAIN_URL: ${{ vars.ORPHIC_TOOLCHAIN_URL }}
+          ORPHIC_TOOLCHAIN_REPO: ${{ vars.ORPHIC_TOOLCHAIN_REPO }}
+          ORPHIC_TOOLCHAIN_TAG: ${{ vars.ORPHIC_TOOLCHAIN_TAG }}
         run: |
           set -euo pipefail
           bash scripts/install-toolchain.sh
@@ -342,7 +342,7 @@ jobs:
         if: matrix.part == 'package'
         run: |
           set -euo pipefail
-          zip_out="$(cygpath -u "$RUNNER_TEMP")/nyx-windows-x86_64.zip"
+          zip_out="$(cygpath -u "$RUNNER_TEMP")/orphic-windows-x86_64.zip"
           updates=()
           if [ -n "$RELEASE" ]; then updates=(--update-feed "$(cat packaging/update-feed)"); fi
           bash scripts/build.sh --release --unsigned --fast --version "$BUILD_VERSION" --build-number "$GITHUB_RUN_NUMBER" "${updates[@]}" --zip "$zip_out"
@@ -354,7 +354,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $zip = Join-Path $env:RUNNER_TEMP 'nyx-windows-x86_64.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'orphic-windows-x86_64.zip'
           $unpack = Join-Path $env:RUNNER_TEMP 'verify-pkg'
           if (Test-Path -LiteralPath $unpack) { Remove-Item -Recurse -Force -LiteralPath $unpack }
           New-Item -ItemType Directory -Force -Path $unpack | Out-Null
@@ -362,12 +362,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to extract $zip" }
 
           $top = @(Get-ChildItem -LiteralPath $unpack)
-          if ($top.Count -ne 1 -or $top[0].Name -ne 'nyx-windows-x86_64' -or -not $top[0].PSIsContainer) {
-            throw "Expected single top-level directory nyx-windows-x86_64, got: $($top.Name -join ', ')"
+          if ($top.Count -ne 1 -or $top[0].Name -ne 'orphic-windows-x86_64' -or -not $top[0].PSIsContainer) {
+            throw "Expected single top-level directory orphic-windows-x86_64, got: $($top.Name -join ', ')"
           }
           $pkg = $top[0].FullName
-          $exe = Join-Path $pkg 'nyx.exe'
-          $com = Join-Path $pkg 'nyx.com'
+          $exe = Join-Path $pkg 'orphic.exe'
+          $com = Join-Path $pkg 'orphic.com'
           $dsp = Join-Path $pkg 'hex_dsp.dll'
           foreach ($f in @($exe, $com, $dsp)) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing packaged file: $f" }
@@ -380,62 +380,62 @@ jobs:
           if (-not $dumpbin) { throw 'dumpbin.exe (Hostx64\x64) not found' }
 
           $exeHdr = (& $dumpbin.FullName /headers $exe) -join "`n"
-          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /headers nyx.exe failed' }
-          if ($exeHdr -notmatch '8664 machine \(x64\)') { throw 'nyx.exe is not x64' }
-          if ($exeHdr -notmatch 'subsystem \(Windows GUI\)') { throw 'nyx.exe is not Windows GUI subsystem' }
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /headers orphic.exe failed' }
+          if ($exeHdr -notmatch '8664 machine \(x64\)') { throw 'orphic.exe is not x64' }
+          if ($exeHdr -notmatch 'subsystem \(Windows GUI\)') { throw 'orphic.exe is not Windows GUI subsystem' }
 
           $exeDeps = (& $dumpbin.FullName /dependents $exe) -join "`n"
-          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /dependents nyx.exe failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /dependents orphic.exe failed' }
           $parts = $exeDeps -split 'delay load dependencies', 2
           $eager = $parts[0]
           $delayed = if ($parts.Count -gt 1) { $parts[1] } else { '' }
-          if ($eager -match '(?i)vulkan-1\.dll') { throw 'nyx.exe eagerly imports vulkan-1.dll' }
-          if ($delayed -notmatch '(?i)vulkan-1\.dll') { throw 'nyx.exe does not delay-import vulkan-1.dll' }
-          if ($eager -match '(?i)sqlite') { throw 'nyx.exe imports an unexpected sqlite DLL' }
+          if ($eager -match '(?i)vulkan-1\.dll') { throw 'orphic.exe eagerly imports vulkan-1.dll' }
+          if ($delayed -notmatch '(?i)vulkan-1\.dll') { throw 'orphic.exe does not delay-import vulkan-1.dll' }
+          if ($eager -match '(?i)sqlite') { throw 'orphic.exe imports an unexpected sqlite DLL' }
 
           & '.\.build\stamp_res.exe' --verify $exe
           if ($LASTEXITCODE -ne 0) { throw "stamp_res.exe --verify failed (exit $LASTEXITCODE)" }
 
           $comHdr = (& $dumpbin.FullName /headers $com) -join "`n"
-          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /headers nyx.com failed' }
-          if ($comHdr -notmatch '8664 machine \(x64\)') { throw 'nyx.com is not x64' }
-          if ($comHdr -notmatch 'subsystem \(Windows CUI\)') { throw 'nyx.com is not Windows CUI subsystem' }
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /headers orphic.com failed' }
+          if ($comHdr -notmatch '8664 machine \(x64\)') { throw 'orphic.com is not x64' }
+          if ($comHdr -notmatch 'subsystem \(Windows CUI\)') { throw 'orphic.com is not Windows CUI subsystem' }
 
           $comDeps = (& $dumpbin.FullName /dependents $com) -join "`n"
-          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /dependents nyx.com failed' }
-          if ($comDeps -match '(?i)VCRUNTIME|MSVCP|vulkan-1\.dll') { throw 'nyx.com has unexpected runtime or Vulkan imports' }
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin /dependents orphic.com failed' }
+          if ($comDeps -match '(?i)VCRUNTIME|MSVCP|vulkan-1\.dll') { throw 'orphic.com has unexpected runtime or Vulkan imports' }
 
           $dspHdr = (& $dumpbin.FullName /headers $dsp) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw 'dumpbin /headers hex_dsp.dll failed' }
           if ($dspHdr -notmatch '8664 machine \(x64\)') { throw 'hex_dsp.dll is not x64' }
 
           $vi = (Get-Item -LiteralPath $exe).VersionInfo
-          Write-Output "PE hygiene OK: nyx.exe (x64 GUI, vulkan-1.dll delay-loaded, ProductName='$($vi.ProductName)', FileVersion='$($vi.FileVersion)'), nyx.com (x64 CUI), hex_dsp.dll (x64)"
+          Write-Output "PE hygiene OK: orphic.exe (x64 GUI, vulkan-1.dll delay-loaded, ProductName='$($vi.ProductName)', FileVersion='$($vi.FileVersion)'), orphic.com (x64 CUI), hex_dsp.dll (x64)"
 
       - name: Smoke test CLI and headless daemon
         if: matrix.part == 'package'
         run: |
           set -euo pipefail
           tmp_base="$(cygpath -u "$RUNNER_TEMP")"
-          pkg="$tmp_base/verify-pkg/nyx-windows-x86_64"
+          pkg="$tmp_base/verify-pkg/orphic-windows-x86_64"
           smoke="$tmp_base/smoke"
           rm -rf "$smoke"
           mkdir -p "$smoke/home" "$smoke/hex"
 
-          NYX_HOME="$(cygpath -w "$smoke/home")"
+          ORPHIC_HOME="$(cygpath -w "$smoke/home")"
           HEX_APPLICATION_SUPPORT_DIR="$(cygpath -w "$smoke/hex")"
-          export NYX_HOME HEX_APPLICATION_SUPPORT_DIR
+          export ORPHIC_HOME HEX_APPLICATION_SUPPORT_DIR
           export GGML_DISABLE_VULKAN=1
 
-          "$pkg/nyx.com" --version
-          "$pkg/nyx.com" --help >/dev/null
+          "$pkg/orphic.com" --version
+          "$pkg/orphic.com" --help >/dev/null
           "$pkg/polish/engine/llama-server.exe" --version
           test -f "$pkg/polish/engine/vcruntime140.dll"
 
           sock="$smoke/home/ctl.sock"
           sock_w="$(cygpath -w "$sock")"
           db_w="$(cygpath -w "$smoke/home/history.sqlite")"
-          "$pkg/nyx.exe" --headless-daemon --no-model --socket "$sock_w" --db "$db_w" >"$smoke/daemon.log" 2>&1 &
+          "$pkg/orphic.exe" --headless-daemon --no-model --socket "$sock_w" --db "$db_w" >"$smoke/daemon.log" 2>&1 &
           dpid=$!
           trap 'kill "$dpid" 2>/dev/null || true; wait "$dpid" 2>/dev/null || true' EXIT
 
@@ -489,16 +489,16 @@ jobs:
         run: |
           set -euo pipefail
           tmp_base="$(cygpath -u "$RUNNER_TEMP")"
-          bash scripts/windows-setup.sh "$tmp_base/verify-pkg/nyx-windows-x86_64" "$BUILD_VERSION" "$tmp_base/setup/Nyx-$BUILD_VERSION-windows-x64-setup.exe"
+          bash scripts/windows-setup.sh "$tmp_base/verify-pkg/orphic-windows-x86_64" "$BUILD_VERSION" "$tmp_base/setup/Orphic-$BUILD_VERSION-windows-x64-setup.exe"
 
       # Test installers are packed in a hurry, so a release tries the real one too.
-      - name: Install, update and remove Nyx with its installer
+      - name: Install, update and remove Orphic with its installer
         if: matrix.part == 'package'
         timeout-minutes: 10
         run: |
           set -euo pipefail
           if [ -n "$RELEASE" ]; then
-            bash scripts/windows-setup-test.sh "$(cygpath -u "$RUNNER_TEMP")/setup/Nyx-$RELEASE-windows-x64-setup.exe" "$RELEASE"
+            bash scripts/windows-setup-test.sh "$(cygpath -u "$RUNNER_TEMP")/setup/Orphic-$RELEASE-windows-x64-setup.exe" "$RELEASE"
           fi
           bash scripts/update-test.sh
 
@@ -506,7 +506,7 @@ jobs:
         if: matrix.part == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ runner.temp }}/nyx-windows-x86_64.zip
+          path: ${{ runner.temp }}/orphic-windows-x86_64.zip
           archive: false
           if-no-files-found: error
           retention-days: 3
@@ -515,7 +515,7 @@ jobs:
         if: matrix.part == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nyx-windows-x64
+          name: orphic-windows-x64
           path: ${{ runner.temp }}/setup
           compression-level: 0
           if-no-files-found: error

@@ -174,7 +174,7 @@ priv fn himp_parse_hosts_array(val: std.json.Cursor, mut out: Vec<str>, mut reas
         let .Some(raw) = himp_as_str(elem) else { continue }
         let t = raw.trim()
         if t.len() == 0 { continue }
-        // Convert `*.example.com` to Nyx's leading-dot suffix matcher `.example.com`.
+        // Convert `*.example.com` to Orphic's leading-dot suffix matcher `.example.com`.
         let cand = if t.starts_with("*.") { t.strip_prefix("*") ?? "" } else { t }
         let host = canonicalize_url_host(cand)
         if host.len() == 0 || host == "." {
@@ -185,7 +185,7 @@ priv fn himp_parse_hosts_array(val: std.json.Cursor, mut out: Vec<str>, mut reas
     }
 }
 
-/// Hex 3 can change text with transformations and scripts; Nyx has neither, so they're reported as skipped.
+/// Hex 3 can change text with transformations and scripts; Orphic has neither, so they're reported as skipped.
 priv fn himp_note_transformations(val: std.json.Cursor, mut reasons: Vec<str>) fails { std.json.Bad } {
     if !(val.kind()? is .Array) { return }
     let cur = val
@@ -358,7 +358,7 @@ priv fn himp_resolve_hotkey_key_for(code: u16, label: str, is_macos: bool) -> Op
             resolved
         }
     } else {
-        // Rejects Hex 3 mouse-button codes (0x8000..0x8020) and codes outside Nyx's Key0..255.
+        // Rejects Hex 3 mouse-button codes (0x8000..0x8020) and codes outside Orphic's Key0..255.
         if code >= 256u16 { return .None }
         code
     }
@@ -572,7 +572,7 @@ priv fn himp_handle_modes_hotkey_field(key: str, val: std.json.Cursor, mut p: He
     }
 }
 
-/// Resolves Hex 3's `(shortcut_mode, double_tap_lock, double_tap_only)` triple into Nyx's
+/// Resolves Hex 3's `(shortcut_mode, double_tap_lock, double_tap_only)` triple into Orphic's
 /// `HotkeyMode` (Hex 3 defaults: `hold`, `double_tap_lock = true`, `double_tap_only = false`),
 /// and validates any imported `dictation_hotkey` through `HotkeyBinding.from_preset`.
 priv fn himp_finalize_hotkey(mut p: HexImportPreview, st: HexImportScan) {

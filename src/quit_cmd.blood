@@ -1,17 +1,17 @@
-/// `nyx --quit`: closes the running Nyx, for an installer that has to replace its files.
+/// `orphic --quit`: closes the running Orphic, for an installer that has to replace its files.
 namespace hex
 
 /// A dictation that is still going gets to finish, and that can take a while.
 priv const QUIT_WAIT_MS: u64 = 60_000
 priv const QUIT_LOOK_MS: u64 = 100
 
-/// Exits with 0 once no Nyx is listening on `sock_path`, 3 when it's busy with a meeting, and 1 when it
+/// Exits with 0 once no Orphic is listening on `sock_path`, 3 when it's busy with a meeting, and 1 when it
 /// doesn't go.
 priv fn cmd_quit(sock_path: str) -> u8 needs { hex_host.AsrHost, hex_net.Ctl, std.sys.Stdio } {
     let answer = host_ctl_ask(sock_path, "quit unless-meeting", 3_000)
     if answer == HOST_CTL_GONE { return 0 }
     if answer == HOST_CTL_REFUSED {
-        eprintln("Nyx is recording a meeting. Stop the recording first.")
+        eprintln("Orphic is recording a meeting. Stop the recording first.")
         return 3
     }
     let started = host_now_ns()
@@ -19,6 +19,6 @@ priv fn cmd_quit(sock_path: str) -> u8 needs { hex_host.AsrHost, hex_net.Ctl, st
         if host_ctl_ask(sock_path, "state", 500) == HOST_CTL_GONE { return 0 }
         host_sleep_ms(QUIT_LOOK_MS)
     }
-    eprintln("Nyx is still running.")
+    eprintln("Orphic is still running.")
     1
 }

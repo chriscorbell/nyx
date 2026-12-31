@@ -5,7 +5,7 @@
 #   scripts/linux-packages.sh VERSION OUT_DIR
 #
 # Build on Ubuntu 24.04, the oldest one that should run it: the program needs the C library it was built with.
-# It uses nFPM, pinned by version and SHA-256, and keeps it in .toolchain. NYX_QUICK_PACK=1 packs larger files in
+# It uses nFPM, pinned by version and SHA-256, and keeps it in .toolchain. ORPHIC_QUICK_PACK=1 packs larger files in
 # a fifth of the time, for tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,8 +17,8 @@ VERSION="$1"
 mkdir -p "$2"
 OUT="$(cd "$2" && pwd)"
 case "$(uname -m)" in
-  x86_64) arch=x64; NYX_ARCH=amd64; nfpm_file=Linux_x86_64; nfpm_sha=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15 ;;
-  aarch64) arch=arm64; NYX_ARCH=arm64; nfpm_file=Linux_arm64; nfpm_sha=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde ;;
+  x86_64) arch=x64; ORPHIC_ARCH=amd64; nfpm_file=Linux_x86_64; nfpm_sha=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15 ;;
+  aarch64) arch=arm64; ORPHIC_ARCH=arm64; nfpm_file=Linux_arm64; nfpm_sha=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde ;;
   *) echo "linux-packages.sh: no packages for $(uname -m)" >&2; exit 1 ;;
 esac
 cd "$ROOT"
@@ -37,31 +37,31 @@ fi
 
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 umask 022
-export NYX_ARCH NYX_VERSION="$VERSION" NYX_STAGE="$work/stage" NYX_KINDS="$work/kinds" SOURCE_DATE_EPOCH
-name="Nyx-$VERSION-linux-$arch"
+export ORPHIC_ARCH ORPHIC_VERSION="$VERSION" ORPHIC_STAGE="$work/stage" ORPHIC_KINDS="$work/kinds" SOURCE_DATE_EPOCH
+name="Orphic-$VERSION-linux-$arch"
 
-# llama.cpp's build wants OpenSSL 3 to start, though Nyx never lets it use the network. Some distributions have
+# llama.cpp's build wants OpenSSL 3 to start, though Orphic never lets it use the network. Some distributions have
 # moved on to OpenSSL 4, so the libraries come along.
 add_openssl() {
   local lib path
   for lib in libssl.so.3 libcrypto.so.3; do
     path="$(ldd .build/polish/engine/libllama-common.so.1 | awk -v lib="$lib" '$1 == lib { print $3 }')"
     [ -f "$path" ] || { echo "linux-packages.sh: this computer has no $lib" >&2; exit 1; }
-    install -m 0755 "$path" "$1/lib/nyx/polish/$lib"
+    install -m 0755 "$path" "$1/lib/orphic/polish/$lib"
   done
-  install -m 0644 /usr/share/common-licenses/Apache-2.0 "$1/lib/nyx/polish/LICENSE-OpenSSL"
+  install -m 0644 /usr/share/common-licenses/Apache-2.0 "$1/lib/orphic/polish/LICENSE-OpenSSL"
 }
 
-PREFIX="$NYX_STAGE/opt/nyx" DATA_DIR="$NYX_STAGE/usr/share" ENTRY_EXEC=/usr/bin/nyx-dictation bash scripts/install.sh >/dev/null
-add_openssl "$NYX_STAGE/opt/nyx"
+PREFIX="$ORPHIC_STAGE/opt/orphic" DATA_DIR="$ORPHIC_STAGE/usr/share" ENTRY_EXEC=/usr/bin/orphic bash scripts/install.sh >/dev/null
+add_openssl "$ORPHIC_STAGE/opt/orphic"
 cp packaging/linux/nfpm.yaml "$work/nfpm.yaml"
 squeeze=-9
-if [ -n "${NYX_QUICK_PACK:-}" ]; then
+if [ -n "${ORPHIC_QUICK_PACK:-}" ]; then
   sed -i 's/^  compression: xz$/  compression: gzip:1/' "$work/nfpm.yaml"
   squeeze=-1
 fi
-install -d -m 0755 "$NYX_KINDS"
-for kind in deb rpm arch; do echo "$kind" > "$NYX_KINDS/$kind"; done
+install -d -m 0755 "$ORPHIC_KINDS"
+for kind in deb rpm arch; do echo "$kind" > "$ORPHIC_KINDS/$kind"; done
 for kind in deb rpm archlinux; do
   case "$kind" in archlinux) file="$name.pkg.tar.zst" ;; *) file="$name.$kind" ;; esac
   "$NFPM" package --config "$work/nfpm.yaml" --packager "$kind" --target "$OUT/$file" >/dev/null &

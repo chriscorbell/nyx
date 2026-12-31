@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrites an upstream `anomalyco/hex` `blood` checkout from Blood Hex to Nyx, in place.
+"""Rewrites an upstream `anomalyco/hex` `blood` checkout from Blood Hex to Orphic, in place.
 
 Run by scripts/sync-upstream.sh on a clean upstream tree, never on our own branch: renaming upstream
 before the merge keeps every later merge free of naming conflicts. The internal `hex`, `hex_dsp`,
@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-BUNDLE_ID = "com.chriscorbell.nyx"
+BUNDLE_ID = "com.chriscorbell.orphic"
 
 # Credit and license text describes upstream's work and stays word for word.
 KEEP_VERBATIM = {"LICENSE"}
@@ -27,37 +27,37 @@ PROTECTED = ("anomaly.blood-hex",)
 RULES = [
     (re.compile(r"com\.kitlangton\.blood-hex"), BUNDLE_ID),
     # C string literals passed with a hand-counted length.
-    (re.compile(r'"Blood Hex", 9\b'), '"Nyx", 3'),
-    (re.compile(r'"Blood Hex HUD", 13\b'), '"Nyx HUD", 7'),
-    (re.compile(r'rpn == 17 && memcmp\(tbuf, "use Blood Hex now", 17\)'), 'rpn == 11 && memcmp(tbuf, "use Nyx now", 11)'),
+    (re.compile(r'"Blood Hex", 9\b'), '"Orphic", 6'),
+    (re.compile(r'"Blood Hex HUD", 13\b'), '"Orphic HUD", 10'),
+    (re.compile(r'rpn == 17 && memcmp\(tbuf, "use Blood Hex now", 17\)'), 'rpn == 14 && memcmp(tbuf, "use Orphic now", 14)'),
     # The prompt behind "Copy prompt" in Settings, which tells an agent where the app is.
-    (re.compile(r"`/Applications/Hex\.app/Contents/MacOS/hex` \(or `/Applications/Hex\.app/Contents/MacOS/blood-hex`; or"), "`/Applications/Nyx.app/Contents/MacOS/nyx` (or"),
-    (re.compile(r'"/Applications/Hex\.app/Contents/MacOS/hex"\n'), '"/Applications/Nyx.app/Contents/MacOS/nyx"\n'),
-    (re.compile(r"my local Hex dictation history"), "my local Nyx dictation history"),
-    (re.compile(r"BLOOD_HEX"), "NYX"),
-    (re.compile(r"Blood[ -]Hex|BloodHex"), "Nyx"),
-    # "Hex" where it means this app. It stays where it means the other app, which Nyx can import from.
-    (re.compile(r"\bHex (?=(?:Screenshot|Recording|Meetings|Annotation|editor|contact sheet|config object|is up to date|is still recording|is recording)\b)"), "Nyx "),
-    (re.compile(r"\bHex (?=\$\{cap_kind_label)"), "Nyx "),
-    (re.compile(r"(?<=Open in )Hex\b|(?<=open )Hex(?= again)"), "Nyx"),
-    (re.compile(r'(?<=@")Hex(?=")'), "Nyx"),
-    (re.compile(r"\[hex-annotate\b"), "[nyx-annotate"),
-    (re.compile(r"\bhex-meetings\b"), "nyx-meetings"),
+    (re.compile(r"`/Applications/Hex\.app/Contents/MacOS/hex` \(or `/Applications/Hex\.app/Contents/MacOS/blood-hex`; or"), "`/Applications/Orphic.app/Contents/MacOS/orphic` (or"),
+    (re.compile(r'"/Applications/Hex\.app/Contents/MacOS/hex"\n'), '"/Applications/Orphic.app/Contents/MacOS/orphic"\n'),
+    (re.compile(r"my local Hex dictation history"), "my local Orphic dictation history"),
+    (re.compile(r"BLOOD_HEX"), "ORPHIC"),
+    (re.compile(r"Blood[ -]Hex|BloodHex"), "Orphic"),
+    # "Hex" where it means this app. It stays where it means the other app, which Orphic can import from.
+    (re.compile(r"\bHex (?=(?:Screenshot|Recording|Meetings|Annotation|editor|contact sheet|config object|is up to date|is still recording|is recording)\b)"), "Orphic "),
+    (re.compile(r"\bHex (?=\$\{cap_kind_label)"), "Orphic "),
+    (re.compile(r"(?<=Open in )Hex\b|(?<=open )Hex(?= again)"), "Orphic"),
+    (re.compile(r'(?<=@")Hex(?=")'), "Orphic"),
+    (re.compile(r"\[hex-annotate\b"), "[orphic-annotate"),
+    (re.compile(r"\bhex-meetings\b"), "orphic-meetings"),
     # The names of the dictation pill's styles.
     (re.compile(r'"Hex (?=(?:Pearl|Ember)")'), '"'),
     (re.compile(r"(?<= · )HEX (?=PEARL|EMBER)"), ""),
     (re.compile(r"warm pearl phosphor · exact Hex physics"), "warm pearl phosphor"),
     (re.compile(r"warm pearl · Hex match"), "warm pearl · original"),
     # `blood hex_dsp` is the compiler acting on a package, not the product name.
-    (re.compile(r"blood hex(?!_)"), "nyx"),
-    (re.compile(r"blood[-_]?hex"), "nyx"),
+    (re.compile(r"blood hex(?!_)"), "orphic"),
+    (re.compile(r"blood[-_]?hex"), "orphic"),
     (re.compile(r"branches: \[blood\]"), "branches: [main]"),
-    (re.compile(r"Maintainer: Anomaly <hex@anoma\.ly>"), "Maintainer: Nyx contributors <chriscorbell@users.noreply.github.com>"),
-    (re.compile(r"https://anoma\.ly/hex/blood/"), "https://github.com/chriscorbell/nyx"),
+    (re.compile(r"Maintainer: Anomaly <hex@anoma\.ly>"), "Maintainer: Orphic contributors <chriscorbell@users.noreply.github.com>"),
+    (re.compile(r"https://anoma\.ly/hex/blood/"), "https://github.com/chriscorbell/orphic"),
 ]
 
 
-# Exact text the app shows. These name products Nyx has nothing to do with, or a file type only Hex uses.
+# Exact text the app shows. These name products Orphic has nothing to do with, or a file type only Hex uses.
 WORDING = {
     # Sending a screen annotation to a coding agent's session.
     '"Checking OpenCode…"': '"Checking sessions…"',
@@ -87,7 +87,7 @@ WORDING = {
     'from: "Adam", place: "#hex", slack: true, body: "hex just typed my standup into figma"': 'from: "Omar", place: "#eng", slack: true, body: "the bot just typed my standup into figma"',
     'from: "Frank", place: "#hex"': 'from: "Kai", place: "#eng"',
     'app_bundle: "com.anomaly.opencode", model_name: model_label.clone()': 'app_bundle: "com.mitchellh.ghostty", model_name: model_label.clone()',
-    'st.rules = parse_replacements_setting("open code=>OpenCode\\nnyx=>Nyx': 'st.rules = parse_replacements_setting("next js=>Next.js\\nnyx=>Nyx',
+    'st.rules = parse_replacements_setting("open code=>OpenCode\\norphic=>Orphic': 'st.rules = parse_replacements_setting("next js=>Next.js\\norphic=>Orphic',
 }
 
 

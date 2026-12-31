@@ -1,14 +1,14 @@
-/// Runs Nyx over the invented sentences and says which names and tech words it got wrong.
+/// Runs Orphic over the invented sentences and says which names and tech words it got wrong.
 ///
-///     word-bench --nyx .build/nyx --model WRITING.gguf [--speech ASR.gguf] [--cases evals/words] [--show] [NAME...]
+///     word-bench --orphic .build/orphic --model WRITING.gguf [--speech ASR.gguf] [--cases evals/words] [--show] [NAME...]
 ///
 /// Without `--speech` it starts from `heard.jsonl`, what the speech model made of the sentences before. With it,
-/// macOS `say` speaks them into files, Nyx transcribes those with the names on its screen, and `heard.jsonl` is
+/// macOS `say` speaks them into files, Orphic transcribes those with the names on its screen, and `heard.jsonl` is
 /// written again.
 namespace word_bench
 
 priv struct Options {
-    priv nyx: str = ""
+    priv orphic: str = ""
     priv model: str = ""
     priv speech: str = ""
     priv dir: str = "evals/words"
@@ -39,7 +39,7 @@ priv struct Heard {
     text: str
 }
 
-/// A line of the file `nyx --hear` reads, and one it prints.
+/// A line of the file `orphic --hear` reads, and one it prints.
 @derive(std.Json)
 priv struct Job {
     wav: str = ""
@@ -70,10 +70,10 @@ priv fn parse(args: [str]) -> Result<Options, str> {
         let a = args[i]
         if a == "--show" {
             o.show = true
-        } else if a == "--nyx" || a == "--model" || a == "--speech" || a == "--cases" {
+        } else if a == "--orphic" || a == "--model" || a == "--speech" || a == "--cases" {
             if i + 1 >= args.len() { return .Err("${a} needs a path") }
             i += 1
-            if a == "--nyx" { o.nyx = args[i].clone() }
+            if a == "--orphic" { o.orphic = args[i].clone() }
             if a == "--model" { o.model = args[i].clone() }
             if a == "--speech" { o.speech = args[i].clone() }
             if a == "--cases" { o.dir = args[i].clone() }
@@ -84,7 +84,7 @@ priv fn parse(args: [str]) -> Result<Options, str> {
         }
         i += 1
     }
-    if o.nyx.len() == 0 || o.model.len() == 0 { return .Err("--nyx and --model are needed") }
+    if o.orphic.len() == 0 || o.model.len() == 0 { return .Err("--orphic and --model are needed") }
     .Ok(o)
 }
 
@@ -154,23 +154,23 @@ priv fn run(o: Options) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, st
     let cases = load_cases(o)
     if cases.len() == 0 { return .Err("no sentences in ${o.dir}/cases.jsonl") }
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    let tmp = "${base}/nyx-word-bench"
+    let tmp = "${base}/orphic-word-bench"
     if !((try std.sys.Fs.make_dir_all(tmp)) is .Ok) { return .Err("could not make ${tmp}") }
     if o.speech.len() > 0 && !speak(cases.view_of(), tmp) { return .Err("could not run say") }
     let list = "${tmp}/jobs.jsonl"
     if !((try std.sys.write_text(list, jobs(o, cases.view_of(), tmp))) is .Ok) { return .Err("could not write ${list}") }
 
-    let cmd = std.sys.command(o.nyx)
+    let cmd = std.sys.command(o.orphic)
     // An empty history, so nobody's own vocabulary changes the score.
     cmd.args = ["--hear", list.clone(), "--db", "${tmp}/empty.sqlite", "--writing-model", o.model.clone()]
     if o.speech.len() > 0 {
         cmd.args.push("--model")
         cmd.args.push(o.speech.clone())
     }
-    let .Ok(ran) = try std.sys.run_bytes(cmd, 8_000_000) else { return .Err("could not start ${o.nyx}") }
+    let .Ok(ran) = try std.sys.run_bytes(cmd, 8_000_000) else { return .Err("could not start ${o.orphic}") }
     let lines: Vec<str> = []
     for l in ((try ran.stdout.to_str()).ok() ?? "").lines() { if l.trim().len() > 0 { lines.push(l.clone()) } }
-    if lines.len() != cases.len() { return .Err("Nyx finished ${lines.len()} of ${cases.len()} sentences: ${(try ran.stderr.to_str()).ok() ?? ""}") }
+    if lines.len() != cases.len() { return .Err("Orphic finished ${lines.len()} of ${cases.len()} sentences: ${(try ran.stderr.to_str()).ok() ?? ""}") }
     if o.speech.len() > 0 && o.names.len() == 0 && !save_heard(o, cases.view_of(), lines.view_of()) { return .Err("could not write heard.jsonl") }
 
     let all = Score {}

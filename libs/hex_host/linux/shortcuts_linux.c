@@ -1,6 +1,6 @@
 // Global shortcuts on Wayland through org.freedesktop.portal.GlobalShortcuts.
 //
-// A Wayland app can't see keys pressed in other apps, so the desktop watches Nyx's shortcuts for
+// A Wayland app can't see keys pressed in other apps, so the desktop watches Orphic's shortcuts for
 // it: the user says yes once in the desktop's own dialog, and from then on the desktop says when
 // they go down and up. This file only carries that across. What it means, down to a release the
 // desktop never mentioned, is decided in src/hotkey/desktop.blood.
@@ -28,7 +28,7 @@ static const char *const k_names[HX_KEY_COUNT] = { "Dictate", "Paste the last di
 static const HxKeysSet   k_main                = { HX_PORTAL_APP_ID, HX_KEY_DICTATE, 2 };
 
 static pthread_mutex_t g_keys_mu = PTHREAD_MUTEX_INITIALIZER;
-static char            g_wanted[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]; // what Nyx suggests
+static char            g_wanted[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP]; // what Orphic suggests
 static char            g_given[HX_KEY_COUNT][HX_KEY_TRIGGER_CAP];  // what the user settled on
 static atomic_bool     g_asked = false;
 static atomic_bool     g_configure = false;
@@ -191,7 +191,7 @@ static void hx_keys_open_settings(HxPortalSession *s) {
     s->db->err_init(&err);
     void *reply = s->db->conn_send_block(s->conn, msg, HX_PORTAL_CALL_TIMEOUT_MS, &err);
     s->db->msg_unref(msg);
-    if (!reply) fprintf(stderr, "nyx: shortcuts: ConfigureShortcuts err=%s\n", err.name ? err.name : "no_reply");
+    if (!reply) fprintf(stderr, "orphic: shortcuts: ConfigureShortcuts err=%s\n", err.name ? err.name : "no_reply");
     s->db->err_free(&err);
     if (reply) s->db->msg_unref(reply);
 }
@@ -273,13 +273,13 @@ static bool hx_keys_offered(int timeout_ms) {
     return ok && version > 0;
 }
 
-// False when Nyx should stop listening instead.
+// False when Orphic should stop listening instead.
 static bool hx_keys_pause(int stop_fd) {
     struct pollfd pfd = { stop_fd, POLLIN, 0 };
     return poll(&pfd, 1, atomic_load_explicit(&g_retry_ms, memory_order_relaxed)) <= 0;
 }
 
-// When Nyx opens at login, the desktop's portal may still be starting. Giving up would leave the shortcuts dead
+// When Orphic opens at login, the desktop's portal may still be starting. Giving up would leave the shortcuts dead
 // until the next login.
 static void hx_keys_await_portal(int stop_fd) {
     for (int i = 0; i < HX_KEYS_START_TRIES && !hx_keys_offered(HX_KEYS_START_PROBE_MS); i++) {
@@ -310,7 +310,7 @@ void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyF
         hx_keys_close(&s);
         if (stopped || atomic_load_explicit(stop, memory_order_acquire)) break;
         if (!was_bound || st == HX_KEYS_REFUSED) {
-            fprintf(stderr, "nyx: shortcuts: not bound state=%d\n", (int)st);
+            fprintf(stderr, "orphic: shortcuts: not bound state=%d\n", (int)st);
             atomic_store_explicit(&g_asked, false, memory_order_release); // never nag
             hx_cancel_stop();
             hx_keys_set_state(st);
@@ -325,7 +325,7 @@ void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyF
 
 // ---- Called from linux_desktop.blood ----
 
-// Whether this desktop can watch shortcuts for Nyx.
+// Whether this desktop can watch shortcuts for Orphic.
 uint64_t hex_mac_linux_shortcuts_offered(void) {
     return hx_is_wayland() && hx_keys_offered(HX_KEYS_PROBE_TIMEOUT_MS) ? 1u : 0u;
 }
@@ -376,7 +376,7 @@ uint64_t hex_mac_linux_shortcuts_ping(void) {
     return hx_keys_poke() ? 1u : 0u;
 }
 
-// Opens the desktop's own page for changing Nyx's shortcuts.
+// Opens the desktop's own page for changing Orphic's shortcuts.
 uint64_t hex_mac_linux_shortcuts_configure(void) {
     if (hex_mac_linux_shortcuts_state() != HX_KEYS_BOUND) return 0;
     atomic_store_explicit(&g_configure, true, memory_order_release);

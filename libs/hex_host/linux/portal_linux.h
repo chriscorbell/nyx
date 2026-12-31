@@ -21,8 +21,8 @@
 #define HX_PORTAL_KEYS_IFACE    "org.freedesktop.portal.GlobalShortcuts"
 #define HX_PORTAL_HOST_IFACE    "org.freedesktop.host.portal.Registry"
 
-// Nyx's desktop entry id: GNOME and KDE only offer global shortcuts to an app they can name.
-#define HX_PORTAL_APP_ID        "com.chriscorbell.nyx"
+// Orphic's desktop entry id: GNOME and KDE only offer global shortcuts to an app they can name.
+#define HX_PORTAL_APP_ID        "com.chriscorbell.orphic"
 #define HX_CANCEL_APP_ID        HX_PORTAL_APP_ID ".cancel"
 
 #define HX_PORTAL_DEV_KEYBOARD          1u
@@ -126,7 +126,7 @@ typedef struct {
     void        (*iter_abandon)(HxPortalDbusIter *, HxPortalDbusIter *);
 } HxPortalDbus;
 
-// The shortcuts Nyx asks a desktop for, and the ids they go by.
+// The shortcuts Orphic asks a desktop for, and the ids they go by.
 enum { HX_KEY_DICTATE = 0, HX_KEY_PASTE_LAST, HX_KEY_CANCEL, HX_KEY_COUNT };
 #define HX_KEY_TRIGGER_CAP 128u
 
@@ -385,7 +385,7 @@ static inline bool hx_portal_get_u32_prop(const HxPortalDbus *db, void *conn,
     return hx_portal_get_u32_prop_of(db, conn, HX_PORTAL_RD_IFACE, prop, timeout_ms, out, err_out, err_cap);
 }
 
-// Tells the portal which app this connection is, so its dialogs say Nyx and its answers are kept.
+// Tells the portal which app this connection is, so its dialogs say Orphic and its answers are kept.
 // False when the desktop has no entry by that id (or its portal is older than this call).
 static inline bool hx_portal_register(const HxPortalDbus *db, void *conn, const char *app_id, int timeout_ms) {
     void *msg = db->msg_new_call(HX_PORTAL_BUS_NAME, HX_PORTAL_OBJ_PATH, HX_PORTAL_HOST_IFACE, "Register");
@@ -497,7 +497,7 @@ size_t   hx_portal_build_chord(bool ctrl, bool shift, bool use_keycode,
 uint64_t hx_portal_run_keys(const HxPortalKeyEvent *events, size_t count,
                             HxPortalNotifyFn notify, void *ud);
 
-// What the user said to Nyx pasting through the portal.
+// What the user said to Orphic pasting through the portal.
 typedef enum { HX_PASTE_UNASKED = 0, HX_PASTE_ASKING, HX_PASTE_ALLOWED, HX_PASTE_REFUSED } HxPasteState;
 
 // ---- Global shortcuts (shortcuts_linux.c) ----
@@ -507,7 +507,7 @@ typedef enum {
     HX_KEYS_ASKING,   // the desktop's dialog may be up
     HX_KEYS_BOUND,
     HX_KEYS_REFUSED,  // the user said no
-    HX_KEYS_NO_ENTRY, // the desktop finds no entry for Nyx
+    HX_KEYS_NO_ENTRY, // the desktop finds no entry for Orphic
     HX_KEYS_FAILED,
     HX_KEYS_NO_KEYS,  // allowed, but the desktop has no key for it
 } HxKeysState;
@@ -520,11 +520,11 @@ typedef void (*HxKeysFn)(void *ud, uint64_t which, bool down, uint64_t stamp_ms)
 typedef void (*HxKeysReadyFn)(void *ud, bool ready);
 
 // Holds the session and reports its shortcuts until `stop` is set and `stop_fd` is readable, or
-// until the desktop turns Nyx away. Returns at once unless hex_mac_linux_shortcuts_ask was called.
+// until the desktop turns Orphic away. Returns at once unless hex_mac_linux_shortcuts_ask was called.
 void hx_keys_run(int stop_fd, const atomic_bool *stop, HxKeysFn fn, HxKeysReadyFn ready, void *ud);
 void hx_keys_test_reset(void);
 
-// Shortcuts Nyx asks for together, and the app it is to the desktop while it does. GNOME keeps only
+// Shortcuts Orphic asks for together, and the app it is to the desktop while it does. GNOME keeps only
 // the last list an app asked for, so shortcuts that come and go need an app of their own.
 typedef struct {
     const char *app_id;

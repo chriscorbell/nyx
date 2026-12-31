@@ -1,6 +1,6 @@
-/// Nyx's own folder for speech models: `<state folder>/models`. Nyx downloads there and looks there
+/// Orphic's own folder for speech models: `<state folder>/models`. Orphic downloads there and looks there
 /// first. Models that Hex already downloaded are linked in, which takes no disk space and never
-/// changes Hex's files, so Nyx keeps working after Hex is removed.
+/// changes Hex's files, so Orphic keeps working after Hex is removed.
 namespace hex
 
 priv const CLEANUP_DIR_NAME: str = "cleanup-v3"
@@ -9,9 +9,9 @@ priv const CLEANUP_LINKING_NAME: str = ".cleanup-v3.linking"
 priv const CLEANUP_LINK_DEPTH: u64 = 8
 priv const CLEANUP_LINK_FILES: u64 = 256
 
-/// Nyx's own models folder inside its state folder. Empty when there is no state folder.
-priv fn own_models_dir(nyx_home: str) -> str {
-    if nyx_home.len() == 0 { "" } else { path_join(nyx_home, "models") }
+/// Orphic's own models folder inside its state folder. Empty when there is no state folder.
+priv fn own_models_dir(orphic_home: str) -> str {
+    if orphic_home.len() == 0 { "" } else { path_join(orphic_home, "models") }
 }
 
 /// The installed app's models folder, which a development build can borrow from.
@@ -25,10 +25,10 @@ priv fn installed_models_dir_env() -> str needs { std.sys.Env } {
 /// app's, then Hex's.
 priv fn model_dirs_env() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
     let dirs: Vec<str> = []
-    let state = env_or("NYX_HOME", "")
+    let state = env_or("ORPHIC_HOME", "")
     if state.len() == 0 {
         let home = std.sys.home_dir() ?? ""
-        if home.len() > 0 { state = default_home_dir_for_exe_channel(home, exe_path(), env_or("NYX_CHANNEL", "")) }
+        if home.len() > 0 { state = default_home_dir_for_exe_channel(home, exe_path(), env_or("ORPHIC_CHANNEL", "")) }
     }
     for dir in [own_models_dir(state), installed_models_dir_env(), shared_models_dir_env()] {
         if dir.len() > 0 { dirs.push(dir.clone()) }
@@ -64,7 +64,7 @@ priv fn find_cleanup_dir(dirs: [str]) -> str needs { std.sys.Fs } {
     ""
 }
 
-/// The same model in Nyx's own folder when `path` is in Hex's and Nyx has it too. Hex's file may be
+/// The same model in Orphic's own folder when `path` is in Hex's and Orphic has it too. Hex's file may be
 /// gone by now. Any other path stays as it is.
 priv fn prefer_own_model(path: str, own_dir: str, hex_dir: str) -> str needs { std.sys.Fs } {
     if own_dir.len() == 0 || !path_eq(path_dirname(path), hex_dir) { return path.clone() }
@@ -141,8 +141,8 @@ priv fn adopt_models(from_dir: str, own_dir: str) -> u64 needs { std.sys.Fs } {
 }
 
 /// Links the models that Hex, or the installed app next to a development build, already has.
-priv fn adopt_shared_models(nyx_home: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let own_dir = own_models_dir(nyx_home)
+priv fn adopt_shared_models(orphic_home: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let own_dir = own_models_dir(orphic_home)
     let linked = adopt_models(installed_models_dir_env(), own_dir) + adopt_models(shared_models_dir_env(), own_dir)
-    if linked > 0 { std.sys.Stdio.eprintln("[nyx] models_linked count=${linked}") }
+    if linked > 0 { std.sys.Stdio.eprintln("[orphic] models_linked count=${linked}") }
 }

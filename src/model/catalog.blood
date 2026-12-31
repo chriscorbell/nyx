@@ -178,7 +178,7 @@ pub fn ModelFamily.allows_live_stream(fam: ModelFamily) -> bool {
 @derive(Copy, Eq, Show)
 priv enum CatalogSource {
     Hex
-    Nyx
+    Orphic
     Custom
 }
 
@@ -214,11 +214,11 @@ priv fn model_has_verified_receipt(model_path: str) -> bool needs { std.sys.Fs }
     false
 }
 
-/// Finds speech models in Nyx's own folder, Hex's (`hex_models_dir`) and the folder of `active_path`.
-priv fn discover_catalog_models_in(hex_models_dir: str, nyx_home: str, active_path: str) -> Vec<CatalogModel> needs { std.sys.Fs } {
+/// Finds speech models in Orphic's own folder, Hex's (`hex_models_dir`) and the folder of `active_path`.
+priv fn discover_catalog_models_in(hex_models_dir: str, orphic_home: str, active_path: str) -> Vec<CatalogModel> needs { std.sys.Fs } {
     let scanned: Vec<ScannedModel> = []
     let sources: Vec<CatalogSource> = []
-    for spec in collect_model_search_dirs_in(hex_models_dir, nyx_home, active_path) {
+    for spec in collect_model_search_dirs_in(hex_models_dir, orphic_home, active_path) {
         let before = scanned.len()
         scan_gguf_models_in_dir(spec.dir, mut scanned)
         for _ in before..scanned.len() {
@@ -245,9 +245,9 @@ priv fn discover_catalog_models_in(hex_models_dir: str, nyx_home: str, active_pa
 }
 
 /// `discover_catalog_models_in` with Hex's standard folder for `home_dir`.
-priv fn discover_catalog_models_with_home(home_dir: str, nyx_home: str, active_path: str) -> Vec<CatalogModel> needs { std.sys.Fs } {
+priv fn discover_catalog_models_with_home(home_dir: str, orphic_home: str, active_path: str) -> Vec<CatalogModel> needs { std.sys.Fs } {
     let hex_models = if home_dir.len() > 0 { shared_models_dir(home_dir) } else { "" }
-    discover_catalog_models_in(hex_models, nyx_home, active_path)
+    discover_catalog_models_in(hex_models, orphic_home, active_path)
 }
 
 /// Resolves a user query (family alias like `"parakeet"` / `"cohere"` / `"qwen"`, filename, or full path)

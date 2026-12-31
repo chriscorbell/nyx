@@ -15,8 +15,8 @@
 #include <string.h>
 #include <wchar.h>
 
-#define HX_TRAY_CLASS      L"NyxStatusTrayClass"
-#define HX_HUD_TITLE       L"Nyx HUD"
+#define HX_TRAY_CLASS      L"OrphicStatusTrayClass"
+#define HX_HUD_TITLE       L"Orphic HUD"
 #define HX_WM_TRAY         (WM_APP + 42)
 #define HX_RING_CAP        32u
 #define HX_MENU_MAX_DEPTH  8u
@@ -25,7 +25,7 @@
 
 static const wchar_t k_default_menu_tsv[] =
     L"I\t1\t0\t1\t\t\tStart Dictation\nS\nI\t5\t0\t1\tV\tos\tPaste Last Transcript\nS\n"
-    L"I\t3\t0\t1\t,\tc\tSettings\u2026\nI\t4\t0\t1\tq\tc\tQuit Nyx\n";
+    L"I\t3\t0\t1\t,\tc\tSettings\u2026\nI\t4\t0\t1\tq\tc\tQuit Orphic\n";
 
 typedef struct { uint64_t tags[HX_CMD_MAP_MAX]; size_t count; } HxCmdMap;
 typedef struct { float hx, hy, hw, hh, end_w; uint64_t interactive; } HxHudHit;
@@ -176,7 +176,7 @@ static HICON hx_icon_from_png(const wchar_t *path, int side) {
     return icon;
 }
 
-// ---- Procedural 4x4-supersampled Nyx tray icon rasterizer (modes 0..6) ----
+// ---- Procedural 4x4-supersampled Orphic tray icon rasterizer (modes 0..6) ----
 // The crystal ball of tools/icon/render.py on its 18-unit grid, `x` from the middle and `y` from the top.
 #define HX_ORB_Y 7.4f
 #define HX_ORB_R 6.8f
@@ -313,7 +313,7 @@ static HMENU hx_build_menu_tsv(const wchar_t *spec, HxCmdMap *map) {
 }
 
 // ---- Tray tooltip, DPI, Shell_NotifyIconW, and WndProc ----
-// The menu's first line, when it's a line of text: that's what Nyx has to say.
+// The menu's first line, when it's a line of text: that's what Orphic has to say.
 static void hx_extract_header(const wchar_t *spec, wchar_t dst[128]) {
     dst[0] = L'\0';
     if (spec && spec[0] == L'H' && spec[1] == L'\t') (void)hx_wpush(dst, 128, 0, spec + 2, wcscspn(spec + 2, L"\t\r\n"), false);
@@ -324,7 +324,7 @@ static void hx_format_tip(const HxStatus *st, wchar_t out[128]) {
     while (*t == L' ' || *t == L'\t') t++;
     size_t tl = wcslen(t);
     while (tl && (t[tl - 1u] == L' ' || t[tl - 1u] == L'\t')) tl--;
-    size_t p = hx_wpush(out, 128, 0, L"Nyx", 3, false);
+    size_t p = hx_wpush(out, 128, 0, L"Orphic", 6, false);
     if (tl) p = hx_wpush(out, 128, hx_wpush(out, 128, p, L" - ", 3, false), t, tl, false);
     if (st->status_hdr[0])
         (void)hx_wpush(out, 128, hx_wpush(out, 128, p, L"\n", 1, false), st->status_hdr, wcslen(st->status_hdr), false);
@@ -514,7 +514,7 @@ uint64_t hex_mac_status_open(void) {
     st->menu_spec = _wcsdup(k_default_menu_tsv);
     // Hidden top-level WS_POPUP (not HWND_MESSAGE) so TaskbarCreated and WM_SETTINGCHANGE arrive.
     st->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HX_TRAY_CLASS,
-                               L"Nyx Tray", WS_POPUP, 0, 0, 0, 0, NULL, NULL, hi, st);
+                               L"Orphic Tray", WS_POPUP, 0, 0, 0, 0, NULL, NULL, hi, st);
     if (!st->hwnd) { free(st->menu_spec); free(st); return 0; }
     hx_win_note_ui_thread(st->hwnd);
     hx_set_menu_mode(1); // AllowDark so native dialogs follow the app theme

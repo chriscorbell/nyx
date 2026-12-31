@@ -1,6 +1,6 @@
 # Roadmap
 
-Nyx writes down what you say, well: what you dictate, and what gets said in your meetings. Everything runs on your own computer.
+Orphic writes down what you say, well: what you dictate, and what gets said in your meetings. Everything runs on your own computer.
 
 This plan comes from the maintainer's answers on December 27, 2026. The goals, the scope and what is in or out are decided. The order of the steps is a proposal.
 
@@ -21,10 +21,10 @@ This plan comes from the maintainer's answers on December 27, 2026. The goals, t
 ## Principles
 
 - **Local only, permanently.** No cloud model, no hosted option and no bring-your-own endpoint.
-- **Say it better.** By default Nyx rewrites for clarity and cuts repetition, and keeps the speaker's meaning and tone. It does the same in every app, AI chats included.
-- **Meaning first.** Every rewrite is checked for changed names, numbers, dates, negations and commitments. When the check isn't sure, Nyx tries once more, more carefully. If that fails too, it pastes the speaker's own words with basic cleanup.
+- **Say it better.** By default Orphic rewrites for clarity and cuts repetition, and keeps the speaker's meaning and tone. It does the same in every app, AI chats included.
+- **Meaning first.** Every rewrite is checked for changed names, numbers, dates, negations and commitments. When the check isn't sure, Orphic tries once more, more carefully. If that fails too, it pastes the speaker's own words with basic cleanup.
 - **Good text is worth a second.** A rewrite may take one to two seconds after the key is released. It never holds up a paste for longer than that.
-- **Ask before learning.** Nyx may read the window being typed in and notice fixes made after a paste, to learn names and tech words. It adds a word only after a yes, and nothing it reads leaves the computer.
+- **Ask before learning.** Orphic may read the window being typed in and notice fixes made after a paste, to learn names and tech words. It adds a word only after a yes, and nothing it reads leaves the computer.
 - **Measured.** Changes to writing, recognition and summaries are compared on a repeatable benchmark first.
 
 ## Before the first release
@@ -33,21 +33,21 @@ The first release covers all three platforms and should come as soon as these st
 
 ### 1. Names and tech words
 
-Nyx fixes words from the vocabulary, the window being typed in and its own list of tech words. When someone corrects a word after a paste, it asks whether to remember it. Reading the window and asking after a fix only work on the Mac so far.
+Orphic fixes words from the vocabulary, the window being typed in and its own list of tech words. When someone corrects a word after a paste, it asks whether to remember it. Reading the window and asking after a fix only work on the Mac so far.
 
 - [x] Build a private test set from the maintainer's own recordings, dictation history and project names. It stays on their computers and never goes into this repo.
 - [x] Measure what goes wrong and where: in the speech model, the correction from nearby text, or the rewrite.
-- [x] Fix names and tech words Nyx knows, all the way to the pasted text, and leave ordinary words that sound alike as they are. [`evals/words`](../evals/words/README.md) measures it.
+- [x] Fix names and tech words Orphic knows, all the way to the pasted text, and leave ordinary words that sound alike as they are. [`evals/words`](../evals/words/README.md) measures it.
 - [x] Read more of the current window than the text around the cursor, such as the conversation above it.
 - [x] When someone fixes a word after a paste, ask right then whether to remember it.
-- [x] Compare speech models on these words. [Eight models](../evals/words/README.md#other-speech-models) end up about as good once Nyx has fixed the names, so the default stays the small, fast one.
+- [x] Compare speech models on these words. [Eight models](../evals/words/README.md#other-speech-models) end up about as good once Orphic has fixed the names, so the default stays the small, fast one.
 
 ### 2. Say it better
 
 - [x] Extend the [writing benchmark](../evals/writing/README.md) with rambling dictations, and score clarity as well as meaning.
 - [x] Make *Say it better* the default. The rewrite used to fix only grammar, punctuation and layout.
 - [x] Add the second, more careful try when the meaning check isn't sure.
-- [x] Compare models up to about 6 GB, and Apple's built-in one. [None is clearly better](../evals/writing/README.md#other-models) than the ones Nyx already offers.
+- [x] Compare models up to about 6 GB, and Apple's built-in one. [None is clearly better](../evals/writing/README.md#other-models) than the ones Orphic already offers.
 - [x] Fix two cleanup bugs: "Wait 30 seconds" could lose "Wait", and "so, so sorry" could lose a "so".
 
 ### 3. A simpler app
@@ -57,9 +57,9 @@ Nyx fixes words from the vocabulary, the window being typed in and its own list 
 - [x] Sort out Labs. The page is gone. Pasting or copying, the menu bar icon and the recording time next to it are normal
   settings now. Signs said out loud ("slash compact", "dana at example.com"), taking out "um", and freeing memory on small
   computers happen by themselves. A canceled dictation is never stored. The rest was removed.
-- [x] Give Nyx its own folder for speech models, so removing Hex can't break it.
+- [x] Give Orphic its own folder for speech models, so removing Hex can't break it.
 - [x] Get from download to a first useful dictation in about two minutes. The speech model is a quarter smaller now, and the Mac's cleanup model comes with it. Both download while the guide runs, which takes about 90 seconds at 50 Mbit/s.
-- [x] Check the Mac bugs still open against Hex. All four are fixed in Nyx:
+- [x] Check the Mac bugs still open against Hex. All four are fixed in Orphic:
   [microphone stays on](https://github.com/anomalyco/hex/issues/4508),
   [paused video starts again](https://github.com/anomalyco/hex/issues/4505),
   [the dictation key also starts macOS dictation](https://github.com/anomalyco/hex/issues/4504),
@@ -78,9 +78,9 @@ All of these have to work on both.
 ### 5. Release
 
 - [x] Sign and notarize with an Apple Developer ID. The choice is final, because [updates must come from the same Apple team](releasing.md#before-the-first-release).
-- [x] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) and the [Linux packages](linux-and-windows.md#the-linux-packages) are done, both [update themselves](releasing.md#on-windows-and-linux), and [one script](releasing.md#each-release) makes a release for all three systems. The Windows installer isn't signed with a certificate for now, so [Windows warns about every new version](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). With one, that would stop once enough people have installed Nyx.
+- [x] Installers and updates for Windows and Linux. The [Windows installer](linux-and-windows.md#the-installer) and the [Linux packages](linux-and-windows.md#the-linux-packages) are done, both [update themselves](releasing.md#on-windows-and-linux), and [one script](releasing.md#each-release) makes a release for all three systems. The Windows installer isn't signed with a certificate for now, so [Windows warns about every new version](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). With one, that would stop once enough people have installed Orphic.
 - [x] [User docs](guide.md): setup, tips and answers to common problems.
-- [x] A [contributor guide](../CONTRIBUTING.md) that starts with how to build Nyx.
+- [x] A [contributor guide](../CONTRIBUTING.md) that starts with how to build Orphic.
 
 ## After the first release
 
@@ -95,19 +95,18 @@ Different rewriting levels per app, a shortcut that brings back the raw words, o
 
 ## Working with Hex
 
-Nyx started from the `blood` branch of [anomalyco/hex](https://github.com/anomalyco/hex/tree/blood). It no longer merges everything Hex does. Look through its changes now and then, and bring over the fixes and ideas that help. To take one commit:
+Orphic started from the `blood` branch of [anomalyco/hex](https://github.com/anomalyco/hex/tree/blood). It no longer merges everything Hex does. Look through its changes now and then, and bring over the fixes and ideas that help. To take one commit:
 
 ```sh
 bash scripts/sync-upstream.sh --ref "$COMMIT^" --no-merge   # rename Hex's tree as it was before the change
 bash scripts/sync-upstream.sh --ref "$COMMIT" --no-merge    # and after it
-git cherry-pick -m 1 upstream-nyx                           # take only the difference
+git cherry-pick -m 1 upstream-orphic                           # take only the difference
 ```
 
-The script renames Hex to Nyx and leaves out the tests listed in `scripts/dropped-tests.txt`, which catch nothing the other tests miss. The internal `hex` names stay, so picked changes keep applying cleanly.
+The script renames Hex to Orphic and leaves out the tests listed in `scripts/dropped-tests.txt`, which catch nothing the other tests miss. The internal `hex` names stay, so picked changes keep applying cleanly.
 
 ## Risks
 
 - **Windows and Linux decide the date.** They need the most work before the first release, above all names in calls.
 - **The language.** Blood is at 0.0.25 and controlled by others. We pin the compiler and packages by checksum and upgrade on our own schedule. Few people know it, so the contributor guide matters.
 - **Rewriting more can shift meaning.** The benchmark and the meaning check have to get stricter along with it.
-- **The name.** Most Linux distributions ship another program as the `nyx` package, so ours is called `nyx-dictation` there.

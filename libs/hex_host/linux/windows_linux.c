@@ -1,9 +1,9 @@
-// Chooses how Nyx's windows reach the screen on a Wayland desktop.
+// Chooses how Orphic's windows reach the screen on a Wayland desktop.
 //
 // The recording pill has to sit at the edge of the screen, stay on top and leave the keyboard to
 // the app being typed in. On Wayland only the layer shell can do that, and GNOME doesn't have it.
 // Its X11 support can: an override-redirect window goes where it's put and never takes the focus.
-// So without a layer shell, Nyx opens its windows through X11. Shortcuts and paste still go through
+// So without a layer shell, Orphic opens its windows through X11. Shortcuts and paste still go through
 // the desktop's portals, which have nothing to do with the windows.
 #include "linux_util.h"
 #include <errno.h>

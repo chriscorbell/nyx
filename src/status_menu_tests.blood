@@ -34,12 +34,12 @@ priv fn sm_snap() -> StatusMenuSnapshot {
     }
 }
 
-priv const SM_REST: str = "-|Paste Last Transcript|>Recent Transcripts|First line with newline|Second transcript|-|Show All…|<|-|>Microphone|✓System Default|Studio Display Mic|<|Pause Shortcuts|-|Settings…|Quit Nyx"
+priv const SM_REST: str = "-|Paste Last Transcript|>Recent Transcripts|First line with newline|Second transcript|-|Show All…|<|-|>Microphone|✓System Default|Studio Display Mic|<|Pause Shortcuts|-|Settings…|Quit Orphic"
 
 test "the menu holds what's done from anywhere, and nothing that belongs in Settings" {
     assert sm_rows(sm_snap()) == "Start Dictation|Record Meeting|${SM_REST}"
     // Before anything was dictated.
-    assert sm_rows(StatusMenuSnapshot {}) == "Start Dictation|Record Meeting|-|(Paste Last Transcript)|-|>Microphone|✓System Default|<|Pause Shortcuts|-|Settings…|Quit Nyx"
+    assert sm_rows(StatusMenuSnapshot {}) == "Start Dictation|Record Meeting|-|(Paste Last Transcript)|-|>Microphone|✓System Default|<|Pause Shortcuts|-|Settings…|Quit Orphic"
 }
 
 test "the menu's first rows say what's going on" {
@@ -58,7 +58,7 @@ test "the menu's first rows say what's going on" {
     assert sm_rows(snap) == "(No speech model installed)|Stop Dictation|Record Meeting|${SM_REST}"
 
     let paused = StatusMenuSnapshot { shortcuts_paused: true, upcoming_meetings: ["Sync · in 5 min"], update_item_label: "Restart to Update…", update_item_enabled: true }
-    assert sm_rows(paused) == "Start Dictation|Record Meeting|-|(Upcoming)|Sync · in 5 min|-|(Paste Last Transcript)|-|>Microphone|✓System Default|<|Resume Shortcuts|-|Restart to Update…|Settings…|Quit Nyx"
+    assert sm_rows(paused) == "Start Dictation|Record Meeting|-|(Upcoming)|Sync · in 5 min|-|(Paste Last Transcript)|-|>Microphone|✓System Default|<|Resume Shortcuts|-|Restart to Update…|Settings…|Quit Orphic"
 }
 
 test "a meeting's state decides what the menu offers for it" {
@@ -71,7 +71,7 @@ test "a meeting's state decides what the menu offers for it" {
     assert menu_meeting(.Transcribing { id: .None }, true) == .Busy
 }
 
-test "the menu speaks up only when Nyx can't listen" {
+test "the menu speaks up only when Orphic can't listen" {
     assert build_menu_notice("Parakeet 0.6B", "", false) == ""
     assert build_menu_notice("Parakeet 0.6B", "Cohere 2.0", false) == "Warming Cohere 2.0…"
     assert build_menu_notice("", "", false) == "No speech model installed"

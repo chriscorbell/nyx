@@ -1,7 +1,7 @@
-/// Asking a Linux desktop to watch Nyx's shortcuts, press the paste keys and show call windows.
+/// Asking a Linux desktop to watch Orphic's shortcuts, press the paste keys and show call windows.
 namespace hex
 
-/// Settles how Nyx's windows reach the screen, and says whether the pill can be clicked there.
+/// Settles how Orphic's windows reach the screen, and says whether the pill can be clicked there.
 /// Call it once, before the first window.
 priv fn host_choose_windows() -> bool needs { hex_host.HotkeyHost } {
     hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_CHOOSE_WINDOWS) != 0 || !std.os.linux()
@@ -28,7 +28,7 @@ priv fn host_desktop_keys(which: DesktopShortcut) -> str needs { hex_host.Hotkey
     hex_host.desktop_shortcut_keys(match which { .Dictate => 0, .PasteLast => 1, .Cancel => 2, .Awake => hex_host.DESKTOP_AWAKE.to_u64() })
 }
 
-/// Lets the desktop lend Nyx the key that cancels, or stops that.
+/// Lets the desktop lend Orphic the key that cancels, or stops that.
 priv fn host_desktop_cancel(on: bool) needs { hex_host.HotkeyHost } {
     let _ = hex_host.HotkeyHost.desktop_act(if on { hex_host.DESKTOP_CANCEL_ON } else { hex_host.DESKTOP_CANCEL_OFF })
 }
@@ -51,12 +51,12 @@ priv fn host_desktop_paste_answer() -> DesktopAnswer needs { hex_host.HotkeyHost
     desktop_answer(hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_PASTE_ANSWER))
 }
 
-/// Opens the desktop's own page for Nyx's shortcuts.
+/// Opens the desktop's own page for Orphic's shortcuts.
 priv fn host_desktop_open_settings() -> bool needs { hex_host.HotkeyHost } {
     hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_OPEN_SETTINGS) != 0
 }
 
-/// Puts Nyx in the app menu if it isn't there: the desktop only helps an app it knows.
+/// Puts Orphic in the app menu if it isn't there: the desktop only helps an app it knows.
 priv fn host_desktop_add_entry() -> bool needs { hex_host.HotkeyHost } {
     hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_ADD_ENTRY) != 0
 }
@@ -66,7 +66,7 @@ priv fn host_desktop_key_repeat() -> DesktopRepeat needs { hex_host.HotkeyHost }
     DesktopRepeat { delay_ns: (packed >> 32) * NS_PER_MS, gap_ns: (packed & 0xFFFF_FFFF) * NS_PER_MS }
 }
 
-/// Whether apps show Nyx what's in their windows, or `.None` when that's not the desktop's to decide.
+/// Whether apps show Orphic what's in their windows, or `.None` when that's not the desktop's to decide.
 priv fn host_call_reading() -> Option<bool> needs { hex_host.HotkeyHost } {
     call_reading_answer(hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_READING))
 }

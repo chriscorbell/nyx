@@ -84,8 +84,8 @@ static uint64_t          g_input_snap_epoch = 0u;
 static bool hex_audio_uid_is_own_aggregate(const char *uid) {
     if (!uid || uid[0] == '\0') return false;
     // Must stay aligned with tap_mac.m and meeting_mac.m aggregate UID formats.
-    static const char kMufflePrefix[] = "com.chriscorbell.nyx.muffle.";
-    static const char kMeetingPrefix[] = "com.chriscorbell.nyx.meeting-tap.";
+    static const char kMufflePrefix[] = "com.chriscorbell.orphic.muffle.";
+    static const char kMeetingPrefix[] = "com.chriscorbell.orphic.meeting-tap.";
     return strncmp(uid, kMufflePrefix, sizeof(kMufflePrefix) - 1u) == 0 ||
            strncmp(uid, kMeetingPrefix, sizeof(kMeetingPrefix) - 1u) == 0;
 }
@@ -228,7 +228,7 @@ static void release_input_snap_ref(void) {
 static dispatch_queue_t audio_route_queue(void) {
     static dispatch_queue_t q;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ q = dispatch_queue_create("com.chriscorbell.nyx.audio-route", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.chriscorbell.orphic.audio-route", DISPATCH_QUEUE_SERIAL); });
     return q;
 }
 
@@ -414,7 +414,7 @@ static bool device_has_input(AudioDeviceID dev_id) {
     return query_device_has_input(dev_id) > 0;
 }
 
-// Returns 1 if dev_id is one of Nyx's own aggregate devices, 0 if external, -1 on failure.
+// Returns 1 if dev_id is one of Orphic's own aggregate devices, 0 if external, -1 on failure.
 static int query_device_is_own_aggregate(AudioDeviceID dev_id) {
     if (dev_id == kAudioObjectUnknown) return -1;
     AudioObjectPropertyAddress addr = {

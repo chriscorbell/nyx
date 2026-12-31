@@ -1,4 +1,4 @@
-/// Per-tick event dispatch, ASR polling, paste execution, and command stepping for live Nyx.
+/// Per-tick event dispatch, ASR polling, paste execution, and command stepping for live Orphic.
 namespace hex
 
 priv fn zero_host_event() -> ui.engine.HostEvent {
@@ -51,7 +51,7 @@ priv fn accept_partial(app: LiveRuntime, update: HostAsrEvent, now_ns: u64, mut 
     if update.job_id != app.machine.gen || !app.machine.stream_started { return }
     if app.machine.live_text.len() == 0 && update.text.trim().len() > 0 && app.machine.started_ns > 0 && now_ns > app.machine.started_ns {
         let fp_ms = (now_ns - app.machine.started_ns) / 1_000_000
-        std.sys.Stdio.eprintln("[nyx] first_partial ms=${fp_ms} chunk_us=${update.elapsed_us} submitted_ms=${app.audio.stream_cursor / 16} ready_to_poll_us=${update.ready_to_poll_us}")
+        std.sys.Stdio.eprintln("[orphic] first_partial ms=${fp_ms} chunk_us=${update.elapsed_us} submitted_ms=${app.audio.stream_cursor / 16} ready_to_poll_us=${update.ready_to_poll_us}")
     }
     let heard = combine_draft_partial(app.pauses.draft_prefix, update.text)
     let own = app.machine.replacements.view_of()
@@ -143,7 +143,7 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
                 live_finish_with_cleanup(mut app, raw, ae.job_id, true, now_ns, mut events)
             }
             HostAsrKind.StreamError => {
-                std.sys.Stdio.eprintln("[nyx] stream_error gen=${ae.job_id}: ${ae.text}")
+                std.sys.Stdio.eprintln("[orphic] stream_error gen=${ae.job_id}: ${ae.text}")
                 events.push(Event.StreamFinished { gen: ae.job_id, text: "", ok: false, t_ns: now_ns })
             }
             HostAsrKind.OfflineFinal => {
@@ -401,7 +401,7 @@ priv fn execute_paste_now(
     let t_pasted = pb_clock_ns(pb, now_ns)
     let paste_ms: u64 = if release_ns > 0 && t_pasted > release_ns { (t_pasted - release_ns) / 1_000_000 } else { 0 }
     let clipboard_us = (t_pasted - paste_start) / 1000
-    std.sys.Stdio.eprintln("[nyx] paste paste_after_release_ms=${paste_ms} sent=${sent} clipboard_us=${clipboard_us} prepare_us=${app.hud.paste_prepare_us}")
+    std.sys.Stdio.eprintln("[orphic] paste paste_after_release_ms=${paste_ms} sent=${sent} clipboard_us=${clipboard_us} prepare_us=${app.hud.paste_prepare_us}")
     if sent {
         let _ = app.paste_gate.begin_paste(post_cc, t_pasted)
         if release_ns > 0 && app.settings.paste_mode is .PasteAndCopy {
@@ -618,7 +618,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 let done_ns = host_now_ns()
                 let after_rel_ms: u64 = if app.hud.release_ns > 0 && done_ns > app.hud.release_ns { (done_ns - app.hud.release_ns) / 1_000_000 } else { 0 }
                 app.hud.last_raw_asr = ""
-                std.sys.Stdio.eprintln("[nyx] done audio_ms=${duration_ms} asr_ms=${app.hud.last_asr_ms} cleanup_ms=${app.hud.last_cleanup_ms} after_release_ms=${after_rel_ms} tail_ms=${app.hud.tail_ms} finish_to_poll_us=${app.hud.finish_to_poll_us} ready_to_poll_us=${app.hud.ready_to_poll_us} ready_draw_us=${app.hud.handoff.draw_us} ready_flush_us=${app.hud.handoff.flush_us} ready_poll_us=${app.hud.handoff.poll_us}")
+                std.sys.Stdio.eprintln("[orphic] done audio_ms=${duration_ms} asr_ms=${app.hud.last_asr_ms} cleanup_ms=${app.hud.last_cleanup_ms} after_release_ms=${after_rel_ms} tail_ms=${app.hud.tail_ms} finish_to_poll_us=${app.hud.finish_to_poll_us} ready_to_poll_us=${app.hud.ready_to_poll_us} ready_draw_us=${app.hud.handoff.draw_us} ready_flush_us=${app.hud.handoff.flush_us} ready_poll_us=${app.hud.handoff.poll_us}")
                 app.hud.last_cleanup_ms = 0
                 app.settings.last_activity_ns = now_ns
                 app.hud.release_ns = 0

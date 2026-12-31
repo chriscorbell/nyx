@@ -445,8 +445,8 @@ test "meeting_offer: url host, known call sites, page selection & offer payload"
 }
 
 test "meeting_detect & offer: Windows .exe call apps, browsers, and self-exclusion" {
-    assert canonicalize_call_provider("nyx.exe", "Nyx") is .None
-    assert canonicalize_call_provider("Nyx-Dev.EXE", "Nyx Dev") is .None
+    assert canonicalize_call_provider("orphic.exe", "Orphic") is .None
+    assert canonicalize_call_provider("Orphic-Dev.EXE", "Orphic Dev") is .None
     assert canonicalize_call_provider("hex.exe", "Hex") is .None
 
     assert canonicalize_call_provider("Zoom.exe", "Zoom") == .Some(("us.zoom.xos", "Zoom", false))
@@ -454,7 +454,7 @@ test "meeting_detect & offer: Windows .exe call apps, browsers, and self-exclusi
     assert canonicalize_call_provider("WhatsApp.Root.exe", "WhatsApp") == .Some(("net.whatsapp.WhatsApp", "WhatsApp", false))
 
     // Native call app sorts ahead of browser, duplicates collapse, and self is excluded.
-    let tsv = "11\tmsedge.exe\tMicrosoft Edge\n22\tZoom.exe\tZoom\n33\tzoom.exe\tZoom\n44\tnyx.exe\tNyx\n"
+    let tsv = "11\tmsedge.exe\tMicrosoft Edge\n22\tZoom.exe\tZoom\n33\tzoom.exe\tZoom\n44\torphic.exe\tOrphic\n"
     let apps = parse_active_mic_apps_tsv(tsv)
     assert apps.len() == 2
     assert apps[0].canonical_key == "us.zoom.xos" && !apps[0].is_browser

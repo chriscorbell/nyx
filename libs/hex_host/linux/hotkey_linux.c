@@ -491,7 +491,7 @@ static void run_evdev_loop(HexHotkey *h) {
         if (ino_fd >= 0) close(ino_fd);
         if (hx_evdev_should_warn_perm(n, scan.seen, scan.perm_denied) &&
             !atomic_exchange_explicit(&g_evdev_perm_warned, true, memory_order_acq_rel))
-            fprintf(stderr, "nyx: no access to /dev/input/event*; leaving shortcuts to the desktop\n");
+            fprintf(stderr, "orphic: no access to /dev/input/event*; leaving shortcuts to the desktop\n");
         return;
     }
     run_evdev_fds(h, fds, rdevs, ino_fd);
@@ -633,7 +633,7 @@ uint64_t hex_mac_hotkey_set_wake_filter(uint64_t handle, uint64_t wake_all, uint
     atomic_store_explicit(&h->wake_plain_keys_lo, plain_keys_lo, memory_order_release);
     atomic_store_explicit(&h->wake_plain_keys_hi, plain_keys_hi, memory_order_release);
     atomic_store_explicit(&h->wake_bare_mods, bare_mod_spec, memory_order_release);
-    // Kept while everything wakes Nyx, so the tap that ends a hands-free dictation is masked too.
+    // Kept while everything wakes Orphic, so the tap that ends a hands-free dictation is masked too.
     if (wake_all == 0 || bare_mod_spec != 0) atomic_store_explicit(&h->mask_mods, bare_mod_spec, memory_order_release);
     atomic_store_explicit(&h->wake_all, wake_all != 0, memory_order_release);
     return 1u;

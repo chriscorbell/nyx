@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Draw every Nyx icon: a crystal ball on a low stand, with a voice in it on the app icon.
+"""Draw every Orphic icon: a crystal ball on a low stand, with a voice in it on the app icon.
 
     python3 tools/icon/render.py    # needs rsvg-convert (librsvg)
     blood run win_icons.main        # then rebuild the Windows .ico files
 
-Writes `resources/AppIcon.icon` and `resources/Nyx.icns` (macOS, on a dark face), the app icon for
+Writes `resources/AppIcon.icon` and `resources/Orphic.icns` (macOS, on a dark face), the app icon for
 Windows and Linux (the ball alone, filling the image), two menu bar templates and two Linux tray icons
 in `resources/icons/`, the README's `docs/preview/icon.png`, and `tools/icon/small.png`, a bolder
 drawing that `win_icons` uses up to 32 px. The app draws the one-color mark itself in `src/onboarding/orb.blood` (setup) and `libs/hex_host/windows/status_win.c` (tray), so
@@ -21,7 +21,7 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "resources"
 
-# The one-color mark on the 18 pt menu bar grid, where the ball is an outline until Nyx listens. The
+# The one-color mark on the 18 pt menu bar grid, where the ball is an outline until Orphic listens. The
 # ball is its center and radius. The stand is its center x, top, bottom, half-width at each, how far
 # the sides bow in, how rounded the corners are, and the radius around the ball's center that is cut
 # from its top.
@@ -398,10 +398,10 @@ def main():
     write(RES / "AppIcon.icon/Assets/Ball.png", png(svg(1024, ball_layer()), 1024))
     write(RES / "AppIcon.icon/Assets/Stand.png", png(svg(1024, stand_layer()), 1024))
     write(RES / "AppIcon.icon/icon.json", json.dumps(icon_document(), indent=2) + "\n")
-    write(RES / "Nyx.icns", icns(app_icon(1024), app_icon(1024, small=True)))
+    write(RES / "Orphic.icns", icns(app_icon(1024), app_icon(1024, small=True)))
     # The native hosts, the Windows installer and the Linux package know this icon by that name.
     write(RES / "icons/ruby.png", png(bare_icon(512), 512))
-    for state, name, lit in (("idle", "nyx", False), ("recording", "nyx-active", True)):
+    for state, name, lit in (("idle", "orphic", False), ("recording", "orphic-active", True)):
         template = svg(36, f'<path fill-rule="evenodd" d="{bar_mark(lit)}"/>', 18)
         write(RES / f"icons/menubar-{state}@2x.png", png(template, 36))
         write(RES / f"icons/tray/{name}-symbolic.svg", tray_icon(lit))

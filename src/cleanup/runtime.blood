@@ -1,5 +1,5 @@
 /// Pure-Blood Cleanup v3 runtime coordinator: loads `runtime.json` + `tokenizer.json` (with atomic
-/// `$HOME/.nyx-cache/cleanup-v3.btok` binary cache) and runs the `CleanupTaggerV3` model
+/// `$HOME/.orphic-cache/cleanup-v3.btok` binary cache) and runs the `CleanupTaggerV3` model
 /// (`libs/hex_tagger`) through `host_cleanup_*` over overlapping 512-token windows, stitching
 /// center-margin atom logits into a single global CRF decode.
 namespace hex
@@ -11,11 +11,11 @@ pub struct CleanupRuntime {
     priv folder: str
 }
 
-/// Resolves `~/.nyx-cache` for compiled `.btok` tokenizer caches (outside Hex's dir).
+/// Resolves `~/.orphic-cache` for compiled `.btok` tokenizer caches (outside Hex's dir).
 priv fn cleanup_default_cache_dir() -> str needs { std.sys.Env } {
     let home = std.sys.home_dir() ?? ""
     if home.len() == 0 { return "" }
-    path_join(home, ".nyx-cache")
+    path_join(home, ".orphic-cache")
 }
 
 @inline
@@ -493,7 +493,7 @@ priv fn cleanup_start(model_dirs: [str]) -> CleanupLoader needs { std.sys.Fs, he
 }
 
 priv fn cleanup_unavailable(why: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("[nyx] cleanup_v3=unavailable (${why})")
+    std.sys.Stdio.eprintln("[orphic] cleanup_v3=unavailable (${why})")
 }
 
 /// Asks how a load is going. Once the model is in, reads `runtime.json` and the cached `.btok`
@@ -512,7 +512,7 @@ priv fn cleanup_poll_loader(mut l: CleanupLoader) -> Option<CleanupRuntime> need
     l.handle = 0
     match cleanup_runtime(model_h, l.folder) {
         .Ok(rt) => {
-            std.sys.Stdio.eprintln("[nyx] cleanup_v3=ready dir=${rt.folder}")
+            std.sys.Stdio.eprintln("[orphic] cleanup_v3=ready dir=${rt.folder}")
             .Some(rt)
         }
         .Err(why) => {

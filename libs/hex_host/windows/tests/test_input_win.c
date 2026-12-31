@@ -352,8 +352,8 @@ static void test_live_clipboard(void) {
     UINT cf_1p = RegisterClipboardFormatW(L"com.agilebits.onepassword.secret");
     UINT cf_fgd = RegisterClipboardFormatW(L"FileGroupDescriptorW");
     UINT cf_png = RegisterClipboardFormatW(L"PNG");
-    UINT cf_big = RegisterClipboardFormatW(L"NyxTestBlob");
-    UINT cf_tok = RegisterClipboardFormatW(L"Nyx.RestoreToken");
+    UINT cf_big = RegisterClipboardFormatW(L"OrphicTestBlob");
+    UINT cf_tok = RegisterClipboardFormatW(L"Orphic.RestoreToken");
 
     uint64_t saved_orig = hex_mac_win_pb_snap_capture();
     uint8_t buf[256];
@@ -477,7 +477,7 @@ static void test_live_clipboard(void) {
     }
 
     // 5. A copied image (file, PNG and DIBV5) comes back exactly, never as text.
-    static const wchar_t kPath[] = L"C:\\nyx_test.png";
+    static const wchar_t kPath[] = L"C:\\orphic_test.png";
     uint8_t hd[sizeof(DROPFILES) + sizeof(kPath) + sizeof(wchar_t)] = {0};
     ((DROPFILES *)hd)->pFiles = (DWORD)sizeof(DROPFILES);
     ((DROPFILES *)hd)->fWide = TRUE;

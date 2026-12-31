@@ -2,20 +2,20 @@
 /// helper line codec, menu bar labeling, and General → Updates row visibility/routing.
 namespace hex
 
-test "updater needs a build that carries Nyx's own feed, or one on this machine" {
-    let id = "com.chriscorbell.nyx"
-    let app = "/Applications/Nyx.app"
+test "updater needs a build that carries Orphic's own feed, or one on this machine" {
+    let id = "com.chriscorbell.orphic"
+    let app = "/Applications/Orphic.app"
     assert updater_bundle_is_replaceable(id, app, "4.0.0", true)
     assert updater_is_eligible(id, app, "4.0.0", true, UPDATER_BASE_URL)
-    assert updater_is_eligible(id, app, "4.0.0", true, "http://127.0.0.1:8790/nyx")
-    for feed in ["", "https://anoma.ly/release", "http://chriscorbell.github.io/nyx", "https://chriscorbell.github.io/nyx.evil.example", "http://127.0.0.1.evil.example/nyx", "http://127.0.0.1:1@evil.example/nyx", "http://localhost:8790/nyx"] {
+    assert updater_is_eligible(id, app, "4.0.0", true, "http://127.0.0.1:8790/orphic")
+    for feed in ["", "https://anoma.ly/release", "http://chriscorbell.github.io/orphic", "https://chriscorbell.github.io/orphic.evil.example", "http://127.0.0.1.evil.example/orphic", "http://127.0.0.1:1@evil.example/orphic", "http://localhost:8790/orphic"] {
         assert !updater_is_eligible(id, app, "4.0.0", true, feed)
     }
 
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live } {
-        let tmp = std.r#test.TempDir.with_prefix("nyx-feed-")?
+        let tmp = std.r#test.TempDir.with_prefix("orphic-feed-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let bundle = "${tmp.path()}/Nyx.app"
+        let bundle = "${tmp.path()}/Orphic.app"
         std.sys.Fs.make_dir_all("${bundle}/Contents/Resources")?
         assert updater_read_feed(bundle) == "" && updater_read_feed("") == ""
         std.sys.write_text("${bundle}/${UPDATER_FEED_FILE}", "${UPDATER_BASE_URL}\n")?
@@ -29,39 +29,39 @@ test "an update has to be newer and signed as the installed app is" {
     assert updater_is_newer("0.2.0", "0.1.0") && updater_is_newer("0.2.0", "0.2.0-beta.3") && updater_is_newer("0.2.0-beta.10", "0.2.0-beta.9")
     assert !updater_is_newer("0.1.0", "0.2.0") && !updater_is_newer("0.2.0", "0.2.0") && !updater_is_newer("0.2.0-beta.1", "0.2.0") && !updater_is_newer("bad", "0.1.0")
 
-    let own = "identifier \"com.chriscorbell.nyx\" and certificate leaf = H\"0123456789abcdef0123456789abcdef01234567\""
+    let own = "identifier \"com.chriscorbell.orphic\" and certificate leaf = H\"0123456789abcdef0123456789abcdef01234567\""
     assert updater_parse_requirement("designated => ${own}\n") == .Some(own.clone())
-    assert updater_parse_requirement("Executable=/Applications/Nyx.app/Contents/MacOS/nyx\n# designated => ${own}\n") == .Some(own.clone())
+    assert updater_parse_requirement("Executable=/Applications/Orphic.app/Contents/MacOS/orphic\n# designated => ${own}\n") == .Some(own.clone())
     assert updater_parse_requirement("# designated => cdhash H\"0123456789abcdef0123456789abcdef01234567\"\n") is .None
     assert updater_parse_requirement("designated => identifier \"com.example.other\" and certificate leaf = H\"00\"\n") is .None
-    assert updater_parse_requirement("designated => identifier \"com.chriscorbell.nyx\"\n") is .None
+    assert updater_parse_requirement("designated => identifier \"com.chriscorbell.orphic\"\n") is .None
     assert updater_parse_requirement("") is .None
     let policy = updater_config(UPDATER_BASE_URL, "0.1.0", own)
-    assert policy.signing.requirement() == own && policy.signing.bundle_id() == "com.chriscorbell.nyx"
+    assert policy.signing.requirement() == own && policy.signing.bundle_id() == "com.chriscorbell.orphic"
     policy.signing.validate()?
 }
 
-test "updater_bundle_is_replaceable accepts only non-translocated release Nyx.app bundles" {
-    let id = "com.chriscorbell.nyx"
-    assert updater_bundle_is_replaceable(id, "/Applications/Nyx.app", "4.0.0-beta.1", true)
-    assert updater_bundle_is_replaceable(id, "/Users/tester/Applications/Nyx.app", "4.0.0", true)
-    assert !updater_bundle_is_replaceable(id, "/Applications/Nyx.app", "4.0.0-beta.1", false)
-    assert !updater_bundle_is_replaceable("anomaly.hex", "/Applications/Nyx.app", "4.0.0-beta.1", true)
-    assert !updater_bundle_is_replaceable("com.chriscorbell.nyx.dev", "/Applications/Nyx.app", "4.0.0-beta.1", true)
-    assert !updater_bundle_is_replaceable("", "/Applications/Nyx.app", "4.0.0-beta.1", true)
+test "updater_bundle_is_replaceable accepts only non-translocated release Orphic.app bundles" {
+    let id = "com.chriscorbell.orphic"
+    assert updater_bundle_is_replaceable(id, "/Applications/Orphic.app", "4.0.0-beta.1", true)
+    assert updater_bundle_is_replaceable(id, "/Users/tester/Applications/Orphic.app", "4.0.0", true)
+    assert !updater_bundle_is_replaceable(id, "/Applications/Orphic.app", "4.0.0-beta.1", false)
+    assert !updater_bundle_is_replaceable("anomaly.hex", "/Applications/Orphic.app", "4.0.0-beta.1", true)
+    assert !updater_bundle_is_replaceable("com.chriscorbell.orphic.dev", "/Applications/Orphic.app", "4.0.0-beta.1", true)
+    assert !updater_bundle_is_replaceable("", "/Applications/Orphic.app", "4.0.0-beta.1", true)
     assert !updater_bundle_is_replaceable(id, "/Applications/Hex.app", "4.0.0-beta.1", true)
-    assert !updater_bundle_is_replaceable(id, "/private/var/folders/x/AppTranslocation/ABC/d/Nyx.app", "4.0.0-beta.1", true)
-    assert !updater_bundle_is_replaceable(id, "/System/Applications/Nyx.app", "4.0.0-beta.1", true)
-    assert !updater_bundle_is_replaceable(id, "Nyx.app", "4.0.0-beta.1", true)
-    assert !updater_bundle_is_replaceable(id, "/Applications/Nyx.app", "0.0.0-dev+local", true)
-    assert !updater_bundle_is_replaceable(id, "/Applications/Nyx.app", "not-a-version", true)
+    assert !updater_bundle_is_replaceable(id, "/private/var/folders/x/AppTranslocation/ABC/d/Orphic.app", "4.0.0-beta.1", true)
+    assert !updater_bundle_is_replaceable(id, "/System/Applications/Orphic.app", "4.0.0-beta.1", true)
+    assert !updater_bundle_is_replaceable(id, "Orphic.app", "4.0.0-beta.1", true)
+    assert !updater_bundle_is_replaceable(id, "/Applications/Orphic.app", "0.0.0-dev+local", true)
+    assert !updater_bundle_is_replaceable(id, "/Applications/Orphic.app", "not-a-version", true)
 }
 
 test "updater_config never points at another project's feed or bundle" {
-    let cfg = updater_config(UPDATER_BASE_URL, "4.0.0-beta.1", "identifier \"com.chriscorbell.nyx\" and certificate leaf = H\"00\"")
-    assert cfg.base_url == "https://chriscorbell.github.io/nyx"
-    assert cfg.app == "nyx" && cfg.artifact == "desktop" && cfg.channel == "beta"
-    assert cfg.bundle_name == "Nyx.app" && !cfg.allow_insecure_loopback
+    let cfg = updater_config(UPDATER_BASE_URL, "4.0.0-beta.1", "identifier \"com.chriscorbell.orphic\" and certificate leaf = H\"00\"")
+    assert cfg.base_url == "https://chriscorbell.github.io/orphic"
+    assert cfg.app == "orphic" && cfg.artifact == "desktop" && cfg.channel == "beta"
+    assert cfg.bundle_name == "Orphic.app" && !cfg.allow_insecure_loopback
 }
 
 test "updater_parse_event validates protocol lines and rejects malformed records" {

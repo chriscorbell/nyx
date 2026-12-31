@@ -1,13 +1,13 @@
 # Say it better
 
-Scores whether Nyx turns a dictation into the text the speaker would have typed: clear, without the rambling, and
+Scores whether Orphic turns a dictation into the text the speaker would have typed: clear, without the rambling, and
 still saying what they meant. Every dictation is invented, and nothing leaves the computer.
 
 ## How it works
 
-1. macOS `say` speaks each dictation in `cases.jsonl` into a file, without playing it, and Nyx transcribes it. The
+1. macOS `say` speaks each dictation in `cases.jsonl` into a file, without playing it, and Orphic transcribes it. The
    transcripts are saved in `heard.jsonl`, real recognition mistakes included.
-2. Nyx takes the transcript through the same steps as a live dictation (`nyx --hear`), with the same time limit. That
+2. Orphic takes the transcript through the same steps as a live dictation (`orphic --hear`), with the same time limit. That
    includes the meaning check, the second try, and the simpler text when neither try passes.
 3. [`tools/writing_bench`](../../tools/writing_bench/main.blood) checks the result:
 
@@ -25,16 +25,16 @@ other 51 are fresh: nothing should be tuned on them. Once someone has, renumber 
 
 ## Run it
 
-You need a build that includes the writing engine and a model file, which Nyx downloads in General.
+You need a build that includes the writing engine and a model file, which Orphic downloads in General.
 
 ```sh
 ROOT="$PWD"; source scripts/lib.sh
 "$BLOOD" --db .blood/store build writing_bench.main -o .build/writing-bench
-.build/writing-bench --nyx .build/nyx --model "$MODEL"                   # from heard.jsonl
-.build/writing-bench --nyx .build/nyx --model "$MODEL" --fresh           # the fresh ones
-.build/writing-bench --nyx .build/nyx --model "$MODEL" --show ramble-03  # one result, right or wrong
-.build/writing-bench --nyx .build/nyx                                    # basic cleanup, without a model
-.build/writing-bench --nyx .build/nyx --check                            # the meaning check on its own
+.build/writing-bench --orphic .build/orphic --model "$MODEL"                   # from heard.jsonl
+.build/writing-bench --orphic .build/orphic --model "$MODEL" --fresh           # the fresh ones
+.build/writing-bench --orphic .build/orphic --model "$MODEL" --show ramble-03  # one result, right or wrong
+.build/writing-bench --orphic .build/orphic                                    # basic cleanup, without a model
+.build/writing-bench --orphic .build/orphic --check                            # the meaning check on its own
 ```
 
 Add `--speech "$ASR"` on a Mac to speak and listen again. Run models one at a time, or they slow each other down.
@@ -43,7 +43,7 @@ Read what it prints, not only the totals: a list of words can't notice every cha
 
 ## Results, December 28, 2026
 
-M5 Pro MacBook Pro, 48 GB. "Before" is Nyx 0.1.12, which only fixed grammar, punctuation and layout.
+M5 Pro MacBook Pro, 48 GB. "Before" is Orphic 0.1.12, which only fixed grammar, punctuation and layout.
 
 | | Short | Rambling | Fresh short | Fresh rambling | All | Median |
 |---|---:|---:|---:|---:|---:|---:|
@@ -108,8 +108,8 @@ the app with slightly stricter scoring, so compare the rows only with each other
 | K2 Horizon 3.7B | 3.2 GB | 95 | 30 | 19 | 254 ms |
 | Apple's built-in model, macOS 27.2 | none | 104 | 30 | 15 | 784 ms |
 
-- **Larger isn't better here.** None of the bigger models beats Qwen3.5 4B, so Nyx doesn't offer one.
-- **Apple's model needs no download, but it is weaker and slower.** It only got one try in this trial. Nyx doesn't use it.
+- **Larger isn't better here.** None of the bigger models beats Qwen3.5 4B, so Orphic doesn't offer one.
+- **Apple's model needs no download, but it is weaker and slower.** It only got one try in this trial. Orphic doesn't use it.
 - **Every model obeys a dictated request now and then**, and writes the poem instead of typing "write me a poem". The
   check caught those, so no model's text may be pasted without it.
 

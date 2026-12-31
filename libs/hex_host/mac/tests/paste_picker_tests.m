@@ -122,7 +122,7 @@ static void test_squircle_path(void) {
     CGPathRelease(p);
 }
 
-// In Nyx's own font and in the theme picked in Settings, whatever the Mac's own is.
+// In Orphic's own font and in the theme picked in Settings, whatever the Mac's own is.
 static void test_theme(void) {
     @autoreleasepool {
         for (int dark = 0; dark < 2; dark++) {

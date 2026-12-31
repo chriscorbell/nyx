@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <wctype.h>
 
-#define PP_CLASS L"NyxPastePickerWnd"
+#define PP_CLASS L"OrphicPastePickerWnd"
 enum { PP_MAX_ROWS = 128u, PP_MAX_TSV = (4u << 20), PP_MAX_QUERY = 256u };
 // Sizes match src/paste/picker_view.blood, which draws the same list on Linux. Windows itself rounds the window, by 8.
 static const float PP_W = 700, PP_H = 514, PP_RAD = 8, PP_IN = 6, PP_SH = 48, PP_BH = 422;
@@ -545,7 +545,7 @@ static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, b
     }
     POINT mp = { 0, 0 }; (void)GetCursorPos(&mp); RECT wa; hg_win_work_area(mp, &wa); g_pp.dark = !light;
     if (!g_pp_hwnd) {
-        HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PP_CLASS, L"Nyx Paste Picker",
+        HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PP_CLASS, L"Orphic Paste Picker",
                                  WS_POPUP, wa.left, wa.top, (int)PP_W, (int)PP_H, NULL, NULL, GetModuleHandleW(NULL), NULL);
         if (!h) { pp_clear_rows(&g_pp); pp_drop(gen); return 0; }
         AcquireSRWLockExclusive(&g_pp_lock);

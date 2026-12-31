@@ -75,7 +75,7 @@ static NSMenuItem *make_item(HexStatusCtrl *ctrl, NSString *title, NSInteger tag
 static NSString *hex_status_app_name(void) {
     NSBundle *b = [NSBundle mainBundle];
     id n = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: [b objectForInfoDictionaryKey:@"CFBundleName"];
-    return ([n isKindOfClass:[NSString class]] && ((NSString *)n).length > 0) ? (NSString *)n : @"Nyx";
+    return ([n isKindOfClass:[NSString class]] && ((NSString *)n).length > 0) ? (NSString *)n : @"Orphic";
 }
 
 static NSMenu *build_default_menu(HexStatusCtrl *ctrl) {
@@ -173,7 +173,7 @@ uint64_t hex_mac_status_set_icon(uint64_t handle, const uint8_t *name, uint64_t 
         NSBundle *b = [NSBundle mainBundle];
         BOOL isDefaultRuby = (len == 4 && memcmp(name, "ruby", 4) == 0);
         // The default icon is the bundle's own, which has the dark face a Mac icon needs. ruby.png is the bare ball.
-        // The idle menu bar item stays the crisp monochrome Nyx mark.
+        // The idle menu bar item stays the crisp monochrome Orphic mark.
         NSApp.applicationIconImage = (isDefaultRuby && [b.bundlePath hasSuffix:@".app"]) ? nil : image;
         return 1;
     }
@@ -188,14 +188,14 @@ uint64_t hex_mac_status_open(void) {
         ctrl->last_mode = UINT64_MAX;
         ctrl.lastTitle = @"";
         NSStatusItem *item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-        ctrl.idleIcon = load_menubar_icon(@"menubar-idle@2x", @"waveform", @"Nyx");
-        ctrl.recordingIcon = load_menubar_icon(@"menubar-recording@2x", @"record.circle.fill", @"Nyx is recording");
+        ctrl.idleIcon = load_menubar_icon(@"menubar-idle@2x", @"waveform", @"Orphic");
+        ctrl.recordingIcon = load_menubar_icon(@"menubar-recording@2x", @"record.circle.fill", @"Orphic is recording");
         item.button.font = [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightRegular];
         if (ctrl.idleIcon) {
             item.button.image = ctrl.idleIcon;
             item.button.imagePosition = NSImageLeading;
         } else {
-            item.button.title = @"Nyx";
+            item.button.title = @"Orphic";
         }
         item.menu = build_default_menu(ctrl);
         ctrl.item = item;

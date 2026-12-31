@@ -1,4 +1,4 @@
-/// Shortcuts a Wayland desktop watches for Nyx: the key names both ways, and the releases GNOME
+/// Shortcuts a Wayland desktop watches for Orphic: the key names both ways, and the releases GNOME
 /// leaves out.
 namespace hex
 
@@ -232,7 +232,7 @@ priv fn td_late(mut key: DesktopKey, pressed: bool, t_ms: u64, at_ms: u64) -> De
 test "desktop: a desktop that froze isn't a release, or another key" {
     let gnome = DesktopRepeat { delay_ns: 500 * TD_MS, gap_ns: 30 * TD_MS }
     for hold in [DesktopHold.Chord, .Single] {
-        // It freezes at 1 s. Nyx asks, gets no answer, and waits.
+        // It freezes at 1 s. Orphic asks, gets no answer, and waits.
         let key = DesktopKey { hold, reports: true }
         assert td_late(mut key, true, 100, 100) is .Down
         assert td_late(mut key, true, 1000, 1000) is .None
@@ -250,7 +250,7 @@ test "desktop: a desktop that froze isn't a release, or another key" {
         for at in [3500u64, 3530, 3560] { assert td_late(mut key, true, 4000, at) is .None }
         assert td_late(mut key, false, 4000, 3570) is .Up
 
-        // Frozen for longer than Nyx waits: what was said is kept, and the rest is one more hold.
+        // Frozen for longer than Orphic waits: what was said is kept, and the rest is one more hold.
         assert td_late(mut key, true, 5000, 5000) is .Down
         assert td_late(mut key, true, 5500, 5500) is .None
         assert key.asks(5700 * TD_MS, gnome) && key.settle(8500 * TD_MS, gnome) is .Up
@@ -361,7 +361,7 @@ test "desktop: what each missing permission says, and its button" {
     ]
     for (pane, grant, says, want) in cases {
         p.desktop = grant
-        let ask = privacy_pane_ask(pane, p, "Nyx", .Linux)
+        let ask = privacy_pane_ask(pane, p, "Orphic", .Linux)
         assert ask.why.contains(says)
         assert ask.button == want
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetches the engine that runs Polish models: llama.cpp's own release build, pinned by version and SHA-256.
-# Only llama-server and the libraries it loads are kept, in .build/polish/engine, and every build of Nyx brings them.
+# Only llama-server and the libraries it loads are kept, in .build/polish/engine, and every build of Orphic brings them.
 #
 #   scripts/fetch-polish-engine.sh [macos-arm64|linux-x86_64|linux-arm64|windows-x86_64]
 set -euo pipefail
@@ -14,7 +14,7 @@ if [ -z "$target" ]; then
     Linux-x86_64) target=linux-x86_64 ;;
     Linux-aarch64) target=linux-arm64 ;;
     MINGW*-x86_64|MSYS*-x86_64) target=windows-x86_64 ;;
-    *) echo "fetch-polish-engine.sh: no Polish engine for $(uname -s) $(uname -m); Nyx uses basic cleanup there" >&2; exit 0 ;;
+    *) echo "fetch-polish-engine.sh: no Polish engine for $(uname -s) $(uname -m); Orphic uses basic cleanup there" >&2; exit 0 ;;
   esac
 fi
 case "$target" in

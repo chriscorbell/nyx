@@ -1,6 +1,6 @@
 name: Release feed
 
-# Offers the newest GitHub release to installed copies of Nyx, through GitHub Pages. It holds no signing
+# Offers the newest GitHub release to installed copies of Orphic, through GitHub Pages. It holds no signing
 # key and can't change what the app accepts: a download has to be signed the way the installed app is.
 # `scripts/release.sh publish` starts it on main, because a run started by the release's tag may not deploy Pages.
 on:
@@ -35,15 +35,15 @@ jobs:
           tag="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
           gh release download "$tag" --dir "$RUNNER_TEMP/download"
           cd "$RUNNER_TEMP"
-          mkdir -p site/nyx/desktop
-          cp download/update-feed.json site/nyx/desktop/beta.json
+          mkdir -p site/orphic/desktop
+          cp download/update-feed.json site/orphic/desktop/beta.json
           jq -r '.release.targets[] | "\(.sha256) \(.url)"' download/update-feed.json > targets
           test -s targets
           while read -r sha url; do
             file="${url##*/}"
-            mkdir -p "site/nyx/files/$sha"
+            mkdir -p "site/orphic/files/$sha"
             echo "$sha  download/$file" | sha256sum -c -
-            mv "download/$file" "site/nyx/files/$sha/$file"
+            mv "download/$file" "site/orphic/files/$sha/$file"
           done < targets
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

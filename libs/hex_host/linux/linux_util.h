@@ -16,8 +16,8 @@ void     hx_strlcpy(char *dst, const char *src, size_t cap);
 // Session & PATH helpers (used by audio_linux.c, hotkey_linux.c, and runtime_linux.c).
 bool hx_is_wayland(void);
 bool hx_is_x11(void);
-// Holds the Wayland display's name while Nyx's windows go through X11 (windows_linux.c).
-#define HX_WAYLAND_BEHIND_X11 "NYX_WAYLAND_DISPLAY"
+// Holds the Wayland display's name while Orphic's windows go through X11 (windows_linux.c).
+#define HX_WAYLAND_BEHIND_X11 "ORPHIC_WAYLAND_DISPLAY"
 // The Wayland display's name, or NULL outside a Wayland session.
 const char *hx_wayland_display(void);
 enum { HX_LAYER_SHELL_UNKNOWN = 0, HX_LAYER_SHELL_MISSING = 1, HX_LAYER_SHELL_PRESENT = 2 };
@@ -27,7 +27,7 @@ bool hx_has_cmd(const char *name);
 
 // Safe subprocess helpers (posix_spawnp, never /bin/sh -c; used by audio_linux.c and media_linux.c).
 int     hx_spawn_wait(char *const argv[], int timeout_ms);
-// The command speaks English, whatever the desktop's language, because Nyx reads what it says.
+// The command speaks English, whatever the desktop's language, because Orphic reads what it says.
 ssize_t hx_spawn_capture(char *const argv[], char *out, size_t out_cap, int timeout_ms);
 bool    hx_spawn_write_stdin(char *const argv[], const uint8_t *data, size_t len, int timeout_ms);
 void    hx_sanitize_tsv(char *s);
@@ -64,7 +64,7 @@ uint64_t hex_mac_linux_shortcuts_configure(void);
 uint64_t hex_mac_linux_cancel_key(uint64_t what);
 uint64_t hex_mac_linux_cancel_state(void);
 uint64_t hex_mac_linux_wayland_output_index(const uint8_t *name, uint64_t name_len);
-// Puts Nyx's windows on X11 where Wayland can't place them, and returns 1 when that's where they
+// Puts Orphic's windows on X11 where Wayland can't place them, and returns 1 when that's where they
 // go. Call once, before any window or thread.
 uint64_t hex_mac_linux_choose_windows(void);
 // The pages an open browser shows (call_linux.c): `U<TAB>address` and `T<TAB>window title` lines.
@@ -73,7 +73,7 @@ uint64_t hex_mac_linux_screen_reading(uint64_t what);
 uint64_t hex_mac_linux_pill_hover(float hx, float hy, float hw, float hh, float end_w,
                                   uint64_t interactive, float *out_xy, uint64_t cap);
 float    hx_x11_scale(const char *resources);
-// A title bar of Nyx's own (frame_linux.c). Offered: 0 no, 1 without a margin, 3 with one.
+// A title bar of Orphic's own (frame_linux.c). Offered: 0 no, 1 without a margin, 3 with one.
 uint64_t hex_mac_linux_frame_offered(void);
 uint64_t hex_mac_linux_frame_take(const uint8_t *title, uint64_t len, float margin);
 uint64_t hex_mac_linux_frame_state(void);
