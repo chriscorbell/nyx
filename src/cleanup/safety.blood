@@ -298,6 +298,15 @@ priv fn cleanup_is_subordinate_i_mean(words: [str], actions: Vec<CleanupAction>,
     pb == "when" || pb == "whenever" || pb == "what" || pb == "whatever" || pb == "if"
 }
 
+/// "If you know, tell me" and "or, if you like, drive": the tagger can take the end of such a clause for a filler.
+/// In "if, you know, it rains" the comma says that it is one.
+priv fn cleanup_ends_you_clause(words: [str], actions: Vec<CleanupAction>, i: u64) -> bool {
+    if i < 2 || !(actions[i] is CleanupAction.DeleteFiller) || actions[i - 2].is_delete() { return false }
+    if !polish_in(" know like ", cleanup_norm_word(words[i])) || cleanup_norm_word(words[i - 1]) != "you" { return false }
+    let opener = words[i - 2]
+    bpe_is_letter(opener.byte(opener.len() - 1).to_u32()) && polish_in(" if when whenever once until as what whatever how however ", cleanup_norm_word(opener))
+}
+
 /// A restart continues into new words. A punctuated phrase repeated to a
 /// full stop, or a run like "Go, go, go!", can be the point of the sentence.
 priv fn cleanup_emphatic_restart(words: [str], actions: Vec<CleanupAction>, start: u64, end: u64, exact_repeat: bool) -> bool {
@@ -434,6 +443,12 @@ priv fn cleanup_safety_enforce(
                     actions[i] = CleanupAction.Keep
                     actions[i + 1] = CleanupAction.Keep
                     restored += 2
+                }
+                if cleanup_ends_you_clause(words, actions, i) {
+                    if actions[i - 1].is_delete() { restored += 1 }
+                    actions[i - 1] = CleanupAction.Keep
+                    actions[i] = CleanupAction.Keep
+                    restored += 1
                 }
             }
         }

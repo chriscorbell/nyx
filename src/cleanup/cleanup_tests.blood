@@ -117,6 +117,14 @@ test "cleanup keeps an instruction to wait and words meant twice" {
     assert kept_of("No potatoes this year, last year they failed.", 3, 4, .DeleteRestart) == 8
 }
 
+test "cleanup keeps the end of a clause like \"if you know\" and still drops the filler" {
+    assert kept_of("If you know, tell me.", 1, 3, .DeleteFiller) == 5
+    assert kept_of("Take the train or, if you like, drive.", 6, 7, .DeleteFiller) == 8
+    assert kept_of("If, you know, it rains we stay.", 1, 3, .DeleteFiller) == 5
+    assert kept_of("It was, you know, late.", 2, 4, .DeleteFiller) == 3
+    assert kept_of("If you like you like pizza, come.", 1, 3, .DeleteRestart) == 5
+}
+
 test "cleanup CRF posterior span gate matches exact path mass" {
     let zeros15: Vec<f64> = Vec.filled(15, 0.0)
     let zeros225: Vec<f64> = Vec.filled(225, 0.0)

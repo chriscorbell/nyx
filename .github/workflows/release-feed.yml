@@ -22,7 +22,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.again.outputs.page_url }}
     steps:
       # `scripts/release.sh publish` made the feed and left it with the release. It says where each download goes.
       - name: Lay out the feed
@@ -52,5 +52,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
+      # GitHub sometimes doesn't find the files yet that the step above just gave it.
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+
+      - id: again
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
