@@ -191,6 +191,17 @@ priv fn sex_icon_rect(row: ui.Rect) -> ui.Rect {
     ui.Rect.new(row.x + row.w - DS_ROW_PX - DS_ICON_HIT, row.y + (row.h - DS_ICON_HIT) * 0.5, DS_ICON_HIT, DS_ICON_HIT)
 }
 
+/// The shortcut whose clear or restore button is under `(x, y)`.
+priv fn sex_shortcut_icon_at(anchor: ui.Rect, snap: SettingsSnap, x: f32, y: f32) -> Option<ShortcutSlot> {
+    let sc = extra_settings_shortcuts_card(anchor, extra_shortcut_rows(snap))
+    for i in 0..(if snap.perms.desktop.owns_keys() { 1u64 } else { 2u64 }) {
+        let slot = if i == 0u64 { ShortcutSlot.PasteLast } else { ShortcutSlot.Cancel }
+        if sex_shortcut_icon_symbol(snap, slot).is_empty() { continue }
+        if rect_contains(slop(sex_icon_rect(group_row_rect(sc, i, DS_DESC_ROW_H)), 3.0), x, y) { return .Some(slot) }
+    }
+    .None
+}
+
 priv fn sex_record_button_rect(row: ui.Rect, label: str, has_icon: bool) -> ui.Rect {
     let bw = push_button_w("", label)
     let right = if has_icon { row.x + row.w - DS_ROW_PX - DS_ICON_HIT - DS_SPACE_1 } else { row.x + row.w - DS_ROW_PX }
@@ -222,19 +233,14 @@ priv fn extra_settings_click(
     let sc = extra_settings_shortcuts_card(anchor, rows)
     let desktop = snap.perms.desktop.owns_keys()
     if desktop && sex_switch_hit(group_row_rect(sc, 1, DS_DESC_ROW_H), x, y) { return .Some(.ToggleDesktopCancel) }
+    if sex_shortcut_icon_at(anchor, snap, x, y) is .Some(slot) {
+        if sex_shortcut_icon_symbol(snap, slot) == "xmark" { return .Some(.ClearSlot { slot }) }
+        return .Some(if slot == ShortcutSlot.PasteLast { .ResetPasteLast } else { .ResetCancel })
+    }
     for i in 0..(if desktop { 1u64 } else { 2u64 }) {
         let slot = if i == 0u64 { ShortcutSlot.PasteLast } else { ShortcutSlot.Cancel }
         let row = group_row_rect(sc, i, DS_DESC_ROW_H)
         let sym = sex_shortcut_icon_symbol(snap, slot)
-        if sym.len() > 0 && rect_contains(slop(sex_icon_rect(row), 3.0), x, y) {
-            if slot == ShortcutSlot.PasteLast && snap.paste_last_hotkey is .None {
-                return .Some(.ResetPasteLast)
-            }
-            if slot == ShortcutSlot.Cancel && snap.cancel_hotkey is .None && !snap.cancel_uses_escape {
-                return .Some(.ResetCancel)
-            }
-            return .Some(.ClearSlot { slot })
-        }
         let label = sex_record_label(snap, slot)
         let btn = sex_record_button_rect(row, label, sym.len() > 0)
         if rect_contains(slop(btn, 2.0), x, y) {

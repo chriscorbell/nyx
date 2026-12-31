@@ -539,7 +539,27 @@ priv fn reveal_selected_meeting(mut st: HistoryUiState) {
     clamp_meetings_list_scroll(mut st)
 }
 
-priv fn meetings_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> HistoryUiAction {
+/// Selects another row. A question about deleting the last one doesn't carry over to it.
+priv fn move_meeting_selection(mut st: HistoryUiState, row: u64) {
+    st.meetings.selected_idx = row
+    st.meetings.detail_scroll_y = 0.0
+    st.meetings.trash_confirm = false
+    reveal_selected_meeting(mut st)
+    st.dirty = true
+}
+
+/// The delete shortcut asks, and pressing it again answers yes. `held` is the keyboard repeating a
+/// key that is still down, which answers nothing.
+priv fn meeting_delete_key(mut st: HistoryUiState, held: bool) -> HistoryUiAction {
+    let .Some(index) = meeting_active_item_index(st) else { return .None }
+    if held || !meeting_can_trash(st.meetings.items[index]) { return .None }
+    if !st.meetings.trash_confirm { return wrap_m_act(.AskTrash { index }) }
+    st.meetings.trash_confirm = false
+    st.dirty = true
+    wrap_m_act(.TrashMeeting { index })
+}
+
+priv fn meetings_key(mut st: HistoryUiState, code: i32, has_cmd: bool, held: bool) -> HistoryUiAction {
     if st.meetings.renaming {
         if code == 13i32 { return wrap_m_act(.CommitRename) }
         if code == 27i32 { return wrap_m_act(.CancelRename) }
@@ -582,32 +602,17 @@ priv fn meetings_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> Histor
         }
         return .None
     }
-    if has_cmd && code == 127i32 && has_items {
-        if meeting_detail_visible(st) && meeting_active_item_index(st) is .Some(mi) {
-            let m = st.meetings.items[mi]
-            if !m.in_progress && !m.manifest.status.is_active() {
-                st.meetings.trash_confirm = true
-                st.dirty = true
-            }
-        }
-        return .None
-    }
+    if has_cmd && code == 127i32 { return meeting_delete_key(mut st, held) }
     if meeting_pushed_detail(st) { return .None }
 
     let n_rows = meeting_visible_row_count(st)
     clamp_meeting_selected(mut st)
     if code == 63232i32 && n_rows > 0 && st.meetings.selected_idx > 0 {
-        st.meetings.selected_idx -= 1
-        st.meetings.detail_scroll_y = 0.0
-        reveal_selected_meeting(mut st)
-        st.dirty = true
+        move_meeting_selection(mut st, st.meetings.selected_idx - 1)
         return .None
     }
     if code == 63233i32 && n_rows > 0 && st.meetings.selected_idx + 1 < n_rows {
-        st.meetings.selected_idx += 1
-        st.meetings.detail_scroll_y = 0.0
-        reveal_selected_meeting(mut st)
-        st.dirty = true
+        move_meeting_selection(mut st, st.meetings.selected_idx + 1)
         return .None
     }
     if code == 13i32 && n_rows > 0 {
@@ -701,6 +706,7 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             st.meetings.selected_idx = 0
             st.meetings.list_scroll_y = 0.0
             st.meetings.detail_scroll_y = 0.0
+            st.meetings.trash_confirm = false
             st.dirty = true
         }
         MeetingUiAction.SelectMeeting { index, open_detail } => {

@@ -1,0 +1,174 @@
+/// Every icon button in History, Vocabulary, Modes and General is named for what a click there does.
+namespace hex
+
+priv fn page_tip_dictation(id: i64, audio: str) -> TranscriptEntry {
+    TranscriptEntry { id, created_ms: 1000 * id, raw_text: "hi", final_text: "Hi.", app_bundle: "com.a", model_name: "p", duration_ms: 500, asr_ms: 12, word_count: 1, audio_path: audio.clone() }
+}
+
+test "a dictation's buttons are named in the list and beside it" {
+    let undoable = page_tip_dictation(2, "/tmp/b.wav")
+    undoable.prev_final_text = "Hey."
+    undoable.has_prev_final = true
+    assert undoable.has_undo()
+    for w_pt in [1100.0f32, 640.0] {
+        let st = HistoryUiState.new()
+        st.tab = .History
+        st.width = w_pt
+        st.set_entries([undoable.clone(), page_tip_dictation(1, "/tmp/a.wav")], 2, 2)
+        let split = hist_is_split(w_pt)
+        assert split == (w_pt > 1000.0)
+        for idx in 0..2u64 {
+            st.selected_idx = idx
+            let playing = idx == 0
+            st.list.playing_id = if playing { .Some(2i64) } else { .None }
+            // In the list copy comes before delete, and beside it delete comes first.
+            let want: Vec<(u64, str, HistoryUiAction)> = [
+                (if split { 1 } else { 0 }, "Copy", .CopySelected),
+                (if split { 0 } else { 1 }, "Delete", .DeleteSelected),
+                (2, if playing { "Stop" } else { "Play recording" }, .PlayAudioRow { index: idx }),
+                (3, if playing { "Undo re-transcription" } else { "Re-transcribe" }, .RetranscribeOrUndoRow { index: idx }),
+            ]
+            for (kind, name, act) in want {
+                let r = if split {
+                    hist_detail_action_rect(hist_detail_rect(st), st.entries[idx], kind) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+                } else {
+                    history_row_action_rect(history_row_rect(st, idx), kind)
+                }
+                let x = r.x + r.w * 0.5
+                let y = r.y + r.h * 0.5
+                assert history_tip_at(st, x, y) == .Some(Tip { button: r, label: name.clone() })
+                assert history_click(mut st, x, y) == act
+            }
+        }
+    }
+}
+
+test "a dictation without a recording has no name where play would be" {
+    let st = HistoryUiState.new()
+    st.tab = .History
+    st.width = 640.0
+    st.set_entries([page_tip_dictation(1, "")], 1, 1)
+    for k in 2..4u64 {
+        let r = history_row_action_rect(history_row_rect(st, 0), k)
+        assert history_tip_at(st, r.x + r.w * 0.5, r.y + r.h * 0.5) is .None
+        assert history_click(mut st, r.x + r.w * 0.5, r.y + r.h * 0.5) == .None
+    }
+    let row = history_row_rect(st, 0)
+    assert history_tip_at(st, row.x + 40.0, row.y + 12.0) is .None
+}
+
+test "a vocabulary row says edit and delete, and save and cancel while it is edited" {
+    let st = HistoryUiState.new()
+    st.tab = .Vocabulary
+    st.width = 880.0
+    st.vocab.mode = .Replacements
+    st.vocab.rules = parse_replacements_setting("next js=>Next.js\npara keet=>Parakeet")
+    let row = group_row_rect(vocab_layout(st).list, 1, DS_ROW_H)
+    let edit = vocab_edit_rect(row)
+    let last = vocab_trash_rect(row)
+    assert vocab_tip_at(st, edit.x + 11.0, edit.y + 11.0) == .Some(Tip { button: edit, label: "Edit" })
+    assert vocab_tip_at(st, last.x + 11.0, last.y + 11.0) == .Some(Tip { button: last, label: "Delete" })
+    assert vocab_tip_at(st, row.x + 40.0, row.y + 12.0) is .None
+    assert vocab_click(mut st, last.x + 11.0, last.y + 11.0) == .DeleteReplacement { index: 1 }
+
+    assert vocab_click(mut st, edit.x + 11.0, edit.y + 11.0) == .None && st.vocab.edit is .Some
+    assert vocab_tip_at(st, edit.x + 11.0, edit.y + 11.0) == .Some(Tip { button: edit, label: "Save" })
+    assert vocab_tip_at(st, last.x + 11.0, last.y + 11.0) == .Some(Tip { button: last, label: "Cancel" })
+    let other = vocab_trash_rect(group_row_rect(vocab_layout(st).list, 0, DS_ROW_H))
+    assert vocab_tip_at(st, other.x + 11.0, other.y + 11.0) == .Some(Tip { button: other, label: "Delete" })
+    assert vocab_click(mut st, edit.x + 11.0, edit.y + 11.0) == .AddReplacement
+    assert vocab_click(mut st, last.x + 11.0, last.y + 11.0) == .None && st.vocab.edit is .None
+
+    // A row that has scrolled under the add bar gives its place to the bar.
+    st.page_scroll = row.y - vocab_layout(st).add.y
+    let hidden = vocab_trash_rect(group_row_rect(vocab_layout(st).list, 1, DS_ROW_H))
+    assert vocab_tip_at(st, hidden.x + 11.0, hidden.y + 11.0) is .None
+}
+
+test "only a mode that can be deleted says so" {
+    let st = HistoryUiState.new()
+    st.tab = .Modes
+    st.width = 880.0
+    st.modes.modes.push(DictationMode { id: "global", name: "Global", is_global: true })
+    st.modes.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"] })
+    let top = modes_add_layout(st.width).list_top
+    for i in 0..2u64 {
+        let r = mdv_mode_trash_rect(mdv_mode_card_rect(pane_content_x(st.width), pane_content_w(st.width), top, i))
+        let tip = modes_tip_at(st, r.x + 11.0, r.y + 11.0)
+        let act = modes_pane_click(st.width, st.height, 0.0, st.modes, r.x + 11.0, r.y + 11.0)
+        assert tip == (if i == 0 { Option<Tip>.None } else { .Some(Tip { button: r, label: "Delete mode" }) })
+        assert act == (if i == 0 { Option<ModesUiAction>.None } else { .Some(ModesUiAction.DeleteMode { index: 1 }) })
+    }
+}
+
+priv fn page_tip_shortcut_rect(st: HistoryUiState, snap: SettingsSnap, slot: ShortcutSlot) -> ui.Rect {
+    let lay = general_layout(st.width, snap, general_open_target(st))
+    if slot is .Primary { return hotkey_reset_rect(lay.stage) }
+    let sc = extra_settings_shortcuts_card(lay.prefs, extra_shortcut_rows(snap))
+    sex_icon_rect(group_row_rect(sc, if slot is .PasteLast { 0 } else { 1 }, DS_DESC_ROW_H))
+}
+
+/// The name and the action at the end of a shortcut's row, with the row scrolled into view.
+priv fn page_tip_shortcut(mut st: HistoryUiState, snap: SettingsSnap, slot: ShortcutSlot) -> (str, HistoryUiAction) {
+    st.page_scroll = 0.0
+    st.page_scroll = hex_dsp.f32_max(page_tip_shortcut_rect(st, snap, slot).y - 300.0, 0.0)
+    let r = page_tip_shortcut_rect(st, snap, slot)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    let name = match general_tip_at(st, snap, x, y) {
+        .Some(t) => {
+            assert t.button == r
+            t.label.clone()
+        }
+        .None => ""
+    }
+    (name, general_click(mut st, snap, x, y))
+}
+
+test "the button beside a shortcut says whether it clears, restores or cancels" {
+    let st = HistoryUiState.new()
+    st.tab = .General
+    st.width = 880.0
+    let snap = SettingsSnap.of(.HexPearl, default_hotkey(false))
+    snap.paste_last_hotkey = .Some(HotkeyBinding.paste_last_default())
+    assert page_tip_shortcut(mut st, snap, .PasteLast) == ("Clear shortcut", .ExtraSettings { act: .ClearSlot { slot: .PasteLast } })
+    assert page_tip_shortcut(mut st, snap, .Cancel) == ("Clear shortcut", .ExtraSettings { act: .ClearSlot { slot: .Cancel } })
+    // The dictation shortcut is already the default, so its button isn't there.
+    assert page_tip_shortcut(mut st, snap, .Primary) == ("", .ToggleRecordHotkey)
+
+    snap.paste_last_hotkey = .None
+    snap.cancel_hotkey = .None
+    snap.cancel_uses_escape = false
+    assert page_tip_shortcut(mut st, snap, .PasteLast) == ("Restore default", .ExtraSettings { act: .ResetPasteLast })
+    assert page_tip_shortcut(mut st, snap, .Cancel) == ("Restore default", .ExtraSettings { act: .ResetCancel })
+
+    snap.hotkey = HotkeyBinding.cmd_shift()
+    assert page_tip_shortcut(mut st, snap, .Primary) == ("Restore default", .ResetHotkey)
+    snap.recording_hotkey = true
+    snap.recording_slot = .Primary
+    assert page_tip_shortcut(mut st, snap, .Primary) == ("Cancel", .CancelRecordHotkey)
+}
+
+test "resting on a button shows its name on every page that has one" {
+    let snap = tip_test_snap()
+    let t0: u64 = 1_000 * NS_PER_MS
+    for tab in [WindowTab.General, WindowTab.History, WindowTab.Vocabulary, WindowTab.Modes] {
+        let st = HistoryUiState.new()
+        st.tab = tab
+        st.width = 1100.0
+        st.vocab.mode = .Replacements
+        st.vocab.rules = parse_replacements_setting("next js=>Next.js")
+        st.set_entries([page_tip_dictation(1, "")], 1, 1)
+        st.modes.modes.push(DictationMode { id: "slack", name: "Slack", apps: ["Slack"] })
+        let r = match tab {
+            WindowTab.General => hotkey_reset_rect(general_layout(st.width, snap, general_open_target(st)).stage)
+            WindowTab.History => hist_detail_action_rect(hist_detail_rect(st), st.entries[0], 0) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+            WindowTab.Vocabulary => vocab_trash_rect(group_row_rect(vocab_layout(st).list, 0, DS_ROW_H))
+            _ => mdv_mode_trash_rect(mdv_mode_card_rect(pane_content_x(st.width), pane_content_w(st.width), modes_add_layout(st.width).list_top, 0))
+        }
+        tip_test_rest(mut st, r, t0)
+        assert st.tip.shown() is .None
+        st.step_tip(snap, t0 + TIP_DELAY_NS)
+        assert tip_test_name(st) == (match tab { WindowTab.General => "Restore default", WindowTab.Modes => "Delete mode", _ => "Delete" })
+    }
+}

@@ -1,0 +1,80 @@
+/// Deleting a meeting from the keyboard: the shortcut asks, and only a second press answers.
+namespace hex
+
+priv fn delete_key_press(mods: u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: 127i32, b: 0i32, t_ns: 0u64 }
+}
+
+/// Sends one event and applies what it asks for, as the live app does for everything but the delete.
+priv fn delete_key_send(mut st: HistoryUiState, ev: ui.engine.HostEvent) -> HistoryUiAction needs { ui.WindowHost } {
+    let act = companion_dispatch(mut st, 0, tip_test_snap(), ev)
+    if act is .Meeting { act: m } && !(m is .TrashMeeting { .. }) { apply_pure_meeting_ui_state(mut st, m) }
+    act
+}
+
+test "the delete shortcut asks, and a second press deletes that meeting" {
+    provide { ui.WindowHost } {
+        for w_pt in [1100.0f32, 640.0] {
+            let st = tip_test_library(w_pt)
+            st.meetings.selected_idx = 1
+            assert delete_key_send(mut st, delete_key_press(1)) == HistoryUiAction.Meeting { act: .AskTrash { index: 1 } }
+            // The question is on screen, on the meeting it is about.
+            assert st.meetings.trash_confirm && meeting_detail_visible(st) && st.meetings.selected_idx == 1
+            assert delete_key_send(mut st, delete_key_press(1)) == HistoryUiAction.Meeting { act: .TrashMeeting { index: 1 } }
+            assert !st.meetings.trash_confirm
+        }
+    }
+}
+
+test "holding the delete shortcut down never answers its own question" {
+    provide { ui.WindowHost } {
+        let st = tip_test_library(1100.0)
+        let held = delete_key_press(1 | ui.engine.MOD_REPEAT)
+        assert delete_key_send(mut st, delete_key_press(1)) == HistoryUiAction.Meeting { act: .AskTrash { index: 0 } }
+        for _ in 0..30 { assert delete_key_send(mut st, held) == .None && st.meetings.trash_confirm }
+        // Let go and pressed again, it does.
+        assert delete_key_send(mut st, delete_key_press(1)) == HistoryUiAction.Meeting { act: .TrashMeeting { index: 0 } }
+        // Still down from that press, it doesn't start on the next meeting.
+        assert delete_key_send(mut st, held) == .None && !st.meetings.trash_confirm
+    }
+}
+
+test "the question is dropped by Escape, by another meeting and by a search" {
+    provide { ui.WindowHost } {
+        for how in 0..4 {
+            let st = tip_test_library(1100.0)
+            let _ = delete_key_send(mut st, delete_key_press(1))
+            assert st.meetings.trash_confirm
+            match how {
+                0 => { assert delete_key_send(mut st, ckey(27i32)) == .None }
+                1 => { assert delete_key_send(mut st, ckey(63233i32)) == .None && st.meetings.selected_idx == 1 }
+                2 => {
+                    let next = meeting_list_row_rect(st, 1)
+                    let _ = tip_test_click(mut st, next)
+                    assert st.meetings.selected_idx == 1
+                }
+                _ => {
+                    st.meetings.search.set("budget")
+                    apply_pure_meeting_ui_state(mut st, .SearchChanged)
+                }
+            }
+            assert !st.meetings.trash_confirm
+            if how < 3 {
+                // The next press asks again instead of deleting.
+                assert delete_key_send(mut st, delete_key_press(1)) is .Meeting { act: .AskTrash { .. } }
+            }
+        }
+    }
+}
+
+test "a meeting being recorded, or an empty list, has nothing to delete" {
+    provide { ui.WindowHost } {
+        let st = tip_test_library(1100.0)
+        st.meetings.items[0].in_progress = true
+        assert delete_key_send(mut st, delete_key_press(1)) == .None && !st.meetings.trash_confirm
+        let none = HistoryUiState.new()
+        none.tab = .Meetings
+        none.meetings.settings.enabled = true
+        assert delete_key_send(mut none, delete_key_press(1)) == .None
+    }
+}

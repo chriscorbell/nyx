@@ -101,6 +101,13 @@ priv fn vocab_trash_rect(row: ui.Rect) -> ui.Rect {
     ui.Rect.new(row.x + row.w - DS_ROW_PX - 19.0, row.y + (row.h - DS_ICON_HIT) * 0.5, DS_ICON_HIT, DS_ICON_HIT)
 }
 
+/// The saved row under `(x, y)`.
+priv fn vocab_row_at(st: HistoryUiState, lay: VocabLayout, x: f32, y: f32) -> Option<u64> {
+    if !rect_contains(vocab_list_clip(st, lay), x, y) || !rect_contains(lay.list, x, y) { return .None }
+    let i = ((y - lay.list.y) / DS_ROW_H).to_u64()
+    if i < vocab_count(st) { .Some(i) } else { .None }
+}
+
 priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
     if segment_at(slop(vocab_mode_rect(st), 2.0), vocab_mode_labels(), x, y) is .Some(mi) {
         return .SetVocabMode { mode: if mi == 0 { .Terms } else { .Replacements } }
@@ -120,9 +127,7 @@ priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
     if is_terms {
         if vocab_v2_toolbar_click(lay.list, st.page_scroll, x, y) is .Some(va) { return .VocabV2 { act: va } }
     }
-    if !rect_contains(vocab_list_clip(st, lay), x, y) || !rect_contains(lay.list, x, y) { return .None }
-    let i = ((y - lay.list.y) / DS_ROW_H).to_u64()
-    if i >= vocab_count(st) { return .None }
+    let .Some(i) = vocab_row_at(st, lay, x, y) else { return .None }
     let row = group_row_rect(lay.list, i, DS_ROW_H)
     let last = rect_contains(vocab_trash_rect(row), x, y)
     let edit = rect_contains(vocab_edit_rect(row), x, y)

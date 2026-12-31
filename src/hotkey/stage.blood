@@ -185,9 +185,14 @@ priv fn hotkey_side_rect(stage: ui.Rect) -> ui.Rect {
     row_segmented_rect(hotkey_side_row(stage), hotkey_side_labels())
 }
 
+@budget(max_heap_allocs: 0)
+priv fn hotkey_reset_hit(stage: ui.Rect, snap: SettingsSnap, x: f32, y: f32) -> bool {
+    hotkey_reset_visible(snap) && rect_contains(slop(hotkey_reset_rect(stage), 3.0), x, y)
+}
+
 /// Pure click hit-test for the top Shortcut card (reset/cancel, mode, side, then Row 1 record toggle).
 priv fn hit_hotkey_section(stage: ui.Rect, snap: SettingsSnap, x: f32, y: f32) -> Option<HistoryUiAction> {
-    if hotkey_reset_visible(snap) && rect_contains(slop(hotkey_reset_rect(stage), 3.0), x, y) {
+    if hotkey_reset_hit(stage, snap, x, y) {
         return .Some(if snap.recording_hotkey && snap.recording_slot is .Primary { .CancelRecordHotkey } else { .ResetHotkey })
     }
     if segment_at(slop(hotkey_mode_rect(stage), 3.0), hotkey_mode_labels(), x, y) is .Some(m) {

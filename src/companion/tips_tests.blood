@@ -11,10 +11,12 @@ priv fn tip_test_library(w_pt: f32) -> HistoryUiState {
     st
 }
 
+priv fn tip_test_snap() -> SettingsSnap { SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift()) }
+
 /// The pointer comes to rest in the middle of `r`.
 priv fn tip_test_rest(mut st: HistoryUiState, r: ui.Rect, now_ns: u64) {
     track_pointer(mut st, ((r.x + r.w * 0.5) * 16.0).to_i32(), ((r.y + r.h * 0.5) * 16.0).to_i32(), false)
-    st.step_tip(now_ns)
+    st.step_tip(tip_test_snap(), now_ns)
     st.dirty = false
 }
 
@@ -26,7 +28,7 @@ priv fn tip_test_name(st: HistoryUiState) -> str {
 }
 
 priv fn tip_test_click(mut st: HistoryUiState, r: ui.Rect) -> HistoryUiAction {
-    meetings_click(mut st, SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift()), r.x + r.w * 0.5, r.y + r.h * 0.5)
+    meetings_click(mut st, tip_test_snap(), r.x + r.w * 0.5, r.y + r.h * 0.5)
 }
 
 test "a button's name waits for the pointer to rest, then the next button's follows at once" {
@@ -36,9 +38,9 @@ test "a button's name waits for the pointer to rest, then the next button's foll
 
     tip_test_rest(mut st, meeting_tool_rect(st, .Copy), t0)
     assert st.tip.shown() is .None && st.tip.next_deadline_ns() == .Some(t0 + TIP_DELAY_NS)
-    st.step_tip(t0 + TIP_DELAY_NS - 1)
+    st.step_tip(tip_test_snap(), t0 + TIP_DELAY_NS - 1)
     assert st.tip.shown() is .None && !st.dirty
-    st.step_tip(t0 + TIP_DELAY_NS)
+    st.step_tip(tip_test_snap(), t0 + TIP_DELAY_NS)
     assert tip_test_name(st) == "Copy transcript as Markdown" && st.dirty
     assert st.tip.next_deadline_ns() is .None
 
@@ -64,7 +66,7 @@ test "a press hides the name until the pointer leaves, however quick the click" 
     let r = meeting_tool_rect(st, .Copy)
     let t0: u64 = 1_000 * NS_PER_MS
     tip_test_rest(mut st, r, t0)
-    st.step_tip(t0 + TIP_DELAY_NS)
+    st.step_tip(tip_test_snap(), t0 + TIP_DELAY_NS)
     assert st.tip.shown() is .Some
 
     // Down and up again before the window looks.
@@ -73,15 +75,15 @@ test "a press hides the name until the pointer leaves, however quick the click" 
     track_pointer(mut st, x, y, true)
     track_pointer(mut st, x, y, false)
     let t1 = t0 + 2 * TIP_DELAY_NS
-    st.step_tip(t1)
+    st.step_tip(tip_test_snap(), t1)
     assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
     tip_test_rest(mut st, r, t1 + 9 * TIP_DELAY_NS)
     assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
 
     track_pointer(mut st, -1i32, -1i32, false)
-    st.step_tip(t1 + 10 * TIP_DELAY_NS)
+    st.step_tip(tip_test_snap(), t1 + 10 * TIP_DELAY_NS)
     tip_test_rest(mut st, r, t1 + 11 * TIP_DELAY_NS)
-    st.step_tip(t1 + 12 * TIP_DELAY_NS)
+    st.step_tip(tip_test_snap(), t1 + 12 * TIP_DELAY_NS)
     assert st.tip.shown() is .Some
 }
 
@@ -90,7 +92,7 @@ test "a name goes away when the window or the page is covered" {
     for how in 0..6u64 {
         let st = tip_test_library(1100.0)
         tip_test_rest(mut st, meeting_tool_rect(st, .Rename), t0)
-        st.step_tip(t0 + TIP_DELAY_NS)
+        st.step_tip(tip_test_snap(), t0 + TIP_DELAY_NS)
         assert st.tip.shown() is .Some
         match how {
             0 => { st.env.window_active = false }
@@ -101,7 +103,7 @@ test "a name goes away when the window or the page is covered" {
             _ => apply_pure_meeting_ui_state(mut st, .BeginRename)
         }
         st.dirty = true
-        st.step_tip(t0 + 2 * TIP_DELAY_NS)
+        st.step_tip(tip_test_snap(), t0 + 2 * TIP_DELAY_NS)
         assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
     }
 }
@@ -199,14 +201,14 @@ test "a name is drawn over the page, inside the window and clear of its button" 
     assert tip_rect(Tip { button: high, label: "Rename" }, 640.0, 480.0).y >= high.y + high.h
 
     let st = tip_test_library(1100.0)
-    let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
+    let snap = tip_test_snap()
     let t0: u64 = 1_000 * NS_PER_MS
     tip_test_rest(mut st, meeting_tool_rect(st, .Rename), t0)
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
     build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
     let before = fb.runs.len()
-    st.step_tip(t0 + TIP_DELAY_NS)
+    st.step_tip(tip_test_snap(), t0 + TIP_DELAY_NS)
     build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
     assert fb.runs.len() == before + 1
     assert (fb.runs[fb.runs.len() - 1].align & 0x80u8) != 0u8

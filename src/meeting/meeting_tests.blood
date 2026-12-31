@@ -471,9 +471,9 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
         assert fb.quads.len() > 8
 
         // Escape clears search; Enter opens Detail; Rename opens title field; Settings renders cleanly.
-        assert meetings_key(mut st, 27i32, false) == HistoryUiAction.Meeting { act: .SearchChanged }
+        assert meetings_key(mut st, 27i32, false, false) == HistoryUiAction.Meeting { act: .SearchChanged }
         assert st.meetings.search.value == ""
-        assert meetings_key(mut st, 13i32, false) == HistoryUiAction.Meeting { act: .SelectMeeting { index: 0, open_detail: true } }
+        assert meetings_key(mut st, 13i32, false, false) == HistoryUiAction.Meeting { act: .SelectMeeting { index: 0, open_detail: true } }
         apply_pure_meeting_ui_state(mut st, .SelectMeeting { index: 0, open_detail: true })
         assert st.meetings.detail_open
         build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
@@ -483,7 +483,7 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
         assert meetings_click(mut st, snap, ren_r.x + 6.0, ren_r.y + 6.0) == HistoryUiAction.Meeting { act: .BeginRename }
         apply_pure_meeting_ui_state(mut st, .BeginRename)
         assert st.meetings.renaming && st.editing()
-        assert meetings_key(mut st, 13i32, false) == HistoryUiAction.Meeting { act: .CommitRename }
+        assert meetings_key(mut st, 13i32, false, false) == HistoryUiAction.Meeting { act: .CommitRename }
         apply_pure_meeting_ui_state(mut st, .CancelRename)
 
         // Two-step Trash confirmation in bottom bar.

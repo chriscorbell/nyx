@@ -507,7 +507,7 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
     if meeting_next_deadline_ns(app.meetings, app.history.meetings) is .Some(mdl) && mdl <= now_ns {
         meeting_expire_copied_note(mut app.history, now_ns)
     }
-    app.history.step_tip(now_ns)
+    app.history.step_tip(fsnap, now_ns)
     let wanted = app.history.dirty || ((live_scope || st.anim_live) && now_ns >= st.last_hist_paint_ns + 8_000_000)
     if wanted && std.os.linux() && !st.settings_pace.is_due(app.history.env.window_active, now_ns) {
         // Drawn when its turn comes, even if the animation is over by then.
