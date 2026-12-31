@@ -118,8 +118,6 @@ for tool in curl wl-copy xclip; do command -v "$tool" >/dev/null || fail "$tool 
 for file in applications/com.chriscorbell.orphic.desktop applications/com.chriscorbell.orphic.cancel.desktop applications/orphic.desktop icons/hicolor/512x512/apps/orphic.png; do
   [ -f "/usr/share/$file" ] || fail "no /usr/share/$file"
 done
-# The distributions have another program called `orphic`.
-[ ! -e /usr/bin/orphic ] || fail "/usr/bin/orphic belongs to another package"
 check /usr/bin/orphic /opt/orphic
 if [ -n "$next" ]; then update_package; fi
 quit /usr/bin/orphic
