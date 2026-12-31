@@ -287,6 +287,21 @@ priv fn public_app_bundle(id: str) -> str {
     if id.starts_with("pid:") || id.starts_with("xid:") { "" } else { id.clone() }
 }
 
+/// Copies text that can no longer go where it was meant to. The space that joined it to the words
+/// before the cursor belongs to that first place, so the copy starts without it.
+priv fn copy_after_target_changed(req: PasteRequest, text: str) -> PasteOutcome needs { PasteIo } {
+    let copied = if text.len() > 1 && text.byte(0) == ' ' { text[1..text.len()].clone() } else { text.clone() }
+    if !PasteIo.copy_user(copied) {
+        return .Failed { id: req.id, origin: req.origin, message: "Window changed; copy failed" }
+    }
+    .TargetChangedCopied {
+        id: req.id,
+        origin: req.origin,
+        final_text: copied,
+        message: "Copied (window changed)",
+    }
+}
+
 priv fn PasteCoordinator.execute_request(
     mut pc: PasteCoordinator,
     req: PasteRequest,
@@ -356,15 +371,7 @@ priv fn PasteCoordinator.execute_request(
         PasteIo.drop_snap(pc.pending_snap)
         pc.pending_snap = 0
         pc.gate.cancel_restore()
-        if PasteIo.copy_user(out_text) {
-            return .TargetChangedCopied {
-                id: req.id,
-                origin: req.origin,
-                final_text: out_text,
-                message: "Copied (window changed)",
-            }
-        }
-        return .Failed { id: req.id, origin: req.origin, message: "Window changed; copy failed" }
+        return copy_after_target_changed(req, out_text)
     }
     let (status, post_cc) = PasteIo.perform(out_text, expected_native, expected_pid)
     let t_pasted = PasteIo.clock_ns(now_ns)
@@ -386,15 +393,7 @@ priv fn PasteCoordinator.execute_request(
     pc.pending_snap = 0
     pc.gate.cancel_restore()
     if status is .TargetChanged {
-        if PasteIo.copy_user(out_text) {
-            return .TargetChangedCopied {
-                id: req.id,
-                origin: req.origin,
-                final_text: out_text,
-                message: "Copied (window changed)",
-            }
-        }
-        return .Failed { id: req.id, origin: req.origin, message: "Window changed; copy failed" }
+        return copy_after_target_changed(req, out_text)
     }
     // Always perform an explicit, verified durable user copy rather than inferring success from `post_cc != pre_cc`.
     let on_clip = PasteIo.copy_user(out_text)
@@ -465,19 +464,7 @@ pub fn PasteCoordinator.step_pending(
                 PasteIo.drop_snap(pc.pending_snap)
                 pc.pending_snap = 0
                 pc.gate.cancel_restore()
-                if PasteIo.copy_user(req.text) {
-                    return .Some(.TargetChangedCopied {
-                        id: req.id,
-                        origin: req.origin,
-                        final_text: req.text,
-                        message: "Copied (window changed)",
-                    })
-                }
-                return .Some(.Failed {
-                    id: req.id,
-                    origin: req.origin,
-                    message: "Window changed; copy failed",
-                })
+                return .Some(copy_after_target_changed(req, req.text))
             }
         }
     }
