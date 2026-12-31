@@ -479,7 +479,7 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
         build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
         assert fb.quads.len() > 10
 
-        let ren_r = meeting_rename_trigger_rect(st)
+        let ren_r = meeting_tool_rect(st, .Rename)
         assert meetings_click(mut st, snap, ren_r.x + 6.0, ren_r.y + 6.0) == HistoryUiAction.Meeting { act: .BeginRename }
         apply_pure_meeting_ui_state(mut st, .BeginRename)
         assert st.meetings.renaming && st.editing()
@@ -487,8 +487,10 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
         apply_pure_meeting_ui_state(mut st, .CancelRename)
 
         // Two-step Trash confirmation in bottom bar.
-        let tr_r = meeting_trash_btn_rect(st)
-        assert meetings_click(mut st, snap, tr_r.x + 6.0, tr_r.y + 6.0) == .None && st.meetings.trash_confirm
+        let tr_r = meeting_tool_rect(st, .Trash)
+        assert meetings_click(mut st, snap, tr_r.x + 6.0, tr_r.y + 6.0) == HistoryUiAction.Meeting { act: .AskTrash { index: 0 } }
+        apply_pure_meeting_ui_state(mut st, .AskTrash { index: 0 })
+        assert st.meetings.trash_confirm
         let cf_r = meeting_trash_confirm_rect(st, 1)
         assert meetings_click(mut st, snap, cf_r.x + 6.0, cf_r.y + 6.0) == HistoryUiAction.Meeting { act: .TrashMeeting { index: 0 } }
     }

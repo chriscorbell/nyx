@@ -191,5 +191,14 @@ test "wake registry: idle app emits no overdue deadlines and every timed subsyst
         s_app.summary.phase = .Running { dir: "/tmp/m1", server: 0, paused: false, done: 0, total: 1 }
         let s_plan = collect_live_wake_plan(s_app, false, false, false, t0)
         assert s_plan.bg_poll && s_plan.wait_ms <= 64
+
+        // 17. A button's name waiting to show wakes the app once, and only while the window is open
+        let t_app = wake_idle_app(mut db, tmp.path())
+        t_app.history.tip.phase = .Waiting { show_at_ns: t0 + 21 * NS_PER_MS }
+        assert collect_live_wake_plan(t_app, false, false, false, t0).earliest_deadline_ns is .None
+        t_app.history_open = true
+        assert collect_live_wake_plan(t_app, false, false, true, t0).earliest_deadline_ns == .Some(t0 + 21 * NS_PER_MS)
+        t_app.history.tip.phase = .Shown
+        assert collect_live_wake_plan(t_app, false, false, true, t0).earliest_deadline_ns is .None
     }
 }

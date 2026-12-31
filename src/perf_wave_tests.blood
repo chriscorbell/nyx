@@ -307,8 +307,7 @@ test "meetings split geometry keeps master, divider, and reading pane apart; det
     assert dr.w > 200.0 && dr.h > 100.0
     let row = meeting_list_row_rect(st, 0)
     assert row.x >= mx && row.x + row.w <= dv
-    assert pw_rect_inside(meeting_rename_trigger_rect(st), dr)
-    for k in 0..3u64 { assert pw_rect_inside(meeting_detail_action_btn(st, k), dr) }
+    for t in MEETING_TOOLS { assert pw_rect_inside(meeting_tool_rect(st, t), dr) }
     assert pw_rect_inside(meeting_search_rect(st.width), ui.Rect.new(mx, DS_HEADER_H, mw, st.height))
     assert meetings_page_content_bottom(st) == 0.0 && meetings_uses_list_scroll(st)
 
@@ -350,9 +349,9 @@ test "split meetings: row click selects without pushing, resets detail scroll, a
         assert st.meetings.selected_idx == 1 && st.meetings.detail_scroll_y == 0.0
         apply_pure_meeting_ui_state(mut st, .SelectMeeting { index: 1, open_detail: false })
         assert !st.meetings.detail_open && meeting_detail_visible(st)
-        let cp = meeting_detail_action_btn(st, 0)
+        let cp = meeting_tool_rect(st, .Copy)
         assert meetings_click(mut st, snap, cp.x + 6.0, cp.y + 6.0) == HistoryUiAction.Meeting { act: .CopyMarkdown { index: 1 } }
-        let ren = meeting_rename_trigger_rect(st)
+        let ren = meeting_tool_rect(st, .Rename)
         assert meetings_click(mut st, snap, ren.x + 6.0, ren.y + 6.0) == HistoryUiAction.Meeting { act: .BeginRename }
         let fb = ui.engine.FrameBuffers.new()
         let tb: Vec<u8> = []

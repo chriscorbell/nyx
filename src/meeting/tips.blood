@@ -1,0 +1,120 @@
+/// The names of the Meetings page's icon buttons, and which one is under a point.
+/// Pure; zero hex_host imports.
+namespace hex
+
+/// The icon buttons over an open meeting, left to right. Drawing, clicks and names all read this.
+@derive(Copy, Eq, Show)
+pub enum MeetingTool {
+    Copy
+    Prompt
+    Rename
+    Reveal
+    Trash
+}
+
+priv const MEETING_TOOLS: [MeetingTool; 5] = [MeetingTool.Copy, MeetingTool.Prompt, MeetingTool.Rename, MeetingTool.Reveal, MeetingTool.Trash]
+
+pub fn MeetingTool.label(t: MeetingTool) -> str {
+    match t {
+        MeetingTool.Copy => "Copy transcript as Markdown"
+        MeetingTool.Prompt => "Copy prompt for an AI agent"
+        MeetingTool.Rename => "Rename"
+        MeetingTool.Reveal => if std.os.macos() { "Show in Finder" } else if std.os.windows() { "Show in File Explorer" } else { "Open folder" }
+        MeetingTool.Trash => if std.os.windows() { "Move to Recycle Bin" } else { "Move to Trash" }
+    }
+}
+
+pub fn MeetingTool.symbol(t: MeetingTool) -> str {
+    match t {
+        MeetingTool.Copy => "doc.on.doc"
+        MeetingTool.Prompt => "terminal"
+        MeetingTool.Rename => "pencil"
+        MeetingTool.Reveal => "folder"
+        MeetingTool.Trash => "trash"
+    }
+}
+
+/// What shows for a moment that a copy worked.
+@budget(max_heap_allocs: 0)
+priv fn meeting_tool_copies(t: MeetingTool) -> MeetingCopyKind {
+    match t {
+        MeetingTool.Copy => .Markdown
+        MeetingTool.Prompt => .AgentPrompt
+        MeetingTool.Rename | MeetingTool.Reveal | MeetingTool.Trash => .None
+    }
+}
+
+/// The buttons sit against the right edge, and close up when a running meeting has no Trash.
+@budget(max_heap_allocs: 0)
+priv fn meeting_tool_rect(st: HistoryUiState, t: MeetingTool) -> ui.Rect {
+    let after: u64 = match t {
+        MeetingTool.Copy => 3
+        MeetingTool.Prompt => 2
+        MeetingTool.Rename => 1
+        MeetingTool.Reveal => 0
+        MeetingTool.Trash => return meeting_detail_icon_rect(st, 0)
+    }
+    meeting_detail_icon_rect(st, if meeting_detail_can_trash(st) { after + 1 } else { after })
+}
+
+/// Renaming and the question before deleting take the buttons' place.
+@budget(max_heap_allocs: 0)
+priv fn meeting_tool_visible(st: HistoryUiState, t: MeetingTool) -> bool {
+    !st.meetings.renaming && !st.meetings.trash_confirm && (t != .Trash || meeting_detail_can_trash(st))
+}
+
+/// The button of the open meeting under `(x, y)`.
+priv fn meeting_tool_at(st: HistoryUiState, x: f32, y: f32) -> Option<MeetingTool> {
+    if !meeting_detail_visible(st) || meeting_active_item_index(st) is .None { return .None }
+    // In a narrow window the buttons scroll away under the page's title.
+    if !meeting_split_active(st) && !rect_contains(meeting_detail_clip(st), x, y) { return .None }
+    for t in MEETING_TOOLS {
+        if meeting_tool_visible(st, t) && rect_contains(meeting_tool_rect(st, t), x, y) { return .Some(t) }
+    }
+    .None
+}
+
+/// The icon buttons on a row of the list, from the right.
+priv fn meeting_row_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
+    if meeting_split_active(st) || st.meetings.search.value.trim().len() > 0 { return .None }
+    let .Some(idx) = meeting_hit_list_row(st, x, y) else { return .None }
+    if idx >= st.meetings.items.len() { return .None }
+    let row = meeting_list_row_rect(st, idx)
+    for k in 0..4u64 {
+        let r = meeting_row_action_rect(row, k)
+        if !rect_contains(r, x, y) { continue }
+        return match k {
+            0 => .Some(Tip { button: r, label: "Open" })
+            1 => .Some(Tip { button: r, label: MeetingTool.Copy.label() })
+            2 => .Some(Tip { button: r, label: MeetingTool.Reveal.label() })
+            _ => if meeting_can_trash(st.meetings.items[idx]) { .Some(Tip { button: r, label: MeetingTool.Trash.label() }) } else { .None }
+        }
+    }
+    .None
+}
+
+/// The icon buttons in the open meeting's text. All of them end at its right edge, so nothing is
+/// measured while the pointer is anywhere else.
+priv fn meeting_text_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
+    let .Some(idx) = meeting_active_item_index(st) else { return .None }
+    let doc_x = meeting_detail_doc_x(st)
+    let doc_w = meeting_detail_doc_w(st)
+    if x < doc_x + doc_w - DS_ICON_HIT || !rect_contains(meeting_detail_clip(st), x, y) { return .None }
+    let m = st.meetings.items[idx]
+    let notes_h = summary_height(st, m, doc_w)
+    let notes_y = meeting_detail_turns_start_y(st, m, doc_w, meeting_detail_doc_top(st)) - 24.0 - notes_h
+    let again = summary_again_rect(doc_x, notes_y, doc_w)
+    if rect_contains(again, x, y) && summary_rows(st, m, doc_w).again { return .Some(Tip { button: again, label: "Write the summary again" }) }
+    match meeting_turn_trash_at(st, m, x, y) {
+        .Some(hit) => .Some(Tip { button: hit.button, label: "Delete these lines" })
+        .None => .None
+    }
+}
+
+/// The icon button under `(x, y)` and its name.
+priv fn meeting_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
+    if meetings_is_setup_mode(st) || !(st.meetings.subview is .Recordings) { return .None }
+    if meeting_tool_at(st, x, y) is .Some(t) { return .Some(Tip { button: meeting_tool_rect(st, t), label: t.label() }) }
+    if !meeting_detail_visible(st) { return meeting_row_tip_at(st, x, y) }
+    meeting_text_tip_at(st, x, y)
+}

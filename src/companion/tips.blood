@@ -1,0 +1,129 @@
+/// Tooltips for buttons that are only an icon. Resting the pointer on one shows its name, and
+/// moving on to the next shows that one at once. A press hides the name until the pointer leaves.
+/// Pages say what is under the pointer (`meeting_tip_at`); nothing here knows about a page.
+/// Pure state and geometry; zero hex_host imports.
+namespace hex
+
+priv const TIP_DELAY_NS: u64 = ui.kit.DEFAULT_TOOLTIP_OPEN_DELAY_MS.to_u64() * NS_PER_MS
+/// After a name was showing, how long the next button shows its own without the wait.
+priv const TIP_WARM_NS: u64 = ui.kit.DEFAULT_TOOLTIP_COOLDOWN_MS.to_u64() * NS_PER_MS
+/// Small enough to fit between a page's top row of buttons and the header's.
+priv const TIP_H: f32 = 24.0
+priv const TIP_PAD: f32 = DS_SPACE_2
+/// Between the button and its name.
+priv const TIP_GAP: f32 = 6.0
+/// Between the name and the window's edge.
+priv const TIP_EDGE: f32 = DS_SPACE_2
+
+/// A button and its name.
+@derive(Eq)
+priv struct Tip {
+    button: ui.Rect
+    label: str
+}
+
+@derive(Copy, Eq, Show)
+priv enum TipPhase {
+    Hidden
+    Waiting { show_at_ns: u64 }
+    Shown
+    /// The button was pressed, so its name stays away until the pointer leaves it.
+    Pressed
+}
+
+pub struct TipState {
+    priv phase: TipPhase = TipPhase.Hidden
+    /// The button under the pointer.
+    priv at: Option<Tip> = Option<Tip>.None
+    priv warm_until_ns: u64 = 0
+    /// A press since the last step. A quick click is over before the window looks at the pointer.
+    priv was_pressed: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn TipState.press(mut t: TipState) { t.was_pressed = true }
+
+/// The button whose name is on screen.
+pub fn TipState.shown(t: TipState) -> Option<Tip> {
+    if t.phase is .Shown { t.at.clone() } else { .None }
+}
+
+/// When a waiting name is due. Nothing else here needs the app to wake up.
+@budget(max_heap_allocs: 0)
+pub fn TipState.next_deadline_ns(t: TipState) -> Option<u64> {
+    match t.phase {
+        TipPhase.Waiting { show_at_ns } => .Some(show_at_ns)
+        TipPhase.Hidden | TipPhase.Shown | TipPhase.Pressed => .None
+    }
+}
+
+/// Shows a waiting name that is due. True when the window has to be drawn again.
+@budget(max_heap_allocs: 0)
+priv fn TipState.tick(mut t: TipState, now_ns: u64) -> bool {
+    match t.phase {
+        TipPhase.Waiting { show_at_ns } => {
+            if now_ns < show_at_ns { return false }
+            t.phase = .Shown
+            true
+        }
+        TipPhase.Hidden | TipPhase.Shown | TipPhase.Pressed => false
+    }
+}
+
+/// Takes in the button now under the pointer, if any. True when the window has to be drawn again.
+priv fn TipState.point(mut t: TipState, move over: Option<Tip>, now_ns: u64) -> bool {
+    let was_shown = t.phase is .Shown
+    let pressed = t.was_pressed
+    t.was_pressed = false
+    let same = over is .Some && over == t.at
+    t.at = move over
+    if pressed {
+        t.phase = if t.at is .Some { .Pressed } else { .Hidden }
+        t.warm_until_ns = 0
+        return was_shown
+    }
+    if same { return t.tick(now_ns) }
+    if was_shown { t.warm_until_ns = now_ns + TIP_WARM_NS }
+    if t.at is .None {
+        t.phase = .Hidden
+        return was_shown
+    }
+    t.phase = .Waiting { show_at_ns: if now_ns < t.warm_until_ns { now_ns } else { now_ns + TIP_DELAY_NS } }
+    t.tick(now_ns) || was_shown
+}
+
+/// The named button under the pointer, unless something covers the page or the window is behind.
+priv fn companion_tip_at(st: HistoryUiState) -> Option<Tip> {
+    let p = st.pointer
+    if !p.pointer_inside || p.mouse_down || !st.env.window_active { return .None }
+    if st.onboarding.active || st.find.open || st.shortcuts.open { return .None }
+    match st.tab {
+        WindowTab.Meetings => meeting_tip_at(st, p.hover_x, p.hover_y)
+        _ => .None
+    }
+}
+
+/// Looks for a button only when something changed; otherwise it only waits.
+pub fn HistoryUiState.step_tip(mut st: HistoryUiState, now_ns: u64) {
+    let changed = if st.dirty { st.tip.point(companion_tip_at(st), now_ns) } else { st.tip.tick(now_ns) }
+    if changed { st.dirty = true }
+}
+
+/// Above the button and centered on it, clear of the pointer. Below when there is no room above,
+/// and always inside the window.
+@budget(max_heap_allocs: 0)
+priv fn tip_rect(t: Tip, w_pt: f32, h_pt: f32) -> ui.Rect {
+    let w = std.f32.ceil(approx_text_w(t.label, DS_FONT_CAPTION) * GEIST_MEDIUM) + TIP_PAD * 2.0
+    let b = t.button
+    let above = b.y - TIP_GAP - TIP_H
+    let y = if above >= TIP_EDGE { above } else { min_f32(b.y + b.h + TIP_GAP, h_pt - TIP_EDGE - TIP_H) }
+    let last_x = hex_dsp.f32_max(w_pt - TIP_EDGE - w, TIP_EDGE)
+    ui.Rect.new(hex_dsp.f32_clamp(b.x + (b.w - w) * 0.5, TIP_EDGE, last_x), y, w, TIP_H)
+}
+
+priv fn draw_tip(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
+    let .Some(t) = st.tip.shown() else { return }
+    let r = tip_rect(t, st.width, st.height)
+    fill_rect(mut fb, r, full, DS_R_CONTROL, pal.primary_fill)
+    push_text(mut fb, mut tb, text_line(r.x, r.y + r.h * 0.5, r.w, DS_FONT_CAPTION), full, t.label, DS_FONT_CAPTION, ui.FACE_MEDIUM, TEXT_ALIGN_CENTER, pal.primary_ink)
+}

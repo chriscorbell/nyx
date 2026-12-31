@@ -54,6 +54,8 @@ priv enum MeetingUiAction {
     CopyMarkdown { index: u64 }
     CopyAgentPrompt { index: u64 }
     RevealInFinder { index: u64 }
+    /// Opens the meeting with the question before deleting it.
+    AskTrash { index: u64 }
     TrashMeeting { index: u64 }
     Summary { act: SummaryAct }
     DeleteTurnLine { index: u64, source: MeetingSource, start_ms: u64, end_ms: u64 }
@@ -401,15 +403,6 @@ priv fn meetings_bar_click(mut st: HistoryUiState, x: f32, y: f32) -> Option<His
         }
         return .None
     }
-    if meeting_detail_visible(st) && !st.meetings.renaming && meeting_active_item_index(st) is .Some(mi) {
-        let m = st.meetings.items[mi]
-        if !m.in_progress && !m.manifest.status.is_active() && rect_contains(meeting_trash_btn_rect(st), x, y) {
-            st.meetings.trash_confirm = true
-            st.status_note = ""
-            st.dirty = true
-            return .Some(.None)
-        }
-    }
     .None
 }
 
@@ -521,12 +514,8 @@ priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f3
         if rect_contains(meeting_row_action_rect(row, 2), x, y) {
             return wrap_m_act(.RevealInFinder { index: idx })
         }
-        let m = st.meetings.items[idx]
-        if !m.in_progress && !m.manifest.status.is_active() && rect_contains(meeting_row_action_rect(row, 3), x, y) {
-            if meeting_detail_visible(st) {
-                st.meetings.trash_confirm = true
-            }
-            return .None
+        if meeting_can_trash(st.meetings.items[idx]) && rect_contains(meeting_row_action_rect(row, 3), x, y) {
+            return wrap_m_act(.AskTrash { index: idx })
         }
         if was_sel {
             return wrap_m_act(.SelectMeeting { index: idx, open_detail: true })
@@ -756,6 +745,13 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             st.meetings.renaming = false
             st.meetings.trash_confirm = false
             st.page_scroll = 0.0
+            st.dirty = true
+        }
+        MeetingUiAction.AskTrash { index } => {
+            // The question belongs to an open meeting, so a row of the list opens its own first.
+            if !meeting_detail_visible(st) { apply_pure_meeting_ui_state(mut st, .SelectMeeting { index, open_detail: true }) }
+            st.meetings.trash_confirm = true
+            st.status_note = ""
             st.dirty = true
         }
         MeetingUiAction.BeginRename => {
