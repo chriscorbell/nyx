@@ -137,7 +137,7 @@ priv fn open_hud_surface(w: u32, h: u32, anchor_pref: Option<HudAnchor>, output:
 /// X11 (GNOME without Xwayland) it would be an ordinary window: it would take the keyboard, and
 /// the text would be pasted into the pill.
 priv fn hud_may_show(wanted: bool, hud: LiveHudState) -> bool {
-    wanted && (hud.clicks || hud.layer_shell)
+    wanted && (hud.clicks || hud.layer.shell)
 }
 
 /// Recreates the HUD's Wayland layer surface when its vertical anchor or focused output changed,
@@ -148,26 +148,26 @@ priv fn hud_may_show(wanted: bool, hud: LiveHudState) -> bool {
 priv fn sync_hud_wayland_layer(mut app: LiveRuntime, mut st: LiveLoopState, resources: str, probe_output: bool, now_ns: u64)
     needs { ui.WindowHost, ui.WaylandHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
-    if !std.os.linux() || !app.hud.layer_shell { return }
-    if probe_output { app.hud.layer_shown = false }
-    let can_retry = hud_wayland_can_retry(now_ns, app.hud.layer_retry_after_ns)
+    if !std.os.linux() || !app.hud.layer.shell { return }
+    if probe_output { app.hud.layer.shown = false }
+    let can_retry = hud_wayland_can_retry(now_ns, app.hud.layer.retry_after_ns)
     let want_top = hud_wayland_is_top(app.hud.anchor_pref)
     let (want_conn, want_output) = if probe_output && can_retry {
         let (probed_conn, probed_output) = host_wayland_focused_output()
-        hud_wayland_resolve_target(app.hud.layer_conn, app.hud.layer_output, probed_conn, probed_output)
+        hud_wayland_resolve_target(app.hud.layer.conn, app.hud.layer.output, probed_conn, probed_output)
     } else {
-        (app.hud.layer_conn.clone(), app.hud.layer_output)
+        (app.hud.layer.conn.clone(), app.hud.layer.output)
     }
-    let reopen = hud_wayland_needs_reopen(app.hud.layer_top, app.hud.layer_output, app.hud.layer_conn, want_top, want_output, want_conn)
-        || hud_wayland_needs_reshow_reopen(probe_output, app.hud.layer_was_hidden, app.hud.layer_is_kde)
-    if !reopen && probe_output && app.hud.layer_was_hidden && can_retry {
+    let reopen = hud_wayland_needs_reopen(app.hud.layer.top, app.hud.layer.output, app.hud.layer.conn, want_top, want_output, want_conn)
+        || hud_wayland_needs_reshow_reopen(probe_output, app.hud.layer.was_hidden, app.hud.layer.is_kde)
+    if !reopen && probe_output && app.hud.layer.was_hidden && can_retry {
         // Probe `set_visible` directly (`ui.Window.set_visible` discards the return code) so
         // compositors that re-configure reused layer surfaces keep zero reopen cost, while any
         // strict compositor returning 0 falls back to reopening.
         if ui.WindowHost.set_visible(app.panel.host_handle(), 1u64) != 0u64 {
-            app.hud.layer_was_hidden = false
-            app.hud.layer_shown = true
-            app.hud.layer_retry_after_ns = 0
+            app.hud.layer.was_hidden = false
+            app.hud.layer.shown = true
+            app.hud.layer.retry_after_ns = 0
             return
         }
         reopen = true
@@ -178,21 +178,21 @@ priv fn sync_hud_wayland_layer(mut app: LiveRuntime, mut st: LiveLoopState, reso
         // (pkg/ui supports UI_MAX_WINDOWS = 16 simultaneous handles).
         let (new_hud, is_layer) = open_hud_surface(app.hud.w, app.hud.h, app.hud.anchor_pref, want_output, app.hud.clicks)
         if !new_hud.is_open() {
-            app.hud.layer_retry_after_ns = hud_wayland_next_retry_ns(now_ns)
+            app.hud.layer.retry_after_ns = hud_wayland_next_retry_ns(now_ns)
             std.sys.Stdio.eprintln("[orphic] warning: failed to reopen Wayland HUD layer surface")
             return
         }
-        app.hud.layer_retry_after_ns = 0
+        app.hud.layer.retry_after_ns = 0
         reserve_hud_buffers(mut new_hud.core.fb, mut st.hud_tb)
         app.hud.geist.load(mut new_hud, resources)
         app.panel.close()
         app.panel = move new_hud
-        app.hud.layer_shell = is_layer
-        app.hud.layer_top = want_top
-        app.hud.layer_output = want_output
-        app.hud.layer_conn = move want_conn
-        app.hud.layer_was_hidden = false
-        app.hud.layer_shown = false
+        app.hud.layer.shell = is_layer
+        app.hud.layer.top = want_top
+        app.hud.layer.output = want_output
+        app.hud.layer.conn = move want_conn
+        app.hud.layer.was_hidden = false
+        app.hud.layer.shown = false
         app.hud.visible = false
         app.hud.shader_ready = false
         app.hud.shader_pending = load_hud_shader(mut app.panel, resources)
@@ -201,15 +201,15 @@ priv fn sync_hud_wayland_layer(mut app: LiveRuntime, mut st: LiveLoopState, reso
         app.hud.screen_follow.reset()
         app.hud.pending_move = .None
         st.pill_ctrls.reset()
-        app.settings.hud_hovering_pill = false
+        app.settings.host.hud_hovering_pill = false
     }
-    if (probe_output || reopen) && app.hud.layer_shell && !app.hud.layer_shown {
+    if (probe_output || reopen) && app.hud.layer.shell && !app.hud.layer.shown {
         if !can_retry && !reopen { return }
         if ui.WindowHost.set_visible(app.panel.host_handle(), 1u64) != 0u64 {
-            app.hud.layer_shown = true
-            app.hud.layer_retry_after_ns = 0
+            app.hud.layer.shown = true
+            app.hud.layer.retry_after_ns = 0
         } else {
-            app.hud.layer_retry_after_ns = hud_wayland_next_retry_ns(now_ns)
+            app.hud.layer.retry_after_ns = hud_wayland_next_retry_ns(now_ns)
             std.sys.Stdio.eprintln("[orphic] warning: failed to show Wayland HUD layer surface")
         }
     }

@@ -182,13 +182,14 @@ pub const DESKTOP_OFFERS_GNOME: u64 = 4
 
 pub extern service PasteHost {
     fn ax_trusted() -> u64 = "hex_mac_ax_trusted"
-    fn ax_caret_prefetch(mask: u32) -> u64 = "hex_mac_ax_caret_prefetch"
+    fn ax_caret_prefetch_pid(mask: u32, expected_pid: i64) -> u64 = "hex_mac_ax_caret_prefetch_pid"
     fn ax_caret_prefix(mut out: [u8]) -> u64 = "hex_mac_ax_caret_prefix"
     fn ax_screen_context(mut out: [u8]) -> u64 = "hex_mac_ax_screen_context"
-    fn ax_url_prefetch() -> u64 = "hex_mac_ax_url_prefetch"
+    fn ax_url_prefetch_pid(expected_pid: i64) -> u64 = "hex_mac_ax_url_prefetch_pid"
     fn ax_url_read(token: u64, mut out: [u8]) -> u64 = "hex_mac_ax_url_read"
-    fn ax_correction_prefetch() -> u64 = "hex_mac_ax_correction_prefetch"
+    fn ax_correction_prefetch_pid(expected_pid: i64) -> u64 = "hex_mac_ax_correction_prefetch_pid"
     fn ax_correction_poll(mut out: [u8]) -> i64 = "hex_mac_ax_correction_poll"
+    fn ax_correction_cancel() = "hex_mac_ax_correction_cancel"
     fn ax_click_begin() -> u64 = "hex_mac_ax_click_begin"
     fn ax_click_poll(ticket: u64) -> i64 = "hex_mac_ax_click_poll"
     fn bundle_resources_dir(mut out: [u8]) -> u64 = "hex_mac_bundle_resources_dir"
@@ -204,9 +205,10 @@ pub extern service PasteHost {
     fn drop_snap(snap: u64) -> u64 = "hex_mac_pb_drop"
     fn write_text(utf8: [u8]) -> u64 = "hex_mac_pb_write_text"
     fn write_user_text(utf8: [u8]) -> u64 = "hex_mac_pb_write_user_text"
-    fn send_cmd_v() -> u64 = "hex_mac_send_cmd_v"
+    fn send_cmd_v_target(expected_bundle: [u8], expected_pid: i64) -> u64 = "hex_mac_send_cmd_v_target"
     fn frontmost_app(mut bundle_out: [u8], mut pid_out: [i64]) -> u64 = "hex_mac_frontmost_app"
     fn frontmost_app_name(mut out: [u8]) -> u64 = "hex_mac_frontmost_app_name"
+    fn frontmost_supported() -> u64 = "hex_mac_frontmost_supported"
     fn pb_read_text(mut out: [u8]) -> u64 = "hex_mac_pb_read_text"
     fn open_settings_pane(kind: u64) -> u64 = "hex_mac_open_settings_pane"
     fn login_item_status() -> u64 = "hex_mac_login_item_status"
@@ -420,6 +422,20 @@ pub fn frontmost_app_bundle() -> (str, i64) needs { hex_host.PasteHost } {
         let n = hex_host.PasteHost.frontmost_app(mut buf, mut pid)
         (slice_to_str(buf, n), pid[0])
     }
+}
+
+/// True when the active OS/compositor backend can identify the foreground app (macOS, Windows,
+/// Linux Hyprland/Sway, X11 WMs publishing `_NET_ACTIVE_WINDOW`, or KDE Plasma exposing KWin's
+/// window-management protocol — preserving last known KDE availability across transient timeouts).
+pub fn frontmost_app_supported() -> bool needs { hex_host.PasteHost } {
+    hex_host.PasteHost.frontmost_supported() != 0
+}
+
+/// Sends Cmd+V / Ctrl+V only when the foreground app matches `expected_bundle` (and `expected_pid`
+/// when `expected_pid > 0`). On frontmost-capable platforms, an empty `expected_bundle` or empty
+/// foreground lookup returns `2`. Returns 1 = sent, 2 = target mismatch/unverified, 0 = failed/blocked.
+pub fn paste_send_cmd_v_target(expected_bundle: str, expected_pid: i64) -> u64 needs { hex_host.PasteHost } {
+    hex_host.PasteHost.send_cmd_v_target(expected_bundle, expected_pid)
 }
 
 pub fn audio_open_device(uid: str) -> u64 needs { hex_host.AudioHost } {

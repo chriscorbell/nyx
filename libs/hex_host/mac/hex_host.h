@@ -132,13 +132,14 @@ void hex_mac_hotkey_set_picker_intercept(hex_mac_key_intercept_fn fn);
 
 // ---- Multi-type NSPasteboard snapshot/restore + layout-aware Cmd+V + frontmost app ----
 uint64_t hex_mac_ax_trusted(void);
-uint64_t hex_mac_ax_caret_prefetch(uint32_t mask);
+uint64_t hex_mac_ax_caret_prefetch_pid(uint32_t mask, int64_t expected_pid);
 uint64_t hex_mac_ax_caret_prefix(uint8_t *out, uint64_t cap);
 uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap);
-uint64_t hex_mac_ax_url_prefetch(void);
+uint64_t hex_mac_ax_url_prefetch_pid(int64_t expected_pid);
 uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap);
-uint64_t hex_mac_ax_correction_prefetch(void);
+uint64_t hex_mac_ax_correction_prefetch_pid(int64_t expected_pid);
 int64_t  hex_mac_ax_correction_poll(uint8_t *out, uint64_t cap);
+void     hex_mac_ax_correction_cancel(void);
 uint64_t hex_mac_ax_click_begin(void);
 int64_t hex_mac_ax_click_poll(uint64_t ticket);
 uint64_t hex_mac_bundle_resources_dir(uint8_t *out, uint64_t cap);
@@ -154,9 +155,13 @@ uint64_t hex_mac_pb_restore(uint64_t snap_handle);
 uint64_t hex_mac_pb_drop(uint64_t snap_handle);
 uint64_t hex_mac_pb_write_text(const uint8_t *utf8, uint64_t len);
 uint64_t hex_mac_pb_write_user_text(const uint8_t *utf8, uint64_t len);
-uint64_t hex_mac_send_cmd_v(void);
+// Sends Cmd+V only if expected_len > 0, frontmost identity matches `expected_utf8`, and
+// (when expected_pid > 0) frontmost processIdentifier matches `expected_pid`.
+// Returns 1 = sent, 2 = foreground mismatch or unverified (not sent), 0 = AX untrusted or event failure.
+uint64_t hex_mac_send_cmd_v_target(const uint8_t *expected_utf8, uint64_t expected_len, int64_t expected_pid);
 uint64_t hex_mac_frontmost_app(uint8_t *bundle_out, uint64_t bundle_cap, int64_t *pid_out, uint64_t pid_cap);
 uint64_t hex_mac_frontmost_app_name(uint8_t *out, uint64_t out_cap);
+uint64_t hex_mac_frontmost_supported(void);
 uint64_t hex_mac_pb_read_text(uint8_t *out, uint64_t out_cap);
 // System Settings privacy pane deep-links (0=Mic, 1=Accessibility, 2=InputMonitoring, 3=site, 4=ScreenCapture, 5=Calendars).
 uint64_t hex_mac_open_settings_pane(uint64_t kind);

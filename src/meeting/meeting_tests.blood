@@ -402,38 +402,35 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
     assert det.observe(zoom_only.view_of(), settings, false, 90_000) is .None
     assert det.observe(zoom_only.view_of(), settings, false, 92_100) is MeetingDetectEvent.Offer
 
-    // Call-end + 30 s auto-stop countdown while recording at 1 Hz ticks.
+    // Call-end triggers CallEnded after 3 s absence; detector never owns an auto-stop timer.
     det.begin_recording_watch("com.tinyspeck.slackmacgap", "Slack huddles")
     assert det.observe(slack_only.view_of(), settings, true, 100_000) is .None
     assert det.observe(empty_apps.view_of(), settings, true, 101_000) is .None
-    assert det.observe(empty_apps.view_of(), settings, true, 104_100) is MeetingDetectEvent.CallEnded
-    let fired_stop = false
+    assert det.observe(empty_apps.view_of(), settings, true, 104_100) == MeetingDetectEvent.CallEnded { app_label: "Slack huddles" }
     for sec in 105..136u64 {
-        if det.observe(empty_apps.view_of(), settings, true, sec * 1_000) is .AutoStopDue {
-            fired_stop = true
-        }
+        assert det.observe(empty_apps.view_of(), settings, true, sec * 1_000) is .None
     }
-    assert fired_stop
 
     // Idempotent control planner.
     assert plan_meeting_control(.Idle, false, .Some("  Weekly Sync "), .None) == MeetingControlPlan.Start { title: .Some("Weekly Sync") }
     assert plan_meeting_control(.Idle, true, .None, .None) is MeetingControlPlan.Unchanged
-    let rec_state = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None, stopping: false }
+    let rec_state = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None }
     assert plan_meeting_control(rec_state, false, .None, .None) is MeetingControlPlan.Unchanged
     assert plan_meeting_control(rec_state, true, .None, .Some("m2")) is MeetingControlPlan.MeetingMismatch
     assert plan_meeting_control(rec_state, true, .None, .Some("m1")) == MeetingControlPlan.StopMeeting { id: "m1" }
     assert plan_meeting_control(.Transcribing { id: .Some("m1") }, false, .None, .None) is MeetingControlPlan.Busy
+    assert plan_meeting_control(.Publishing { id: "m1", error: .Some("disk full") }, false, .None, .None) is MeetingControlPlan.Busy
 
-    // A late receipt for a preempted generation cannot consume the retry.
+    // A late receipt for a preempted ticket cannot consume the retry.
     let lrt = LiveMeetingRuntime { in_flight: .Some(7), decode_deadline: 9_000_000_000 }
     lrt.pending_chunks.push(PendingMeetingChunk { source: .System, start_ms: 0, end_ms: 1000, overlapped: false, samples: [0.1] })
     lrt.pending_chunks.push(PendingMeetingChunk { source: .Microphone, start_ms: 1000, end_ms: 2000, overlapped: false, samples: [0.2] })
-    let generation = 8u64
+    let broker = AsrBroker.new()
     provide { std.sys.Fs = std.sys.MemFs, hex_host.AsrHost } {
-        drive_meeting_asr(mut lrt, 0, true, mut generation, 1, 1)
-        assert generation == 8 && lrt.in_flight is .None
+        drive_meeting_asr(mut lrt, 0, true, mut broker, 1, 1)
+        assert lrt.in_flight is .None
         lrt.in_flight = .Some(9)
-        on_meeting_asr_result(mut lrt, 7, "stale", true, [], 1)
+        on_meeting_asr_result(mut lrt, 7, "stale", true, [], 1, 1)
     }
     assert lrt.in_flight == .Some(9) && lrt.pending_chunks.len() == 2
     assert lrt.pending_chunks[0].source is .System
@@ -520,12 +517,12 @@ test "meetings: the microphone is live with the dictation hotkey up; hotkeys nev
 }
 
 test "meetings: a live WAV opens before Stop, survives a dropout and flushes the last fraction on quit" {
-    provide { std.sys.Fs = std.sys.MemFs, hex_host.AudioHost } {
+    provide { std.sys.Fs = std.sys.MemFs, hex_host.AudioHost, hex_host.AsrHost } {
         std.sys.Fs.make_dir_all("/m/42")?
         let m = MeetingManifest { id: "42", title: "Call", created_at_ms: 42, status: .Recording }
         assert write_meeting_manifest("/m/42", m) is .Ok
         let rt = LiveMeetingRuntime { active_dir: "/m/42", active_manifest: .Some(m),
-            menu_state: .Recording { id: "42", title: "Call", started_at_ms: 42, app: .None, warning: .None, stopping: false } }
+            menu_state: .Recording { id: "42", title: "Call", started_at_ms: 42, app: .None, warning: .None } }
         let first = synth_speech_wave(1600, 0.2, 430.0, 2.0)
         let next = synth_speech_wave(16_000, 0.2, 620.0, 2.0)
         capture_live_tracks(mut rt, first.view_of(), 100_000_000)
@@ -542,7 +539,7 @@ test "meetings: a live WAV opens before Stop, survives a dropout and flushes the
         // Two seconds of missing audio, followed by a final short packet.
         capture_live_tracks(mut rt, first.view_of(), 3_200_000_000)
         assert rt.microphone.wav.manifest.gaps.len() == 1
-        close_live_meetings(mut rt, 3242)
+        close_live_meetings(mut rt, 3242, 3_242_000_000)
         let whole = std.sys.Fs.read(path)?
         let .Ok(done) = wav_parse(whole.view_of()) else {
             assert false
@@ -590,9 +587,9 @@ test "meetings: leading silence must not put a reply before the question on two 
         queue_live_chunk(mut rt, .System, MeetingChunk { start_sample: 0, overlap_samples: 0, tail_samples: 0, samples: system })
         let rules: Vec<Replacement> = []
         rt.in_flight = .Some(12)
-        on_meeting_asr_result(mut rt, 12, "An answer.", true, rules.view_of(), 10_000)
+        on_meeting_asr_result(mut rt, 12, "An answer.", true, rules.view_of(), 10_000, 10_000_000_000)
         rt.in_flight = .Some(13)
-        on_meeting_asr_result(mut rt, 13, "A question?", true, rules.view_of(), 10_500)
+        on_meeting_asr_result(mut rt, 13, "A question?", true, rules.view_of(), 10_500, 10_500_000_000)
     }
     assert rt.live_lines.len() == 2
     assert rt.live_lines[0].source is .System
@@ -656,7 +653,7 @@ test "meetings: pre-midnight creation offset matches across auto-export, rewrite
             MeetingLine.new(.Microphone, 0, 1_500, "opening line"),
             MeetingLine.new(.System, 2_000, 3_500, "closing line"),
         ]
-        finalize_live_meeting_publication(mut rt, end_ms)
+        assert finalize_live_meeting_publication(mut rt, end_ms, end_ms * NS_PER_MS)
 
         let .Ok(loaded) = meeting_load_dir(dir, false) else {
             assert false
@@ -754,7 +751,7 @@ test "meetings: pre-midnight creation offset matches across auto-export, rewrite
 
 test "meetings: open detail syncs live ASR lines and rebuilds turns while recording" {
     let rt = LiveMeetingRuntime {}
-    rt.menu_state = .Recording { id: "m-live", title: "Live", started_at_ms: 1_000, app: .None, warning: .None, stopping: false }
+    rt.menu_state = .Recording { id: "m-live", title: "Live", started_at_ms: 1_000, app: .None, warning: .None }
     let active = LoadedMeeting { dir: "/m/live", manifest: MeetingManifest { id: "m-live", title: "Live", created_at_ms: 1_000, status: .Recording }, in_progress: true, source: .Missing, lines: [], lines_loaded: true }
     let other = LoadedMeeting { dir: "/m/old", manifest: MeetingManifest { id: "m-old", title: "Old", created_at_ms: 500, status: .Complete }, in_progress: false, source: .Final, lines: [], lines_loaded: true }
     let st = HistoryUiState.new()
@@ -769,7 +766,7 @@ test "meetings: open detail syncs live ASR lines and rebuilds turns while record
         let rev0 = st.meetings.items_rev
         queue_live_chunk(mut rt, .System, MeetingChunk { start_sample: 0, overlap_samples: 0, tail_samples: 0, samples: synth_speech_wave(8_000, 0.25, 390.0, 1.0) })
         rt.in_flight = .Some(1)
-        on_meeting_asr_result(mut rt, 1, "First line.", true, rules.view_of(), 2_000)
+        on_meeting_asr_result(mut rt, 1, "First line.", true, rules.view_of(), 2_000, 2_000_000_000)
         assert sync_active_meeting_live_lines(mut st, mut rt)
         let rev1 = st.meetings.items_rev
         assert rev1 > rev0 && st.meetings.items[0].lines.len() == 1 && st.meetings.items[0].source is .Rolling
@@ -777,14 +774,14 @@ test "meetings: open detail syncs live ASR lines and rebuilds turns while record
         assert !sync_active_meeting_live_lines(mut st, mut rt) && st.meetings.items_rev == rev1
         queue_live_chunk(mut rt, .Microphone, MeetingChunk { start_sample: 16_000, overlap_samples: 0, tail_samples: 0, samples: synth_speech_wave(8_000, 0.25, 510.0, 2.0) })
         rt.in_flight = .Some(2)
-        on_meeting_asr_result(mut rt, 2, "Second line.", true, rules.view_of(), 3_000)
+        on_meeting_asr_result(mut rt, 2, "Second line.", true, rules.view_of(), 3_000, 3_000_000_000)
         assert sync_active_meeting_live_lines(mut st, mut rt)
         assert st.meetings.items_rev > rev1 && st.meetings.items[0].lines.len() == 2 && st.meetings.detail_turns.len() == 2
         // Viewing a different meeting leaves its transcript untouched while recording continues.
         st.meetings.selected_idx = 1
         queue_live_chunk(mut rt, .System, MeetingChunk { start_sample: 32_000, overlap_samples: 0, tail_samples: 0, samples: synth_speech_wave(8_000, 0.25, 420.0, 3.0) })
         rt.in_flight = .Some(3)
-        on_meeting_asr_result(mut rt, 3, "Third line.", true, rules.view_of(), 4_000)
+        on_meeting_asr_result(mut rt, 3, "Third line.", true, rules.view_of(), 4_000, 4_000_000_000)
         assert !sync_active_meeting_live_lines(mut st, mut rt) && st.meetings.items[1].lines.len() == 0
     }
 }

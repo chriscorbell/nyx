@@ -58,40 +58,70 @@ priv fn default_meetings_export_for_db(db_path: str) -> str { path_join(path_dir
 
 priv fn bool_setting_str(b: bool) -> str { if b { "1" } else { "0" } }
 
-priv fn load_meeting_settings(mut db: bsqlite.Database, db_path: str) -> MeetingSettings needs { std.sys.Fs } {
-    let enabled = load_bool_setting(mut db, "meetings_enabled", false)
-    let pol_raw = load_text_setting(mut db, "meetings_policy") ?? "ask"
+priv fn load_bool_setting_checked(mut db: bsqlite.Database, key: str, default_val: bool) -> Result<bool, str> needs { std.sys.Fs } {
+    let raw = try { history_get_setting(mut db, key)? } catch { e => return .Err(bsqlite.error_text(e)) }
+    match raw {
+        .Some(v) => .Ok(v == "1" || v == "true")
+        .None => .Ok(default_val)
+    }
+}
+
+priv fn load_text_setting_checked(mut db: bsqlite.Database, key: str) -> Result<Option<str>, str> needs { std.sys.Fs } {
+    try { .Ok(history_get_setting(mut db, key)?) } catch { e => .Err(bsqlite.error_text(e)) }
+}
+
+/// Checked load distinguishing missing keys (uses defaults) from SQLite read errors (returns `.Err`).
+priv fn load_meeting_settings_checked(mut db: bsqlite.Database, db_path: str) -> Result<MeetingSettings, str> needs { std.sys.Fs } {
+    let enabled = load_bool_setting_checked(mut db, "meetings_enabled", false)?
+    let pol_raw = load_text_setting_checked(mut db, "meetings_policy")? ?? "ask"
     let default_policy = MeetingPolicy.from_slug(pol_raw) ?? .Ask
-    let prov_raw = load_text_setting(mut db, "meetings_providers") ?? ""
+    let prov_raw = load_text_setting_checked(mut db, "meetings_providers")? ?? ""
     let providers = parse_meeting_providers(prov_raw)
-    let ret_opt: Option<MeetingRetention> = match load_text_setting(mut db, "meetings_retention") {
+    let ret_opt: Option<MeetingRetention> = match load_text_setting_checked(mut db, "meetings_retention")? {
         .Some(r) => MeetingRetention.from_slug(r)
         .None => .None
     }
-    let show_ind = load_bool_setting(mut db, "meetings_indicator", true)
-    let stop_end = load_bool_setting(mut db, "meetings_stop_on_end", false)
-    let spk = load_bool_setting(mut db, "meetings_speaker_names", true)
-    let desc_fn = load_bool_setting(mut db, "meetings_descriptive_filenames", true)
-    let out_dir = load_text_setting(mut db, "meetings_output_folder") ?? ""
+    let show_ind = load_bool_setting_checked(mut db, "meetings_indicator", true)?
+    let menu_bar_timer = load_bool_setting_checked(mut db, "meetings_menu_bar_timer", true)?
+    let stop_end = load_bool_setting_checked(mut db, "meetings_stop_on_end", true)?
+    let spk = load_bool_setting_checked(mut db, "meetings_speaker_names", true)?
+    let reading_ours = load_bool_setting_checked(mut db, "meetings_reading_ours", false)?
+    let write_notes = load_bool_setting_checked(mut db, "meetings_write_notes", true)?
+    let desc_fn = load_bool_setting_checked(mut db, "meetings_descriptive_filenames", true)?
+    let out_dir = load_text_setting_checked(mut db, "meetings_output_folder")? ?? ""
     let resolved_out = if out_dir.trim().len() > 0 { out_dir.trim().clone() } else { default_meetings_export_for_db(db_path) }
-    MeetingSettings {
+    .Ok(MeetingSettings {
         enabled,
         default_policy,
         providers,
         retention: ret_opt,
         show_recording_indicator: show_ind,
-        menu_bar_timer: load_bool_setting(mut db, "meetings_menu_bar_timer", true),
+        menu_bar_timer,
         stop_when_call_ends: stop_end,
         speaker_names: spk,
-        reading_ours: load_bool_setting(mut db, "meetings_reading_ours", false),
-        write_notes: load_bool_setting(mut db, "meetings_write_notes", true),
+        reading_ours,
+        write_notes,
         descriptive_filenames: desc_fn,
         output_folder: resolved_out,
+    })
+}
+
+priv fn load_meeting_settings(mut db: bsqlite.Database, db_path: str) -> MeetingSettings needs { std.sys.Fs } {
+    match load_meeting_settings_checked(mut db, db_path) {
+        .Ok(s) => s
+        .Err(_) => MeetingSettings { output_folder: default_meetings_export_for_db(db_path) }
     }
 }
 
-priv fn save_meeting_settings(mut db: bsqlite.Database, s: MeetingSettings) needs { std.sys.Fs } {
-    let _ = match (try {
+/// Transactionally saves all meeting preferences in one `BEGIN IMMEDIATE` transaction so a
+/// partial write failure never leaves mixed settings on disk.
+priv fn save_meeting_settings(mut db: bsqlite.Database, s: MeetingSettings) -> Result<(), str> needs { std.sys.Fs } {
+    let begun = try {
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if begun.len() > 0 { return .Err(begun) }
+    let write_err = try {
         history_set_setting(mut db, "meetings_enabled", bool_setting_str(s.enabled))?
         history_set_setting(mut db, "meetings_policy", s.default_policy.slug())?
         history_set_setting(mut db, "meetings_providers", serialize_meeting_providers(s.providers.view_of()))?
@@ -105,11 +135,14 @@ priv fn save_meeting_settings(mut db: bsqlite.Database, s: MeetingSettings) need
         history_set_setting(mut db, "meetings_write_notes", bool_setting_str(s.write_notes))?
         history_set_setting(mut db, "meetings_descriptive_filenames", bool_setting_str(s.descriptive_filenames))?
         history_set_setting(mut db, "meetings_output_folder", s.output_folder.trim())?
-        true
-    }) {
-        .Ok(v) => v
-        .Err(_) => false
+        let _ = db.exec("COMMIT")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if write_err.len() > 0 {
+        history_rollback_quiet(mut db)
+        return .Err(write_err)
     }
+    .Ok(())
 }
 
 // --- Dual-Track & Single-File Offline Transcription Pipeline ---------------------------------
@@ -422,21 +455,16 @@ pub struct LiveMeetingRuntime {
     priv detector: MeetingDetector = MeetingDetector.new()
     priv menu_state: MeetingMenuState = MeetingMenuState.Idle
     priv active_tz_offset_secs: i64 = 0
-    priv active_offer: Option<MeetingCandidate> = Option<MeetingCandidate>.None
+    priv offer: MeetingOfferState = MeetingOfferState {}
     priv active_dir: str = ""
     priv last_completed_dir: str = ""
     priv writer: Option<i32> = .None
     priv active_manifest: Option<MeetingManifest> = Option<MeetingManifest>.None
-    priv sys_tap_handle: u64 = 0
-    priv sys_resampler: MeetingResampler16k = MeetingResampler16k.new()
-    priv system_pcm: Vec<f32> = []
+    priv capture: MeetingCaptureState = MeetingCaptureState {}
     priv system: MeetingRecorderTrack = MeetingRecorderTrack.new("system.wav")
     priv microphone: MeetingRecorderTrack = MeetingRecorderTrack.new("microphone.wav")
-    priv started_ns: u64 = 0
-    priv last_save_us: u64 = 0
     priv next_auth_ns: u64 = 0
     priv next_reading_ns: u64 = 0
-    priv echo_env: EchoEnvelope = EchoEnvelope.new()
     priv pending_chunks: Vec<PendingMeetingChunk> = []
     priv spool_seq: u64 = 0
     priv skipped_chunks: u64 = 0
@@ -445,46 +473,15 @@ pub struct LiveMeetingRuntime {
     priv decode_error: Option<str> = .None
     priv capture_warning: Option<str> = .None
     priv live_lines: Vec<MeetingLine> = []
-    priv live_lines_rev: u64 = 0
-    priv live_synced_rev: u64 = 0
-    priv live_synced_items_rev: u64 = 0
-    /// How many lines the page shows of them.
-    priv live_synced_len: u64 = 0
+    priv sync: MeetingLiveSync = MeetingLiveSync {}
     priv last_sys_text: str = ""
     priv last_mic_text: str = ""
     priv last_detect_ms: u64 = 0
-    priv calendar_events: Vec<CalendarEvent> = []
-    priv calendar_change_gen: u64 = 18_446_744_073_709_551_615u64
-    priv next_calendar_poll_ns: u64 = 0
-    priv calendar_last_fetch_ns: u64 = 0
-    priv dismissed_reminders: Vec<str> = []
-    priv active_reminder: Option<CalendarEvent> = Option<CalendarEvent>.None
-    priv capsule_corner: CapsuleCorner = CapsuleCorner.TopRight
-    priv paused: bool = false
-    priv mic_muted: bool = false
-    priv capsule_flags_shown: u64 = 0
-    priv capsule_kind_shown: u64 = 0
-    priv capsule_last_sec: u64 = 0
-    priv capsule_last_title: str = ""
-    priv capsule_last_subtitle: str = ""
-    priv capsule_last_url: str = ""
-    priv capsule_last_meter_ns: u64 = 0
-    priv use_blood_capsule: bool = false
-    priv capsule_allow_window: bool = false
-    /// Where the app's own files are, for the capsule's fonts.
-    priv resources: str = ""
-    priv capsule: Option<MeetingCapsuleWin> = .None
-    priv saved_toast_id: str = ""
-    priv saved_toast_title: str = ""
-    priv saved_toast_until_ns: u64 = 0
-    priv saved_toast_duration_sec: u64 = 0
-    priv offer_expires_ns: u64 = 0
-    priv offer_more_open: bool = false
+    priv cal: MeetingCalendarState = MeetingCalendarState {}
+    priv cap: MeetingCapsuleSync = MeetingCapsuleSync {}
     priv browser_page: BrowserPageCache = BrowserPageCache {}
-    priv call_ended_active: bool = false
-    priv call_ended_deadline_ns: u64 = 0
-    priv call_ended_app: str = ""
-    priv sys_level: f32 = 0.0f32
+    priv call_ended: CallEndedState = CallEndedState.None
+    priv pub_retry: MeetingPublishState = MeetingPublishState {}
     priv speakers: LiveMeetingSpeakers = LiveMeetingSpeakers.new()
 }
 
@@ -497,12 +494,16 @@ pub fn LiveMeetingRuntime.new(settings: MeetingSettings, meetings_root: str) -> 
 
 priv fn start_live_meeting(
     mut rt: LiveMeetingRuntime,
+    allow_start: bool,
     title: Option<str>,
     app: Option<str>,
     provider_key: str,
     now_ms: u64,
     now_ns: u64,
 ) -> Result<str, str> needs { std.sys.Fs, hex_host.AudioHost, hex_host.AsrHost } {
+    if !allow_start {
+        return .Err("Cannot start recording while shutting down")
+    }
     if !(rt.menu_state is .Idle) {
         return .Err("meeting recorder is busy (${rt.menu_state.state_slug()})")
     }
@@ -534,31 +535,34 @@ priv fn start_live_meeting(
         return .Err(e)
     }
 
-    rt.active_offer = .None
-    rt.offer_expires_ns = 0
+    rt.offer.active = .None
+    rt.offer.expires_ns = 0
     meeting_reset_call_state(mut rt)
     rt.writer = .Some(writer)
     rt.active_dir = dir
     rt.last_completed_dir = ""
     rt.active_manifest = .Some(m)
     rt.active_tz_offset_secs = tz_off
-    rt.sys_tap_handle = tap_h
-    rt.sys_resampler = MeetingResampler16k.new()
+    rt.capture.sys_tap_handle = tap_h
+    rt.capture.sys_resampler = MeetingResampler16k.new()
     rt.system = MeetingRecorderTrack.new("system.wav")
     rt.microphone = MeetingRecorderTrack.new("microphone.wav")
-    rt.started_ns = now_ns
-    rt.last_save_us = 0
+    rt.capture.started_ns = now_ns
+    rt.capture.last_save_us = 0
     rt.capture_warning = .None
-    rt.paused = false
-    rt.mic_muted = false
+    rt.capture.paused = false
+    rt.capture.mic_muted = false
     rt.decode_error = .None
-    rt.echo_env = EchoEnvelope.new()
+    rt.capture.echo_env = EchoEnvelope.new()
     rt.pending_chunks.clear()
     rt.spool_seq = 0
     rt.skipped_chunks = 0
     rt.in_flight = .None
     rt.live_lines.clear()
-    rt.live_lines_rev += 1
+    rt.sync.lines_rev += 1
+    rt.pub_retry.prepared = false
+    rt.pub_retry.retry_ns = 0
+    rt.pub_retry.attempts = 0
     rt.last_sys_text = ""
     rt.last_mic_text = ""
     if provider_key.len() > 0 { rt.detector.begin_recording_watch(provider_key, app ?? "") }
@@ -569,7 +573,6 @@ priv fn start_live_meeting(
         started_at_ms: now_ms,
         app: app.clone(),
         warning: .None,
-        stopping: false,
     }
     .Ok(id)
 }
@@ -581,21 +584,24 @@ pub fn LiveMeetingRuntime.release_writer(mut rt: LiveMeetingRuntime) needs { std
     }
 }
 
-priv fn stop_live_meeting(mut rt: LiveMeetingRuntime, now_ms: u64) -> Result<str, str>
+priv fn stop_live_meeting(mut rt: LiveMeetingRuntime, now_ms: u64, now_ns: u64) -> Result<str, str>
     needs { std.sys.Fs, hex_host.AudioHost }
 {
     let .Some(m) = rt.active_manifest.clone() else {
         return .Err("No meeting is recording")
     }
-    if rt.sys_tap_handle != 0 {
-        host_sys_audio_close(rt.sys_tap_handle)
-        rt.sys_tap_handle = 0
+    if rt.capture.sys_tap_handle != 0 {
+        host_sys_audio_close(rt.capture.sys_tap_handle)
+        rt.capture.sys_tap_handle = 0
     }
     meeting_speakers_stop(mut rt)
-    rt.paused = false
-    rt.mic_muted = false
+    rt.capture.paused = false
+    rt.capture.mic_muted = false
     rt.detector.clear_recording_watch(now_ms)
     meeting_reset_call_state(mut rt)
+    rt.pub_retry.prepared = false
+    rt.pub_retry.retry_ns = 0
+    rt.pub_retry.attempts = 0
 
     if rt.system.finish() is .Some(sch) { queue_live_chunk(mut rt, .System, sch) }
     if rt.microphone.finish() is .Some(mch) { queue_live_chunk(mut rt, .Microphone, mch) }
@@ -622,28 +628,41 @@ priv fn stop_live_meeting(mut rt: LiveMeetingRuntime, now_ms: u64) -> Result<str
     m.duration_ms = .Some(dur)
     m.status = .Transcribing
     let _ = meeting_write_text_atomic("${rt.active_dir}/${MEETING_FINAL_PENDING_FILE}", "")
-    let _ = write_meeting_manifest(rt.active_dir, m)
+    if write_meeting_manifest(rt.active_dir, m) is .Err(err) {
+        rt.capture_warning = .Some(err)
+    }
     let mid = m.id.clone()
     rt.active_manifest = .Some(m)
 
     if rt.pending_chunks.len() == 0 && rt.in_flight is .None {
-        finalize_live_meeting_publication(mut rt, now_ms)
+        let _ = finalize_live_meeting_publication(mut rt, now_ms, now_ns)
     } else {
         rt.menu_state = MeetingMenuState.Transcribing { id: .Some(mid.clone()) }
     }
     .Ok(mid)
 }
 
-/// Per-tick meeting step: polls call detection at 1 Hz,
+/// Per-tick meeting step: polls call detection at 1 Hz, retries deferred publication on disk recovery,
 /// and submits at most one background ASR chunk ONLY while `!dictation_active`.
+/// `allow_new_meeting` gates auto-record starts through `AppActivity.can_start_meeting()`.
 priv fn step_live_meeting(
     mut rt: LiveMeetingRuntime,
     asr: u64,
     dictation_active: bool,
-    mut generation: u64,
+    allow_new_meeting: bool,
+    mut broker: AsrBroker,
     now_ms: u64,
     now_ns: u64,
 ) needs { std.sys.Fs, hex_host.AudioHost, hex_host.AsrHost } {
+    if rt.menu_state is .Publishing && now_ns >= rt.pub_retry.retry_ns {
+        let _ = finalize_live_meeting_publication(mut rt, now_ms, now_ns)
+        // If quit is waiting (`!allow_new_meeting`) and publication failed persistently past
+        // the bounded retry budget, release ownership cleanly after recording the error marker
+        // so graceful shutdown converges instead of hanging forever.
+        if !allow_new_meeting && (rt.menu_state is .Publishing) && rt.pub_retry.attempts >= MEETING_PUBLISH_MAX_QUIT_ATTEMPTS {
+            abandon_unrecoverable_meeting_publication(mut rt)
+        }
+    }
     let _ = meeting_expire_offer(mut rt, now_ms, now_ns)
     if rt.settings.enabled && (rt.last_detect_ms == 0 || now_ms >= rt.last_detect_ms + 1_000) {
         rt.last_detect_ms = now_ms
@@ -652,40 +671,34 @@ priv fn step_live_meeting(
         let is_rec = rt.menu_state is .Recording
         meeting_link_manual_recording(mut rt, apps.view_of(), now_ns)
         match rt.detector.observe(apps.view_of(), rt.settings, is_rec, now_ms) {
-            MeetingDetectEvent.Offer { candidate, .. } => meeting_set_offer(mut rt, candidate, now_ns)
+            MeetingDetectEvent.Offer { candidate, .. } => if allow_new_meeting { meeting_set_offer(mut rt, candidate, now_ns) }
             MeetingDetectEvent.OfferWithdrawn => meeting_clear_offer(mut rt)
-            MeetingDetectEvent.CallEnded { app_label, auto_stop_at_ms } => meeting_on_call_ended(mut rt, app_label, auto_stop_at_ms, now_ms, now_ns)
+            MeetingDetectEvent.CallEnded { app_label } => meeting_on_call_ended(mut rt, app_label, now_ns)
             MeetingDetectEvent.CallReturned => meeting_clear_call_ended(mut rt)
             MeetingDetectEvent.AutoRecord { candidate } => {
-                if rt.menu_state is .Idle {
-                    let _ = start_live_meeting(mut rt, .None, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns)
-                }
-            }
-            MeetingDetectEvent.AutoStopDue => {
-                meeting_clear_call_ended(mut rt)
-                if rt.menu_state is .Recording {
-                    let _ = stop_live_meeting(mut rt, now_ms)
+                if allow_new_meeting && (rt.menu_state is .Idle) {
+                    let _ = start_live_meeting(mut rt, allow_new_meeting, .None, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns)
                 }
             }
             MeetingDetectEvent.None => ()
         }
     }
     if meeting_call_ended_due(mut rt, now_ns) {
-        let _ = stop_live_meeting(mut rt, now_ms)
+        let _ = stop_live_meeting(mut rt, now_ms, now_ns)
     }
     meeting_speakers_step(mut rt, now_ns)
-    drive_meeting_asr(mut rt, asr, dictation_active, mut generation, now_ms, now_ns)
+    drive_meeting_asr(mut rt, asr, dictation_active, mut broker, now_ms, now_ns)
 }
 
-/// Borrow the shared recognizer only while dictation is idle. Its cancel
-/// cutoffs are monotonic "through this ID", so all clients must use the
-/// same generation counter. The front chunk stays queued until a receipt.
-priv fn drive_meeting_asr(mut rt: LiveMeetingRuntime, asr: u64, dictation_active: bool, mut generation: u64,
+/// Borrow the shared recognizer only while dictation is idle via `AsrBroker`.
+/// The front chunk stays queued until a receipt.
+priv fn drive_meeting_asr(mut rt: LiveMeetingRuntime, asr: u64, dictation_active: bool, mut broker: AsrBroker,
     now_ms: u64, now_ns: u64) needs { hex_host.AsrHost, std.sys.Fs }
 {
     if rt.in_flight is .Some(job) {
         if dictation_active || now_ns >= rt.decode_deadline {
             host_asr_cancel_all(asr, job)
+            let _ = broker.release_meeting(job)
             rt.in_flight = .None
             if !dictation_active {
                 meeting_handle_chunk_failure(mut rt, "Meeting transcription timed out")
@@ -694,7 +707,7 @@ priv fn drive_meeting_asr(mut rt: LiveMeetingRuntime, asr: u64, dictation_active
     }
     if dictation_active { return }
     if rt.pending_chunks.len() == 0 {
-        if rt.menu_state is .Transcribing { finalize_live_meeting_publication(mut rt, now_ms) }
+        if rt.menu_state is .Transcribing { let _ = finalize_live_meeting_publication(mut rt, now_ms, now_ns) }
         return
     }
     let state = if asr == 0 { AsrReadyState.Failed } else { host_asr_ready_state(asr) }
@@ -702,22 +715,24 @@ priv fn drive_meeting_asr(mut rt: LiveMeetingRuntime, asr: u64, dictation_active
     if state is .Failed {
         rt.decode_error = .Some("The transcription model is unavailable")
         meeting_clear_pending_chunks(mut rt, true)
-        if rt.menu_state is .Transcribing { finalize_live_meeting_publication(mut rt, now_ms) }
+        if rt.menu_state is .Transcribing { let _ = finalize_live_meeting_publication(mut rt, now_ms, now_ns) }
         return
     }
     rt.decode_error = .None
     if meeting_ensure_front_loaded(mut rt) {
-        let id = generation + 1
-        if submit_meeting_chunk(asr, id, rt.pending_chunks[0]) {
-            generation = id
-            rt.in_flight = .Some(id)
-            rt.decode_deadline = now_ns + 90_000_000_000
-            return
+        let chunk_seq = rt.pending_chunks[0].start_ms
+        if broker.begin_meeting(chunk_seq) is .Some(id) {
+            if submit_meeting_chunk(asr, id, rt.pending_chunks[0]) {
+                rt.in_flight = .Some(id)
+                rt.decode_deadline = now_ns + 90_000_000_000
+                return
+            }
+            let _ = broker.release_meeting(id)
+            meeting_handle_chunk_failure(mut rt, "Could not submit meeting audio for transcription")
         }
-        meeting_handle_chunk_failure(mut rt, "Could not submit meeting audio for transcription")
     }
     if rt.pending_chunks.len() == 0 && (rt.menu_state is .Transcribing) {
-        finalize_live_meeting_publication(mut rt, now_ms)
+        let _ = finalize_live_meeting_publication(mut rt, now_ms, now_ns)
     }
 }
 
@@ -728,6 +743,7 @@ priv fn on_meeting_asr_result(
     ok: bool,
     rules: [Replacement],
     now_ms: u64,
+    now_ns: u64,
 ) needs { std.sys.Fs } {
     if rt.in_flight != .Some(job_id) { return }
     rt.in_flight = .None
@@ -744,13 +760,16 @@ priv fn on_meeting_asr_result(
                     rt.capture_warning = .Some(e)
                 }
             }
-            insert_meeting_line_chronological(mut rt.live_lines, move line)
+            let ins_pos = insert_meeting_line_chronological_at(mut rt.live_lines, move line)
+            if ins_pos < rt.speakers.cache.line_cursor {
+                rt.speakers.cache.line_cursor = ins_pos
+            }
             meeting_speakers_apply_live(mut rt)
-            rt.live_lines_rev += 1
+            rt.sync.lines_rev += 1
         }
     }
 
     if (rt.menu_state is .Transcribing) && rt.pending_chunks.len() == 0 && rt.in_flight is .None {
-        finalize_live_meeting_publication(mut rt, now_ms)
+        let _ = finalize_live_meeting_publication(mut rt, now_ms, now_ns)
     }
 }

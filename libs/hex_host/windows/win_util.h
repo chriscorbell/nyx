@@ -164,8 +164,8 @@ uint64_t hex_mac_win_pb_snap_drop(uint64_t handle);
 // Injects layout-aware key chord via SendInput (dwExtraInfo = HEX_SYNTHETIC_EVENT_TAG, wScan filled
 // via MapVirtualKeyExW on foreground HKL).
 // kind: 0 = paste (Ctrl+V, or Ctrl+Shift+V when shift != 0), 1 = undo (Ctrl+Z), 2 = Return (VK_RETURN).
-// Returns 1 on success, 0 on failure (including UIPI-elevated foreground or shell desktop target).
-uint64_t hex_mac_win_send_paste(uint64_t shift);
+// Returns 1 on success, 2 on expected_hwnd mismatch, 0 on failure (including elevated/shell).
+uint64_t hex_mac_win_send_paste_hwnd(uint64_t shift, int64_t expected_hwnd);
 
 // ---- Pure hotkey helpers exposed for unit tests (hotkey_win.c) ----
 #define HX_MIDDLE_DRAG_DIST_SQ 16

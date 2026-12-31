@@ -1,0 +1,241 @@
+/// Single source of truth for application activity, quiescence, and admission policies.
+/// Answers shutdown, updater apply, model promotion, idle rest, summary pause, meeting ASR,
+/// and dictation admission from one snapshot instead of scattered ad-hoc checks.
+namespace hex
+
+@derive(Copy, Eq, Show)
+pub struct AppActivity {
+    dictation_active: bool = false
+    pending_cleanup: bool = false
+    pending_polish: bool = false
+    pending_paste: bool = false
+    paste_restore: bool = false
+    retranscribe_active: bool = false
+    archive_writes_pending: bool = false
+    meeting_recording: bool = false
+    meeting_transcribing: bool = false
+    meeting_publishing: bool = false
+    meeting_asr_in_flight: bool = false
+    meeting_chunks_pending: bool = false
+    summary_running: bool = false
+    model_warming: bool = false
+    updater_applying: bool = false
+    running: bool = true
+    quit_requested: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.is_shutting_down(a: AppActivity) -> bool {
+    !a.running || a.quit_requested
+}
+
+/// True when any new dictation take (hotkey, menu, or control socket) may be admitted.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_start_dictation(a: AppActivity) -> bool {
+    !a.is_shutting_down()
+}
+
+/// True when any new meeting recording (UI, capsule, ctl, or auto-record) may start.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_start_meeting(a: AppActivity) -> bool {
+    !a.is_shutting_down()
+}
+
+/// True when a history re-transcription job may start.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_start_retranscribe(a: AppActivity) -> bool {
+    !a.is_shutting_down() && !a.dictation_active && !a.retranscribe_active
+}
+
+/// True while a meeting is actively recording, transcribing, or retrying final publication.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.meeting_active(a: AppActivity) -> bool {
+    a.meeting_recording || a.meeting_transcribing || a.meeting_publishing
+}
+
+/// True when graceful quit must defer until in-flight user work drains safely.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.blocks_quit(a: AppActivity) -> bool {
+    a.dictation_active
+        || a.pending_cleanup
+        || a.pending_polish
+        || a.pending_paste
+        || a.paste_restore
+        || a.retranscribe_active
+        || a.archive_writes_pending
+        || a.meeting_recording
+        || a.meeting_transcribing
+        || a.meeting_publishing
+        || a.meeting_asr_in_flight
+        || a.meeting_chunks_pending
+        || a.updater_applying
+}
+
+/// True when an installer-initiated quit (`quit unless-meeting`) must be refused.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.blocks_installer_quit(a: AppActivity) -> bool {
+    a.meeting_active()
+}
+
+/// True when applying a staged update and restarting cannot interrupt user work.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_apply_update(a: AppActivity) -> bool {
+    !a.dictation_active
+        && !a.pending_cleanup
+        && !a.pending_polish
+        && !a.pending_paste
+        && !a.paste_restore
+        && !a.retranscribe_active
+        && !a.archive_writes_pending
+        && !a.meeting_recording
+        && !a.meeting_transcribing
+        && !a.meeting_publishing
+        && !a.meeting_asr_in_flight
+        && !a.meeting_chunks_pending
+        && !a.summary_running
+}
+
+/// True when a staged ASR model may replace the active model handle.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_promote_model(a: AppActivity) -> bool {
+    !a.dictation_active && !a.retranscribe_active && !a.meeting_asr_in_flight
+}
+
+/// True when the speech model may unload after inactivity on low-memory systems.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_rest_model(a: AppActivity) -> bool {
+    !a.dictation_active
+        && !a.model_warming
+        && !a.retranscribe_active
+        && !a.meeting_asr_in_flight
+        && !a.meeting_recording
+        && !a.meeting_transcribing
+        && !a.meeting_publishing
+        && !a.meeting_chunks_pending
+}
+
+/// True when meeting background chunk transcription may borrow the shared recognizer.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_run_meeting_asr(a: AppActivity) -> bool {
+    !a.dictation_active && !a.retranscribe_active
+}
+
+/// True when background meeting summary inference should pause to protect dictation latency.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.should_pause_summary(a: AppActivity) -> bool {
+    a.dictation_active || a.pending_cleanup || a.pending_polish
+}
+
+/// True when low-priority idle housekeeping (device scans, login-item sync, model rest) may run.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.allows_idle_housekeeping(a: AppActivity, hud_visible: bool) -> bool {
+    !hud_visible
+        && !a.dictation_active
+        && !a.pending_cleanup
+        && !a.pending_polish
+        && !a.pending_paste
+        && !a.paste_restore
+}
+
+/// True when dictation is active/draining after folding same-tick events in order,
+/// respecting practice guide identity for `PracticeClosed`.
+priv fn dictation_busy_or_queued_for(base_active: bool, practice_guide: Option<u64>, events: [Event]) -> bool {
+    let busy = base_active
+    let guide = practice_guide
+    for ev in events {
+        match ev {
+            Event.StartRequested => {
+                if !busy {
+                    busy = true
+                    guide = .None
+                }
+            }
+            Event.StartPracticeRequested { guide_id, .. } => {
+                if !busy {
+                    busy = true
+                    guide = .Some(guide_id)
+                }
+            }
+            Event.CancelRequested => {
+                busy = false
+                guide = .None
+            }
+            Event.PracticeClosed { guide_id, .. } => {
+                if busy && guide == .Some(guide_id) {
+                    busy = false
+                    guide = .None
+                }
+            }
+            _ => ()
+        }
+    }
+    busy
+}
+
+/// Derives the single authoritative `AppActivity` snapshot from `LiveRuntime` and queued events.
+priv fn live_activity(app: LiveRuntime, events: [Event]) -> AppActivity {
+    AppActivity {
+        dictation_active: dictation_busy_or_queued_for(app.machine.is_active(), app.machine.practice_guide_id(), events),
+        pending_cleanup: app.finishing.is_cleaning(),
+        pending_polish: polish_is_pending(app),
+        pending_paste: app.paste.has_pending_paste(),
+        paste_restore: app.paste.has_pending_restore(),
+        retranscribe_active: (app.retranscribe is .Some) || app.asr_broker.has_history(),
+        archive_writes_pending: app.archive.has_pending(),
+        meeting_recording: app.meetings.menu_state is .Recording,
+        meeting_transcribing: app.meetings.menu_state is .Transcribing,
+        meeting_publishing: app.meetings.menu_state is .Publishing,
+        meeting_asr_in_flight: app.meetings.in_flight is .Some || app.asr_broker.has_meeting(),
+        meeting_chunks_pending: app.meetings.pending_chunks.len() > 0,
+        summary_running: app.summary.is_running(),
+        model_warming: app.models.is_warming(),
+        updater_applying: app.updater.is_applying(),
+        running: app.running,
+        quit_requested: app.quit_requested,
+    }
+}
+
+/// Clamps a poll timeout (ms) down to the ceiling of `deadline_ns - now_ns` without overflowing `u64`.
+@budget(max_heap_allocs: 0)
+priv fn clamp_wait_deadline_ms(wait_ms: u64, now_ns: u64, deadline_ns: Option<u64>) -> u64 {
+    let .Some(dl) = deadline_ns else { return wait_ms }
+    let rem = if dl <= now_ns { 0u64 } else { (dl - now_ns - 1) / NS_PER_MS + 1 }
+    if rem < wait_ms { rem } else { wait_ms }
+}
+
+@derive(Copy, Eq, Show)
+priv struct LiveWaitFlags {
+    fast: bool = false
+    reveal_now: bool = false
+    tight_handoff: bool = false
+    ctl_busy: bool = false
+    bg_poll: bool = false
+    mic_open: bool = false
+    has_ui_wake: bool = true
+}
+
+/// Base event-loop poll timeout (ms): `0` on HUD reveal, `1` only during active ASR/cleanup handoff,
+/// `4` for active UI/capture/control, `64` while an unwoken background poll is active or the host
+/// shell lacks cross-thread UI wake, `500` when idle with a warm mic open (inside the 262,144-sample
+/// HAL ring and 1.5 s stall watchdog), and `1000` when idle with the mic closed.
+@budget(max_heap_allocs: 0)
+priv fn live_base_wait_ms(f: LiveWaitFlags) -> u64 {
+    if f.fast {
+        if f.reveal_now { 0 } else if f.tight_handoff { 1 } else { 4 }
+    } else if f.ctl_busy {
+        4
+    } else if f.bg_poll || !f.has_ui_wake {
+        64
+    } else if f.mic_open {
+        500
+    } else {
+        1000
+    }
+}
+
+/// Earliest timestamp a queued paste can fire, honoring `PasteGate`'s settle window without overflow.
+@budget(max_heap_allocs: 0)
+priv fn pending_paste_deadline_ns(due_ns: u64, gate_wait_ns: u64, now_ns: u64) -> u64 {
+    let gate_due = if now_ns > std.u64.MAX - gate_wait_ns { std.u64.MAX } else { now_ns + gate_wait_ns }
+    if due_ns > gate_due { due_ns } else { gate_due }
+}

@@ -1,0 +1,71 @@
+/// Narrow Blood effect seams for ASR event polling and clipboard/paste operations
+/// (matching `AudioDevIo` in `src/audio_pipe.blood`). Production code provides
+/// `LiveAsrPollIo` and `LivePasteIo`; test suites inject `MemAsrPollIo` and `MemPasteIo`
+/// without any `in_memory: bool` flags or fake state in production builds.
+namespace hex
+
+priv service AsrPollIo {
+    fn next(handle: u64) -> Option<HostAsrEvent>
+}
+
+priv layer LiveAsrPollIo: AsrPollIo needs { hex_host.AsrHost } {
+    fn next(handle: u64) -> Option<HostAsrEvent> { host_asr_poll(handle) }
+}
+
+priv service AsrSubmitIo {
+    fn submit_offline(handle: u64, job_id: u64, pcm: [f32]) -> bool
+}
+
+priv layer LiveAsrSubmitIo: AsrSubmitIo needs { hex_host.AsrHost } {
+    fn submit_offline(handle: u64, job_id: u64, pcm: [f32]) -> bool {
+        host_asr_submit_offline(handle, job_id, pcm)
+    }
+}
+
+priv service PolishClock {
+    fn now_ns(fallback_ns: u64) -> u64
+}
+
+priv layer LivePolishClock: PolishClock needs { hex_host.AsrHost } {
+    fn now_ns(_fallback_ns: u64) -> u64 { host_now_ns() }
+}
+
+priv service PasteIo {
+    fn clock_ns(fallback_ns: u64) -> u64
+    fn change_count() -> i64
+    fn snapshot() -> u64
+    fn restore(snap: u64)
+    fn drop_snap(snap: u64)
+    fn perform(text: str, expected_bundle: str, expected_pid: i64) -> (PasteSendStatus, i64)
+    fn copy_user(text: str) -> bool
+    fn frontmost_bundle() -> str
+    fn frontmost_snapshot() -> (str, i64)
+    fn frontmost_app_name() -> str
+    fn has_frontmost_identity() -> bool
+    fn own_app_identity() -> str
+    fn ax_caret_prefetch_pid(mask: u32, expected_pid: i64)
+    fn ax_caret_prefix() -> Option<str>
+    fn ax_screen_context() -> Option<str>
+    fn ax_url_prefetch_pid(expected_pid: i64) -> u64
+    fn ax_url_poll(token: u64) -> Option<str>
+}
+
+priv layer LivePasteIo: PasteIo needs { hex_host.PasteHost, hex_host.AsrHost } {
+    fn clock_ns(_fallback_ns: u64) -> u64 { host_now_ns() }
+    fn change_count() -> i64 { host_paste_change_count() }
+    fn snapshot() -> u64 { host_paste_snapshot() }
+    fn restore(snap: u64) { host_paste_restore(snap) }
+    fn drop_snap(snap: u64) { host_paste_drop(snap) }
+    fn perform(text: str, expected_bundle: str, expected_pid: i64) -> (PasteSendStatus, i64) { host_paste_perform(text, expected_bundle, expected_pid) }
+    fn copy_user(text: str) -> bool { host_paste_copy_user(text) }
+    fn frontmost_bundle() -> str { host_frontmost_bundle() }
+    fn frontmost_snapshot() -> (str, i64) { host_frontmost_snapshot() }
+    fn frontmost_app_name() -> str { host_frontmost_app_name() }
+    fn has_frontmost_identity() -> bool { host_frontmost_supported() }
+    fn own_app_identity() -> str { host_own_app_identity() }
+    fn ax_caret_prefetch_pid(mask: u32, expected_pid: i64) { host_ax_caret_prefetch_pid(mask, expected_pid) }
+    fn ax_caret_prefix() -> Option<str> { host_ax_caret_prefix() }
+    fn ax_screen_context() -> Option<str> { host_ax_screen_context() }
+    fn ax_url_prefetch_pid(expected_pid: i64) -> u64 { host_ax_url_prefetch_pid(expected_pid) }
+    fn ax_url_poll(token: u64) -> Option<str> { host_ax_url_poll(token) }
+}

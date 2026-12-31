@@ -44,30 +44,43 @@ pub struct LiveDesktop {
 @budget(max_heap_allocs: 0)
 pub fn LiveDesktop.listens(d: LiveDesktop) -> bool { d.grant.keys is .Asking || d.grant.owns_keys() }
 
-/// When a key counts as let go if the desktop stays quiet.
-pub fn LiveDesktop.next_deadline_ns(d: LiveDesktop) -> Option<u64> {
-    let a = d.dictate.due(d.rep)
-    let b = d.paste_last.due(d.rep)
-    if a is .Some(x) && b is .Some(y) { return .Some(if x < y { x } else { y }) }
-    if a is .Some { a } else { b }
+/// Earliest monotonic deadline for desktop key release/ping settling or (when `allow_ask_retry`
+/// is true, i.e. not dictating) portal entry retry.
+pub fn LiveDesktop.next_deadline_ns(d: LiveDesktop, allow_ask_retry: bool) -> Option<u64> {
+    let best: Option<u64> = d.dictate.due(d.rep)
+    if d.paste_last.due(d.rep) is .Some(y) {
+        best = match best {
+            .Some(x) => .Some(if y < x { y } else { x })
+            .None => .Some(y)
+        }
+    }
+    if allow_ask_retry {
+        if d.ask_at_ns is .Some(z) {
+            best = match best {
+                .Some(x) => .Some(if z < x { z } else { x })
+                .None => .Some(z)
+            }
+        }
+    }
+    best
 }
 
 /// Picks up the shortcuts the user said yes to before. The listener that starts next binds them.
 priv fn desktop_resume(ls: LiveSettings) needs { hex_host.HotkeyHost } {
-    if !ls.desktop.on { return }
+    if !ls.shortcuts.desktop.on { return }
     desktop_suggest(ls)
-    if ls.desktop.cancel_on == .Some(true) { host_desktop_cancel(true) }
+    if ls.shortcuts.desktop.cancel_on == .Some(true) { host_desktop_cancel(true) }
 }
 
 /// Whether Escape cancels. On a desktop that has the keys, only once it lends Orphic that one.
 @budget(max_heap_allocs: 0)
 priv fn live_escape_cancels(ls: LiveSettings) -> bool {
-    if ls.desktop.grant.owns_keys() { ls.desktop.grant.cancel is .Allowed } else { ls.cancel_uses_escape }
+    if ls.shortcuts.desktop.grant.owns_keys() { ls.shortcuts.desktop.grant.cancel is .Allowed } else { ls.shortcuts.cancel_uses_escape }
 }
 
 /// Suggests the shortcuts in use, or ones a desktop can watch.
 priv fn desktop_suggest(ls: LiveSettings) needs { hex_host.HotkeyHost } {
-    let paste = match ls.paste_last_binding {
+    let paste = match ls.shortcuts.paste_last_binding {
         .Some(b) => desktop_trigger(b) ?? DESKTOP_PASTE_LAST
         .None => ""
     }
@@ -76,23 +89,23 @@ priv fn desktop_suggest(ls: LiveSettings) needs { hex_host.HotkeyHost } {
 
 /// The user pressed "Allow": asks for whatever is missing, the shortcuts first.
 priv fn desktop_allow(mut ls: LiveSettings, now_ns: u64) needs { hex_host.HotkeyHost } {
-    let g = ls.perms.desktop
-    ls.perms_checked_ns = 0
+    let g = ls.host.perms.desktop
+    ls.host.perms_checked_ns = 0
     // The desktop may have been too slow to answer when Orphic started.
-    if !g.watches || !g.pastes { ls.desktop.probes = 0 }
-    if !ls.perms.input_ok && g.watches {
+    if !g.watches || !g.pastes { ls.shortcuts.desktop.probes = 0 }
+    if !ls.host.perms.input_ok && g.watches {
         if g.keys is .NoKeys {
             let _ = host_desktop_open_settings()
             return
         }
         let _ = host_desktop_add_entry()
         desktop_suggest(ls)
-        ls.desktop.entry_tries = 1
-        ls.desktop.ask_at_ns = .Some(now_ns)
-        ls.desktop.grant.keys = .Asking
+        ls.shortcuts.desktop.entry_tries = 1
+        ls.shortcuts.desktop.ask_at_ns = .Some(now_ns)
+        ls.shortcuts.desktop.grant.keys = .Asking
         return
     }
-    if !ls.perms.ax_ok && g.pastes {
+    if !ls.host.perms.ax_ok && g.pastes {
         let _ = host_desktop_add_entry()
         let _ = host_desktop_ask_paste()
     }
@@ -114,62 +127,62 @@ priv fn desktop_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database
     needs { hex_host.HotkeyHost, std.sys.Fs }
 {
     let raw = host_desktop_state()
-    let changed = raw ^ app.settings.desktop.seen
+    let changed = raw ^ app.settings.shortcuts.desktop.seen
     if changed == 0 { return }
-    app.settings.desktop.seen = raw
+    app.settings.shortcuts.desktop.seen = raw
     if (changed & DESKTOP_CANCEL_BITS) != 0 { desktop_take_cancel(mut app, desktop_answer((raw >> 8) & 0xF), mut db) }
     if (changed & (DESKTOP_CANCEL_BITS ^ 0xFFFF_FFFF)) == 0 { return }
     let answer = desktop_answer(raw & 0xFF)
-    if answer is .NoEntry && app.settings.desktop.entry_tries < DESKTOP_ENTRY_TRIES {
-        app.settings.desktop.entry_tries += 1
+    if answer is .NoEntry && app.settings.shortcuts.desktop.entry_tries < DESKTOP_ENTRY_TRIES {
+        app.settings.shortcuts.desktop.entry_tries += 1
         desktop_suggest(app.settings)
-        app.settings.desktop.ask_at_ns = .Some(now_ns + DESKTOP_ENTRY_WAIT_NS)
+        app.settings.shortcuts.desktop.ask_at_ns = .Some(now_ns + DESKTOP_ENTRY_WAIT_NS)
         return
     }
-    app.settings.desktop.grant.keys = answer
+    app.settings.shortcuts.desktop.grant.keys = answer
     if answer is .Allowed {
         desktop_take_keys(mut app.settings, app.machine.is_active())
         desktop_remember(mut app.settings, true, mut db)
         // Right after the yes to the shortcuts, while the user is answering questions anyway.
-        if app.settings.desktop.entry_tries > 0 && app.settings.desktop.cancel_on is .None && app.settings.desktop.grant.cancel is .Unasked {
+        if app.settings.shortcuts.desktop.entry_tries > 0 && app.settings.shortcuts.desktop.cancel_on is .None && app.settings.shortcuts.desktop.grant.cancel is .Unasked {
             host_desktop_ask_cancel()
         }
     } else if answer is .Refused {
         // Asking again at the next start would be nagging.
         desktop_remember(mut app.settings, false, mut db)
     }
-    app.settings.perms_checked_ns = 0
+    app.settings.host.perms_checked_ns = 0
     app.history.dirty = true
 }
 
 priv fn desktop_remember(mut ls: LiveSettings, yes: bool, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    if ls.desktop.on == yes { return }
-    ls.desktop.on = yes
-    save_bool_setting(mut db, DESKTOP_SETTING, yes)
+    if ls.shortcuts.desktop.on == yes { return }
+    ls.shortcuts.desktop.on = yes
+    let _ = save_bool_setting(mut db, DESKTOP_SETTING, yes)
 }
 
 /// Takes in the answer about the key that cancels.
 priv fn desktop_take_cancel(mut app: LiveRuntime, answer: DesktopAnswer, mut db: bsqlite.Database)
     needs { hex_host.HotkeyHost, std.sys.Fs }
 {
-    app.settings.desktop.grant.cancel = answer
-    app.settings.desktop.cancel_keys = desktop_binding(host_desktop_keys(.Cancel), .Tap, KEY_DESKTOP_CANCEL)
+    app.settings.shortcuts.desktop.grant.cancel = answer
+    app.settings.shortcuts.desktop.cancel_keys = desktop_binding(host_desktop_keys(.Cancel), .Tap, KEY_DESKTOP_CANCEL)
     if answer is .Allowed { desktop_remember_cancel(mut app.settings, true, mut db) }
     if answer is .Refused | .NoKeys { desktop_remember_cancel(mut app.settings, false, mut db) }
     sync_matcher_flags(mut app.settings)
-    app.settings.perms_checked_ns = 0
+    app.settings.host.perms_checked_ns = 0
     app.history.dirty = true
 }
 
 priv fn desktop_remember_cancel(mut ls: LiveSettings, yes: bool, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    if ls.desktop.cancel_on == .Some(yes) { return }
-    ls.desktop.cancel_on = .Some(yes)
-    save_bool_setting(mut db, DESKTOP_CANCEL_SETTING, yes)
+    if ls.shortcuts.desktop.cancel_on == .Some(yes) { return }
+    ls.shortcuts.desktop.cancel_on = .Some(yes)
+    let _ = save_bool_setting(mut db, DESKTOP_CANCEL_SETTING, yes)
 }
 
 /// The switch in Settings.
 priv fn desktop_toggle_cancel(mut app: LiveRuntime, mut db: bsqlite.Database) needs { hex_host.HotkeyHost, std.sys.Fs } {
-    if app.settings.desktop.grant.cancel is .Allowed | .Asking {
+    if app.settings.shortcuts.desktop.grant.cancel is .Allowed | .Asking {
         host_desktop_cancel(false)
         desktop_remember_cancel(mut app.settings, false, mut db)
     } else {
@@ -182,14 +195,14 @@ priv fn desktop_toggle_cancel(mut app: LiveRuntime, mut db: bsqlite.Database) ne
 priv fn desktop_take_keys(mut ls: LiveSettings, active: bool) needs { hex_host.HotkeyHost } {
     let keys = host_desktop_keys(.Dictate)
     let named = desktop_binding(keys, ls.binding.mode, KEY_DESKTOP)
-    ls.desktop.grant.keys = if named is .None && !ls.desktop.heard { .NoKeys } else { .Allowed }
+    ls.shortcuts.desktop.grant.keys = if named is .None && !ls.shortcuts.desktop.heard { .NoKeys } else { .Allowed }
     ls.binding = named ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP), mode: ls.binding.mode }
-    ls.matcher = HotkeyMatcher.synced(ls.binding, active)
+    ls.shortcuts.matcher = HotkeyMatcher.synced(ls.binding, active)
     sync_matcher_flags(mut ls)
-    ls.paste_last_binding = desktop_binding(host_desktop_keys(.PasteLast), .Tap, KEY_DESKTOP_PASTE)
-    ls.desktop.rep = host_desktop_key_repeat()
-    ls.desktop.hold = desktop_hold(keys)
-    ls.desktop.asks = 0
+    ls.shortcuts.paste_last_binding = desktop_binding(host_desktop_keys(.PasteLast), .Tap, KEY_DESKTOP_PASTE)
+    ls.shortcuts.desktop.rep = host_desktop_key_repeat()
+    ls.shortcuts.desktop.hold = desktop_hold(keys)
+    ls.shortcuts.desktop.asks = 0
 }
 
 /// Puts plain key presses in the place of what the desktop reported, and adds the releases it
@@ -200,10 +213,10 @@ priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>
 {
     let out: Vec<PolledHotkeyEvent> = []
     let holds = ls.binding.mode is .Hold | .HoldOrDoubleTap
-    ls.desktop.dictate.hold = if holds && live_escape_cancels(ls) { ls.desktop.hold } else { .Plain }
-    let rep = ls.desktop.rep
+    ls.shortcuts.desktop.dictate.hold = if holds && live_escape_cancels(ls) { ls.shortcuts.desktop.hold } else { .Plain }
+    let rep = ls.shortcuts.desktop.rep
     let unsure = rep.delay_ns != 0
-    let pb = ls.paste_last_binding ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP_PASTE), mode: .Tap }
+    let pb = ls.shortcuts.paste_last_binding ?? HotkeyBinding { key_code: .Some(KEY_DESKTOP_PASTE), mode: .Tap }
     for pev in polled {
         let PolledHotkeyEvent.Desktop { which, said } = pev else {
             out.push(pev)
@@ -214,39 +227,39 @@ priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>
             continue
         }
         if which is .Awake {
-            if ls.desktop.asks > 0 { ls.desktop.asks -= 1 }
+            if ls.shortcuts.desktop.asks > 0 { ls.shortcuts.desktop.asks -= 1 }
             // The answer to an earlier question says nothing about now.
-            if ls.desktop.asks == 0 {
-                ls.desktop.dictate.wake(said.t_ns)
-                ls.desktop.paste_last.wake(said.t_ns)
+            if ls.shortcuts.desktop.asks == 0 {
+                ls.shortcuts.desktop.dictate.wake(said.t_ns)
+                ls.shortcuts.desktop.paste_last.wake(said.t_ns)
             }
             continue
         }
-        if !ls.desktop.heard {
-            ls.desktop.heard = true
-            if ls.desktop.grant.keys is .NoKeys {
-                ls.perms_checked_ns = 0
-                ls.desktop.grant.keys = .Allowed
+        if !ls.shortcuts.desktop.heard {
+            ls.shortcuts.desktop.heard = true
+            if ls.shortcuts.desktop.grant.keys is .NoKeys {
+                ls.host.perms_checked_ns = 0
+                ls.shortcuts.desktop.grant.keys = .Allowed
             }
         }
         if which is .Dictate {
-            if said.pressed && !ls.desktop.dictate.carries_on(said.t_ns) { out.push(.Key { ev: .PointerDown { t_ns: said.t_ns } }) }
-            let edge = ls.desktop.dictate.hear(said, rep)
+            if said.pressed && !ls.shortcuts.desktop.dictate.carries_on(said.t_ns) { out.push(.Key { ev: .PointerDown { t_ns: said.t_ns } }) }
+            let edge = ls.shortcuts.desktop.dictate.hear(said, rep)
             desktop_dictate(mut ls, edge, phase, mut out)
         } else {
-            let edge = ls.desktop.paste_last.hear(said, rep)
-            ls.desktop.paste_last.tell(edge, pb, unsure, mut out)
+            let edge = ls.shortcuts.desktop.paste_last.hear(said, rep)
+            ls.shortcuts.desktop.paste_last.tell(edge, pb, unsure, mut out)
         }
     }
-    let (dictate_asks, paste_asks) = (ls.desktop.dictate.asks(now_ns, rep), ls.desktop.paste_last.asks(now_ns, rep))
+    let (dictate_asks, paste_asks) = (ls.shortcuts.desktop.dictate.asks(now_ns, rep), ls.shortcuts.desktop.paste_last.asks(now_ns, rep))
     if dictate_asks || paste_asks {
-        ls.desktop.asks += 1
+        ls.shortcuts.desktop.asks += 1
         host_desktop_ping()
     }
-    let up = ls.desktop.dictate.settle(now_ns, rep)
+    let up = ls.shortcuts.desktop.dictate.settle(now_ns, rep)
     if !(up is .None) { desktop_dictate(mut ls, up, phase, mut out) }
-    let paste_up = ls.desktop.paste_last.settle(now_ns, rep)
-    if !(paste_up is .None) { ls.desktop.paste_last.tell(paste_up, pb, unsure, mut out) }
+    let paste_up = ls.shortcuts.desktop.paste_last.settle(now_ns, rep)
+    if !(paste_up is .None) { ls.shortcuts.desktop.paste_last.tell(paste_up, pb, unsure, mut out) }
     out
 }
 
@@ -255,11 +268,11 @@ priv fn desktop_events(mut ls: LiveSettings, move polled: Vec<PolledHotkeyEvent>
 priv fn desktop_dictate(mut ls: LiveSettings, edge: DesktopEdge, phase: DictationPhase, mut out: Vec<PolledHotkeyEvent>) {
     match edge {
         .Stray { t_ns } => if phase is .Recording { desktop_escape(mut out, t_ns) }
-        .Late { t_ns } => if ls.desktop.cut && !(phase is .Idle) { desktop_escape(mut out, t_ns) }
+        .Late { t_ns } => if ls.shortcuts.desktop.cut && !(phase is .Idle) { desktop_escape(mut out, t_ns) }
         _ => ()
     }
-    if !(edge is .None) { ls.desktop.cut = edge is .Up | .Lost && phase is .Recording }
-    ls.desktop.dictate.tell(edge, ls.binding, false, mut out)
+    if !(edge is .None) { ls.shortcuts.desktop.cut = edge is .Up | .Lost && phase is .Recording }
+    ls.shortcuts.desktop.dictate.tell(edge, ls.binding, false, mut out)
 }
 
 /// The keys are changed where they're kept.

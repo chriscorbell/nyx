@@ -153,6 +153,6 @@ The best reference is the code around the place you're changing. The compiler's 
 3. Run `bash scripts/test.sh`.
 4. Say in the pull request what was wrong, what changes for the person using Orphic, and what you tried it on. For something you can see, add a picture with invented data.
 
-GitHub then runs every test on Mac, Windows and Linux, which takes about six minutes.
+GitHub Actions runs the test suite on Linux and Windows; macOS changes are verified locally on Apple Silicon or over SSH via `scripts/mac-remote.sh`.
 
 How releases are made is in [docs/releasing.md](docs/releasing.md).

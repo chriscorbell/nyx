@@ -17,7 +17,7 @@ priv fn onb_test_env(mic: bool, ax: bool) -> OnboardingEnv {
 }
 
 priv fn onb_test_fetching(bytes: u64) -> ModelDownloadSnap {
-    ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_PARAKEET, bytes_done: bytes, bytes_total: 541_000_000 }
+    ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET, bytes_done: bytes, bytes_total: 541_000_000 }
 }
 
 /// Lets `secs` pass the way the live loop does, or less if the guide turns to another page first.
@@ -118,7 +118,7 @@ test "onboarding: a first run fetches the model behind the demo and stops for wh
     let now: u64 = 1_000_000_000
     let s = OnboardingState {}
     s.begin(.Welcome, env, none, "", false)
-    assert s.active && s.page() == .Setup && !s.had_model
+    assert s.active && s.page() == .Setup && !s.model_pick.had_model
     assert s.fetches(env)
     env.download = onb_test_fetching(59_000_000)
     assert !s.fetches(env)
@@ -175,7 +175,7 @@ test "onboarding: a model that is already here skips setting up, and resuming sk
     let env = OnboardingEnv { model_installed: true, model_state: .Ready, ..onb_test_env(true, true) }
     let s = OnboardingState {}
     s.begin(.Welcome, env, models, models[0].path, false)
-    assert s.step == .Demo && s.had_model && !s.fetches(env)
+    assert s.step == .Demo && s.model_pick.had_model && !s.fetches(env)
     assert s.selected_slot == MODEL_SLOT_PARAKEET && s.selected_path == ""
 
     // Nothing is missing, so the demo leads straight to the practice, and Skip past both.
@@ -226,7 +226,7 @@ test "onboarding: the cleanup model comes right after the speech model, once" {
     env.model_installed = true
     assert !s.fetches(env) && s.fetches_cleanup(env)
     // A writing model waits for it.
-    env.download = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_POLISH_4B, bytes_total: 100 }
+    env.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_POLISH_4B, bytes_total: 100 }
     assert s.fetches_cleanup(env)
     s.cleanup_asked = true
     assert !s.fetches_cleanup(env)
@@ -246,7 +246,7 @@ test "onboarding: other models found on this Mac are offered first" {
     let now: u64 = 1
     let s = OnboardingState {}
     s.begin(.Welcome, env, models, cohere.path, false)
-    assert s.page() == .Models && s.choosing && !s.picked
+    assert s.page() == .Models && s.model_pick.choosing && !s.model_pick.picked
     assert s.selected_slot == MODEL_SLOT_PARAKEET && !s.fetches(env)
     assert onboarding_model_options(models).len() == 3
 
@@ -262,7 +262,7 @@ test "onboarding: other models found on this Mac are offered first" {
     env.model_installed = true
     assert !s.fetches(env)
     assert s.apply(.Continue, env, models) == .None
-    assert s.step == .Demo && s.had_model && s.listed
+    assert s.step == .Demo && s.model_pick.had_model && s.model_pick.listed
 
     // Back leads to the list from there on.
     assert s.apply(.Back, env, models) == .None
@@ -270,7 +270,7 @@ test "onboarding: other models found on this Mac are offered first" {
 
     // Running it again, or resuming, keeps the model in use instead of asking.
     s.begin(.Welcome, OnboardingEnv { model_installed: true, ..env }, models, qwen.path, true)
-    assert s.step == .Demo && !s.choosing && s.selected_path == qwen.path
+    assert s.step == .Demo && !s.model_pick.choosing && s.selected_path == qwen.path
     assert s.apply(.Back, env, models) == .None
     assert s.step == .Demo
 
@@ -322,22 +322,22 @@ test "onboarding: a download that fails or stalls says so and can be had again" 
     s.begin(.ModelWait, env, none, "", false)
     assert s.step == .ModelWait && s.fetches(env)
 
-    env.download = ModelDownloadSnap { failed_slot: MODEL_SLOT_PARAKEET + 1 }
+    env.download = ModelDownloadSnap { failed_slot: .Some(MODEL_SLOT_PARAKEET) }
     assert s.failed(env) && !s.fetches(env)
     assert s.apply(.RetryDownload, env, none) == .StartDownload { slot: MODEL_SLOT_PARAKEET }
 
     // It counts as stalled half a minute after its last byte, and stops counting with the next.
     env.download = onb_test_fetching(100)
     s.wait(env, 29.0, mut now)
-    assert !s.stalled
+    assert !s.dl.stalled
     s.wait(env, 2.0, mut now)
-    assert s.stalled && !s.failed(env)
+    assert s.dl.stalled && !s.failed(env)
     env.download = onb_test_fetching(200)
     s.wait(env, 0.1, mut now)
-    assert !s.stalled && s.pace.len() > 0
+    assert !s.dl.stalled && s.dl.samples.len() > 0
 
     // A file picked by hand stands in for it.
-    env.download = ModelDownloadSnap { failed_slot: MODEL_SLOT_PARAKEET + 1 }
+    env.download = ModelDownloadSnap { failed_slot: .Some(MODEL_SLOT_PARAKEET) }
     assert s.apply(.UseFile, env, none) == .PickModelFile
     let own = onb_test_model("my-own.gguf", false)
     s.use_file(own.path)
@@ -367,24 +367,24 @@ test "onboarding: Accessibility that stays off is suspected and cleared" {
     let s = OnboardingState {}
     s.begin(.Accessibility, env, models, "", false)
     s.wait(env, 20.0, mut now)
-    assert !s.ax_stale
+    assert !s.ax.stale
 
     // Away in System Settings nothing is suspected; back here without the grant, it soon is.
     assert s.apply(.Grant { pane: .Accessibility }, env, models) == .OpenPrivacy { pane: .Accessibility }
     s.wait(OnboardingEnv { front: false, ..env }, 30.0, mut now)
-    assert s.ax_asked && !s.ax_stale
+    assert s.ax.asked && !s.ax.stale
     s.wait(env, 1.5, mut now)
-    assert !s.ax_stale
+    assert !s.ax.stale
     s.wait(env, 1.0, mut now)
-    assert s.ax_stale
+    assert s.ax.stale
 
     // Fixing it clears the old entry and asks anew. System Settings beside the guide gets longer.
     assert s.apply(.FixGrant, env, models) == .None
-    assert s.ax_reset && s.ax_asked && !s.ax_stale
+    assert s.ax.reset && s.ax.asked && !s.ax.stale
     s.wait(env, 5.0, mut now)
-    assert !s.ax_stale
+    assert !s.ax.stale
     s.wait(env, 2.0, mut now)
-    assert s.ax_stale
+    assert s.ax.stale
     env.perms.ax_ok = true
     s.wait(env, 2.0, mut now)
     assert s.step == .TryIt
@@ -397,11 +397,11 @@ test "onboarding: skipping Accessibility is Linux-only and does not bounce back"
     let now: u64 = 1_000_000_000
     let s = OnboardingState {}
     s.begin(.Accessibility, env, none, "", false)
-    assert s.step == .Accessibility && !s.ax_skipped
+    assert s.step == .Accessibility && !s.ax.skipped
     assert s.apply(.Skip, env, none) == .None
 
     if std.os.linux() {
-        assert s.ax_skipped && s.ax_satisfied(env) && s.perms_satisfied(env)
+        assert s.ax.skipped && s.ax_satisfied(env) && s.perms_satisfied(env)
         assert s.step == .ModelWait
         s.wait(env, 1.0, mut now)
         assert s.step == .ModelWait
@@ -417,9 +417,9 @@ test "onboarding: skipping Accessibility is Linux-only and does not bounce back"
         // With a model already installed, skipping goes straight to TryIt, then Skip reaches Ready.
         let ready_env = OnboardingEnv { model_installed: true, model_state: .Ready, ..env }
         s.begin(.Accessibility, ready_env, models, models[0].path, false)
-        assert s.step == .Accessibility && !s.ax_skipped
+        assert s.step == .Accessibility && !s.ax.skipped
         assert s.apply(.Skip, ready_env, models) == .None
-        assert s.ax_skipped && s.step == .TryIt
+        assert s.ax.skipped && s.step == .TryIt
         assert s.apply(.Skip, ready_env, models) == .None
         assert s.step == .Ready
 
@@ -433,10 +433,10 @@ test "onboarding: skipping Accessibility is Linux-only and does not bounce back"
 
         // Linux never treats Accessibility as a stale TCC entry, and poll honors ax_skipped.
         s.begin(.Accessibility, ready_env, models, models[0].path, false)
-        s.ax_asked = true
-        s.ax_stale = true
+        s.ax.asked = true
+        s.ax.stale = true
         assert !(s.ax_grant(ready_env.perms) is .Stale)
-        s.ax_skipped = true
+        s.ax.skipped = true
         s.wait(ready_env, 2.0, mut now)
         assert s.step == .TryIt
 
@@ -445,9 +445,9 @@ test "onboarding: skipping Accessibility is Linux-only and does not bounce back"
         s.begin(.Accessibility, no_input, models, models[0].path, false)
         assert s.step == .Accessibility
     } else {
-        assert !s.ax_skipped && !s.ax_satisfied(env) && !s.perms_satisfied(env)
+        assert !s.ax.skipped && !s.ax_satisfied(env) && !s.perms_satisfied(env)
         assert s.step == .Accessibility
-        s.ax_skipped = true
+        s.ax.skipped = true
         assert !s.ax_satisfied(env) && !s.perms_satisfied(env)
     }
 }
@@ -483,7 +483,7 @@ test "onboarding: a scene plays while the model finishes and stops at its next p
     env.download = onb_test_fetching(100_000_000)
     s.begin(.ModelWait, env, none, "", false)
     let _ = s.apply(.WatchAnother, env, none)
-    env.download = ModelDownloadSnap { failed_slot: MODEL_SLOT_PARAKEET + 1 }
+    env.download = ModelDownloadSnap { failed_slot: .Some(MODEL_SLOT_PARAKEET) }
     s.wait(env, 0.05, mut now)
     assert s.page() == .Waiting && s.failed(env)
 }

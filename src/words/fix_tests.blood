@@ -40,14 +40,16 @@ test "fixes: editing isn't teaching" {
 test "watching: asks once, after the word stops changing, and not about known or declined words" {
     let rules = [Replacement { find: "nix", replace: "Nyx", whole_word: true }]
     let w = FixWatch.new()
-    assert w.next_look_ns() == 0
+    assert w.next_look_ns(false) is .None
     w.start("Send it to Keelan today.", "com.example.chat", 1_000)
-    assert w.next_look_ns() == 1_000 + FIX_FIRST_LOOK_NS
+    assert w.next_look_ns(false) == .Some(1_000 + FIX_FIRST_LOOK_NS)
+    assert w.next_look_ns(true) is .None
     assert w.look("Send it to Kael today.", rules, [], 2_000) is .None
     assert w.look("Send it to Kaelen today.", rules, [], 3_000) is .None
     assert w.look("Send it to Kaelen today.", rules, [], 4_000) == .Some(fix("Keelan", "Kaelen"))
     assert w.look("Send it to Kaelen today.", rules, [], 5_000) is .None && w.look("Send it to Kaelen today.", rules, [], 6_000) is .None
-    assert w.next_look_ns() == 6_000 + FIX_LOOK_EVERY_NS
+    assert w.next_look_ns(false) == .Some(6_000 + FIX_LOOK_EVERY_NS)
+    assert w.next_look_ns(true) is .None
 
     w.start("Send it to Keelan today.", "com.example.chat", 1_000)
     let declined = declined_read(declined_text([fix("Keelan", "Kaelen")]))
@@ -57,7 +59,7 @@ test "watching: asks once, after the word stops changing, and not about known or
     w.start("It says Nyx is ready.", "com.example.chat", 1_000)
     for t in 2..5u64 { assert w.look("It says Nix is ready.", rules, [], t) is .None }
     w.start("ok", "com.example.chat", 1_000)
-    assert w.next_look_ns() == 0
+    assert w.next_look_ns(false) is .None
 }
 
 test "watching: a long dictation in a long text box is quick to compare" {

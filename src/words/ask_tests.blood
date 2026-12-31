@@ -26,12 +26,12 @@ test "word question: every state fits its window and names both spellings" {
             let no = ask_button_rect(box, a.widths, .No)
             let yes = ask_button_rect(box, a.widths, .Yes)
             assert no.x + no.w <= yes.x && yes.x + yes.w <= box.x + box.w
-            if !a.saved { assert no.x > box.x + ASK_TEXT_X + 60.0 }
+            if !a.is_saved() { assert no.x > box.x + ASK_TEXT_X + 60.0 }
             let fb = ui.engine.FrameBuffers.new()
             let tb: Vec<u8> = []
             build_word_ask_frame(mut fb, mut tb, a, w, ASK_H + ASK_ROOM * 2.0)
-            assert fb.runs.len() == (if a.saved { 2 } else { 4 })
-            a.fix = .None
+            assert fb.runs.len() == (if a.is_saved() { 2 } else { 4 })
+            a.dismiss_now()
             build_word_ask_frame(mut fb, mut tb, a, w, ASK_H + ASK_ROOM * 2.0)
             assert fb.runs.is_empty() && fb.quads.is_empty()
         }
@@ -56,7 +56,7 @@ test "word question: only a press and release on the same button answers" {
         let _ = a.pointer(ui.engine.EV_MOVE, 1.0, 1.0, w)
         assert a.hover is .None && !a.inside
         // The answer has been given.
-        a.saved = true
+        a.mark_saved(ASK_SAVED_NS)
         let _ = a.pointer(ui.engine.EV_DOWN, yx, yy, w)
         assert a.pointer(ui.engine.EV_UP, yx, yy, w) is .None
     }
@@ -71,15 +71,15 @@ test "word question: it leaves on its own, but not from under the pointer" {
         now += 8_333_333
         assert !a.step(now)
     }
-    assert a.shown.x > 0.99 && !a.leaving
+    assert a.shown.x > 0.99 && !a.is_leaving()
     a.inside = true
     now = ASK_STAY_NS + 500
-    assert !a.step(now) && !a.leaving
+    assert !a.step(now) && !a.is_leaving()
     now += ASK_LEAVE_NS - 1
-    assert !a.step(now) && !a.leaving
+    assert !a.step(now) && !a.is_leaving()
     a.inside = false
     now += ASK_LEAVE_NS
-    assert !a.step(now) && a.leaving
+    assert !a.step(now) && a.is_leaving()
     let gone = false
     for _ in 0..120 {
         now += 8_333_333
@@ -98,23 +98,23 @@ test "word question: yes adds the word, no is remembered, and an unanswered one 
         let name = WordFix { wrong: "Keelan", right: "Kaelen" }
         // No window can be opened here.
         word_ask_start(mut app, name, 1_000)
-        assert app.word_ask.now.fix is .None && app.history.suggestion == .Some(name.clone())
+        assert !app.word_ask.is_visible() && app.history.general.suggestion == .Some(name.clone())
 
         assert remember_fix(mut app, name, mut db)
-        assert app.history.suggestion is .None
+        assert app.history.general.suggestion is .None
         let saved = parse_replacements_setting(history_get_setting(mut db, "replacements")? ?? "")
         assert saved.len() == 1 && saved[0].find == "Keelan" && saved[0].replace == "Kaelen" && saved[0].whole_word
         assert fix_known(name, app.machine.replacements.view_of())
 
         // Without a writing model, "more rig" can't be told from the ordinary words, so only the name is learned.
         assert remember_fix(mut app, WordFix { wrong: "more rig", right: "moonrig" }, mut db)
-        assert app.history.rules.len() == 2 && app.history.rules[1].find == "moonrig" && app.history.rules[1].replace == "moonrig"
+        assert app.history.vocab.rules.len() == 2 && app.history.vocab.rules[1].find == "moonrig" && app.history.vocab.rules[1].replace == "moonrig"
 
         let other = WordFix { wrong: "quill box", right: "quillbox" }
         word_ask_later(mut app, other)
         decline_fix(mut app, other, mut db)
         decline_fix(mut app, other, mut db)
-        assert app.history.suggestion is .None && app.history.rules.len() == 2
+        assert app.history.general.suggestion is .None && app.history.vocab.rules.len() == 2
         assert declined_read(history_get_setting(mut db, DECLINED_KEY)? ?? "") == [other]
     }
 }

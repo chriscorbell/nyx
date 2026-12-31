@@ -435,17 +435,24 @@ static bool hx_portal_notify_cb(void *ud, int32_t key, uint32_t state, bool is_r
 
 // ---- Lazy background worker & public LinuxShim entry points ----
 
+typedef enum {
+    HX_PORTAL_REQ_CHORD        = 0,
+    HX_PORTAL_REQ_PREPARE      = 1,
+    HX_PORTAL_REQ_INJECT_READY = 2,
+} HxPortalReqMode;
+
 typedef struct {
-    uint64_t id;
-    bool     ctrl;
-    bool     shift;
-    uint32_t evdev_code;
-    uint32_t keysym;
-    uint64_t settle_ns;
-    bool     in_flight;
-    bool     done;
-    uint64_t result;
-    uint64_t deadline_ns;
+    uint64_t        id;
+    HxPortalReqMode mode;
+    bool            ctrl;
+    bool            shift;
+    uint32_t        evdev_code;
+    uint32_t        keysym;
+    uint64_t        settle_ns;
+    bool            in_flight;
+    bool            done;
+    uint64_t        result;
+    uint64_t        deadline_ns;
 } HxPortalReq;
 
 static pthread_once_t  g_sync_once = PTHREAD_ONCE_INIT;
@@ -512,51 +519,69 @@ static void *hx_portal_worker(void *arg) {
         pthread_mutex_unlock(&g_mu);
 
         if (sess.open) hx_portal_session_drain(&sess);
-        uint64_t settle_ns = req.settle_ns;
-        if (!sess.open) {
-            uint64_t began_ns = hx_portal_mono_ns();
-            if (!hx_portal_session_open(&sess)) {
-                pthread_mutex_lock(&g_mu);
+        if (req.mode == HX_PORTAL_REQ_INJECT_READY) {
+            // Never reopen or sleep before injecting: caller already verified target post-settlement.
+            pthread_mutex_lock(&g_mu);
+            if (!sess.open || atomic_load_explicit(&g_stop_flag, memory_order_acquire) ||
+                g_req.id != req.id || g_req.done || hx_portal_mono_ns() >= req.deadline_ns) {
                 hx_portal_finish_req_locked(req.id, HX_PORTAL_CHORD_NOT_SENT);
                 continue;
             }
-            uint64_t elapsed = hx_portal_mono_ns() - began_ns;
-            if (sess.prompted) {
-                settle_ns = HX_PORTAL_FOCUS_SETTLE_NS;
-            } else {
-                settle_ns = elapsed < settle_ns ? settle_ns - elapsed : 0;
+            g_req.in_flight = true;
+            pthread_mutex_unlock(&g_mu);
+        } else {
+            uint64_t settle_ns = req.settle_ns;
+            if (!sess.open) {
+                uint64_t began_ns = hx_portal_mono_ns();
+                if (!hx_portal_session_open(&sess)) {
+                    pthread_mutex_lock(&g_mu);
+                    hx_portal_finish_req_locked(req.id, HX_PORTAL_CHORD_NOT_SENT);
+                    continue;
+                }
+                uint64_t elapsed = hx_portal_mono_ns() - began_ns;
+                if (sess.prompted) {
+                    settle_ns = HX_PORTAL_FOCUS_SETTLE_NS;
+                } else {
+                    settle_ns = elapsed < settle_ns ? settle_ns - elapsed : 0;
+                }
+            } else if (sess.focus_ready_ns != 0) {
+                uint64_t now = hx_portal_mono_ns();
+                if (now < sess.focus_ready_ns && sess.focus_ready_ns - now > settle_ns) {
+                    settle_ns = sess.focus_ready_ns - now;
+                }
             }
-        } else if (sess.focus_ready_ns != 0) {
-            uint64_t now = hx_portal_mono_ns();
-            if (now < sess.focus_ready_ns && sess.focus_ready_ns - now > settle_ns) {
-                settle_ns = sess.focus_ready_ns - now;
-            }
-        }
 
-        // Wait out clipboard/focus settle while honoring caller cancellation so a stale
-        // chord is never injected after the 600 ms caller budget expired during Start.
-        pthread_mutex_lock(&g_mu);
-        uint64_t settle_until = hx_portal_mono_ns() + settle_ns;
-        bool cancelled = false;
-        for (;;) {
-            if (atomic_load_explicit(&g_stop_flag, memory_order_acquire) ||
-                g_req.id != req.id || g_req.done) {
-                cancelled = true;
-                break;
+            // Wait out clipboard/focus settle while honoring caller cancellation so a stale
+            // chord is never injected after the 600 ms caller budget expired during Start.
+            pthread_mutex_lock(&g_mu);
+            uint64_t settle_until = hx_portal_mono_ns() + settle_ns;
+            bool cancelled = false;
+            for (;;) {
+                if (atomic_load_explicit(&g_stop_flag, memory_order_acquire) ||
+                    g_req.id != req.id || g_req.done) {
+                    cancelled = true;
+                    break;
+                }
+                uint64_t now = hx_portal_mono_ns();
+                if (now >= req.deadline_ns) { cancelled = true; break; }
+                if (now >= settle_until) break;
+                uint64_t wake_ns = settle_until < req.deadline_ns ? settle_until : req.deadline_ns;
+                struct timespec ts = hx_portal_ns_to_ts(wake_ns);
+                (void)pthread_cond_timedwait(&g_cond, &g_mu, &ts);
             }
-            uint64_t now = hx_portal_mono_ns();
-            if (now >= req.deadline_ns) { cancelled = true; break; }
-            if (now >= settle_until) break;
-            uint64_t wake_ns = settle_until < req.deadline_ns ? settle_until : req.deadline_ns;
-            struct timespec ts = hx_portal_ns_to_ts(wake_ns);
-            (void)pthread_cond_timedwait(&g_cond, &g_mu, &ts);
+            if (cancelled) {
+                hx_portal_finish_req_locked(req.id, HX_PORTAL_CHORD_NOT_SENT);
+                continue;
+            }
+            sess.focus_ready_ns = 0;
+            if (req.mode == HX_PORTAL_REQ_PREPARE) {
+                sess.last_used_ns = hx_portal_mono_ns();
+                hx_portal_finish_req_locked(req.id, 1u);
+                continue;
+            }
+            g_req.in_flight = true;
+            pthread_mutex_unlock(&g_mu);
         }
-        if (cancelled) {
-            hx_portal_finish_req_locked(req.id, HX_PORTAL_CHORD_NOT_SENT);
-            continue;
-        }
-        g_req.in_flight = true;
-        pthread_mutex_unlock(&g_mu);
 
         bool is_kde = hx_linux_is_kde_desktop(getenv("XDG_CURRENT_DESKTOP"),
                                               getenv("KDE_FULL_SESSION"));
@@ -667,19 +692,24 @@ uint64_t hex_mac_linux_portal_paste_available(void) {
     return ok ? 1u : 0u;
 }
 
-uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
-                                    uint64_t evdev_code, uint64_t keysym, uint64_t settle_ms) {
-    if ((evdev_code == 0 && keysym == 0) ||
-        evdev_code > (uint64_t)INT32_MAX || keysym > (uint64_t)INT32_MAX) {
+static uint64_t hx_portal_submit(HxPortalReqMode mode, uint64_t ctrl, uint64_t shift,
+                                 uint64_t evdev_code, uint64_t keysym, uint64_t settle_ms) {
+    if (mode != HX_PORTAL_REQ_PREPARE &&
+        ((evdev_code == 0 && keysym == 0) ||
+         evdev_code > (uint64_t)INT32_MAX || keysym > (uint64_t)INT32_MAX)) {
         return 0;
     }
     uint64_t deadline_ns = hx_portal_mono_ns() + HX_PORTAL_CALLER_WAIT_NS;
-    if (hex_mac_linux_portal_paste_available() == 0) return 0;
-    if (hx_portal_mono_ns() >= deadline_ns) return 0;
+    if (mode != HX_PORTAL_REQ_INJECT_READY) {
+        if (hex_mac_linux_portal_paste_available() == 0) return 0;
+        if (hx_portal_mono_ns() >= deadline_ns) return 0;
+    }
 
     (void)pthread_once(&g_sync_once, hx_portal_sync_init_once);
     pthread_mutex_lock(&g_mu);
-    if (!hx_portal_start_worker_locked()) {
+    if (mode == HX_PORTAL_REQ_INJECT_READY) {
+        if (!g_worker_started) { pthread_mutex_unlock(&g_mu); return 0; }
+    } else if (!hx_portal_start_worker_locked()) {
         pthread_mutex_unlock(&g_mu);
         return 0;
     }
@@ -696,12 +726,8 @@ uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
     uint64_t my_id = ++g_next_req_id;
     if (my_id == 0) my_id = ++g_next_req_id;
     g_req = (HxPortalReq){
-        .id = my_id,
-        .ctrl = ctrl != 0,
-        .shift = shift != 0,
-        .evdev_code = (uint32_t)evdev_code,
-        .keysym = (uint32_t)keysym,
-        // The text is on the clipboard already; the desktop may still be passing it on.
+        .id = my_id, .mode = mode, .ctrl = ctrl != 0, .shift = shift != 0,
+        .evdev_code = (uint32_t)evdev_code, .keysym = (uint32_t)keysym,
         .settle_ns = (settle_ms < 1000 ? settle_ms : 1000) * 1000000uLL,
         .deadline_ns = deadline_ns,
     };
@@ -718,12 +744,8 @@ uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
                 wait_ns = hx_portal_mono_ns() + HX_PORTAL_INFLIGHT_GRACE_NS;
                 continue;
             }
-            // Cancel the pending chord; the worker still finishes an in-progress Start
-            // to persist the restore token and keep the session ready for next time.
-            // If NotifyKeyboard* is already in flight, return ambiguous so callers do
-            // not fall back to ydotool and risk a duplicate chord.
-            uint64_t timed_out_res = g_req.in_flight ? HX_PORTAL_CHORD_AMBIGUOUS
-                                                     : HX_PORTAL_CHORD_NOT_SENT;
+            // Cancel pending chord (in-flight NotifyKeyboard* returns ambiguous to prevent duplicate paste).
+            uint64_t timed_out_res = g_req.in_flight ? HX_PORTAL_CHORD_AMBIGUOUS : HX_PORTAL_CHORD_NOT_SENT;
             g_req.id = 0;
             (void)pthread_cond_broadcast(&g_cond);
             pthread_mutex_unlock(&g_mu);
@@ -737,32 +759,37 @@ uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
     return res;
 }
 
+uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift,
+                                    uint64_t evdev_code, uint64_t keysym, uint64_t settle_ms) {
+    return hx_portal_submit(HX_PORTAL_REQ_CHORD, ctrl, shift, evdev_code, keysym, settle_ms);
+}
+
+uint64_t hex_mac_linux_portal_prepare(uint64_t settle_ms) {
+    return hx_portal_submit(HX_PORTAL_REQ_PREPARE, 0, 0, 0, 0, settle_ms);
+}
+
+uint64_t hex_mac_linux_portal_inject_ready(uint64_t ctrl, uint64_t shift,
+                                           uint64_t evdev_code, uint64_t keysym) {
+    return hx_portal_submit(HX_PORTAL_REQ_INJECT_READY, ctrl, shift, evdev_code, keysym, 0);
+}
+
 void hx_portal_test_shutdown(void) {
     (void)pthread_once(&g_sync_once, hx_portal_sync_init_once);
-    pthread_t th;
-    bool join = false;
+    pthread_t th; bool join = false;
     pthread_mutex_lock(&g_mu);
     if (g_worker_started) {
         atomic_store_explicit(&g_stop_flag, true, memory_order_release);
-        g_req.id = 0;
-        (void)pthread_cond_broadcast(&g_cond);
-        th = g_worker_th;
-        g_worker_started = false;
-        join = true;
+        g_req.id = 0; (void)pthread_cond_broadcast(&g_cond);
+        th = g_worker_th; g_worker_started = false; join = true;
     }
     pthread_mutex_unlock(&g_mu);
     if (join) (void)pthread_join(th, NULL);
-
     pthread_mutex_lock(&g_mu);
     memset(&g_req, 0, sizeof(g_req));
     atomic_store_explicit(&g_stop_flag, false, memory_order_release);
     pthread_mutex_unlock(&g_mu);
-
     pthread_mutex_lock(&g_probe_mu);
-    g_probe_ok = false;
-    g_probe_logged_fail = false;
-    g_probe_last_diag[0] = '\0';
-    g_probe_expires_ns = 0;
+    g_probe_ok = false; g_probe_logged_fail = false; g_probe_last_diag[0] = '\0'; g_probe_expires_ns = 0;
     pthread_mutex_unlock(&g_probe_mu);
     atomic_store_explicit(&g_cooldown_until_ns, 0, memory_order_release);
     atomic_store_explicit(&g_session_open_flag, false, memory_order_release);

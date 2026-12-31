@@ -180,8 +180,9 @@ priv fn host_slack_speakers_start(teams: bool) -> u64 needs { hex_host.AudioHost
     hex_host.AudioHost.slack_speakers_start(if teams { 1u64 } else { 0u64 })
 }
 
-priv fn host_slack_speakers_stop(watch: u64) needs { hex_host.AudioHost } {
-    let _ = hex_host.AudioHost.slack_speakers_stop(watch)
+/// Signals a speaker watch to stop. Returns `true` once its thread has been reaped (non-blocking).
+priv fn host_slack_speakers_stop(watch: u64) -> bool needs { hex_host.AudioHost } {
+    hex_host.AudioHost.slack_speakers_stop(watch) != 0
 }
 
 priv fn host_slack_speakers_poll(watch: u64) -> str needs { hex_host.AudioHost } {

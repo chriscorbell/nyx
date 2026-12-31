@@ -1,0 +1,265 @@
+/// Unified dictation finishing pipeline owning pause pre-decode, multi-chunk decode,
+/// and the post-ASR Cleanup stage for one active take.
+/// All field mutations stay inside this file (enforced by `src/arch_guard_tests.blood`);
+/// writing-model job state lives strictly in `PolishRuntime` (`src/polish/engine.blood`).
+namespace hex
+
+priv enum FinishingStage {
+    Idle
+    Cleaning { take_id: u64, pc: PendingCleanup }
+}
+
+@derive(Copy)
+priv enum OfflinePieceAction {
+    SingleWhole
+    WaitMore
+    SubmitSpan { span: AudioChunkSpan }
+    FinishJoined
+}
+
+pub struct FinishingPipeline {
+    priv pauses: LivePauseCapture
+    priv chunks: ChunkDecodeQueue
+    priv stage: FinishingStage = FinishingStage.Idle
+}
+
+pub fn FinishingPipeline.new() -> FinishingPipeline {
+    FinishingPipeline {
+        pauses: LivePauseCapture.new(),
+        chunks: ChunkDecodeQueue.new(),
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.is_cleaning(f: FinishingPipeline) -> bool {
+    f.stage is .Cleaning
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.pauses_gen(f: FinishingPipeline) -> u64 {
+    f.pauses.gen
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.pauses_recording(f: FinishingPipeline) -> bool {
+    f.pauses.recording
+}
+
+pub fn FinishingPipeline.draft_prefix(f: FinishingPipeline) -> str {
+    f.pauses.draft_prefix.clone()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.has_pre_sealed(f: FinishingPipeline, take_id: u64) -> bool {
+    f.pauses.gen == take_id && f.chunks.gen == take_id && f.chunks.next_idx > 0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.last_span_end(f: FinishingPipeline) -> Option<u64> {
+    let n = f.chunks.spans.len()
+    if n == 0 { .None } else { .Some(f.chunks.spans[n - 1].end) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.all_spans_decoded(f: FinishingPipeline) -> bool {
+    f.chunks.parts.len() == f.chunks.spans.len()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.total_asr_ms(f: FinishingPipeline) -> i64 {
+    f.chunks.total_asr_ms
+}
+
+pub fn FinishingPipeline.cancel_cleanup(mut f: FinishingPipeline) needs { hex_host.CleanupHost } {
+    if f.stage is .Cleaning {
+        let prev = std.mem.replace(mut f.stage, FinishingStage.Idle)
+        if prev is .Cleaning { pc, .. } {
+            host_cleanup_cancel(pc.job)
+        }
+    }
+}
+
+pub fn FinishingPipeline.reset_for_take(mut f: FinishingPipeline, take_id: u64, pauses_enabled: bool)
+    needs { hex_host.CleanupHost }
+{
+    f.cancel_cleanup()
+    f.stage = .Idle
+    live_reset_capture(mut f.pauses, mut f.chunks, take_id, pauses_enabled)
+}
+
+pub fn FinishingPipeline.cancel_all(mut f: FinishingPipeline) needs { hex_host.CleanupHost } {
+    f.cancel_cleanup()
+    f.stage = .Idle
+    f.chunks.reset()
+    f.pauses.reset()
+}
+
+/// Aborts an in-flight chunked/pause decode attempt for `take_id` (caller must also retire the
+/// failed ASR broker ticket so any late spans from this attempt are dropped at ingress).
+pub fn FinishingPipeline.abort_decode_attempt(mut f: FinishingPipeline, take_id: u64) {
+    if f.chunks.gen == take_id || f.pauses.gen == take_id {
+        f.chunks.reset()
+        f.pauses.reset()
+    }
+}
+
+pub fn FinishingPipeline.clear_chunks_and_pauses(mut f: FinishingPipeline) {
+    f.chunks.reset()
+    f.pauses.reset()
+}
+
+pub fn FinishingPipeline.clear_chunks(mut f: FinishingPipeline) {
+    f.chunks.reset()
+}
+
+pub fn FinishingPipeline.feed_pauses(
+    mut f: FinishingPipeline,
+    asr: u64,
+    ticket: u64,
+    cap: [f32],
+    rules: [Replacement],
+    how: VocabularyUse,
+    now_ns: u64,
+    mut followups: Vec<Event>,
+) -> bool needs { AsrSubmitIo, PasteIo, hex_host.AsrHost } {
+    live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, how, now_ns, mut followups)
+}
+
+/// Seals any remaining unsubmitted tail samples at release and submits them under `ticket`.
+/// Returns `(submitted_ok, all_already_decoded)`.
+pub fn FinishingPipeline.submit_release_tail(
+    mut f: FinishingPipeline,
+    asr: u64,
+    ticket: u64,
+    cap: [f32],
+    max_win: u64,
+    rules: [Replacement],
+    how: VocabularyUse,
+    now_ns: u64,
+    mut followups: Vec<Event>,
+) -> (bool, bool) needs { AsrSubmitIo, PasteIo, hex_host.AsrHost } {
+    let _ = live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, how, now_ns, mut followups)
+    let start = if f.pauses.planner.pending() > 0 {
+        match f.pauses.planner.take_tail() { .Some(t) => t.start, .None => f.pauses.planner.sealed_until() }
+    } else {
+        f.pauses.planner.sealed_until()
+    }
+    f.pauses.recording = false
+    let good = true
+    if cap.len() > start {
+        for ts in plan_audio_chunks(cap[start..cap.len()], max_win) {
+            let sp = AudioChunkSpan { start: start + ts.start, end: start + ts.end }
+            f.chunks.spans.push(sp)
+            if good && submit_padded_slice(asr, ticket, cap[sp.start..sp.end]) {
+                f.chunks.next_idx = f.chunks.spans.len()
+            } else {
+                good = false
+            }
+        }
+    }
+    if !good {
+        f.chunks.reset()
+        f.pauses.reset()
+        return (false, false)
+    }
+    let already_done = cap.len() <= start && f.chunks.parts.len() == f.chunks.spans.len()
+    (true, already_done)
+}
+
+/// Plans and submits a whole-clip offline decode (multi-span when longer than `max_win`).
+pub fn FinishingPipeline.submit_whole_clip(
+    mut f: FinishingPipeline,
+    take_id: u64,
+    asr: u64,
+    ticket: u64,
+    cap: [f32],
+    max_win: u64,
+) -> bool needs { AsrSubmitIo } {
+    f.pauses.recording = false
+    f.pauses.reset()
+    f.chunks.reset()
+    let spans = plan_audio_chunks(cap, max_win)
+    let ok = if spans.len() > 1 {
+        let first = spans[0]
+        f.chunks.gen = take_id
+        f.chunks.spans = move spans
+        f.chunks.next_idx = 1
+        submit_padded_slice(asr, ticket, cap[first.start..first.end])
+    } else {
+        submit_padded_slice(asr, ticket, cap)
+    }
+    if !ok { f.chunks.reset() }
+    ok
+}
+
+pub fn FinishingPipeline.should_retry_question_seam(f: FinishingPipeline, cap_len: u64, max_win: u64) -> bool {
+    cap_len <= max_win && !f.chunks.retried_whole && chunks_ask_before_seam(f.chunks.parts.view_of())
+}
+
+pub fn FinishingPipeline.reset_pauses(mut f: FinishingPipeline) {
+    f.pauses.reset()
+}
+
+pub fn FinishingPipeline.mark_retried_whole(mut f: FinishingPipeline) {
+    f.chunks.reset()
+    f.chunks.retried_whole = true
+}
+
+pub fn FinishingPipeline.take_joined_transcript(mut f: FinishingPipeline) -> (str, i64) {
+    let joined = join_chunk_transcripts(f.chunks.parts.view_of())
+    let ms = f.chunks.total_asr_ms
+    f.chunks.reset()
+    (joined, ms)
+}
+
+/// Records one decoded offline span and determines the next step for `take_id`.
+pub fn FinishingPipeline.on_offline_piece(
+    mut f: FinishingPipeline,
+    take_id: u64,
+    text: str,
+    chunk_ms: i64,
+    cap: [f32],
+    update_draft_prefix: bool,
+) -> OfflinePieceAction {
+    if f.chunks.gen == 0 || f.chunks.gen != take_id || f.chunks.next_idx == 0 {
+        return .SingleWhole
+    }
+    f.chunks.total_asr_ms = f.chunks.total_asr_ms + chunk_ms
+    let idx = f.chunks.parts.len()
+    let pick = if idx < f.chunks.spans.len() { idx } else { f.chunks.spans.len() - 1 }
+    let psp = f.chunks.spans[pick]
+    let pend = if psp.end <= cap.len() { psp.end } else { cap.len() }
+    let piece = if psp.start < pend { filter_quiet_hallucination(cap[psp.start..pend], text) } else { text.clone() }
+    f.chunks.parts.push(piece)
+    if update_draft_prefix && f.pauses.recording && f.pauses.gen == take_id {
+        f.pauses.draft_prefix = join_chunk_transcripts(f.chunks.parts.view_of())
+    }
+    if f.chunks.parts.len() < f.chunks.next_idx {
+        return .WaitMore
+    }
+    if f.chunks.next_idx < f.chunks.spans.len() {
+        let sp = f.chunks.spans[f.chunks.next_idx]
+        f.chunks.next_idx += 1
+        return .SubmitSpan { span: sp }
+    }
+    if !f.pauses.recording {
+        return .FinishJoined
+    }
+    .WaitMore
+}
+
+pub fn FinishingPipeline.set_cleaning(mut f: FinishingPipeline, take_id: u64, move pc: PendingCleanup)
+    needs { hex_host.CleanupHost }
+{
+    f.cancel_cleanup()
+    f.stage = .Cleaning { take_id, pc: move pc }
+}
+
+pub fn FinishingPipeline.take_cleaning(mut f: FinishingPipeline) -> Option<(u64, PendingCleanup)> {
+    if !(f.stage is .Cleaning) { return .None }
+    let prev = std.mem.replace(mut f.stage, FinishingStage.Idle)
+    match move prev {
+        .Cleaning { take_id, pc } => .Some((take_id, pc))
+        _ => .None
+    }
+}

@@ -548,6 +548,7 @@ priv fn linux_sway_node_info(node: std.json.Cursor) -> Option<LinuxWinInfo> fail
     }
     let title = node.opt_str("name")? ?? ""
     let pid = node.opt_i64("pid")? ?? 0i64
+    if app.is_empty() && pid > 0 { app = "pid:${pid}" }
     if app.is_empty() && title.is_empty() { return .None }
     .Some(LinuxWinInfo { has_app: !app.is_empty(), app, title, pid })
 }
@@ -588,56 +589,102 @@ priv fn linux_sway_parse_focused(raw: [u8]) -> Option<LinuxWinInfo> {
     }
 }
 
-priv fn linux_active_window_info() -> LinuxWinInfo
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
+/// Single authoritative foreground-window backend selector shared between capability reporting,
+/// active-window lookups, and paste target verification. Never falls through from Wayland
+/// compositors (Hyprland/Sway/KDE) to X11/XWayland on lookup failure.
+@derive(Copy, Eq)
+priv enum LinuxFrontBackend {
+    Unsupported
+    Hyprland
+    Sway
+    KdeWayland
+    X11
+}
+
+priv fn linux_front_backend() -> LinuxFrontBackend
+    needs { std.sys.Env, std.sys.Fs, LinuxShim }
 {
     if linux_is_wayland() {
         if std.sys.Env.var_non_empty("HYPRLAND_INSTANCE_SIGNATURE") is .Some && linux_has_cmd("hyprctl") {
+            return .Hyprland
+        }
+        if std.sys.Env.var_non_empty("SWAYSOCK") is .Some && linux_has_cmd("swaymsg") {
+            return .Sway
+        }
+        if linux_on_kde() && LinuxShim.kde_supported() != 0 {
+            return .KdeWayland
+        }
+        return .Unsupported
+    }
+    if linux_is_x11() && LinuxShim.x11_active_window_supported() != 0 {
+        return .X11
+    }
+    .Unsupported
+}
+
+priv fn linux_active_window_info_for(backend: LinuxFrontBackend, fresh: bool) -> LinuxWinInfo
+    needs { std.sys.Process, LinuxShim }
+{
+    let empty = LinuxWinInfo { app: "", title: "", pid: 0, has_app: false }
+    match backend {
+        LinuxFrontBackend.Unsupported => empty
+        LinuxFrontBackend.Hyprland => {
             let args: [str; 2] = ["activewindow", "-j"]
             if linux_spawn_capture("hyprctl", args, 8192, 400) is .Some(raw) {
                 if (try std.text.from_utf8(raw)) is .Ok(txt) {
                     let app = linux_json_extract_str(txt, "class") ?? ""
                     let title = linux_json_extract_str(txt, "title") ?? ""
                     let pid = linux_json_extract_i64(txt, "pid") ?? 0i64
+                    if app.is_empty() && pid > 0 { app = "pid:${pid}" }
                     if !app.is_empty() || !title.is_empty() {
                         return LinuxWinInfo { has_app: !app.is_empty(), app, title, pid }
                     }
                 }
             }
+            empty
         }
-        if std.sys.Env.var_non_empty("SWAYSOCK") is .Some && linux_has_cmd("swaymsg") {
+        LinuxFrontBackend.Sway => {
             let args: [str; 2] = ["-t", "get_tree"]
             if linux_spawn_capture("swaymsg", args, 4_194_304, 400) is .Some(raw) {
                 if linux_sway_parse_focused(raw.view_of()) is .Some(info) {
                     return info
                 }
             }
+            empty
         }
-        if linux_kde_active_window() is .Some(info) {
-            return info
+        LinuxFrontBackend.KdeWayland => {
+            let opt = if fresh { linux_kde_active_window_fresh() } else { linux_kde_active_window() }
+            opt ?? empty
         }
-        // Asking X here starts Xwayland on these desktops, which takes a second or never ends, and
-        // it only knows the old X apps.
-        if linux_on_gnome() || linux_on_kde() { return LinuxWinInfo { app: "", title: "", pid: 0, has_app: false } }
+        LinuxFrontBackend.X11 => {
+            provide { std.mem.Arena } {
+                let app_buf: [u8] = std.slice.new<u8>(256, 0u8)
+                let title_buf: [u8] = std.slice.new<u8>(512, 0u8)
+                let meta: [i64] = std.slice.new<i64>(3, 0i64)
+                let ok = LinuxShim.x11_active_window(mut app_buf, mut title_buf, mut meta) != 0
+                let app_n = if meta[0] > 0 { meta[0].to_u64() } else { 0u64 }
+                let title_n = if meta[1] > 0 { meta[1].to_u64() } else { 0u64 }
+                let app = slice_to_str_exact(app_buf, app_n) ?? ""
+                let title = slice_to_str_exact(title_buf, title_n) ?? ""
+                LinuxWinInfo { app, title, pid: meta[2], has_app: ok && !app.is_empty() }
+            }
+        }
     }
-    provide { std.mem.Arena } {
-        let app_buf: [u8] = std.slice.new<u8>(256, 0u8)
-        let title_buf: [u8] = std.slice.new<u8>(512, 0u8)
-        let meta: [i64] = std.slice.new<i64>(3, 0i64)
-        let ok = LinuxShim.x11_active_window(mut app_buf, mut title_buf, mut meta) != 0
-        let app_n = if meta[0] > 0 { meta[0].to_u64() } else { 0u64 }
-        let title_n = if meta[1] > 0 { meta[1].to_u64() } else { 0u64 }
-        let app = slice_to_str_exact(app_buf, app_n) ?? ""
-        let title = slice_to_str_exact(title_buf, title_n) ?? ""
-        LinuxWinInfo { app, title, pid: meta[2], has_app: ok }
-    }
+}
+
+priv fn linux_active_window_info() -> LinuxWinInfo
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
+{
+    linux_active_window_info_for(linux_front_backend(), false)
 }
 
 @target(os: "linux")
 @export("hex_mac_frontmost_app")
 pub fn linux_frontmost_app(mut bundle_out: [u8], mut pid_out: [i64]) -> u64 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        let info = linux_active_window_info()
+        // Always capture a fresh foreground snapshot for dictation destination binding so KDE's
+        // 200 ms TTL cache can never attribute a post-switch stop to the previous application.
+        let info = linux_active_window_info_for(linux_front_backend(), true)
         if !info.has_app { return 0 }
         if !pid_out.is_empty() { pid_out[0] = info.pid }
         linux_write_utf8(info.app, mut bundle_out)
@@ -649,7 +696,8 @@ pub fn linux_frontmost_app(mut bundle_out: [u8], mut pid_out: [i64]) -> u64 {
 pub fn linux_frontmost_app_name(mut out: [u8]) -> u64 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
         let info = linux_active_window_info()
-        if !info.has_app { return 0 }
+        // Never leak synthetic `pid:` / `xid:` fallback IDs as human app display names.
+        if !info.has_app || info.app.starts_with("pid:") || info.app.starts_with("xid:") { return 0 }
         linux_write_utf8(info.app, mut out)
     }
 }

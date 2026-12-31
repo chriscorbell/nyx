@@ -132,7 +132,7 @@ priv fn draw_polish_picker_list(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>,
         push_text(mut fb, mut tb, text_line(x + DS_ROW_ICON_W + 112.0, cy, r.w * 0.62 - DS_ROW_PX - DS_ROW_ICON_W - 112.0, DS_FONT_CAPTION), clip, about, DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_tertiary)
         let (detail, dcol) = polish_choice_detail(snap, slot, pal)
         push_text(mut fb, mut tb, text_line(r.x + r.w * 0.62, cy, r.w * 0.38 - DS_ROW_PX, DS_FONT_CAPTION), clip, detail, DS_FONT_CAPTION, if here { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }, TEXT_ALIGN_RIGHT, dcol)
-        if coming && snap.download.is_active_slot(slot ?? 0) && snap.download.state == DL_STATE_DOWNLOADING {
+        if coming && snap.download.is_active_slot(slot ?? 0) && snap.download.phase is .Downloading {
             let bw = (r.w - DS_ROW_PX * 2.0) * snap.download.fraction()
             if bw > 1.0 { fill_rect(mut fb, ui.Rect.new(x, r.y + r.h - 2.5, bw, 2.0), clip, 1.0, pal.accent) }
         }
@@ -152,7 +152,7 @@ priv fn polish_picker_click(mut st: HistoryUiState, snap: SettingsSnap, list: ui
             if p.wanted == slot && !p.stopped { return .Some(.Polish { act: .Stop }) }
             if !p.has(s) { return .Some(.Polish { act: .Pick { slot } }) }
         }
-        st.picker = .Closed
+        st.general.picker = .Closed
         return .Some(.Polish { act: .Pick { slot } })
     }
     .None

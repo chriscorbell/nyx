@@ -469,8 +469,11 @@ test "linux host: exported file, runtime, download, and paste hooks" {
             assert PasteHost.change_count() >= 1
             assert PasteHost.drop_snap(0) == 0
             assert PasteHost.restore(0) == 0
-            assert PasteHost.ax_correction_prefetch() == 0
+            assert PasteHost.ax_caret_prefetch_pid(0, 0) == 0
+            assert PasteHost.ax_url_prefetch_pid(0) == 0
+            assert PasteHost.ax_correction_prefetch_pid(0) == 0
             assert PasteHost.ax_correction_poll(mut buf) == 0
+            PasteHost.ax_correction_cancel()
         }
     }
 }
@@ -735,6 +738,47 @@ priv fn xsettings_sample(big: bool) -> Vec<u8> {
         xs_put_text(mut out, t.1)
     }
     out
+}
+
+test "linux host: native send target gate refuses unverified non-empty targets and PID mismatches" {
+    let empty_info = LinuxWinInfo { app: "", title: "", pid: 0, has_app: false }
+    let app_a = LinuxWinInfo { app: "code", title: "Editor", pid: 42, has_app: true }
+    let app_a_other_pid = LinuxWinInfo { app: "code", title: "Other", pid: 77, has_app: true }
+    let app_a_no_pid = LinuxWinInfo { app: "code", title: "NoPid", pid: 0, has_app: true }
+    let app_b = LinuxWinInfo { app: "firefox", title: "Web", pid: 99, has_app: true }
+    let want_a = std.bytes.of_str("code")
+    let empty_b: Vec<u8> = []
+    // Backend lost between coordinator check and native send -> MUST refuse non-empty expected!
+    assert !linux_verify_target_snapshot(.Unsupported, empty_info, want_a.view_of(), 42)
+    assert !linux_verify_target_snapshot(.Unsupported, app_a, want_a.view_of(), 42)
+    // Genuinely unsupported backend permits empty expected only with no captured PID:
+    assert linux_verify_target_snapshot(.Unsupported, empty_info, empty_b.view_of(), 0)
+    assert !linux_verify_target_snapshot(.Unsupported, empty_info, empty_b.view_of(), 42)
+    // Capable backends require matching non-empty expected and matching positive PID when captured:
+    assert linux_verify_target_snapshot(.X11, app_a, want_a.view_of(), 42)
+    assert linux_verify_target_snapshot(.KdeWayland, app_a, want_a.view_of(), 42)
+    assert linux_verify_target_snapshot(.KdeWayland, app_a_no_pid, want_a.view_of(), 0)
+    assert !linux_verify_target_snapshot(.KdeWayland, app_a_other_pid, want_a.view_of(), 42)
+    assert !linux_verify_target_snapshot(.KdeWayland, app_a_no_pid, want_a.view_of(), 42)
+    assert !linux_verify_target_snapshot(.X11, empty_info, want_a.view_of(), 42)
+    assert !linux_verify_target_snapshot(.KdeWayland, app_b, want_a.view_of(), 42)
+    assert !linux_verify_target_snapshot(.Hyprland, app_a, empty_b.view_of(), 0)
+    // Two-phase portal outcomes: post-settle target/PID mismatch or `.Unsupported` recovering to capable
+    // returns `.Some(2)` (TargetChanged, zero keys injected); sent -> `.Some(1)`; ambiguous -> `.Some(0)`.
+    assert linux_portal_phase_outcome(true, false, 0) == .Some(2)
+    let unsupported_recovered = linux_verify_target_snapshot(.KdeWayland, app_a, empty_b.view_of(), 0)
+    assert !unsupported_recovered && linux_portal_phase_outcome(true, unsupported_recovered, 0) == .Some(2)
+    assert linux_portal_phase_outcome(true, true, 1) == .Some(1)
+    assert linux_portal_phase_outcome(true, true, 2) == .Some(0)
+    assert linux_portal_phase_outcome(true, true, 0) is .None
+    assert linux_portal_phase_outcome(false, false, 0) is .None
+    // Sway class-less focused window falls back to stable `pid:<n>` identity.
+    let sway_pid = std.bytes.of_str("{\"nodes\":[{\"focused\":true,\"app_id\":null,\"name\":\"Term\",\"pid\":5150}]}")
+    let .Some(sw) = linux_sway_parse_focused(sway_pid.view_of()) else {
+        assert false
+        return
+    }
+    assert sw.has_app && sw.app == "pid:5150" && sw.pid == 5150
 }
 
 test "linux host: the button order is read from a desktop's shared settings in either byte order" {

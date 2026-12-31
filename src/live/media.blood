@@ -4,7 +4,7 @@ namespace hex
 
 priv fn live_media_at_key(app: LiveRuntime, head: u64) -> MediaAtKey {
     if app.media.is_engaged() { return .StillPaused }
-    if app.settings.silent_gate || !media_silenced_at_key(app.settings.media_policy, std.os.windows()) { return .LeftAlone }
+    if app.settings.host.silent_gate || !media_silenced_at_key(app.settings.media_policy, std.os.windows()) { return .LeftAlone }
     if media_is_heard(app.audio.pre_roll, head) { .Heard } else { .Unheard }
 }
 
@@ -30,7 +30,7 @@ priv fn live_media_ready(mut app: LiveRuntime, now_ns: u64) -> bool {
 priv fn live_feed_stream(mut app: LiveRuntime, stream_asr: u64, gen: u64, now_ns: u64) -> bool needs { hex_host.AsrHost } {
     if stream_asr == 0 { return true }
     if !live_media_ready(mut app, now_ns) {
-        app.media_head.owed_feed = true
+        app.media_head.mark_owed_feed()
         return true
     }
     feed_unsent_audio(stream_asr, gen, mut app.audio)
@@ -39,37 +39,36 @@ priv fn live_feed_stream(mut app: LiveRuntime, stream_asr: u64, gen: u64, now_ns
 /// Runs every tick, after the first HUD frame. `voice`: the gate for lowering the volume opened.
 priv fn live_step_media(mut app: LiveRuntime, voice: bool, now_ns: u64) needs { hex_host.AudioHost, hex_host.AsrHost } {
     let at_key = app.media_head.take_engage()
-    if (at_key || voice) && app.machine.phase is .Recording {
-        media_guard_on_start(mut app.media, app.settings.media_policy, app.settings.silent_gate, now_ns)
+    if (at_key || voice) && app.machine.phase() is .Recording {
+        media_guard_on_start(mut app.media, app.settings.media_policy, app.settings.host.silent_gate, now_ns)
     }
     if app.media_head.phase is .Waiting {
         if !app.media.is_engaged() {
             app.media_head.nothing_playing()
-        } else if !app.media.did_pause {
+        } else if !app.media.is_paused_hold() {
             app.media_head.stopped(now_ns)
         } else if host_media_paused() is .Some(paused) {
             if paused { app.media_head.stopped(host_now_ns()) } else { app.media_head.nothing_playing() }
         }
     }
-    if live_media_ready(mut app, now_ns) && app.media_head.owed_feed {
-        app.media_head.owed_feed = false
+    if live_media_ready(mut app, now_ns) && app.media_head.take_owed_feed() {
         let asr = app.models.stream_handle()
-        if asr != 0 && app.machine.phase is .Recording && app.machine.stream_started {
-            let _ = feed_unsent_audio(asr, app.machine.gen, mut app.audio)
+        if asr != 0 && app.machine.phase() is .Recording && app.machine.stream_started() {
+            let ticket = ensure_live_dictation_ticket(mut app, app.models.active_handle, app.machine.take_id())
+            let _ = feed_unsent_audio(asr, ticket, mut app.audio)
         }
     }
-    if app.media_head.resume_ns > 0 && now_ns >= app.media_head.resume_ns {
-        app.media_head.resume_ns = 0
-        media_guard_on_stop(mut app.media, app.settings.silent_gate, now_ns)
+    if app.media_head.take_resume_due(now_ns) {
+        media_guard_on_stop(mut app.media, app.settings.host.silent_gate, now_ns)
     }
 }
 
 /// The take ended. After a first tap the media stays paused for as long as a second tap could follow,
 /// so a double-tap doesn't start and stop it again.
 priv fn live_media_end(mut app: LiveRuntime, now_ns: u64) needs { hex_host.AudioHost } {
-    if app.media.is_engaged() && app.machine.phase is .Idle && app.settings.matcher.last_tap_ns > 0 {
-        app.media_head.resume_ns = now_ns + DOUBLE_TAP_WINDOW_NS
+    if app.media.is_engaged() && app.machine.phase() is .Idle && app.settings.shortcuts.matcher.last_tap_ns > 0 {
+        app.media_head.schedule_resume(now_ns + DOUBLE_TAP_WINDOW_NS)
         return
     }
-    media_guard_on_stop(mut app.media, app.settings.silent_gate, now_ns)
+    media_guard_on_stop(mut app.media, app.settings.host.silent_gate, now_ns)
 }

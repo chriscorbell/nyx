@@ -126,7 +126,7 @@ static void test_uia_public_safety(void) {
     assert(hex_mac_ax_url_read(1, buf, 0) == 0);
 
     // Caret, screen context, correction, and click null/zero safety.
-    assert(hex_mac_ax_caret_prefetch(0) == 0);
+    assert(hex_mac_ax_caret_prefetch_pid(0, 0) == 0);
     assert(hex_mac_ax_caret_prefix(NULL, 64) == 0);
     assert(hex_mac_ax_caret_prefix(buf, 0) == 0);
     assert(hex_mac_ax_caret_prefix(buf, sizeof(buf)) == 0);
@@ -151,8 +151,11 @@ static void test_uia_public_safety(void) {
     assert(hex_mac_browser_call_pages((const uint8_t *)huge, sizeof(huge), buf, sizeof(buf)) == 0);
 
     // Live async URL prefetch settles without hanging.
-    uint64_t tok = hex_mac_ax_url_prefetch();
-    if (!test_desktop_locked()) {
+    DWORD fg_pid = 0;
+    HWND fg = GetForegroundWindow();
+    if (fg) GetWindowThreadProcessId(fg, &fg_pid);
+    uint64_t tok = fg_pid > 0 ? hex_mac_ax_url_prefetch_pid((int64_t)fg_pid) : 0;
+    if (!test_desktop_locked() && fg_pid > 0) {
         assert(tok != 0 && tok != UINT64_MAX);
         uint64_t r = UINT64_MAX;
         for (int i = 0; i < 200; i++) {
@@ -186,6 +189,27 @@ static void test_uia_internals(void) {
     wchar_t tw[128];
     assert(hx_win_window_title(hw, tw, 128) == wcslen(L"Doc - Microsoft Edge"));
     assert(wcscmp(tw, L"Doc - Microsoft Edge") == 0);
+    // Window-bound snapshot rejects any hidden / non-foreground window and NULL handles.
+    assert(GetForegroundWindow() != hw);
+    {
+        HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+        IUIAutomation *u = hx_win_uia_new(HX_UIA_TIMEOUT_MS);
+        uint8_t pre_b[64], ctx_b[128];
+        uint64_t pre_n = 99, ctx_n = 99;
+        uia_query_snapshot(u, hw, false, pre_b, sizeof(pre_b), &pre_n, ctx_b, sizeof(ctx_b), &ctx_n);
+        assert(pre_n == 0 && ctx_n == 0);
+        pre_n = 77; ctx_n = 77;
+        uia_query_snapshot(u, NULL, false, pre_b, sizeof(pre_b), &pre_n, ctx_b, sizeof(ctx_b), &ctx_n);
+        assert(pre_n == 0 && ctx_n == 0);
+        uia_rel(u);
+        if (hr == S_OK || hr == S_FALSE) CoUninitialize();
+        assert(hex_mac_ax_caret_prefetch_pid(3u, 0) == 0);
+        assert(hex_mac_ax_caret_prefetch_pid(3u, -1) == 0);
+        assert(hex_mac_ax_url_prefetch_pid(0) == 0);
+        assert(hex_mac_ax_url_prefetch_pid(-1) == 0);
+        assert(hex_mac_ax_correction_prefetch_pid(0) == 0);
+        assert(hex_mac_ax_correction_prefetch_pid(-1) == 0);
+    }
     DestroyWindow(hw);
 
     // URL sanitization (matches mac/tests/ax_url_tests.m).

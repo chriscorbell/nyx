@@ -21,6 +21,41 @@ priv const DL_STATE_DONE: u64 = 5
 priv const DL_STATE_CANCELLED: u64 = 6
 priv const DL_STATE_FAILED: u64 = 7
 
+/// Active in-progress download phase (decoded from host wire codes at the boundary).
+@derive(Copy, Eq, Show)
+pub enum DownloadPhase {
+    Idle
+    WaitingLock
+    Downloading
+    Verifying
+    Installing
+}
+
+/// Terminal download completion status (decoded from host wire codes at the boundary).
+@derive(Copy, Eq, Show)
+pub enum DownloadOutcome {
+    Done
+    Cancelled
+    Failed
+}
+
+@budget(max_heap_allocs: 0)
+priv fn decode_download_active_phase(raw: u64) -> Option<DownloadPhase> {
+    if raw == DL_STATE_WAITING_LOCK { .Some(.WaitingLock) }
+    else if raw == DL_STATE_DOWNLOADING { .Some(.Downloading) }
+    else if raw == DL_STATE_VERIFYING { .Some(.Verifying) }
+    else if raw == DL_STATE_INSTALLING { .Some(.Installing) }
+    else { .None }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn decode_download_outcome(raw: u64) -> Option<DownloadOutcome> {
+    if raw == DL_STATE_DONE { .Some(.Done) }
+    else if raw == DL_STATE_CANCELLED { .Some(.Cancelled) }
+    else if raw == DL_STATE_FAILED { .Some(.Failed) }
+    else { .None }
+}
+
 priv const DL_KIND_GGUF: u64 = 0
 priv const DL_KIND_CLEANUP_ZIP: u64 = 1
 
@@ -206,13 +241,12 @@ priv fn shared_models_dir_env() -> str needs { std.sys.Env } {
 
 @derive(Copy, Eq, Show)
 pub struct ModelDownloadSnap {
-    priv state: u64 = DL_STATE_IDLE
+    priv phase: DownloadPhase = DownloadPhase.Idle
     priv slot: u64 = 0
     priv bytes_done: u64 = 0
     priv bytes_total: u64 = 0
     priv cleanup_warming: bool = false
-    /// `slot + 1` of the most recent failed download, or `0` when none.
-    priv failed_slot: u64 = 0
+    priv failed_slot: Option<u64> = Option<u64>.None
 }
 
 @derive(Copy, Eq, Show)
@@ -223,7 +257,7 @@ priv enum ModelDownloadAction {
 
 @budget(max_heap_allocs: 0)
 pub fn ModelDownloadSnap.is_active(d: ModelDownloadSnap) -> bool {
-    d.state >= DL_STATE_WAITING_LOCK && d.state <= DL_STATE_INSTALLING
+    !(d.phase is .Idle)
 }
 
 @budget(max_heap_allocs: 0)
@@ -251,10 +285,12 @@ pub fn ModelDownloadSnap.fraction(d: ModelDownloadSnap) -> f32 {
 }
 
 priv fn dl_progress_label(d: ModelDownloadSnap) -> str {
-    if d.state == DL_STATE_WAITING_LOCK { return "Waiting…" }
-    if d.state == DL_STATE_VERIFYING { return "Verifying…" }
-    if d.state == DL_STATE_INSTALLING { return "Installing…" }
-    "Downloading ${d.percent()}%"
+    match d.phase {
+        DownloadPhase.WaitingLock => "Waiting…"
+        DownloadPhase.Verifying => "Verifying…"
+        DownloadPhase.Installing => "Installing…"
+        DownloadPhase.Idle | DownloadPhase.Downloading => "Downloading ${d.percent()}%"
+    }
 }
 
 priv fn model_filename_installed(models: [InstalledModel], filename: str) -> bool {
@@ -336,17 +372,17 @@ priv fn model_picker_installed_cols(r: ui.Rect, size_label: str) -> (f32, f32, f
 
 /// Click hit-test for the expanded Speech model picker (installed rows + downloadable rows).
 priv fn model_picker_click(mut st: HistoryUiState, snap: SettingsSnap, list: ui.Rect, x: f32, y: f32) -> Option<HistoryUiAction> {
-    for i in 0..st.models.len() {
+    for i in 0..st.general.models.len() {
         if rect_contains(picker_row_rect(list, i), x, y) {
-            st.picker = .Closed
+            st.general.picker = .Closed
             st.dirty = true
-            return .Some(.SelectModel { path: st.models[i].path.clone() })
+            return .Some(.SelectModel { path: st.general.models[i].path.clone() })
         }
     }
-    let miss_n = missing_core_speech_count(st.models.view_of())
+    let miss_n = missing_core_speech_count(st.general.models.view_of())
     for j in 0..miss_n {
-        if rect_contains(picker_row_rect(list, st.models.len() + j), x, y) {
-            if missing_core_speech_slot_at(st.models.view_of(), j) is .Some(slot) {
+        if rect_contains(picker_row_rect(list, st.general.models.len() + j), x, y) {
+            if missing_core_speech_slot_at(st.general.models.view_of(), j) is .Some(slot) {
                 if snap.download.is_active_slot(slot) {
                     return .Some(.ModelDownload { act: .Cancel })
                 }
@@ -371,29 +407,29 @@ priv fn draw_model_picker_list(
     if list.h < 0.5 { return }
     let clip = rect_intersect(ui.Rect.new(list.x + 1.0, list.y, list.w - 2.0, list.h), page)
     fill_rect(mut fb, clip, clip, 0.0, pal.picker_well)
-    for i in 0..st.models.len() {
+    for i in 0..st.general.models.len() {
         let r = picker_row_rect(list, i)
         let fx = if rect_contains(clip, ptr.hover_x, ptr.hover_y) { ptr.on(r) } else { Interact.Idle }
         draw_hover_pill(mut fb, r, clip, DS_R_BADGE, fx, pal)
         let cy = r.y + r.h * 0.5
         let x = r.x + DS_ROW_PX
-        let is_act = st.models[i].active
+        let is_act = st.general.models[i].active
         if is_act {
             push_symbol(mut fb, mut tb, ui.Rect.new(x + 1.0, cy - 6.5, 13.0, 13.0), clip, "checkmark", DS_FONT_SUB, pal.accent_ink)
         }
         let face = if is_act { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-        let sz_lbl = format_model_size(st.models[i].size_mb)
+        let sz_lbl = format_model_size(st.general.models[i].size_mb)
         let (name_x, name_w, size_x, size_w) = model_picker_installed_cols(r, sz_lbl)
-        push_text(mut fb, mut tb, text_line(name_x, cy, name_w, DS_FONT_BODY), clip, st.models[i].display_name, DS_FONT_BODY, face, TEXT_ALIGN_LEFT, pal.label_primary)
+        push_text(mut fb, mut tb, text_line(name_x, cy, name_w, DS_FONT_BODY), clip, st.general.models[i].display_name, DS_FONT_BODY, face, TEXT_ALIGN_LEFT, pal.label_primary)
         if size_w > 0.0 {
             push_text(mut fb, mut tb, text_line(size_x, cy, size_w, DS_FONT_CAPTION), clip, sz_lbl, DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, pal.label_tertiary)
         }
     }
-    let miss_n = missing_core_speech_count(st.models.view_of())
+    let miss_n = missing_core_speech_count(st.general.models.view_of())
     for j in 0..miss_n {
-        let .Some(slot) = missing_core_speech_slot_at(st.models.view_of(), j) else { continue }
+        let .Some(slot) = missing_core_speech_slot_at(st.general.models.view_of(), j) else { continue }
         let .Some(m) = core_download_model(slot) else { continue }
-        let r = picker_row_rect(list, st.models.len() + j)
+        let r = picker_row_rect(list, st.general.models.len() + j)
         let fx = if rect_contains(clip, ptr.hover_x, ptr.hover_y) { ptr.on(r) } else { Interact.Idle }
         draw_hover_pill(mut fb, r, clip, DS_R_BADGE, fx, pal)
         let cy = r.y + r.h * 0.5
@@ -405,13 +441,13 @@ priv fn draw_model_picker_list(
         push_text(mut fb, mut tb, text_line(x + DS_ROW_ICON_W, cy, r.w * 0.56, DS_FONT_BODY), clip, m.display_name, DS_FONT_BODY, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_primary)
         let (detail, dcol) = if active_dl {
             ("${dl_progress_label(snap.download)} · Cancel", pal.label_secondary)
-        } else if snap.download.failed_slot == slot + 1 {
+        } else if snap.download.failed_slot == .Some(slot) {
             ("Retry · ${m.size_label}", pal.danger)
         } else {
             ("Download · ${m.size_label}", pal.link)
         }
         push_text(mut fb, mut tb, text_line(r.x + r.w * 0.52, cy, r.w * 0.48 - DS_ROW_PX, DS_FONT_CAPTION), clip, detail, DS_FONT_CAPTION, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, dcol)
-        if active_dl && snap.download.state == DL_STATE_DOWNLOADING {
+        if active_dl && snap.download.phase is .Downloading {
             let bw = (r.w - DS_ROW_PX * 2.0) * snap.download.fraction()
             if bw > 1.0 {
                 fill_rect(mut fb, ui.Rect.new(x, r.y + r.h - 2.5, bw, 2.0), clip, 1.0, pal.accent)
@@ -422,7 +458,7 @@ priv fn draw_model_picker_list(
 
 priv fn cleanup_button_label(snap: SettingsSnap) -> str {
     if snap.download.is_active_slot(MODEL_SLOT_CLEANUP) { "Cancel" }
-    else if snap.download.failed_slot == MODEL_SLOT_CLEANUP + 1 { "Retry" }
+    else if snap.download.failed_slot == .Some(MODEL_SLOT_CLEANUP) { "Retry" }
     else { "Download" }
 }
 
@@ -474,12 +510,12 @@ priv fn draw_cleanup_pref_row(
     let btn = cleanup_button_rect(row, snap)
     let note = if snap.download.is_active_slot(MODEL_SLOT_CLEANUP) {
         dl_progress_label(snap.download)
-    } else if snap.download.failed_slot == MODEL_SLOT_CLEANUP + 1 {
+    } else if snap.download.failed_slot == .Some(MODEL_SLOT_CLEANUP) {
         "Download failed"
     } else {
         "29 MB"
     }
-    let note_col = if snap.download.failed_slot == MODEL_SLOT_CLEANUP + 1 && !snap.download.is_active_slot(MODEL_SLOT_CLEANUP) {
+    let note_col = if snap.download.failed_slot == .Some(MODEL_SLOT_CLEANUP) && !snap.download.is_active_slot(MODEL_SLOT_CLEANUP) {
         pal.danger
     } else {
         pal.label_tertiary

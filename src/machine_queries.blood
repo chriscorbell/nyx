@@ -1,0 +1,233 @@
+/// Read-only state accessors and deadline queries for `DictationMachine`.
+/// Keeps `src/machine.blood` focused strictly on transitions while sealing all machine fields.
+namespace hex
+
+/// Explicit paste destination authorization so an empty string never conflates a failed
+/// foreground lookup on a capable backend (`Unverified`) with a genuinely unsupported platform.
+/// Carries the captured process ID (`pid > 0` when available) end-to-end so same-named processes
+/// (e.g. two `editor.exe` instances) cannot receive each other's dictation or correction polling.
+@derive(Eq, Show)
+pub enum PasteTargetAuth {
+    /// Verified destination captured on a frontmost-capable backend (must match at send time).
+    Verified { app_bundle: str, pid: i64 = 0 }
+    /// Capable backend failed to identify the destination — permanently copy-only for this request.
+    Unverified
+    /// Platform genuinely lacks foreground-app identification (e.g. GNOME Wayland).
+    Unsupported
+}
+
+pub fn paste_target_auth(app_bundle: str, front_supported: bool, pid: i64 = 0) -> PasteTargetAuth {
+    if app_bundle.len() > 0 {
+        .Verified { app_bundle: app_bundle.clone(), pid: if pid > 0 { pid } else { 0 } }
+    } else if front_supported {
+        .Unverified
+    } else {
+        .Unsupported
+    }
+}
+
+pub fn paste_target_bundle(auth: PasteTargetAuth) -> str {
+    match auth {
+        PasteTargetAuth.Verified { app_bundle, .. } => app_bundle.clone()
+        PasteTargetAuth.Unverified => ""
+        PasteTargetAuth.Unsupported => ""
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn paste_target_pid(auth: PasteTargetAuth) -> i64 {
+    match auth {
+        PasteTargetAuth.Verified { pid, .. } => pid
+        PasteTargetAuth.Unverified => 0
+        PasteTargetAuth.Unsupported => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.phase(m: DictationMachine) -> DictationPhase {
+    match m.state {
+        DictationState.Idle => .Idle
+        DictationState.Recording { .. } => .Recording
+        DictationState.ReleaseTail { .. } => .ReleaseTail
+        DictationState.Finalizing { .. } => .Finalizing
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.is_active(m: DictationMachine) -> bool { !(m.state is .Idle) }
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.is_showing_error(m: DictationMachine) -> bool { m.error_banner is .Some }
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.error_until_ns(m: DictationMachine) -> u64 {
+    match m.error_banner {
+        .Some(b) => b.until_ns
+        .None => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.take_id(m: DictationMachine) -> u64 {
+    match m.state {
+        DictationState.Idle => m.next_take_id
+        DictationState.Recording { take: ActiveTake { take_id, .. } } => take_id
+        DictationState.ReleaseTail { take: ActiveTake { take_id, .. }, .. } => take_id
+        DictationState.Finalizing { take: ActiveTake { take_id, .. }, .. } => take_id
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.is_tap_mode(m: DictationMachine) -> bool {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { is_tap_mode, .. } } => is_tap_mode
+        DictationState.ReleaseTail { take: ActiveTake { is_tap_mode, .. }, .. } => is_tap_mode
+        DictationState.Finalizing { take: ActiveTake { is_tap_mode, .. }, .. } => is_tap_mode
+        DictationState.Idle => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.stream_started(m: DictationMachine) -> bool {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { stream_started, .. } } => stream_started
+        DictationState.ReleaseTail { take: ActiveTake { stream_started, .. }, .. } => stream_started
+        DictationState.Finalizing { take: ActiveTake { stream_started, .. }, .. } => stream_started
+        DictationState.Idle => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.is_waiting_offline(m: DictationMachine) -> bool {
+    match m.state {
+        DictationState.Finalizing { wait: FinalizeWait.Offline, .. } => true
+        _ => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.heard_signal(m: DictationMachine) -> bool {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { heard_signal, .. } } => heard_signal
+        DictationState.ReleaseTail { take: ActiveTake { heard_signal, .. }, .. } => heard_signal
+        DictationState.Finalizing { take: ActiveTake { heard_signal, .. }, .. } => heard_signal
+        DictationState.Idle => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.quiet_samples(m: DictationMachine) -> u64 {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { quiet_samples, .. } } => quiet_samples
+        DictationState.ReleaseTail { take: ActiveTake { quiet_samples, .. }, .. } => quiet_samples
+        DictationState.Finalizing { take: ActiveTake { quiet_samples, .. }, .. } => quiet_samples
+        DictationState.Idle => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.max_peak(m: DictationMachine) -> f32 {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { max_peak, .. } } => max_peak
+        DictationState.ReleaseTail { take: ActiveTake { max_peak, .. }, .. } => max_peak
+        DictationState.Finalizing { take: ActiveTake { max_peak, .. }, .. } => max_peak
+        DictationState.Idle => 0.0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.started_ns(m: DictationMachine) -> u64 {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { started_ns, .. } } => started_ns
+        DictationState.ReleaseTail { take: ActiveTake { started_ns, .. }, .. } => started_ns
+        DictationState.Finalizing { take: ActiveTake { started_ns, .. }, .. } => started_ns
+        DictationState.Idle => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.tail_due_ns(m: DictationMachine) -> u64 {
+    match m.state {
+        DictationState.ReleaseTail { due_ns, .. } => due_ns
+        _ => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.finalize_deadline_ns(m: DictationMachine) -> u64 {
+    match m.state {
+        DictationState.Finalizing { deadline_ns, .. } => deadline_ns
+        _ => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.stream_mode(m: DictationMachine) -> StreamMode { m.cfg.stream_mode }
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.offline_deadline_ms(m: DictationMachine) -> u32 { m.cfg.offline_deadline_ms }
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.is_practice(m: DictationMachine) -> bool {
+    m.practice_guide_id() is .Some
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.practice_guide_id(m: DictationMachine) -> Option<u64> {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { destination: TakeDestination.Practice { guide_id }, .. } } => .Some(guide_id)
+        DictationState.ReleaseTail { take: ActiveTake { destination: TakeDestination.Practice { guide_id }, .. }, .. } => .Some(guide_id)
+        DictationState.Finalizing { take: ActiveTake { destination: TakeDestination.Practice { guide_id }, .. }, .. } => .Some(guide_id)
+        _ => .None
+    }
+}
+
+pub fn DictationMachine.target_auth(m: DictationMachine) -> PasteTargetAuth {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { destination: TakeDestination.Dictation { target }, .. } } => target.clone()
+        DictationState.ReleaseTail { take: ActiveTake { destination: TakeDestination.Dictation { target }, .. }, .. } => target.clone()
+        DictationState.Finalizing { take: ActiveTake { destination: TakeDestination.Dictation { target }, .. }, .. } => target.clone()
+        _ => .Unsupported
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.target_pid(m: DictationMachine) -> i64 {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { destination: TakeDestination.Dictation { target: PasteTargetAuth.Verified { pid, .. } }, .. } } => pid
+        DictationState.ReleaseTail { take: ActiveTake { destination: TakeDestination.Dictation { target: PasteTargetAuth.Verified { pid, .. } }, .. }, .. } => pid
+        DictationState.Finalizing { take: ActiveTake { destination: TakeDestination.Dictation { target: PasteTargetAuth.Verified { pid, .. } }, .. }, .. } => pid
+        _ => 0
+    }
+}
+
+pub fn DictationMachine.target_app(m: DictationMachine) -> str {
+    paste_target_bundle(m.target_auth())
+}
+
+pub fn DictationMachine.live_text(m: DictationMachine) -> str {
+    match m.state {
+        DictationState.Recording { take: ActiveTake { live_text, .. } } => live_text.clone()
+        DictationState.ReleaseTail { take: ActiveTake { live_text, .. }, .. } => live_text.clone()
+        DictationState.Finalizing { take: ActiveTake { live_text, .. }, .. } => live_text.clone()
+        DictationState.Idle => ""
+    }
+}
+
+pub fn DictationMachine.last_pasted(m: DictationMachine) -> str { m.last_pasted.clone() }
+pub fn DictationMachine.replacements_view(m: DictationMachine) -> [Replacement] { m.replacements.view_of() }
+pub fn DictationMachine.set_replacements(mut m: DictationMachine, move rules: Vec<Replacement>) { m.replacements = move rules }
+pub fn DictationMachine.set_accented_letters(mut m: DictationMachine, enabled: bool) { m.accented_letters = enabled }
+pub fn DictationMachine.set_stream_mode(mut m: DictationMachine, mode: StreamMode) { m.cfg.stream_mode = mode }
+
+/// Next `Event.Tick`-driven deadline (`ReleaseTail`, `Finalizing` watchdog, or `Error` auto-dismiss).
+@budget(max_heap_allocs: 0)
+pub fn DictationMachine.next_deadline_ns(m: DictationMachine) -> Option<u64> {
+    let dl = match m.state {
+        DictationState.ReleaseTail { due_ns, .. } => due_ns
+        DictationState.Finalizing { deadline_ns, .. } => deadline_ns
+        DictationState.Idle => m.error_until_ns()
+        DictationState.Recording { .. } => 0
+    }
+    if dl > 0 { .Some(dl) } else { .None }
+}

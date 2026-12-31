@@ -80,39 +80,39 @@ test "companion shader reload preserves last good readiness on failure" {
     st.dirty = false
     // Idle (not pending) is a no-op.
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_OK)
-    assert !st.companion_shader_ready && !st.companion_shader_pending && !st.dirty
+    assert !st.env.shader_ready && !st.env.shader_pending && !st.dirty
 
     // Initial load: BUSY waits, ERROR clears pending without marking ready.
-    st.companion_shader_pending = true
+    st.env.shader_pending = true
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_BUSY)
-    assert st.companion_shader_pending && !st.companion_shader_ready && !st.dirty
+    assert st.env.shader_pending && !st.env.shader_ready && !st.dirty
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_ERROR)
-    assert !st.companion_shader_pending && !st.companion_shader_ready && st.dirty
+    assert !st.env.shader_pending && !st.env.shader_ready && st.dirty
 
     // Successful load marks the companion shader ready.
     st.dirty = false
-    st.companion_shader_pending = true
+    st.env.shader_pending = true
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_OK)
-    assert !st.companion_shader_pending && st.companion_shader_ready && st.dirty
+    assert !st.env.shader_pending && st.env.shader_ready && st.dirty
 
     // Subsequent failed (or idle) reload keeps the last good shader ready.
     st.dirty = false
-    st.companion_shader_pending = true
+    st.env.shader_pending = true
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_BUSY)
-    assert st.companion_shader_pending && st.companion_shader_ready && !st.dirty
+    assert st.env.shader_pending && st.env.shader_ready && !st.dirty
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_ERROR)
-    assert !st.companion_shader_pending && st.companion_shader_ready && st.dirty
+    assert !st.env.shader_pending && st.env.shader_ready && st.dirty
 
     st.dirty = false
-    st.companion_shader_pending = true
+    st.env.shader_pending = true
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_IDLE)
-    assert !st.companion_shader_pending && st.companion_shader_ready && st.dirty
+    assert !st.env.shader_pending && st.env.shader_ready && st.dirty
 
     // Repaired reload stays ready.
     st.dirty = false
-    st.companion_shader_pending = true
+    st.env.shader_pending = true
     apply_companion_shader_status(mut st, ui.SHADER_RELOAD_OK)
-    assert !st.companion_shader_pending && st.companion_shader_ready && st.dirty
+    assert !st.env.shader_pending && st.env.shader_ready && st.dirty
 }
 
 test "live words clear on empty text through both the approx and measured paths" {

@@ -9,7 +9,6 @@ priv struct LiveLoopState {
     scope: DotScope
     preview_scope: DotScope
     preview_clock_s: f32 = 0.0
-    fixes: FixWatch
     hud_tb: Vec<u8> = []
     hist_tb: Vec<u8> = []
     last_hud_paint_ns: u64 = 0
@@ -36,254 +35,166 @@ pub fn LiveLoopState.new(mut panel: ui.Window) -> LiveLoopState {
     LiveLoopState {
         scope: DotScope.new(ScopeTuning.default()),
         preview_scope: seed_demo_scope(.Listening, true),
-        fixes: FixWatch.new(),
         hud_tb: move hud_tb,
         live_cap: LiveCaptionState.new(),
     }
 }
 
-/// Runs queued dictation events and up to 2 rounds of synchronous fallback events through `step_live_commands`.
+/// Safety cap for synchronous follow-up event draining per tick (replaces the old 2-round silent drop).
+priv const MAX_FOLLOWUP_ROUNDS: u64 = 32
+
+/// Runs queued dictation events and drains all synchronous fallback follow-ups through `step_live_commands`.
 priv fn live_step_events(mut app: LiveRuntime, move events: Vec<Event>, mic_auth: MicAuth, now_ns: u64, mut db: bsqlite.Database)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, std.sys.Fs, std.sys.Stdio }
 {
-    let pb = pb_host()
-    live_step_events_with(mut app, move events, mic_auth, now_ns, mut db, mut pb)
+    provide { LivePasteIo, LiveAsrSubmitIo } {
+        live_step_events_io(mut app, move events, mic_auth, now_ns, mut db)
+    }
 }
 
-priv fn live_step_events_with(mut app: LiveRuntime, move events: Vec<Event>, mic_auth: MicAuth, now_ns: u64, mut db: bsqlite.Database, mut pb: PasteBoard)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
+priv fn live_step_events_io(mut app: LiveRuntime, move events: Vec<Event>, mic_auth: MicAuth, now_ns: u64, mut db: bsqlite.Database)
+    needs { PasteIo, AsrSubmitIo, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, std.sys.Fs, std.sys.Stdio }
 {
     let followups: Vec<Event> = []
+    let no_evs: Vec<Event> = []
     for ev in events {
-        if ev is Event.CancelRequested {
-            app.pending_paste = .None
-            app.pending_paste_queue.clear()
-            if app.hud.pre_snap != 0 {
-                host_paste_drop(app.hud.pre_snap)
-                app.hud.pre_snap = 0
-            }
+        // Unified shutdown admission via `AppActivity.can_start_dictation()` (covers physical hotkeys too).
+        if (ev is Event.StartRequested || ev is Event.StartPracticeRequested) && !live_activity(app, no_evs.view_of()).can_start_dictation() {
+            continue
         }
-        if ev is Event.StopRequested && app.machine.phase is .Recording {
-            app.hud.release_ns = now_ns
-            let silent_before_ms = app.machine.quiet_samples / 16
+        if ev is Event.CancelRequested {
+            app.paste.cancel_pending()
+        }
+        if ev is Event.StopRequested { target: stop_target, .. } && app.machine.phase() is .Recording {
+            // Reconcile destination using the StopTarget captured at key-up/menu trigger (before Stage 4 ran).
+            // - KeepCurrent: tray/menu focus belonged to Orphic itself; preserve current destination.
+            // - Captured/SampleNow: an empty lookup on a capable backend (or after a verified target)
+            //   transitions to `PasteTargetAuth.Unverified` (permanently copy-only) and scrubs AX/URL;
+            //   a retargeted or previously unbound destination refreshes AX/URL only if still frontmost.
+            if !app.machine.is_practice() && !(stop_target is .KeepCurrent) {
+                let stop_auth = match stop_target {
+                    StopTarget.Captured { target: t } => t.clone()
+                    StopTarget.SampleNow => {
+                        let (b, p) = PasteIo.frontmost_snapshot()
+                        paste_target_auth(b, PasteIo.has_frontmost_identity(), p)
+                    }
+                    StopTarget.KeepCurrent => app.machine.target_auth()
+                }
+                let cur_auth = app.machine.target_auth()
+                let cur_bundle = paste_target_bundle(cur_auth)
+                let cur_pid = paste_target_pid(cur_auth)
+                match stop_auth {
+                    PasteTargetAuth.Unverified => {
+                        step_live_commands(mut app, Event.TargetAppChanged { app_bundle: "", target_pid: 0, target_supported: true }, now_ns, mut db, mut followups)
+                        sync_dictation_context_io(mut app.hud.telemetry, app.settings, app.paste_picker.custom_modes, .Unverified)
+                    }
+                    PasteTargetAuth.Unsupported => {
+                        if !(cur_auth is .Unsupported) {
+                            step_live_commands(mut app, Event.TargetAppChanged { app_bundle: "", target_pid: 0, target_supported: true }, now_ns, mut db, mut followups)
+                            sync_dictation_context_io(mut app.hud.telemetry, app.settings, app.paste_picker.custom_modes, .Unverified)
+                        }
+                    }
+                    PasteTargetAuth.Verified { app_bundle: stop_front, pid: stop_pid } => {
+                        let retargeted = stop_front != cur_bundle || (stop_pid > 0 && cur_pid != stop_pid)
+                        if retargeted {
+                            step_live_commands(mut app, Event.TargetAppChanged { app_bundle: stop_front.clone(), target_pid: stop_pid, target_supported: true }, now_ns, mut db, mut followups)
+                        }
+                        let ctx_pid_stale = stop_pid > 0 && app.hud.telemetry.context_bound_pid != stop_pid
+                        if retargeted || app.hud.telemetry.context_bound_app != stop_front || ctx_pid_stale {
+                            sync_dictation_context_io(mut app.hud.telemetry, app.settings, app.paste_picker.custom_modes, .Verified { app_bundle: stop_front, pid: stop_pid })
+                        }
+                    }
+                }
+            }
+            app.hud.telemetry.release_ns = now_ns
+            let silent_before_ms = app.machine.quiet_samples() / 16
             let room_x1000 = (app.audio.voice.room_rms * 1000.0f32).to_u64()
             let speech_x1000 = (app.audio.voice.speech_rms * 1000.0f32).to_u64()
             let cur_x1000 = (app.audio.last_rms * 1000.0f32).to_u64()
-            std.sys.Stdio.eprintln("[orphic] release silent_before_ms=${silent_before_ms} spec_ready=${app.machine.speculative_ready} spec_inflight=${app.machine.speculative_in_flight} room_x1000=${room_x1000} speech_x1000=${speech_x1000} rms_x1000=${cur_x1000}")
+            std.sys.Stdio.eprintln("[orphic] release silent_before_ms=${silent_before_ms} room_x1000=${room_x1000} speech_x1000=${speech_x1000} rms_x1000=${cur_x1000}")
         }
-        let eff_ev = if ev is Event.StartRequested && audio_start_error(mut app.audio, mic_auth, now_ns) is .Some(err_msg) {
+        let eff_ev = if (ev is Event.StartRequested || ev is Event.StartPracticeRequested) && audio_start_error(mut app.audio, mic_auth, now_ns) is .Some(err_msg) {
             Event.ErrorOccurred { message: err_msg, t_ns: now_ns }
         } else {
             ev.clone()
         }
         let was_active = app.machine.is_active()
-        let was_gen = app.machine.gen
-        let was_heard = app.machine.heard_signal
-        let was_peak = (app.machine.max_peak * 1000.0f32).to_u64()
+        let was_gen = app.machine.take_id()
+        let was_heard = app.machine.heard_signal()
+        let was_peak = (app.machine.max_peak() * 1000.0f32).to_u64()
         let was_samples = app.audio.captured_16k.len()
-        step_live_commands(mut app, eff_ev, now_ns, mut db, mut followups, mut pb)
-        if was_active && !app.machine.is_active() && app.hud.release_ns > 0 {
+        step_live_commands(mut app, eff_ev, now_ns, mut db, mut followups)
+        if was_active && !app.machine.is_active() && app.hud.telemetry.release_ns > 0 {
             let reason = if eff_ev is Event.CancelRequested { "cancelled" }
                 else if eff_ev is Event.OfflineFinished { text, ok, .. } { if !ok { "offline_err" } else if text.trim().len() == 0 { "empty_asr" } else { "filtered_empty" } }
                 else if !was_heard { "no_speech_peak" }
                 else { "dropped" }
             std.sys.Stdio.eprintln("[orphic] discard gen=${was_gen} reason=${reason} heard=${was_heard} peak_x1000=${was_peak} samples=${was_samples}")
             onboarding_observe_live_discard(mut app, reason)
-            app.hud.release_ns = 0
+            app.hud.telemetry.release_ns = 0
         }
     }
-    // Drain up to 2 rounds of immediate synchronous fallback events (e.g. StreamError -> RunOffline -> Error).
-    for _round in 0..2 {
-        if followups.len() == 0 { break }
+    // Drain follow-up events until empty, bounded by a high safety cap with explicit diagnostic logging.
+    let rounds: u64 = 0
+    while followups.len() > 0 && rounds < MAX_FOLLOWUP_ROUNDS {
+        rounds += 1
         let batch = move followups
         followups = []
         for fev in batch {
             let f_active = app.machine.is_active()
-            let f_gen = app.machine.gen
-            let f_heard = app.machine.heard_signal
-            let f_peak = (app.machine.max_peak * 1000.0f32).to_u64()
+            let f_gen = app.machine.take_id()
+            let f_heard = app.machine.heard_signal()
+            let f_peak = (app.machine.max_peak() * 1000.0f32).to_u64()
             let f_samples = app.audio.captured_16k.len()
-            step_live_commands(mut app, fev, now_ns, mut db, mut followups, mut pb)
-            if f_active && !app.machine.is_active() && app.hud.release_ns > 0 {
+            step_live_commands(mut app, fev, now_ns, mut db, mut followups)
+            if f_active && !app.machine.is_active() && app.hud.telemetry.release_ns > 0 {
                 std.sys.Stdio.eprintln("[orphic] discard gen=${f_gen} reason=followup_empty heard=${f_heard} peak_x1000=${f_peak} samples=${f_samples}")
                 onboarding_observe_live_discard(mut app, "followup_empty")
-                app.hud.release_ns = 0
+                app.hud.telemetry.release_ns = 0
             }
         }
     }
-}
-
-/// ASR poll adapter shared by `drain_asr_events` and deterministic dictation-ASR seam tests.
-priv struct AsrPoller {
-    in_memory: bool = false
-    queue: Vec<HostAsrEvent> = []
-}
-
-priv fn asr_poller_host() -> AsrPoller {
-    AsrPoller {}
-}
-
-priv fn asr_poller_memory(move queue: Vec<HostAsrEvent>) -> AsrPoller {
-    AsrPoller { in_memory: true, queue: move queue }
-}
-
-priv fn asr_poller_next(mut p: AsrPoller, handle: u64) -> Option<HostAsrEvent> needs { hex_host.AsrHost } {
-    if !p.in_memory { return host_asr_poll(handle) }
-    let ev = p.queue.remove(0) ?? return .None
-    .Some(ev)
-}
-
-/// In-memory clipboard state for deterministic paste-and-restore tests (never touches the OS pasteboard).
-priv struct MemClipboard {
-    content: str = ""
-    change_count: i64 = 1
-    next_snap: u64 = 1
-    snapshots: Vec<(u64, str)> = []
-    pastes: Vec<str> = []
-    restores: u64 = 0
-    drops: u64 = 0
-    ax_trusted: bool = true
-}
-
-/// Clipboard adapter shared by `execute_paste_now` and `live_step_post_paste_with`.
-priv struct PasteBoard {
-    in_memory: bool = false
-    mem: MemClipboard = MemClipboard {}
-}
-
-priv fn pb_host() -> PasteBoard {
-    PasteBoard {}
-}
-
-priv fn pb_memory(initial: str) -> PasteBoard {
-    PasteBoard { in_memory: true, mem: MemClipboard { content: initial.clone() } }
-}
-
-priv fn pb_clock_ns(pb: PasteBoard, fallback_ns: u64) -> u64 needs { hex_host.AsrHost } {
-    if pb.in_memory { fallback_ns } else { host_now_ns() }
-}
-
-priv fn pb_change_count(pb: PasteBoard) -> i64 needs { hex_host.PasteHost } {
-    if pb.in_memory { pb.mem.change_count } else { host_paste_change_count() }
-}
-
-priv fn pb_snapshot(mut pb: PasteBoard) -> u64 needs { hex_host.PasteHost } {
-    if !pb.in_memory { return host_paste_snapshot() }
-    let id = pb.mem.next_snap
-    pb.mem.next_snap += 1
-    pb.mem.snapshots.push((id, pb.mem.content.clone()))
-    id
-}
-
-priv fn pb_take_mem_snap(mut pb: PasteBoard, snap: u64) -> Option<str> {
-    if snap == 0 { return .None }
-    for i in 0..pb.mem.snapshots.len() {
-        if pb.mem.snapshots[i].0 == snap {
-            let entry = pb.mem.snapshots.remove(i) ?? return .None
-            return .Some(entry.1)
-        }
+    if followups.len() > 0 {
+        std.sys.Stdio.eprintln("error: dictation follow-up event queue did not converge after ${MAX_FOLLOWUP_ROUNDS} rounds (${followups.len()} remaining)")
     }
-    .None
-}
-
-priv fn pb_restore(mut pb: PasteBoard, snap: u64) needs { hex_host.PasteHost } {
-    if !pb.in_memory {
-        host_paste_restore(snap)
-        return
-    }
-    if pb_take_mem_snap(mut pb, snap) is .Some(saved) {
-        pb.mem.content = saved
-        pb.mem.change_count += 1
-        pb.mem.restores += 1
-    }
-}
-
-priv fn pb_drop_snap(mut pb: PasteBoard, snap: u64) needs { hex_host.PasteHost } {
-    if !pb.in_memory {
-        host_paste_drop(snap)
-        return
-    }
-    if pb_take_mem_snap(mut pb, snap) is .Some {
-        pb.mem.drops += 1
-    }
-}
-
-priv fn pb_perform(mut pb: PasteBoard, text: str) -> (bool, i64) needs { hex_host.PasteHost } {
-    if !pb.in_memory { return host_paste_perform(text) }
-    if !pb.mem.ax_trusted { return (false, pb.mem.change_count) }
-    pb.mem.content = text.clone()
-    pb.mem.change_count += 1
-    pb.mem.pastes.push(text.clone())
-    (true, pb.mem.change_count)
-}
-
-priv fn pb_copy_user(mut pb: PasteBoard, text: str) -> bool needs { hex_host.PasteHost } {
-    if !pb.in_memory { return host_paste_copy_user(text) }
-    pb.mem.content = text.clone()
-    pb.mem.change_count += 1
-    true
 }
 
 /// Dispatches deferred paste, clipboard restore, and off-thread correction polling.
-priv fn live_step_post_paste(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64, mut db: bsqlite.Database)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
+priv fn live_step_post_paste(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, std.sys.Fs, std.sys.Stdio }
 {
-    let pb = pb_host()
-    live_step_post_paste_with(mut app, mut fixes, now_ns, mut db, mut pb)
+    provide { LivePasteIo, LiveAsrSubmitIo } {
+        live_step_post_paste_io(mut app, now_ns, mut db)
+    }
 }
 
-priv fn live_step_post_paste_with(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64, mut db: bsqlite.Database, mut pb: PasteBoard)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
+priv fn live_step_post_paste_io(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
+    needs { PasteIo, AsrSubmitIo, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, std.sys.Fs, std.sys.Stdio }
 {
-    // Dispatch deferred paste after settle window without blocking the UI thread.
-    if app.pending_paste is .Some(pp) && now_ns >= pp.due_ns && app.paste_gate.wait_ns(now_ns) == 0 {
-        let txt = pp.text.clone()
-        let tgt_b = pp.target_bundle.clone()
-        let tgt_u = pp.target_url.clone()
-        let rel_ns = pp.release_ns
-        app.pending_paste = .None
+    let tgt_name = match app.paste.head_dictation_target() {
+        .Some(bundle) => live_target_app_name_io(app, bundle)
+        .None => ""
+    }
+    let ctx = PasteContext {
+        app_modes_enabled: app.settings.app_modes_enabled,
+        paste_mode: app.settings.paste_mode,
+        target_app_name: tgt_name,
+        paste_prepare_us: app.hud.telemetry.paste_prepare_us,
+    }
+    if app.paste.step_pending(app.paste_picker, ctx, now_ns) is .Some(outcome) {
         let err_evs: Vec<Event> = []
-        execute_paste_now(mut app, txt, now_ns, rel_ns, tgt_b, tgt_u, mut err_evs, mut pb)
+        handle_paste_outcome(mut app, move outcome, now_ns, mut err_evs)
         for eev in err_evs {
             let sink: Vec<Event> = []
-            step_live_commands(mut app, eev, now_ns, mut db, mut sink, mut pb)
-        }
-        advance_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, app.paste_gate, now_ns)
-    }
-
-    // Free any unconsumed key-down pre-snapshot when returning to Idle without a queued paste.
-    if !app.machine.is_active() && app.pending_paste is .None && app.hud.pre_snap != 0 {
-        pb_drop_snap(mut pb, app.hud.pre_snap)
-        app.hud.pre_snap = 0
-    }
-
-    if app.paste_gate.has_pending_restore() {
-        match app.paste_gate.poll_restore(now_ns, pb_change_count(pb)) {
-            RestoreAction.Restore => {
-                pb_restore(mut pb, app.pending_snap)
-                app.pending_snap = 0
-                if app.machine.is_active() && app.hud.pre_snap == 0 {
-                    app.hud.pre_snap = pb_snapshot(mut pb)
-                    app.hud.pre_snap_cc = pb_change_count(pb)
-                }
-            }
-            RestoreAction.DropUserModified => {
-                pb_drop_snap(mut pb, app.pending_snap)
-                app.pending_snap = 0
-            }
-            RestoreAction.Wait => ()
+            step_live_commands(mut app, eev, now_ns, mut db, mut sink)
         }
     }
 
-    if app.hud.last_pasted_ns > 0 {
-        if app.settings.ask_words_enabled && host_ax_context_supported() { fixes.start(app.hud.last_pasted_text, app.hud.last_pasted_app, app.hud.last_pasted_ns) } else { fixes.stop() }
-        app.hud.last_pasted_ns = 0
-        app.hud.last_pasted_text = ""
-        app.hud.last_pasted_app = ""
-    }
-    step_fixes(mut app, mut fixes, now_ns)
-    if app.history.playing_id >= 0 && !host_play_is_active() {
-        app.history.playing_id = -1
+    app.paste.drop_unused_pre_snap(app.machine.is_active())
+    app.paste.step_restore(app.machine.is_active(), now_ns)
+    step_fixes(mut app, now_ns)
+    if app.history.list.playing_id is .Some && !host_play_is_active() {
+        app.history.list.playing_id = .None
         app.history.dirty = true
     }
 }
@@ -358,7 +269,7 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
     let moved_screen = !(mv is .None)
     let mask_move = mv is .Masked
     app.hud.positioned_for_show = false
-    app.settings.hud_hidden_since_ns = hud_track_hidden_since(app.settings.hud_hidden_since_ns, HudHideState { visible: app.hud.visible, hidden_mode: eff_mode is .Hidden }, now_ns)
+    app.settings.host.hud_hidden_since_ns = hud_track_hidden_since(app.settings.host.hud_hidden_since_ns, HudHideState { visible: app.hud.visible, hidden_mode: eff_mode is .Hidden }, now_ns)
     if app.hud.text.len() > 0 && (eff_mode is .Error || preview_now) && app.hud.shown_text != app.hud.text {
         app.hud.shown_text = app.hud.text.clone()
     }
@@ -368,7 +279,7 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
         || !(eff_mode == st.last_hud_mode)
         || fresh_vsync
         || now_ns >= st.last_hud_paint_ns + 34_000_000
-        || hud_stranded_should_hide(HudHideState { visible: app.hud.visible, hidden_mode: eff_mode is .Hidden, anim_active: st.hud_anim_active }, app.settings.hud_hidden_since_ns, now_ns)
+        || hud_stranded_should_hide(HudHideState { visible: app.hud.visible, hidden_mode: eff_mode is .Hidden, anim_active: st.hud_anim_active }, app.settings.host.hud_hidden_since_ns, now_ns)
     if !due_hud_paint { return }
 
     let paint_start = host_now_ns()
@@ -392,17 +303,17 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
         st.scope.step_rms(hud_dt_s, eff_mode, live_peak)
     }
     let (lv, _) = live_voice_reactivity(st.scope.t0.glow_fast, st.scope.v0.level)
-    app.hud.optic_v = step_optic_voice(app.hud.optic_v, lv, hud_dt_s)
-    app.hud.optic_pulse = step_optic_syllable(mut app.hud.optic_fast, mut app.hud.optic_slow, lv, hud_dt_s)
+    app.hud.optics.v = step_optic_voice(app.hud.optics.v, lv, hud_dt_s)
+    app.hud.optics.pulse = step_optic_syllable(mut app.hud.optics.fast, mut app.hud.optics.slow, lv, hud_dt_s)
     let want_dock = st.live_cap.words.len() > 0 && st.scope.caption_alpha > 0.05
-    let (orb_ang, _orb_dock) = app.hud.orb_mom.step(hud_dt_s, app.hud.optic_v, app.hud.optic_pulse, want_dock)
-    app.hud.pulse_phase = orb_ang
-    if reveal_now { app.hud.wrap_orbs[1].launch() }
-    app.hud.wrap_orbs[1].step_words(hud_dt_s, st.scope.input_level, want_dock)
+    let (orb_ang, _orb_dock) = app.hud.optics.orb_mom.step(hud_dt_s, app.hud.optics.v, app.hud.optics.pulse, want_dock)
+    app.hud.optics.pulse_phase = orb_ang
+    if reveal_now { app.hud.optics.wrap_orbs[1].launch() }
+    app.hud.optics.wrap_orbs[1].step_words(hud_dt_s, st.scope.input_level, want_dock)
     // Errors always float above the pill; live streaming words float via critically damped spring ribbon when `live_preview` is ON.
     // Preview borrows the Appearance stage's state and sample phrase for this paint only (never app.hud.text).
     app.hud.live_preview = app.settings.live_preview
-    app.hud.live_words_available = preview_now || (app.settings.live_words_available && !(app.models.live_words_mode() is .Off))
+    app.hud.live_words_available = preview_now || (app.settings.host.live_words_available && !(app.models.live_words_mode() is .Off))
     let real_mode = app.hud.mode
     if preview_now {
         app.hud.mode = eff_mode
@@ -418,8 +329,9 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
             st.preview_sample = move sample
         }
     } else if show_live_cap {
-        if app.machine.gen != st.last_cap_gen {
-            st.last_cap_gen = app.machine.gen
+        let cur_take = app.machine.take_id()
+        if cur_take != st.last_cap_gen {
+            st.last_cap_gen = cur_take
             st.live_cap.clear()
         }
         st.live_cap.set_text_measured(app.panel.host_handle(), app.hud.text, app.hud.geist)
@@ -442,11 +354,12 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
     let base_cy_h: f32 = if app.hud.caption_above { h_pt_h - 24.0 - ph_h } else { 24.0 + ph_h }
     let cy_h = base_cy_h + (if app.hud.caption_above { pose_h.dy } else { 0.0 - pose_h.dy })
     let u_h = st.scope.uniforms(app.hud.scale)
-    let interactive_pill = !preview_now && (app.hud.mode is .Listening) && (app.machine.phase is .Recording)
-    if moved_screen || st.pill_ctrls.gen != app.machine.gen {
+    let interactive_pill = !preview_now && (app.hud.mode is .Listening) && (app.machine.phase() is .Recording)
+    let cur_take_id = app.machine.take_id()
+    if moved_screen || st.pill_ctrls.gen != cur_take_id {
         st.pill_ctrls.reset()
-        st.pill_ctrls.gen = app.machine.gen
-        if moved_screen { app.settings.hud_hovering_pill = false }
+        st.pill_ctrls.gen = cur_take_id
+        if moved_screen { app.settings.host.hud_hovering_pill = false }
     }
     let base_w_h = if word_glass { unified_orb_capsule_rect(st.live_cap, w_pt_h * 0.5, cy_h, w_pt_h, HudMotionPose {}).w } else { u_h.width_pt }
     let shape = if word_glass { unified_glass_pose(app.hud.mode, base_w_h, pose_h) } else { pose_h }
@@ -457,12 +370,12 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
         host_hud_poll_hover(st.pill_ctrls.glass, st.pill_ctrls.hit_width(), interactive_pill)
     }
     let interaction = if !interactive_pill || !app.hud.clicks { HudInteraction.Inactive }
-        else if app.settings.matcher.locked_hands_free { HudInteraction.HandsFree }
-        else if app.machine.is_tap_mode { HudInteraction.Tap }
+        else if app.settings.shortcuts.matcher.locked_hands_free { HudInteraction.HandsFree }
+        else if app.machine.is_tap_mode() { HudInteraction.Tap }
         else { HudInteraction.Hold }
     let ctrl_act = st.pill_ctrls.step(hud_dt_s, pill, word_glass, interaction, hov.x, hov.y)
-    app.settings.hud_hovering_pill = !moved_screen && hov.inside
-    let orb_act = !(eff_mode is .Hidden) && (app.hud.optic_v > 0.005 || app.hud.optic_pulse > 0.005 || app.hud.wrap_orbs[1].dock_t < 0.995)
+    app.settings.host.hud_hovering_pill = !moved_screen && hov.inside
+    let orb_act = !(eff_mode is .Hidden) && (app.hud.optics.v > 0.005 || app.hud.optics.pulse > 0.005 || app.hud.optics.wrap_orbs[1].dock_t < 0.995)
     if (eff_mode is .Hidden) && !scope_act && win_alpha <= 0.004 {
         st.scope.caption_alpha = 0.0
         st.live_cap.clear()
@@ -476,9 +389,9 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
     if reveal_now || frame_ns > st.last_hud_frame_ns { st.last_hud_frame_ns = frame_ns }
     if hud_tick_ns > 0 { st.last_hud_tick_ns = hud_tick_ns }
     st.last_hud_mode = eff_mode
-    if hud_stranded_should_hide(HudHideState { visible: app.hud.visible, hidden_mode: eff_mode is .Hidden, anim_active: st.hud_anim_active }, app.settings.hud_hidden_since_ns, now_ns) {
+    if hud_stranded_should_hide(HudHideState { visible: app.hud.visible, hidden_mode: eff_mode is .Hidden, anim_active: st.hud_anim_active }, app.settings.host.hud_hidden_since_ns, now_ns) {
         st.pill_ctrls.reset()
-        app.settings.hud_hovering_pill = false
+        app.settings.host.hud_hovering_pill = false
         let _ = host_hud_poll_hover(ui.Rect.new(0.0, 0.0, 0.0, 0.0), 0.0, false)
         let hide_dirty = host_hud_set_glass_pills_code(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) == 2u64
         host_hud_set_alpha(0.0)
@@ -490,14 +403,14 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
             let _ = app.panel.flush(st.hud_tb.view_of(), ui.engine.FrameKind.Paint, false)
         }
         app.panel.set_visible(false)
-        if app.hud.layer_shell { app.hud.layer_was_hidden = true }
+        if app.hud.layer.shell { app.hud.layer.was_hidden = true }
         app.hud.visible = false
         app.hud.screen_follow.reset()
         app.hud.pending_move = .None
         st.hud_anim_active = false
         st.last_hud_frame_ns = 0
         st.last_hud_tick_ns = 0
-        app.settings.hud_hidden_since_ns = 0
+        app.settings.host.hud_hidden_since_ns = 0
     } else {
         let mask_alpha = reveal_now || mask_move
         if mask_alpha { host_hud_set_alpha(0.0) } else { host_hud_set_alpha(win_alpha) }
@@ -513,18 +426,18 @@ priv fn live_step_hud_paint(mut app: LiveRuntime, mut st: LiveLoopState, hud_act
             app.panel.flush(st.hud_tb.view_of(), ui.engine.FrameKind.Paint, st.hud_anim_active)
         }
         let flush_end = host_now_ns()
-        app.hud.handoff.paint_ns = paint_start
-        app.hud.handoff.flush_ns = flush_start
-        app.hud.handoff.flushed_ns = flush_end
+        app.hud.telemetry.handoff.paint_ns = paint_start
+        app.hud.telemetry.handoff.flush_ns = flush_start
+        app.hud.telemetry.handoff.flushed_ns = flush_end
         if mask_alpha { host_hud_set_alpha(win_alpha) }
         if reveal_now {
             let show_start = host_now_ns()
-            if !(std.os.linux() && app.hud.layer_shell) { app.panel.set_visible(true) }
-            app.hud.visible = !(std.os.linux() && app.hud.layer_shell) || app.hud.layer_shown
-            if app.hud.visible && app.hud.trigger_ns > 0 {
+            if !(std.os.linux() && app.hud.layer.shell) { app.panel.set_visible(true) }
+            app.hud.visible = !(std.os.linux() && app.hud.layer.shell) || app.hud.layer.shown
+            if app.hud.visible && app.hud.telemetry.trigger_ns > 0 {
                 let t_after = host_now_ns()
-                let paint_us = if t_after > app.hud.trigger_ns { (t_after - app.hud.trigger_ns) / 1_000 } else { 0 }
-                std.sys.Stdio.eprintln("[orphic] hud_show paint_us=${paint_us} setup_us=${(paint_start - app.hud.trigger_ns) / 1000} draw_us=${(show_start - paint_start) / 1000} show_us=${(t_after - show_start) / 1000} step_us=${(build_start - paint_start) / 1000} build_us=${(flush_start - build_start) / 1000} flush_us=${(flush_end - flush_start) / 1000} submit_us=${submit_us} alpha_us=${(show_start - flush_end) / 1000} rms_x1000=${(live_peak * 1000.0).to_i64()}")
+                let paint_us = if t_after > app.hud.telemetry.trigger_ns { (t_after - app.hud.telemetry.trigger_ns) / 1_000 } else { 0 }
+                std.sys.Stdio.eprintln("[orphic] hud_show paint_us=${paint_us} setup_us=${(paint_start - app.hud.telemetry.trigger_ns) / 1000} draw_us=${(show_start - paint_start) / 1000} show_us=${(t_after - show_start) / 1000} step_us=${(build_start - paint_start) / 1000} build_us=${(flush_start - build_start) / 1000} flush_us=${(flush_end - flush_start) / 1000} submit_us=${submit_us} alpha_us=${(show_start - flush_end) / 1000} rms_x1000=${(live_peak * 1000.0).to_i64()}")
             }
         }
     }
@@ -549,10 +462,10 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
         step_appearance_preview(mut app.history, app.companion.host_handle(), dt_s, app.settings.live_preview, app.hud.live_words_max_width, pane_content_w(app.history.width), st.preview_scope)
     }
     // Live inputs that change without user action: grants, model readiness, the mic meter.
-    app.settings.mic_level = hex_dsp.f32_max(live_peak, app.settings.mic_level * 0.82)
-    let bars = mic_bars(app.settings.mic_level)
-    if app.history.tab is .General && !app.history.onboarding.active && bars != app.settings.mic_bars_drawn {
-        app.settings.mic_bars_drawn = bars
+    app.settings.host.mic_level = hex_dsp.f32_max(live_peak, app.settings.host.mic_level * 0.82)
+    let bars = mic_bars(app.settings.host.mic_level)
+    if app.history.tab is .General && !app.history.onboarding.active && bars != app.settings.host.mic_bars_drawn {
+        app.settings.host.mic_bars_drawn = bars
         app.history.dirty = true
     }
     if idle && refresh_perms(mut app.settings, now_ns) { app.history.dirty = true }
@@ -568,16 +481,16 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
         }
         if std.os.windows() {
             let op = companion_uses_opaque_sidebar(true, host_system_has_backdrop())
-            if op != app.history.opaque_sidebar {
-                app.history.opaque_sidebar = op
+            if op != app.history.env.opaque_sidebar {
+                app.history.env.opaque_sidebar = op
                 app.history.dirty = true
             }
         }
     }
     let cur_asr = app.models.active_handle
     let ms = host_asr_ready_state(cur_asr)
-    if ms != app.settings.last_model_state {
-        app.settings.last_model_state = ms
+    if ms != app.settings.host.last_model_state {
+        app.settings.host.last_model_state = ms
         app.menu.last_refresh_ns = 0
         app.history.dirty = true
     }
@@ -585,9 +498,9 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
     let _ = app.history.tick_blink(now_ns)
     st.anim_live = app.history.step_anim(dt_s, fsnap)
     let epoch_now = host_epoch_ms()
-    if app.history.copied_id >= 0 && epoch_now >= app.history.copied_until_ms {
-        app.history.copied_id = -1
-        app.history.copied_until_ms = 0
+    if app.history.list.copied_id is .Some && epoch_now >= app.history.list.copied_until_ms {
+        app.history.list.copied_id = .None
+        app.history.list.copied_until_ms = 0
         if app.history.status_note == "Copied to clipboard" { app.history.status_note = "" }
         app.history.dirty = true
     }
@@ -595,7 +508,7 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
         meeting_expire_copied_note(mut app.history, now_ns)
     }
     let wanted = app.history.dirty || ((live_scope || st.anim_live) && now_ns >= st.last_hist_paint_ns + 8_000_000)
-    if wanted && std.os.linux() && !st.settings_pace.is_due(app.history.window_active, now_ns) {
+    if wanted && std.os.linux() && !st.settings_pace.is_due(app.history.env.window_active, now_ns) {
         // Drawn when its turn comes, even if the animation is over by then.
         app.history.dirty = true
     } else if wanted {
@@ -610,130 +523,5 @@ priv fn live_step_companion(mut app: LiveRuntime, mut st: LiveLoopState, idle: b
         // A Linux desktop can turn a frame down. Without another try, an animation would stop halfway.
         st.hist_refused = if std.os.linux() && shown_us == 0 { st.hist_refused + 1 } else { 0 }
         app.history.dirty = st.hist_refused > 0 && st.hist_refused <= HIST_REFUSED_MAX
-    }
-}
-
-@budget(max_heap_allocs: 0)
-priv fn meeting_min_deadline(best: Option<u64>, cand: u64) -> Option<u64> {
-    if cand == 0 {
-        return best
-    }
-    match best {
-        .Some(cur) => .Some(if cand < cur { cand } else { cur })
-        .None => .Some(cand)
-    }
-}
-
-/// Earliest pending monotonic deadline (`ns`) across meeting copy feedback, call-ended
-/// countdown, offer timeout, and saved toast; `.None` when all meeting timers are idle.
-@budget(max_heap_allocs: 0)
-priv fn meeting_next_deadline_ns(rt: LiveMeetingRuntime, ui_st: MeetingUiState) -> Option<u64> {
-    let best: Option<u64> = .None
-    best = meeting_min_deadline(best, ui_st.copied_meeting_until_ns)
-    best = meeting_min_deadline(best, rt.call_ended_deadline_ns)
-    if !rt.offer_more_open { best = meeting_min_deadline(best, rt.offer_expires_ns) }
-    best = meeting_min_deadline(best, rt.saved_toast_until_ns)
-    best = meeting_min_deadline(best, meeting_capsule_next_deadline_ns(rt))
-    best
-}
-
-priv fn meeting_expire_copied_note(mut st: HistoryUiState, now_ns: u64) {
-    if !st.meetings.expire_copied(now_ns) {
-        return
-    }
-    if st.status_note == "Copied Markdown" || st.status_note == "Copied agent prompt" {
-        st.status_note = ""
-    }
-    st.dirty = true
-}
-
-priv fn meeting_clear_offer(mut rt: LiveMeetingRuntime) {
-    rt.active_offer = .None
-    rt.offer_expires_ns = 0
-    rt.offer_more_open = false
-}
-
-priv fn meeting_set_offer(mut rt: LiveMeetingRuntime, candidate: MeetingCandidate, now_ns: u64) {
-    rt.active_offer = .Some(candidate.clone())
-    rt.offer_expires_ns = meeting_sat_add_u64(now_ns, MEETING_OFFER_TIMEOUT_NS)
-    rt.offer_more_open = false
-}
-
-priv fn meeting_expire_offer(mut rt: LiveMeetingRuntime, now_ms: u64, now_ns: u64) -> bool {
-    if rt.active_offer is .None {
-        rt.offer_expires_ns = 0
-        return false
-    }
-    if rt.offer_more_open || rt.offer_expires_ns == 0 || now_ns < rt.offer_expires_ns {
-        return false
-    }
-    rt.detector.dismiss_offer(now_ms)
-    meeting_clear_offer(mut rt)
-    true
-}
-
-priv fn meeting_clear_call_ended(mut rt: LiveMeetingRuntime) {
-    rt.call_ended_active = false
-    rt.call_ended_deadline_ns = 0
-    rt.call_ended_app = ""
-}
-
-priv fn meeting_reset_call_state(mut rt: LiveMeetingRuntime) {
-    meeting_clear_call_ended(mut rt)
-    rt.sys_level = 0.0f32
-    rt.system_pcm.clear()
-}
-
-priv fn meeting_on_call_ended(mut rt: LiveMeetingRuntime, app_label: str, auto_stop_at_ms: Option<u64>, now_ms: u64, now_ns: u64) {
-    if !(rt.menu_state is .Recording) {
-        return
-    }
-    rt.call_ended_active = true
-    rt.call_ended_app = app_label.clone()
-    rt.call_ended_deadline_ns = match auto_stop_at_ms {
-        .Some(stop_ms) => {
-            let rem_ms = if stop_ms > now_ms { stop_ms - now_ms } else { 0u64 }
-            let delta_ns = if rem_ms > std.u64.MAX / NS_PER_MS { std.u64.MAX } else { rem_ms * NS_PER_MS }
-            let due = meeting_sat_add_u64(now_ns, delta_ns)
-            if due == 0 { 1u64 } else { due }
-        }
-        .None => if rt.settings.stop_when_call_ends { meeting_sat_add_u64(now_ns, MEETING_AUTO_STOP_GRACE_NS) } else { 0u64 }
-    }
-}
-
-priv fn meeting_call_ended_due(mut rt: LiveMeetingRuntime, now_ns: u64) -> bool {
-    if !(rt.menu_state is .Recording) || rt.call_ended_deadline_ns == 0 || now_ns < rt.call_ended_deadline_ns {
-        return false
-    }
-    rt.call_ended_deadline_ns = 0
-    if !rt.settings.stop_when_call_ends {
-        return false
-    }
-    meeting_clear_call_ended(mut rt)
-    true
-}
-
-@budget(max_heap_allocs: 0)
-priv fn meeting_countdown_sec(deadline_ns: u64, now_ns: u64) -> u64 {
-    if deadline_ns <= now_ns {
-        0u64
-    } else {
-        (deadline_ns - now_ns - 1u64) / 1_000_000_000u64 + 1u64
-    }
-}
-
-@budget(max_heap_allocs: 0)
-priv fn meeting_capsule_level(mute: MeetingMute, mic_level: f32, sys_level: f32) -> f32 {
-    if mute.paused {
-        return 0.0f32
-    }
-    let mic = if mute.mic_muted { 0.0f32 } else { mic_level }
-    hex_dsp.f32_max(mic, sys_level)
-}
-
-priv fn meeting_extend_saved_toast(mut rt: LiveMeetingRuntime, now_ns: u64) {
-    let min_until = meeting_sat_add_u64(now_ns, MEETING_COPIED_FEEDBACK_NS)
-    if rt.saved_toast_until_ns < min_until {
-        rt.saved_toast_until_ns = min_until
     }
 }

@@ -2,7 +2,7 @@
 namespace hex
 
 test "a canceled dictation leaves nothing behind" {
-    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         for finalizing in [false, true] {
             let tmp = std.r#test.TempDir.with_prefix("bh-cancel-")?
             defer std.r#test.TempDir.close_quiet(move tmp)
@@ -10,28 +10,28 @@ test "a canceled dictation leaves nothing behind" {
             defer { bsqlite.Database.close(move db) }
             let app = new_test_app(mut db, tmp.path())
             app.settings.save_audio_enabled = true
-            app.settings.recordings_dir = "${tmp.path()}/recordings"
+            app.settings.paths.recordings_dir = "${tmp.path()}/recordings"
             app.audio.captured_16k = Vec.filled(16_000, 0.1f32)
             let _ = app.machine.step(.AudioLevel { peak: 0.3, rms: 0.12, speech: true, quiet: false, sample_count: 6_400, t_ns: 200 * NS_PER_MS })
             if finalizing {
-                let _ = app.machine.step(.StopRequested { t_ns: 300 * NS_PER_MS })
+                let _ = app.machine.step(.StopRequested { t_ns: 300 * NS_PER_MS, target: .SampleNow })
                 let _ = app.machine.step(.Tick { t_ns: 600 * NS_PER_MS })
-                assert app.machine.phase == .Finalizing
-                app.hud.last_raw_asr = "words that were heard"
+                assert app.machine.phase() == .Finalizing
+                app.hud.telemetry.last_raw_asr = "words that were heard"
             }
             live_step_events(mut app, [Event.CancelRequested { t_ns: 700 * NS_PER_MS }], .Authorized, 700 * NS_PER_MS, mut db)
             // The speech model may still answer after that.
             live_step_events(mut app, [Event.OfflineFinished { gen: 1, text: "words that were heard", ok: true, t_ns: 800 * NS_PER_MS }], .Authorized, 800 * NS_PER_MS, mut db)
-            assert app.machine.phase == .Idle && app.pending_paste is .None && app.hud.last_raw_asr == ""
+            assert app.machine.phase() == .Idle && !app.paste.has_pending_paste() && app.hud.telemetry.last_raw_asr == ""
             let (rows, _) = history_stats(mut db)?
             assert rows == 0
-            assert !(std.sys.Fs.exists(app.settings.recordings_dir) ?? false)
+            assert !(std.sys.Fs.exists(app.settings.paths.recordings_dir) ?? false)
         }
     }
 }
 
 test "finished text is pasted, pasted with a copy, or only copied" {
-    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
+    provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-paste-mode-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         for (mode, pastes, restored) in [(PasteMode.Paste, 1u64, true), (PasteMode.PasteAndCopy, 1u64, false), (PasteMode.CopyOnly, 0u64, false)] {
@@ -44,13 +44,21 @@ test "finished text is pasted, pasted with a copy, or only copied" {
             assert ctl_set_setting(mut app, "paste_mode", mode.slug(), false, 0, mut db, mut reload) == "ok paste_mode=${mode.slug()}\n"
             assert ctl_get_setting(app, "paste_mode", mut db) == "${mode.slug()}\n"
 
-            let pb = pb_memory("what was copied before")
-            let cw = FixWatch.new()
+            let clip = new_mem_clipboard("what was copied before")
+            defer release_mem_clipboard(move clip)
+            mem_clip_set_frontmost(clip, "com.test")
             let evs: Vec<Event> = []
-            execute_paste_now(mut app, "new words", 900 * NS_PER_MS, 800 * NS_PER_MS, "com.test", "", mut evs, mut pb)
-            assert evs.len() == 0 && pb.mem.pastes.len() == pastes && pb.mem.content == "new words"
-            live_step_post_paste_with(mut app, mut cw, 2_000 * NS_PER_MS, mut db, mut pb)
-            assert pb.mem.content == (if restored { "what was copied before" } else { "new words" })
+            let ctx = PasteContext { app_modes_enabled: false, paste_mode: app.settings.paste_mode, target_app_name: "", paste_prepare_us: 0 }
+            provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+                if app.paste.submit_dictation(1, "new words", .Verified { app_bundle: "com.test" }, "", 800 * NS_PER_MS, app.paste_picker, ctx, 900 * NS_PER_MS) is .Some(outcome) {
+                    handle_paste_outcome(mut app, move outcome, 900 * NS_PER_MS, mut evs)
+                }
+                let s1 = mem_clip_snap(clip)
+                assert evs.len() == 0 && s1.pastes.len() == pastes && s1.content == "new words"
+                live_step_post_paste_io(mut app, 2_000 * NS_PER_MS, mut db)
+                let s2 = mem_clip_snap(clip)
+                assert s2.content == (if restored { "what was copied before" } else { "new words" })
+            }
         }
         assert validate_setting_kv("paste_mode", "maybe") is .Err
     }

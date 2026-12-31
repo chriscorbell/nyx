@@ -1,0 +1,540 @@
+/// Regression tests for `AsrBroker`, `AppActivity` admission/quiescence policies, sealed
+/// `DictationMachine` transitions, practice isolation, meeting-transcribing quit deferral,
+/// and delivery-failure non-interference.
+namespace hex
+
+test "AsrBroker enforces monotonic tickets, preemption, model epochs, and explicit unknown wire kinds" {
+    let b = AsrBroker.new()
+    assert b.model_epoch() == 1
+    assert !b.has_dictation() && !b.has_history() && !b.has_meeting()
+
+    let .Some(mt1) = b.begin_meeting(100) else {
+        assert false
+        return
+    }
+    assert mt1 == 1 && b.has_meeting()
+    assert b.route(mt1) == .Some(.Meeting { chunk_seq: 100 })
+    // Second concurrent meeting lease refused while first is active.
+    assert b.begin_meeting(200) is .None
+
+    // Dictation preempts active meeting lease and gets a strictly higher monotonic ticket.
+    let (dt1, pre1) = b.begin_dictation(1)
+    assert dt1 == 2 && pre1.meeting_ticket == .Some(mt1) && pre1.history_ticket is .None
+    assert b.route(mt1) is .None
+    assert b.route(dt1) == .Some(.Dictation { take_id: 1 })
+    // History and meetings cannot acquire leases while dictation is active.
+    assert b.begin_history(42) is .None
+    assert b.begin_meeting(300) is .None
+
+    assert b.release_dictation(1) == .Some(dt1)
+    assert b.route(dt1) is .None
+
+    let .Some(ht1) = b.begin_history(42) else {
+        assert false
+        return
+    }
+    assert ht1 == 3 && b.route(ht1) == .Some(.History { row_id: 42 })
+    // Dictation preempts active history lease.
+    let (dt2, pre2) = b.begin_dictation(2)
+    assert dt2 == 4 && pre2.history_ticket == .Some(ht1)
+    assert b.route(ht1) is .None && b.route(dt2) == .Some(.Dictation { take_id: 2 })
+
+    // Model epoch change invalidates all active leases cleanly.
+    b.on_model_changed()
+    assert b.model_epoch() == 2
+    assert b.route(dt2) is .None && !b.has_dictation()
+
+    // Wire decoding covers every known ASR_RES_* kind and never coerces unknown tags to OfflineError.
+    assert HostAsrKind.from_wire(1u64) == .StreamPartial
+    assert HostAsrKind.from_wire(2u64) == .StreamFinal
+    assert HostAsrKind.from_wire(3u64) == .OfflineFinal
+    assert HostAsrKind.from_wire(4u64) == .StreamError
+    assert HostAsrKind.from_wire(5u64) == .OfflineError
+    assert HostAsrKind.from_wire(6u64) == .ModelReady
+    assert HostAsrKind.from_wire(7u64) == .ModelError
+    assert HostAsrKind.from_wire(0u64) == .Unknown { raw: 0u64 }
+    assert HostAsrKind.from_wire(99u64) == .Unknown { raw: 99u64 }
+}
+
+test "AppActivity centralizes quit, update, model promotion, rest, summary pause, and admission policies" {
+    let idle = AppActivity {}
+    assert idle.can_start_dictation() && idle.can_start_retranscribe()
+    assert !idle.blocks_quit() && !idle.blocks_installer_quit()
+    assert idle.can_apply_update() && idle.can_promote_model() && idle.can_rest_model()
+    assert idle.can_run_meeting_asr() && !idle.should_pause_summary()
+    assert idle.allows_idle_housekeeping(false) && !idle.allows_idle_housekeeping(true)
+
+    // Meeting transcription blocks quit, installer quit, update apply, and model rest.
+    let mtg_tx = AppActivity { meeting_transcribing: true }
+    assert mtg_tx.blocks_quit() && mtg_tx.blocks_installer_quit()
+    assert !mtg_tx.can_apply_update() && !mtg_tx.can_rest_model()
+    assert mtg_tx.can_promote_model() // allowed when no meeting chunk is currently in-flight
+
+    let mtg_flight = AppActivity { meeting_transcribing: true, meeting_asr_in_flight: true }
+    assert !mtg_flight.can_promote_model() && mtg_flight.blocks_quit()
+
+    // Pending polish or cleanup blocks quit, update apply, and pauses meeting summaries.
+    let pol = AppActivity { pending_polish: true }
+    assert pol.blocks_quit() && !pol.can_apply_update() && pol.should_pause_summary()
+
+    // Deferred quit refuses new dictation and retranscribe from every entry point.
+    let shutting = AppActivity { quit_requested: true }
+    assert shutting.is_shutting_down() && !shutting.can_start_dictation() && !shutting.can_start_retranscribe()
+
+    // Pending audio archive write blocks quit and update apply.
+    let arch = AppActivity { archive_writes_pending: true }
+    assert arch.blocks_quit() && !arch.can_apply_update()
+}
+
+test "quitting while a meeting is transcribing defers exit until chunks finish and publish Complete" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-mtg-quit-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        app.machine = DictationMachine.new(DictationConfig { stream_mode: .Off })
+
+        let mdir = "${tmp.path()}/meetings/m-quit"
+        std.sys.Fs.make_dir_all(mdir)?
+        let manifest = MeetingManifest { id: "m-quit", title: "Standup", created_at_ms: 1000, status: .Transcribing }
+        assert write_meeting_manifest(mdir, manifest) is .Ok
+        app.meetings.active_dir = mdir.clone()
+        app.meetings.active_manifest = .Some(manifest)
+        app.meetings.menu_state = .Transcribing { id: .Some("m-quit") }
+        let samples = synth_speech_wave(16_000, 0.25, 320.0, 1.0)
+        app.meetings.pending_chunks.push(PendingMeetingChunk {
+            source: .Microphone,
+            start_ms: 0,
+            end_ms: 1_000,
+            overlapped: false,
+            samples,
+        })
+        let .Some(ticket) = app.asr_broker.begin_meeting(0) else {
+            assert false
+            return
+        }
+        app.meetings.in_flight = .Some(ticket)
+
+        // Quit is deferred while meeting transcription is in progress; chunks stay intact.
+        let events: Vec<Event> = []
+        assert eval_live_ctl_raw(mut app, "quit", 0, 100 * NS_PER_MS, mut db, mut events) == .Some("ok quitting-after-idle\n")
+        assert app.running && app.quit_requested
+        assert step_live_deferred_quit(mut app).meeting_transcribing
+        assert app.running
+
+        // Physical hotkey StartRequested arriving during deferred quit is refused.
+        live_step_events(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: 110 * NS_PER_MS }], .Authorized, 110 * NS_PER_MS, mut db)
+        assert app.machine.phase() == .Idle && app.running
+
+        // Deliver the final meeting chunk through drain_asr_events_io -> publishes Complete and exits cleanly.
+        let poller = new_mem_asr([HostAsrEvent { job_id: ticket, kind: .OfflineFinal, elapsed_us: 5_000, ready_to_poll_us: 10, text: "Ship the release tomorrow." }])
+        defer release_mem_asr(move poller)
+        let asr_evs: Vec<Event> = []
+        provide { MemAsrPollIo(poller.share()), LiveAsrSubmitIo, LivePasteIo } {
+            drain_asr_events_io(mut app, 200 * NS_PER_MS, mut asr_evs, mut db)
+        }
+        assert app.meetings.menu_state is .Idle
+        let .Ok(done_m) = read_meeting_manifest(mdir) else {
+            assert false
+            return
+        }
+        assert done_m.status is .Complete
+        assert !step_live_deferred_quit(mut app).blocks_quit()
+        assert !app.running
+    }
+}
+
+test "practice dictation stays isolated when onboarding closes mid-Recording, mid-ReleaseTail, or mid-Finalizing" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        for stage in [0u64, 1u64, 2u64] {
+            let tmp = std.r#test.TempDir.with_prefix("bh-prac-iso-")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let db = history_open_memory()?
+            defer { bsqlite.Database.close(move db) }
+            let app = guide_app(mut db)
+            app.audio.handle = 1
+            app.machine = DictationMachine.new(DictationConfig { stream_mode: .Off })
+            app.settings.save_audio_enabled = true
+            app.settings.paths.recordings_dir = "${tmp.path()}/recordings"
+            onboarding_save_step(mut db, .TryIt)
+            start_live_onboarding_in_window(mut app, false, mut db)
+            assert onboarding_should_capture_paste(app)
+
+            let clip = new_mem_clipboard("keep-clipboard")
+            defer release_mem_clipboard(move clip)
+            provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+                live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.victim.app", t_ns: 10 * NS_PER_MS }], .Authorized, 10 * NS_PER_MS, mut db)
+                assert app.machine.is_practice() && app.machine.phase() == .Recording
+                let take = app.machine.take_id()
+                live_step_events_io(mut app, [Event.AudioLevel { peak: 0.3, rms: 0.12, speech: true, quiet: false, sample_count: 6_400, t_ns: 100 * NS_PER_MS }], .Authorized, 100 * NS_PER_MS, mut db)
+
+                if stage >= 1 {
+                    live_step_events_io(mut app, [Event.StopRequested { t_ns: 200 * NS_PER_MS, target: .SampleNow }], .Authorized, 200 * NS_PER_MS, mut db)
+                    assert app.machine.phase() == .ReleaseTail
+                }
+                if stage >= 2 {
+                    let fin_cmds = app.machine.step(.Tick { t_ns: 500 * NS_PER_MS })
+                    for c in fin_cmds { onboarding_observe_live_command(mut app, c) }
+                    assert app.machine.phase() == .Finalizing
+                }
+
+                // Close the onboarding window mid-take.
+                let close_evs: Vec<Event> = []
+                apply_history_action(mut app, .Close, 550 * NS_PER_MS, mut db, mut close_evs)
+                live_step_events_io(mut app, move close_evs, .Authorized, 550 * NS_PER_MS, mut db)
+                assert !app.history_open && app.machine.phase() == .Idle
+
+                // Late ASR result for the practice take cannot escape to clipboard, history, continuation, or Paste Last.
+                live_step_events_io(mut app, [Event.OfflineFinished { gen: take, text: "secret practice words", ok: true, t_ns: 600 * NS_PER_MS }], .Authorized, 600 * NS_PER_MS, mut db)
+                let snap = mem_clip_snap(clip)
+                assert snap.pastes.len() == 0 && snap.content == "keep-clipboard"
+                assert !app.paste.has_pending_paste() && app.machine.last_pasted() == ""
+                let (rows, _) = history_stats(mut db)?
+                assert rows == 0
+                assert !(std.sys.Fs.exists(app.settings.paths.recordings_dir) ?? false)
+            }
+        }
+    }
+}
+
+test "practice completion delivers to guide without polluting last_pasted, continuation, clipboard, or history" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = guide_app(mut db)
+        app.audio.handle = 1
+        app.machine = DictationMachine.new(DictationConfig { stream_mode: .Off, release_tail_ms: 0 })
+        onboarding_save_step(mut db, .TryIt)
+        start_live_onboarding_in_window(mut app, false, mut db)
+        for _ in 0..240u64 { let _ = app.history.onboarding.step_stage(1.0 / 60.0, app.settings.download, 0.0) }
+
+        let clip = new_mem_clipboard("untouched-clip")
+        defer release_mem_clipboard(move clip)
+        provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.other", t_ns: 10 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.12, speech: true, quiet: false, sample_count: 6_400, t_ns: 100 * NS_PER_MS },
+            ], .Authorized, 100 * NS_PER_MS, mut db)
+            let stop_cmds = app.machine.step(.StopRequested { t_ns: 200 * NS_PER_MS, target: .SampleNow })
+            for c in stop_cmds { onboarding_observe_live_command(mut app, c) }
+            assert app.machine.phase() == .Finalizing && app.machine.is_practice()
+            let take = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take, text: "oat milk please", ok: true, t_ns: 250 * NS_PER_MS }], .Authorized, 250 * NS_PER_MS, mut db)
+
+            let snap = mem_clip_snap(clip)
+            assert app.history.onboarding.practice is .Heard
+            assert snap.pastes.len() == 0 && snap.content == "untouched-clip"
+            assert app.machine.last_pasted() == "" && app.machine.continuation.last_text == ""
+            let (rows, _) = history_stats(mut db)?
+            assert rows == 0
+        }
+    }
+}
+
+test "delayed paste failure never cancels a newer active dictation" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-paste-fail-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        assert app.machine.phase() == .Recording && app.machine.take_id() == 1
+
+        // Queue a delayed paste from an earlier take and fail it while take 1 is actively recording.
+        let _ = app.paste.enqueue_dictation(0, "old dictation", .Verified { app_bundle: "com.old" }, "", 50 * NS_PER_MS, 100 * NS_PER_MS)
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        mem_clip_set_ax(clip, false)
+        provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+            live_step_post_paste_io(mut app, 200 * NS_PER_MS, mut db)
+        }
+        // Take 1 MUST remain actively recording!
+        assert app.machine.phase() == .Recording && app.machine.take_id() == 1
+    }
+}
+
+test "P0.1: vocabulary authority preserves preexisting DB rules when Settings was never opened" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let seed: Vec<Replacement> = [
+            Replacement { find: "alpha", replace: "AlphaCo", whole_word: true },
+            Replacement { find: "beta", replace: "BetaLabs", whole_word: true },
+            Replacement { find: "gamma", replace: "GammaSys", whole_word: true },
+        ]
+        history_save_replacements(mut db, seed.view_of())?
+
+        // Launch with Settings closed: app.history.vocab.rules starts empty, while app.vocab holds all 3 rules.
+        let app = guide_app(mut db)
+        app.history_open = false
+        assert app.history.vocab.rules.len() == 0
+        assert app.vocab.rules_view().len() == 3
+        assert app.machine.replacements_view().len() == 3
+
+        // Accepting a floating suggestion must append without wiping the 3 preexisting rules.
+        assert remember_fix(mut app, WordFix { wrong: "Keelan", right: "Kaelen" }, mut db)
+        let persisted = history_load_replacements_checked(mut db)
+        assert persisted is .Ok(rows) && rows.len() == 4
+        assert app.vocab.rules_view().len() == 4
+        assert app.machine.replacements_view().len() == 4
+        assert app.history.vocab.rules.len() == 4
+
+        // DB read failure must NOT look like an empty rule list or allow destructive overwrites.
+        let bad_db = history_open_memory()?
+        defer { bsqlite.Database.close(move bad_db) }
+        let _ = bad_db.exec("DROP TABLE settings")?
+        let broken = VocabularyStore.load(mut bad_db)
+        assert !broken.is_ready() && broken.error_message() is .Some
+        app.vocab = move broken
+        assert vocab_remember_rule(mut app, "foo", "Foo", mut bad_db) is .Err
+    }
+}
+
+test "P0.3: picker focus timeout copies safely instead of pasting into wrong foreground app" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-picker-focus-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        assert app.machine.phase() == .Recording && app.machine.take_id() == 1
+
+        let t0 = 1_000 * NS_PER_MS
+        let _ = app.paste.enqueue_picker("secret note", .Verified { app_bundle: "com.notes.App" }, t0, PPA_FOCUS_SETTLE_NS, PPA_FOCUS_TIMEOUT_NS)
+        let clip = new_mem_clipboard("before")
+        defer release_mem_clipboard(move clip)
+        mem_clip_set_frontmost(clip, "com.wrong.Browser")
+        provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+            // After settle but before timeout, still waiting for target focus.
+            live_step_post_paste_io(mut app, t0 + PPA_FOCUS_SETTLE_NS + 10 * NS_PER_MS, mut db)
+            let s1 = mem_clip_snap(clip)
+            assert app.paste.has_pending_paste() && s1.pastes.len() == 0 && s1.content == "before"
+
+            // Past focus timeout with wrong app still frontmost: refuse wrong-app paste, copy safely, keep active take alive.
+            live_step_post_paste_io(mut app, t0 + PPA_FOCUS_TIMEOUT_NS, mut db)
+            let s2 = mem_clip_snap(clip)
+            assert !app.paste.has_pending_paste() && s2.pastes.len() == 0
+            assert s2.content == "secret note"
+            assert app.machine.phase() == .Recording && app.machine.take_id() == 1
+
+            // CancelRequested clears any queued picker paste too.
+            let _ = app.paste.enqueue_picker("canceled item", .Verified { app_bundle: "com.notes.App" }, t0 + 500 * NS_PER_MS, PPA_FOCUS_SETTLE_NS, PPA_FOCUS_TIMEOUT_NS)
+            assert app.paste.has_pending_paste()
+            live_step_events_io(mut app, [Event.CancelRequested { t_ns: t0 + 510 * NS_PER_MS }], .Authorized, t0 + 510 * NS_PER_MS, mut db)
+            assert !app.paste.has_pending_paste()
+        }
+    }
+}
+
+test "P0.3: PasteCoordinator returns final mode-formatted text only on Sent, never on CopyOnly or Failed" {
+    let clip = new_mem_clipboard("orig")
+    defer release_mem_clipboard(move clip)
+    mem_clip_set_frontmost(clip, "com.ide.App")
+    provide { std.sys.Stdio.Null, MemPasteIo(clip.share()) } {
+        let picker = LivePastePickerRuntime {
+            modes: [DictationMode {
+                id: "m1",
+                name: "Code",
+                apps: ["com.ide.App"],
+                style: .Casual,
+                replacements: [Replacement { find: "alpha", replace: "AlphaPro", whole_word: true }],
+            }],
+            custom_modes: true,
+        }
+        let pc = PasteCoordinator.new()
+        let ctx_send = PasteContext { app_modes_enabled: true, paste_mode: .Paste, target_app_name: "IDE", paste_prepare_us: 0 }
+        let out_send = pc.submit_dictation(1, "Use alpha now.", .Verified { app_bundle: "com.ide.App" }, "", 50 * NS_PER_MS, picker, ctx_send, 100 * NS_PER_MS)
+        assert out_send is .Some(.Sent { final_text, .. }) && final_text.contains("AlphaPro")
+
+        let pc2 = PasteCoordinator.new()
+        let ctx_copy = PasteContext { app_modes_enabled: true, paste_mode: .CopyOnly, target_app_name: "IDE", paste_prepare_us: 0 }
+        let out_copy = pc2.submit_dictation(2, "Use alpha now.", .Verified { app_bundle: "com.ide.App" }, "", 50 * NS_PER_MS, picker, ctx_copy, 100 * NS_PER_MS)
+        assert out_copy is .Some(.Copied { .. })
+
+        let pc3 = PasteCoordinator.new()
+        mem_clip_set_ax(clip, false)
+        let out_fail = pc3.submit_dictation(3, "Use alpha now.", .Verified { app_bundle: "com.ide.App" }, "", 50 * NS_PER_MS, picker, ctx_send, 100 * NS_PER_MS)
+        assert out_fail is .Some(.Failed { .. })
+    }
+}
+
+priv struct FakeArchiveBox {
+    fail_writes: bool
+    done: Vec<hex_host.ArchiveDone> = []
+}
+
+priv layer DelayedArchiveOk: hex_host.ArchiveHost needs { std.sys.Fs } {
+    fn open() -> u64 {
+        match std.hot.try_box_new_shared<FakeArchiveBox>(FakeArchiveBox { fail_writes: false }) {
+            .Ok(id) => id
+            .Err(_) => 0
+        }
+    }
+    fn submit(worker: u64, archive_id: u64, row_id: i64, recordings_dir: str, temp_path: str, final_path: str, cleanup_ms: i64, sample_rate: u32, pcm: [f32]) -> bool {
+        if worker == 0 || pcm.len() == 0 { return false }
+        let wav = wav_encode_pcm16(pcm, sample_rate)
+        let bytes = wav.len().to_i64()
+        let ok: bool = try {
+            std.sys.Fs.make_dir_all(recordings_dir)?
+            std.sys.Fs.write_atomic(temp_path, wav.view_of())?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        std.hot.try_with_box_mut<FakeArchiveBox, bool>(worker) { mut b =>
+            b.done.push(hex_host.ArchiveDone { archive_id, row_id, temp_path: temp_path.clone(), final_path: final_path.clone(), bytes: if ok { bytes } else { 0 }, cleanup_ms, ok })
+            true
+        } ?? false
+    }
+    fn poll(worker: u64) -> Option<hex_host.ArchiveDone> {
+        std.hot.try_with_box_mut<FakeArchiveBox, Option<hex_host.ArchiveDone>>(worker) { mut b =>
+            try b.done.remove(0)
+        } ?? .None
+    }
+    fn close(worker: u64) {
+        let _ = std.hot.try_box_into_inner<FakeArchiveBox>(worker)
+    }
+}
+
+priv layer DelayedArchiveFail: hex_host.ArchiveHost {
+    fn open() -> u64 {
+        match std.hot.try_box_new_shared<FakeArchiveBox>(FakeArchiveBox { fail_writes: true }) {
+            .Ok(id) => id
+            .Err(_) => 0
+        }
+    }
+    fn submit(worker: u64, archive_id: u64, row_id: i64, _recordings_dir: str, temp_path: str, final_path: str, cleanup_ms: i64, _sample_rate: u32, pcm: [f32]) -> bool {
+        if worker == 0 || pcm.len() == 0 { return false }
+        std.hot.try_with_box_mut<FakeArchiveBox, bool>(worker) { mut b =>
+            b.done.push(hex_host.ArchiveDone { archive_id, row_id, temp_path: temp_path.clone(), final_path: final_path.clone(), bytes: 0, cleanup_ms, ok: false })
+            true
+        } ?? false
+    }
+    fn poll(worker: u64) -> Option<hex_host.ArchiveDone> {
+        std.hot.try_with_box_mut<FakeArchiveBox, Option<hex_host.ArchiveDone>>(worker) { mut b =>
+            try b.done.remove(0)
+        } ?? .None
+    }
+    fn close(worker: u64) {
+        let _ = std.hot.try_box_into_inner<FakeArchiveBox>(worker)
+    }
+}
+
+test "P0.4: in-flight archive write cancelled by delete or clear leaves zero orphan WAVs and blocks quit until settled" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, DelayedArchiveOk, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-arch-del-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let rec_dir = "${tmp.path()}/recordings"
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = guide_app(mut db)
+        defer { app.archive.close() }
+        app.settings.paths.recordings_dir = rec_dir.clone()
+
+        let id1 = history_record(mut db, HistoryInsert { created_ms: 1000, raw_text: "one", final_text: "One.", app_bundle: "com.test", model_name: "m", duration_ms: 500, asr_ms: 10, cleanup_ms: 2 })?
+        let pcm = Vec.filled(1_600, 0.2f32)
+        assert app.archive.submit(rec_dir, id1, pcm.view_of(), 16_000, 2)
+        assert app.archive.has_pending()
+        // Before completion arrives: DB audio_path is empty, final WAV does not exist, and quit is deferred.
+        let rows_pre = history_recent(mut db, 5)?
+        assert rows_pre.len() == 1 && rows_pre[0].audio_path == ""
+        assert !(std.sys.Fs.exists("${rec_dir}/rec-${id1}.wav") ?? false)
+        assert !request_live_quit(mut app, []) && app.running && step_live_deferred_quit(mut app).blocks_quit()
+
+        // Delete row 1 while write is in-flight; late completion must unlink .tmp and NOT create rec-1.wav.
+        app.archive.note_row_deleted(id1)
+        assert history_remove_audio(mut db, id1, rec_dir)?
+        assert !app.archive.poll_completions(rec_dir, 1_000, mut db)
+        assert !app.archive.has_pending()
+        assert !(std.sys.Fs.exists("${rec_dir}/rec-${id1}.wav") ?? false)
+        let left = std.sys.Fs.list(rec_dir)?
+        assert left.len() == 0
+        assert !step_live_deferred_quit(mut app).blocks_quit() && !app.running
+
+        // ClearHistory while write is in-flight must also leave zero orphan WAVs.
+        let id2 = history_record(mut db, HistoryInsert { created_ms: 2000, raw_text: "two", final_text: "Two.", app_bundle: "com.test", model_name: "m", duration_ms: 500, asr_ms: 10, cleanup_ms: 2 })?
+        assert app.archive.submit(rec_dir, id2, pcm.view_of(), 16_000, 2)
+        app.archive.note_history_cleared()
+        let _ = history_clear_all_audio(mut db, rec_dir)?
+        assert !app.archive.poll_completions(rec_dir, 1_000, mut db)
+        assert (std.sys.Fs.list(rec_dir)?).len() == 0
+    }
+}
+
+test "P0.4: failed archive write never attaches dangling DB audio metadata" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, DelayedArchiveFail } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-arch-fail-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let rec_dir = "${tmp.path()}/recordings"
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let id = history_record(mut db, HistoryInsert { created_ms: 1000, raw_text: "fail", final_text: "Fail.", app_bundle: "com.test", model_name: "m", duration_ms: 500, asr_ms: 10, cleanup_ms: 2 })?
+        let arch = AudioArchiveCoordinator.new()
+        defer { arch.close() }
+        let pcm = Vec.filled(800, 0.1f32)
+        assert arch.submit(rec_dir, id, pcm.view_of(), 16_000, 2)
+        assert !arch.poll_completions(rec_dir, 1_000, mut db)
+        assert !arch.has_pending()
+        let rows = history_recent(mut db, 5)?
+        assert rows.len() == 1 && rows[0].audio_path == "" && rows[0].audio_bytes == 0
+    }
+}
+
+test "P0.4: real ArchiveLive encodes WAV off-thread, atomically promotes, and startup cleans stale temps" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Threads.Live, hex_host.WakeHost, hex_host.ArchiveLive, hex_host.AsrHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-arch-live-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let rec_dir = "${tmp.path()}/recordings"
+        std.sys.Fs.make_dir_all(rec_dir)?
+        // Seed a stale temp file from a simulated prior crash.
+        let stale = "${rec_dir}/.tmp-99-rec-99.wav"
+        std.sys.Fs.write_atomic(stale, [0u8, 1u8, 2u8])?
+        cleanup_stale_archive_temps(rec_dir)
+        assert !(std.sys.Fs.exists(stale) ?? false)
+
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let id = history_record(mut db, HistoryInsert { created_ms: 3000, raw_text: "live", final_text: "Live.", app_bundle: "com.test", model_name: "m", duration_ms: 500, asr_ms: 10, cleanup_ms: 5 })?
+        let arch = AudioArchiveCoordinator.new()
+        defer { arch.close() }
+        let pcm = Vec.filled(1_600, 0.25f32)
+        assert arch.submit(rec_dir, id, pcm.view_of(), 16_000, 5)
+        let promoted = false
+        for _ in 0..200u64 {
+            if arch.poll_completions(rec_dir, 2_000, mut db) {
+                promoted = true
+                break
+            }
+            host_sleep_ms(5)
+        }
+        assert promoted && !arch.has_pending()
+        let expected_path = "${rec_dir}/rec-${id}.wav"
+        assert std.sys.Fs.exists(expected_path) ?? false
+        let rows = history_recent(mut db, 5)?
+        assert rows.len() == 1 && rows[0].audio_path == expected_path && rows[0].audio_bytes == 3_244i64
+        let clip = history_load_audio_clip(expected_path)
+        assert clip is .Some(c) && c.sample_rate == 16_000 && c.samples.len() == 1_600
+    }
+}
+
+test "P0.7: disabling ask_words immediately revokes FixWatch, WordAsk, and suggestion, and visible WordAsk never busy-spins" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = guide_app(mut db)
+        app.settings.ask_words_enabled = true
+        let fix = WordFix { wrong: "Keelan", right: "Kaelen" }
+        app.fixes.start("Send it to Keelan today.", "com.chat.App", 1_000)
+        app.word_ask.now.ask(fix.clone(), 2_000)
+        app.history.general.suggestion = .Some(fix)
+
+        // While WordAsk is visible, FixWatch must emit NO deadline (preventing 0 ms busy-spin).
+        assert app.fixes.is_active() && app.word_ask.is_visible()
+        assert app.fixes.next_look_ns(!app.settings.ask_words_enabled || app.word_ask.is_visible()) is .None
+
+        // Toggling ask_words_enabled off immediately revokes FixWatch, WordAsk, and pending suggestion.
+        set_live_bool_setting(mut app, "ask_words_enabled", false, mut db)
+        assert !app.settings.ask_words_enabled
+        assert !app.fixes.is_active() && !app.word_ask.is_visible() && app.history.general.suggestion is .None
+        assert app.fixes.next_look_ns(!app.settings.ask_words_enabled || app.word_ask.is_visible()) is .None
+    }
+}

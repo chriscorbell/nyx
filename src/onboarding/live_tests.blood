@@ -19,16 +19,19 @@ priv fn guide_app(mut db: bsqlite.Database) -> LiveRuntime needs { hex_host.AsrH
     let home = "/nonexistent/guide"
     let flags = LiveStartupFlags { model_pinned: false, no_model: true, shader_pending: false, cleanup_available: false }
     let (_, ls, hs) = load_live_startup_settings(mut db, "", home, "${home}/history.sqlite", .None, .None, "", flags)
+    let vocab = VocabularyStore.load(mut db)
+    let machine = DictationMachine.new(DictationConfig.default())
+    machine.set_replacements(vocab.clone_rules())
     let app = LiveRuntime {
-        machine: DictationMachine.new(DictationConfig.default()),
+        machine: move machine,
+        vocab: move vocab,
         settings: move ls,
         models: WarmModelPool.new(0, "", .Auto, "auto"),
         cleanup: .None,
+        finishing: FinishingPipeline.new(),
         audio: AudioPipeline.new(),
-        chunks: ChunkDecodeQueue.new(),
-        pauses: LivePauseCapture.new(),
         media: MediaGuard.new(),
-        paste_gate: PasteGate.new(),
+        paste: PasteCoordinator.new(),
         panel: ui.Window.headless(.Dark),
         hud: move hs,
         companion: ui.Window.headless(.Dark),
@@ -59,14 +62,15 @@ test "guide: opened from Settings it borrows the window and gives it back" {
 
         // The window grows for the guide, then leaves at the size it came with.
         assert app.history.width == ONB_WINDOW_W && app.history.height == ONB_WINDOW_H
-        apply_onboarding_action(mut app, .ExitToSettings, mut db)
+        let onb_evs: Vec<Event> = []
+        apply_onboarding_action(mut app, .ExitToSettings, 0, mut db, mut onb_evs)
         assert !app.history.onboarding.active && app.history_open && app.history.tab == .General
         assert app.history.width == 900.0 && app.history.height == 700.0
         assert load_bool_setting(mut db, ONBOARDING_KEY_DONE, false)
 
         // Finished from its last page, it closes the window too.
         start_live_onboarding_in_window(mut app, true, mut db)
-        apply_onboarding_action(mut app, .Finish { open_settings: false }, mut db)
+        apply_onboarding_action(mut app, .Finish { open_settings: false }, 0, mut db, mut onb_evs)
         assert !app.history.onboarding.active && !app.history_open
     }
 }
@@ -101,7 +105,8 @@ test "guide: a practice dictation answers the conversation and is never pasted" 
         assert app.history.onboarding.practice is .Waiting
 
         // Tapping instead of holding is kept as the shortcut's own setting.
-        apply_onboarding_action(mut app, .UseTap, mut db)
+        let tap_evs: Vec<Event> = []
+        apply_onboarding_action(mut app, .UseTap, 0, mut db, mut tap_evs)
         assert app.settings.binding.mode == .Tap && load_text_setting(mut db, "hotkey") == .Some(app.settings.binding.slug())
 
         // A better score is written down as it happens, and the system's motion setting is followed.

@@ -141,12 +141,15 @@ test "polish engine: reads whole lines, ignores old answers, gives up after thre
     assert p.receive("{\"id\":1,\"text\":\"late\"}\n") is .None
     assert p.receive("nonsense\n{\"id\":2,\"text\":\"Four, five, six.\",\"ms\":9}\n") is .Some(said) && said.text == "Four, five, six."
 
-    // A wake is only worth it after a long pause.
-    p.outbox = ""
+    // A wake is only worth it after a long pause; canceling a job also drops any unsent outbox line.
+    let _ = p.take_outbox()
     p.wake(3_000)
-    assert p.outbox == ""
+    assert p.take_outbox() == ""
     p.wake(2_000 + POLISH_WAKE_AFTER_NS)
-    assert p.outbox.contains("\"id\":0")
+    assert p.take_outbox().contains("\"id\":0")
+    p.ask(9, false, known_words("cancel me now", [], []), "Cancel me now.", 4_000)
+    p.clear_job()
+    assert p.take_outbox() == ""
 
     for _ in 0..POLISH_MAX_FAILURES { p.ended(10) }
     assert p.state is .Failed && !p.may_run()
@@ -156,15 +159,17 @@ test "polish engine: reads whole lines, ignores old answers, gives up after thre
     assert !p.may_run()
 }
 
-/// The app with a dictation waiting for its text and a model that is ready.
+/// The app with a dictation finalizing via offline decode and a ready Polish engine.
 priv fn polish_app(mut db: bsqlite.Database) -> LiveRuntime needs { hex_host.AsrHost, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let app = guide_app(mut db)
     app.settings.model_label = "parakeet-unified-en-0.6b-Q8_0.gguf"
     app.polish.state = .Ready
-    app.machine.gen = 5
-    app.machine.phase = .Finalizing
-    app.machine.waiting_offline = true
-    app.machine.finalize_deadline_ns = 1
+    let cfg = DictationConfig { stream_mode: .Off, release_tail_ms: 0, offline_deadline_ms: 1 }
+    app.machine = DictationMachine.new(cfg)
+    let _ = app.machine.step(.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: 1 })
+    let _ = app.machine.step(.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 1_600, t_ns: 100 })
+    let _ = app.machine.step(.StopRequested { t_ns: 200, target: .SampleNow })
+    assert app.machine.phase() is .Finalizing && app.machine.is_waiting_offline()
     app
 }
 
@@ -189,12 +194,16 @@ test "polish live: pastes a good rewrite with its line breaks, and the simpler t
             let db = history_open_memory()?
             defer { bsqlite.Database.close(move db) }
             let app = polish_app(mut db)
+            let gen = app.machine.take_id()
             let events: Vec<Event> = []
-            live_finish_text(mut app, raw, simpler, 5, false, 1_000, mut events)
+            live_finish_text(mut app, raw, simpler, gen, false, 1_000, mut events)
             assert events.len() == 0 && polish_is_pending(app)
-            // The state machine waits as long as the rewrite may take.
+            // The state machine waits as long as the rewrite may take (via ExtendFinalizeDeadline event).
             polish_expire(mut app, 2_000, mut events)
-            assert polish_is_pending(app) && app.machine.finalize_deadline_ns > 1_200 * NS_PER_MS
+            assert polish_is_pending(app)
+            for ev in events { let _ = app.machine.step(ev) }
+            assert app.machine.finalize_deadline_ns() > 1_200 * NS_PER_MS
+            events = []
             polish_answer(mut app, PolishSaid { id: 1, text: answer.clone(), ms: 200 }, 3_000, mut events)
             assert !polish_is_pending(app) && events.len() == 1
             assert pasted_text(mut app, events) == want
@@ -213,8 +222,9 @@ test "polish live: a second answer is checked as well" {
             let db = history_open_memory()?
             defer { bsqlite.Database.close(move db) }
             let app = polish_app(mut db)
+            let gen = app.machine.take_id()
             let events: Vec<Event> = []
-            live_finish_text(mut app, "um we should meet on friday I think, but only if teresa can come", simpler, 5, false, 1_000, mut events)
+            live_finish_text(mut app, "um we should meet on friday I think, but only if teresa can come", simpler, gen, false, 1_000, mut events)
             polish_answer(mut app, PolishSaid { id: 1, text: answer.clone(), ms: 400, tries: 2 }, 3_000, mut events)
             assert pasted_text(mut app, events) == want
         }
@@ -226,57 +236,81 @@ test "polish live: late, broken, cancelled and unwanted" {
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let app = polish_app(mut db)
+        let gen = app.machine.take_id()
         let raw = "um we should meet on friday"
         let simpler = "We should meet on Friday."
 
         let events: Vec<Event> = []
-        live_finish_text(mut app, raw, simpler, 5, false, 0, mut events)
+        live_finish_text(mut app, raw, simpler, gen, false, 0, mut events)
         polish_expire(mut app, POLISH_BUDGET_MAX_MS * NS_PER_MS, mut events)
         assert !polish_is_pending(app) && pasted_text(mut app, events) == simpler
 
+        // A valid rewrite arriving AT or AFTER deadline_ns must NEVER beat the deadline (P0.5 regression).
+        for (offset, want_rewrite) in [(0u64, false), (1u64, false)] {
+            app = polish_app(mut db)
+            gen = app.machine.take_id()
+            events = []
+            live_finish_text(mut app, raw, simpler, gen, false, 1_000, mut events)
+            let dl = match app.polish.job { .Some(j) => j.deadline_ns, .None => 0u64 }
+            assert dl > 1_000
+            polish_answer(mut app, PolishSaid { id: 1, text: "We should meet on Friday, please.", ms: 50 }, dl + offset, mut events)
+            let got = pasted_text(mut app, events)
+            assert !want_rewrite && got == simpler
+        }
+        // One nanosecond BEFORE deadline_ns still accepts a valid rewrite.
+        app = polish_app(mut db)
+        gen = app.machine.take_id()
+        events = []
+        live_finish_text(mut app, raw, simpler, gen, false, 1_000, mut events)
+        let dl_ok = match app.polish.job { .Some(j) => j.deadline_ns, .None => 0u64 }
+        polish_answer(mut app, PolishSaid { id: 1, text: "We should meet on Friday!", ms: 50 }, dl_ok - 1, mut events)
+        assert pasted_text(mut app, events) == "We should meet on Friday!"
+
         // The engine went away in the middle.
         app = polish_app(mut db)
+        gen = app.machine.take_id()
         events = []
-        live_finish_text(mut app, raw, simpler, 5, false, 0, mut events)
+        live_finish_text(mut app, raw, simpler, gen, false, 0, mut events)
         app.polish.ended(1)
         polish_expire(mut app, 2, mut events)
         assert pasted_text(mut app, events) == simpler
 
-        // Escape: nothing is pasted, not even the simpler text.
+        // Escape / cancel: nothing is pasted, not even the simpler text.
         app = polish_app(mut db)
+        gen = app.machine.take_id()
         events = []
-        live_finish_text(mut app, raw, simpler, 5, false, 0, mut events)
-        app.machine.gen = 6
+        live_finish_text(mut app, raw, simpler, gen, false, 0, mut events)
+        let _ = app.machine.step(.CancelRequested { t_ns: 10 })
         polish_drop_stale(mut app, events.view_of())
         assert !polish_is_pending(app) && events.len() == 0
 
         // Verbatim, another language, cleanup off, a mode that forbids it, and no model: straight through.
         for i in 0..5 {
             app = polish_app(mut db)
+            gen = app.machine.take_id()
             events = []
             if i == 0 { app.polish.style = .Verbatim }
             if i == 1 { app.settings.model_lang = "de" }
             if i == 2 { app.settings.cleanup_enabled = false }
             if i == 3 { app.polish.allowed = false }
             if i == 4 { app.polish.state = .Off }
-            live_finish_text(mut app, raw, simpler, 5, false, 0, mut events)
+            live_finish_text(mut app, raw, simpler, gen, false, 0, mut events)
             assert !polish_is_pending(app) && events.len() == 1
         }
     }
 }
 
-test "polish live: talking on after a pause drops the rewrite of the first half" {
+test "polish live: starting a new recording drops any stale pending rewrite" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost } {
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let app = polish_app(mut db)
-        app.machine.phase = .Recording
-        app.machine.speculative_in_flight = true
+        let gen = app.machine.take_id()
         let events: Vec<Event> = []
-        live_finish_text(mut app, "we should meet on friday", "We should meet on Friday.", 5, true, 0, mut events)
-        polish_drop_stale(mut app, events.view_of())
+        live_finish_text(mut app, "we should meet on friday", "We should meet on Friday.", gen, false, 0, mut events)
         assert polish_is_pending(app)
-        app.machine.speculative_in_flight = false
+        let _ = app.machine.step(.CancelRequested { t_ns: 5 })
+        let _ = app.machine.step(.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: 10 })
         polish_drop_stale(mut app, events.view_of())
         assert !polish_is_pending(app) && events.len() == 0
     }

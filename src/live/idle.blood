@@ -19,24 +19,19 @@ priv fn idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
     poll_cleanup_startup(mut app)
     reconcile_login_item(mut app.settings, mut app.history, now_ns)
     let cur_ms = host_asr_ready_state(app.models.active_handle)
-    if cur_ms != app.settings.last_model_state {
-        app.settings.last_model_state = cur_ms
+    if cur_ms != app.settings.host.last_model_state {
+        app.settings.host.last_model_state = cur_ms
         app.menu.last_refresh_ns = 0
         app.history.dirty = true
     }
-    if app.settings.last_activity_ns == 0 { app.settings.last_activity_ns = now_ns }
-    let in_use = app.models.active_handle == 0 || app.models.is_warming() || app.retranscribe is .Some
-        || app.meetings.in_flight is .Some || !(app.meetings.menu_state is .Idle) || app.settings.model_path.len() == 0
-    if !in_use && model_may_rest(app.settings.polish.hardware.memory_gb, app.settings.last_activity_ns, now_ns) {
-        let dead = app.models.active_handle
-        app.models.active_handle = 0
-        app.models.unloaded_idle = true
+    if app.settings.host.last_activity_ns == 0 { app.settings.host.last_activity_ns = now_ns }
+    let no_evs: Vec<Event> = []
+    let can_rest = app.models.active_handle != 0 && app.settings.model_path.len() > 0 && live_activity(app, no_evs.view_of()).can_rest_model()
+    if can_rest && model_may_rest(app.settings.polish.hardware.memory_gb, app.settings.host.last_activity_ns, now_ns) {
+        let (dead, dead_draft) = app.models.rest_idle()
+        app.asr_broker.on_model_changed()
         host_asr_free(dead)
-        if app.models.draft_handle != 0 {
-            host_asr_free(app.models.draft_handle)
-            app.models.draft_handle = 0
-            app.models.draft_ready = false
-        }
+        if dead_draft != 0 { host_asr_free(dead_draft) }
         app.menu.last_refresh_ns = 0
         app.history.dirty = true
         std.sys.Stdio.eprintln("[orphic] model_unloaded_idle")
@@ -47,14 +42,15 @@ priv fn idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
 /// Loads the speech model again, only if `idle_tick` freed it (`--no-model` never loads one).
 /// Returns true if it started loading.
 priv fn wake_speech_model(mut app: LiveRuntime, now_ns: u64) -> bool needs { hex_host.AsrHost, std.sys.Fs } {
-    app.settings.last_activity_ns = now_ns
+    app.settings.host.last_activity_ns = now_ns
     if !app.models.unloaded_idle || app.models.active_handle != 0 || app.models.is_warming() || app.settings.model_path.len() == 0 { return false }
     if validate_gguf_model_file(app.settings.model_path) is .Err { return false }
     let ah = host_asr_load_async(app.settings.model_path, app.settings.compute_device.use_gpu(), 0)
     if ah == 0 { return false }
     let _ = host_asr_set_language(ah, app.settings.model_lang)
     app.models.finish_idle_reload(ah)
-    app.settings.last_model_state = AsrReadyState.Loading
+    app.asr_broker.on_model_changed()
+    app.settings.host.last_model_state = AsrReadyState.Loading
     if app.settings.live_preview { app.hud.preview_sync_pending = true }
     app.menu.last_refresh_ns = 0
     true

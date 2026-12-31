@@ -71,44 +71,44 @@ test "hud scope holds tint steady during Hidden fade-out and lands whole on fres
 
 test "adaptive release tail trims wait to 50ms stale floor when quiet and restores full base tail on non-quiet frame" {
     let cfg = DictationConfig.default()
-    cfg.streaming_enabled = false
+    cfg.stream_mode = StreamMode.Off
     let m = DictationMachine.new(cfg)
     let _ = m.step(Event.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
     // User speaks until 300 ms, then pauses 320 ms of confirmed quiet before releasing hotkey at 620 ms.
     let _ = m.step(Event.AudioLevel { peak: 0.25, rms: 0.12, speech: true, quiet: false, sample_count: 1600, t_ns: 300 * NS_PER_MS })
     let _ = m.step(.AudioLevel { peak: 0.004, rms: 0.002, speech: false, quiet: true, sample_count: 320 * 16, t_ns: 620 * NS_PER_MS })
-    let _ = m.step(Event.StopRequested { t_ns: 620 * NS_PER_MS })
-    assert m.phase is .ReleaseTail && m.tail_due_ns == 670 * NS_PER_MS
+    let _ = m.step(Event.StopRequested { t_ns: 620 * NS_PER_MS, target: .SampleNow })
+    assert m.phase() is .ReleaseTail && m.tail_due_ns() == 670 * NS_PER_MS
     // Quiet audio stays at the 50 ms stale floor (670 ms).
     let _ = m.step(Event.AudioLevel { peak: 0.004, rms: 0.002, speech: false, quiet: true, sample_count: 320, t_ns: 645 * NS_PER_MS })
     let _ = m.step(Event.Tick { t_ns: 665 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
+    assert m.phase() is .ReleaseTail
     let fin = m.step(Event.Tick { t_ns: 675 * NS_PER_MS })
-    assert m.phase is .Finalizing && fin.len() > 0
+    assert m.phase() is .Finalizing && fin.len() > 0
 
     // Ambiguous trailing consonant after a shortened tail restores full 160 ms base tail so last word is never cut off!
     let m2 = DictationMachine.new(cfg)
     let _ = m2.step(Event.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 1_000 * NS_PER_MS })
     let _ = m2.step(Event.AudioLevel { peak: 0.25, rms: 0.12, speech: true, quiet: false, sample_count: 1600, t_ns: 1_300 * NS_PER_MS })
     let _ = m2.step(.AudioLevel { peak: 0.004, rms: 0.002, speech: false, quiet: true, sample_count: 320 * 16, t_ns: 1_620 * NS_PER_MS })
-    let _ = m2.step(Event.StopRequested { t_ns: 1_620 * NS_PER_MS })
-    assert m2.tail_due_ns == 1_670 * NS_PER_MS
+    let _ = m2.step(Event.StopRequested { t_ns: 1_620 * NS_PER_MS, target: .SampleNow })
+    assert m2.tail_due_ns() == 1_670 * NS_PER_MS
     let _ = m2.step(.AudioLevel { peak: 0.03, rms: 0.019, speech: false, quiet: false, sample_count: 320, t_ns: 1_640 * NS_PER_MS })
-    assert m2.tail_due_ns == 1_780 * NS_PER_MS
+    assert m2.tail_due_ns() == 1_780 * NS_PER_MS
 }
 
 test "key-up and release tail overlap encoder work without submitting a duplicate finish" {
     let cfg = DictationConfig.default()
-    cfg.streaming_enabled = true
+    cfg.stream_mode = StreamMode.Authoritative
     let m = DictationMachine.new(cfg)
     let _ = m.step(Event.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
     let _ = m.step(Event.AudioLevel { peak: 0.20, rms: 0.08, speech: true, quiet: false, sample_count: 1600, t_ns: 200 * NS_PER_MS })
-    let stop = m.step(Event.StopRequested { t_ns: 350 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
+    let stop = m.step(Event.StopRequested { t_ns: 350 * NS_PER_MS, target: .SampleNow })
+    assert m.phase() is .ReleaseTail
     let feeds: u64 = 0
     for c in stop {
         if c is Command.FeedStream { gen } {
-            assert gen == m.gen
+            assert gen == m.take_id()
             feeds += 1
         }
         assert !(c is Command.FinishStream)
@@ -151,15 +151,15 @@ test "small HAL drains sharing a VAD frame cannot count as three frames of susta
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "test", t_ns: 0 })
     let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns: 300 * NS_PER_MS })
     let _ = m.step(.AudioLevel { peak: 0.024, rms: 0.012, speech: false, quiet: true, sample_count: 160 * 16, t_ns: 460 * NS_PER_MS })
-    let _ = m.step(.StopRequested { t_ns: 600 * NS_PER_MS })
+    let _ = m.step(.StopRequested { t_ns: 600 * NS_PER_MS, target: .SampleNow })
     for i in 1..5u64 {
         let _ = m.step(.AudioLevel { peak: 0.1, rms: 0.02, speech: true, quiet: false, sample_count: 80, t_ns: (600 + 5 * i) * NS_PER_MS })
     }
     // Non-quiet frames during ReleaseTail restore the 160 ms base tail (760 ms), without extending past it.
     let _ = m.step(.Tick { t_ns: 750 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
+    assert m.phase() is .ReleaseTail
     let cmds = m.step(.Tick { t_ns: 760 * NS_PER_MS })
-    assert m.phase is .Finalizing
+    assert m.phase() is .Finalizing
     let submitted = false
     for cmd in cmds {
         if cmd is Command.FinishStream { submitted = true }
@@ -173,125 +173,16 @@ test "speech resuming on the short tail gets a third frame to confirm and cannot
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "test", t_ns: 0 })
     let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns: 300 * NS_PER_MS })
     let _ = m.step(.AudioLevel { peak: 0.024, rms: 0.012, speech: false, quiet: true, sample_count: 160 * 16, t_ns: 460 * NS_PER_MS })
-    let _ = m.step(.StopRequested { t_ns: 600 * NS_PER_MS })
-    assert m.tail_due_ns == 650 * NS_PER_MS
+    let _ = m.step(.StopRequested { t_ns: 600 * NS_PER_MS, target: .SampleNow })
+    assert m.tail_due_ns() == 650 * NS_PER_MS
     for i in 1..21u64 {
         let t_ns = (600 + 20 * i) * NS_PER_MS
         let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.1, speech: true, quiet: false, sample_count: 320, t_ns })
         let _ = m.step(.Tick { t_ns: t_ns + 10 * NS_PER_MS })
-        assert m.phase is .ReleaseTail
+        assert m.phase() is .ReleaseTail
     }
     let _ = m.step(.Tick { t_ns: 1020 * NS_PER_MS })
-    assert m.phase is .Finalizing
-}
-
-test "speculative pre-finalize pastes immediately on key-up with zero release tail" {
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
-    let gen = m.gen
-    let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.08, speech: true, quiet: false, sample_count: 3_200, t_ns: 200 * NS_PER_MS })
-    // 320 ms (16 * 320 samples) of quiet audio (including faint room hum rms=0.004) launches FinishStream in background.
-    let fired = false
-    let gate = LiveVoiceGate { room_rms: 0.001 }
-    for i in 1..17u64 {
-        let rms = if (i % 3) == 0 { 0.004f32 } else { 0.001f32 }
-        let sp = gate.classify(rms, 320, true).speech
-        let cmds = m.step(.AudioLevel { peak: rms * 2.0, rms, speech: sp, quiet: !sp, sample_count: 320, t_ns: (200 + 20 * i) * NS_PER_MS })
-        for c in cmds {
-            if c is Command.FinishStream { gen: g } {
-                assert g == gen
-                fired = true
-            }
-        }
-    }
-    assert fired && m.phase is .Recording && m.speculative_in_flight && !m.speculative_ready
-    // Stream finalizes while the key is still down.
-    let mid = m.step(.StreamFinished { gen, text: "ship it now", ok: true, t_ns: 470 * NS_PER_MS })
-    assert mid.len() == 0 && m.phase is .Recording && !m.speculative_in_flight && m.speculative_ready
-
-    // Lifting the key pastes immediately without entering ReleaseTail or calling FinishStream again.
-    let stop = m.step(.StopRequested { t_ns: 500 * NS_PER_MS })
-    assert m.phase is .Idle
-    let pasted = ""
-    let has_stop_cap = false
-    let has_stop_cue = false
-    let has_hidden = false
-    for c in stop {
-        assert !(c is Command.FinishStream)
-        if c is Command.StopCapture { has_stop_cap = true }
-        if c is Command.Paste { text, .. } { pasted = text.clone() }
-        if c is Command.PlayCue { kind: .Stop } { has_stop_cue = true }
-        if c is Command.SetHud { mode: .Hidden, .. } { has_hidden = true }
-    }
-    assert pasted == "Ship it now" && has_stop_cap && has_stop_cue && has_hidden
-}
-
-test "speculative pre-finalize in-flight skips ReleaseTail and finishes on already-running stream" {
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
-    let gen = m.gen
-    let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.08, speech: true, quiet: false, sample_count: 3_200, t_ns: 200 * NS_PER_MS })
-    let _ = m.step(.AudioLevel { peak: 0.002, rms: 0.001, speech: false, quiet: true, sample_count: 5_120, t_ns: 520 * NS_PER_MS })
-    assert m.speculative_in_flight && m.phase is .Recording
-    // Key released while GPU finalize is still in flight: skip ReleaseTail and do NOT send a second FinishStream.
-    let stop = m.step(.StopRequested { t_ns: 455 * NS_PER_MS })
-    assert m.phase is .Finalizing && !m.waiting_offline
-    for c in stop { assert !(c is Command.FinishStream) }
-    let fin = m.step(.StreamFinished { gen, text: "almost instant", ok: true, t_ns: 470 * NS_PER_MS })
-    assert m.phase is .Idle
-    let pasted = ""
-    for c in fin { if c is Command.Paste { text, .. } { pasted = text.clone() } }
-    assert pasted == "Almost instant"
-}
-
-test "resuming speech invalidates speculative pre-finalize and falls back cleanly to offline decode" {
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
-    let gen = m.gen
-    let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.08, speech: true, quiet: false, sample_count: 3_200, t_ns: 200 * NS_PER_MS })
-    let _ = m.step(.AudioLevel { peak: 0.002, rms: 0.001, speech: false, quiet: true, sample_count: 5_120, t_ns: 520 * NS_PER_MS })
-    assert m.speculative_in_flight
-    let _ = m.step(.StreamFinished { gen, text: "first half", ok: true, t_ns: 470 * NS_PER_MS })
-    assert m.speculative_ready
-
-    // User resumes speaking: speculative cache is cleared and streaming disables for the rest of the clip.
-    let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.07, speech: true, quiet: false, sample_count: 1_600, t_ns: 560 * NS_PER_MS })
-    assert !m.speculative_ready && !m.speculative_in_flight && !m.stream_started && m.phase is .Recording
-
-    // Release goes through normal ReleaseTail -> authoritative RunOffline (never pastes stale "first half").
-    let stop = m.step(.StopRequested { t_ns: 600 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
-    for c in stop { assert !(c is Command.Paste) }
-    let fin = m.step(.Tick { t_ns: 760 * NS_PER_MS })
-    assert m.phase is .Finalizing && m.waiting_offline
-    let has_off = false
-    for c in fin { if c is Command.RunOffline { has_off = true } }
-    assert has_off
-    let done = m.step(.OfflineFinished { gen, text: "first half and second half", ok: true, t_ns: 820 * NS_PER_MS })
-    let pasted = ""
-    for c in done { if c is Command.Paste { text, .. } { pasted = text.clone() } }
-    assert pasted == "First half and second half"
-}
-
-test "empty speculative stream result falls back to authoritative offline decode on release" {
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
-    let gen = m.gen
-    let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.08, speech: true, quiet: false, sample_count: 3_200, t_ns: 200 * NS_PER_MS })
-    let _ = m.step(.AudioLevel { peak: 0.002, rms: 0.001, speech: false, quiet: true, sample_count: 5_120, t_ns: 520 * NS_PER_MS })
-    let empty_res = m.step(.StreamFinished { gen, text: "   ", ok: true, t_ns: 465 * NS_PER_MS })
-    assert !m.speculative_ready && !m.speculative_in_flight && !m.stream_started
-    let aborted = false
-    for c in empty_res { if c is Command.AbortStream { aborted = true } }
-    assert aborted
+    assert m.phase() is .Finalizing
 }
 
 test "releasing part of a recorded chord lifts just that cap and retains the binding" {

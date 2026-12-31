@@ -100,7 +100,7 @@ pub struct SpeakerRoster {
     people: Vec<SpeakerParticipant> = []
 }
 
-priv fn SpeakerRoster.of(evidence: [SpeakerEvidence]) -> SpeakerRoster {
+pub fn SpeakerRoster.of(evidence: [SpeakerEvidence]) -> SpeakerRoster {
     let people: Vec<SpeakerParticipant> = []
     for ev in evidence {
         if ev is SpeakerEvidence.Participant { participant } {
@@ -119,7 +119,7 @@ priv fn SpeakerRoster.of(evidence: [SpeakerEvidence]) -> SpeakerRoster {
     SpeakerRoster { people }
 }
 
-priv fn SpeakerRoster.person(r: SpeakerRoster, key: ParticipantKey) -> Option<SpeakerParticipant> {
+pub fn SpeakerRoster.person(r: SpeakerRoster, key: ParticipantKey) -> Option<SpeakerParticipant> {
     for p in r.people {
         if p.key == key { return .Some(p.clone()) }
     }
@@ -133,7 +133,7 @@ pub fn SpeakerRoster.is_remote(r: SpeakerRoster, key: ParticipantKey) -> bool {
     }
 }
 
-priv fn SpeakerRoster.only_remote(r: SpeakerRoster) -> Option<ParticipantKey> {
+pub fn SpeakerRoster.only_remote(r: SpeakerRoster) -> Option<ParticipantKey> {
     let only: Option<ParticipantKey> = .None
     for p in r.people {
         if !p.is_local {
@@ -176,7 +176,7 @@ priv struct FloorSpan {
     state: FloorSpanState
 }
 
-priv fn build_floor_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) -> Vec<FloorSpan> {
+priv fn build_floor_polls_and_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) -> (Vec<FloorPoll>, Vec<FloorSpan>) {
     let polls: Vec<FloorPoll> = []
     for ev in evidence {
         match ev {
@@ -246,7 +246,7 @@ priv fn build_floor_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) ->
         idx = run_end
     }
     let spans: Vec<FloorSpan> = []
-    if polls.len() < 2 { return spans }
+    if polls.len() < 2 { return (polls, spans) }
     for i in 0..(polls.len() - 1) {
         let a = polls[i]
         let b = polls[i + 1]
@@ -265,16 +265,52 @@ priv fn build_floor_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) ->
         }
         spans.push(FloorSpan { start_ms: a.at_ms, end_ms: b.at_ms, state })
     }
-    spans
+    (polls, spans)
 }
 
-/// Whether the call was still in view at some point after `at_ms`. People can join while it isn't,
-/// so being the only other person only counts up to then.
-priv fn seen_until(spans: [FloorSpan], at_ms: u64) -> bool {
-    for sp in spans {
-        if sp.end_ms >= at_ms && !(sp.state is .Untrusted) && !(sp.state is .Unobserved) { return true }
+priv fn build_floor_spans(evidence: [SpeakerEvidence], roster: SpeakerRoster) -> Vec<FloorSpan> {
+    build_floor_polls_and_spans(evidence, roster).1
+}
+
+/// First index in monotonically sorted `spans` with `sp.end_ms > threshold` (`O(log S)`).
+@budget(max_heap_allocs: 0)
+priv fn first_floor_span_after(spans: [FloorSpan], threshold: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = spans.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if spans[mid].end_ms <= threshold { lo = mid + 1 } else { hi = mid }
     }
-    false
+    lo
+}
+
+@budget(max_heap_allocs: 0)
+priv fn floor_span_is_trusted(sp: FloorSpan) -> bool {
+    !(sp.state is .Untrusted) && !(sp.state is .Unobserved)
+}
+
+/// Latest `end_ms` of any trusted/observed span (`O(S)` once, replacing repeated `O(S)` suffix scans).
+@budget(max_heap_allocs: 0)
+priv fn compute_latest_trusted_end_ms(spans: [FloorSpan]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for sp in spans {
+        if floor_span_is_trusted(sp) {
+            best = match best {
+                .Some(prev) => .Some(if sp.end_ms > prev { sp.end_ms } else { prev })
+                .None => .Some(sp.end_ms)
+            }
+        }
+    }
+    best
+}
+
+/// Whether the call was still in view at some point at or after `at_ms` (`O(1)` using `latest_trusted_end`).
+@budget(max_heap_allocs: 0)
+priv fn seen_until_trusted(latest_trusted_end: Option<u64>, at_ms: u64) -> bool {
+    match latest_trusted_end {
+        .Some(end_ms) => end_ms >= at_ms
+        .None => false
+    }
 }
 
 priv fn resolve_line_key(
@@ -283,6 +319,7 @@ priv fn resolve_line_key(
     spans: [FloorSpan],
     said_corrs: [(SpeakerInterval, Option<ParticipantKey>)],
     mostly: bool,
+    latest_trusted_end: Option<u64>,
 ) -> Option<ParticipantKey> {
     if !(line.source is .System) { return .None }
     let iv = SpeakerInterval.new(line.start_ms, line.end_ms)
@@ -297,7 +334,7 @@ priv fn resolve_line_key(
     }
     if corrected { return corr_by }
     if roster.only_remote() is .Some(only) {
-        if !mostly || seen_until(spans, iv.start_ms) { return .Some(only) }
+        if !mostly || seen_until_trusted(latest_trusted_end, iv.start_ms) { return .Some(only) }
         return .None
     }
     if mostly { return main_speaker(roster, spans, iv) }
@@ -305,8 +342,9 @@ priv fn resolve_line_key(
     let held_ms: u64 = 0
     let covered_ms: u64 = 0
     let mid_covered = false
-    for sp in spans {
-        if sp.end_ms <= iv.start_ms { continue }
+    let first_sp = first_floor_span_after(spans, iv.start_ms)
+    for idx in first_sp..spans.len() {
+        let sp = spans[idx]
         if sp.start_ms > iv.end_ms { break }
         let lo = if sp.start_ms > iv.start_ms { sp.start_ms } else { iv.start_ms }
         let hi = if sp.end_ms < iv.end_ms { sp.end_ms } else { iv.end_ms }
@@ -373,6 +411,7 @@ priv fn resolve_meeting_speakers(
     if evidence.len() == 0 { return false }
     let roster = SpeakerRoster.of(evidence)
     let spans = build_floor_spans(evidence, roster)
+    let latest_trusted_end = compute_latest_trusted_end_ms(spans.view_of())
     let said_corrs: Vec<(SpeakerInterval, Option<ParticipantKey>)> = []
     let named_corrs: Vec<(ParticipantKey, SpeakerName)> = []
     for ev in evidence {
@@ -386,7 +425,7 @@ priv fn resolve_meeting_speakers(
     let changed = false
     for line in mut lines {
         if !(line.source is .System) { continue }
-        let resolved: Option<SpeakerId> = match resolve_line_key(line, roster, spans.view_of(), said_corrs.view_of(), mostly) {
+        let resolved: Option<SpeakerId> = match resolve_line_key(line, roster, spans.view_of(), said_corrs.view_of(), mostly, latest_trusted_end) {
             .None => .None
             .Some(key) => {
                 let .Some(person) = roster.person(key) else { continue }
@@ -498,6 +537,8 @@ priv struct LiveMeetingSpeakers {
     teams: TeamsSpeakers = TeamsSpeakers {}
     /// The watch on the call window, or 0.
     watch: u64 = 0
+    /// Stopped speaker watches finishing an OS walk off the UI thread.
+    retiring: Vec<u64> = []
     file_checked: bool = false
     next_probe_ns: u64 = 0
     poll_state: SpeakerPollState = SpeakerPollState.new()
@@ -505,6 +546,7 @@ priv struct LiveMeetingSpeakers {
     transition_ms: Vec<u64> = []
     evidence: Vec<SpeakerEvidence> = []
     key_map: Vec<SpeakerKeyBinding> = []
+    cache: LiveSpeakerCache = LiveSpeakerCache {}
     /// Word times of the chunk just decoded, then of every line kept so far.
     timings_tsv: str = ""
     timed: Vec<TimedMeetingLine> = []
@@ -517,7 +559,10 @@ pub fn LiveMeetingSpeakers.new() -> LiveMeetingSpeakers {
 }
 
 priv fn meeting_speakers_start(mut rt: LiveMeetingRuntime, provider_key: str) needs { hex_host.AudioHost } {
+    // Preserve any still-retiring speaker watchers across recordings so handles are never leaked.
+    let prev_retiring = std.mem.take(mut rt.speakers.retiring)
     rt.speakers = LiveMeetingSpeakers.new()
+    rt.speakers.retiring = move prev_retiring
     if !rt.settings.speaker_names { return }
     if provider_key == SLACK_BUNDLE_ID || provider_key == TEAMS_BUNDLE_ID {
         rt.speakers.eligible = true
@@ -538,7 +583,7 @@ priv fn meeting_speakers_drain(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, h
         let raw = host_slack_speakers_poll(rt.speakers.watch)
         if raw.len() == 0 { break }
         let .Some(snap) = parse_slack_snapshot(raw) else { continue }
-        let at_ms = if snap.sample_ns > rt.started_ns { (snap.sample_ns - rt.started_ns) / 1_000_000 } else { 0 }
+        let at_ms = if snap.sample_ns > rt.capture.started_ns { (snap.sample_ns - rt.capture.started_ns) / 1_000_000 } else { 0 }
         if rt.speakers.watching_teams {
             rt.speakers.teams.push(at_ms, snap, raw)
             let looks = rt.speakers.teams.settled(false)
@@ -573,6 +618,24 @@ priv fn meeting_speakers_keep(mut rt: LiveMeetingRuntime, at_ms: u64, took_ms: u
     for ev in added { rt.speakers.evidence.push(ev.clone()) }
 }
 
+priv fn meeting_speakers_reap_retiring(mut rt: LiveMeetingRuntime) needs { hex_host.AudioHost } {
+    if rt.speakers.retiring.len() == 0 { return }
+    let still: Vec<u64> = []
+    for w in rt.speakers.retiring {
+        if !host_slack_speakers_stop(w) { still.push(w) }
+    }
+    rt.speakers.retiring = move still
+}
+
+priv fn meeting_speakers_shutdown(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, hex_host.AudioHost, hex_host.AsrHost } {
+    meeting_speakers_stop(mut rt)
+    for _ in 0..100u64 {
+        meeting_speakers_reap_retiring(mut rt)
+        if rt.speakers.retiring.len() == 0 { break }
+        host_sleep_ms(5)
+    }
+}
+
 priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, hex_host.AudioHost } {
     if rt.speakers.watch != 0 {
         if rt.settings.speaker_names && rt.active_dir.len() > 0 {
@@ -580,8 +643,11 @@ priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, he
             let rest = rt.speakers.teams.settled(true)
             meeting_speakers_keep_looks(mut rt, rest.view_of())
         }
-        host_slack_speakers_stop(rt.speakers.watch)
+        let w = rt.speakers.watch
         rt.speakers.watch = 0
+        if !host_slack_speakers_stop(w) {
+            rt.speakers.retiring.push(w)
+        }
     }
     rt.speakers.waiting_for_app = false
     rt.speakers.eligible = false
@@ -598,6 +664,7 @@ priv fn call_with_names(linked: str, on_mic: [ActiveMicApp]) -> Option<bool> {
 }
 
 priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { std.sys.Fs, hex_host.AudioHost } {
+    meeting_speakers_reap_retiring(mut rt)
     if !(rt.menu_state is .Recording) || !rt.settings.speaker_names {
         if rt.speakers.watch != 0 { meeting_speakers_stop(mut rt) }
         return
@@ -620,7 +687,14 @@ priv fn meeting_speakers_apply_live(mut rt: LiveMeetingRuntime) needs { std.sys.
     if !rt.settings.speaker_names || rt.speakers.evidence.len() == 0 { return }
     let .Some(m) = rt.active_manifest.clone() else { return }
     let prev = m.speakers.clone()
-    let _ = resolve_meeting_speakers(rt.speakers.evidence.view_of(), mut m.speakers, mut rt.live_lines, mut rt.speakers.key_map, rt.speakers.watching_teams)
+    let (_, _) = resolve_meeting_speakers_incremental(
+        rt.speakers.evidence.view_of(),
+        mut rt.speakers.cache,
+        mut m.speakers,
+        mut rt.live_lines,
+        mut rt.speakers.key_map,
+        rt.speakers.watching_teams,
+    )
     if m.speakers != prev {
         if rt.active_dir.len() > 0 && read_meeting_manifest(rt.active_dir) is .Ok(disk_m) {
             merge_user_speaker_renames(mut m.speakers, disk_m.speakers)

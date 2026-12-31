@@ -1,6 +1,7 @@
 #import <assert.h>
 #import <stdio.h>
 #import <string.h>
+#import <unistd.h>
 
 void hex_mac_wake_ui(void) {}
 
@@ -96,10 +97,49 @@ static void test_url_slot_ring_and_zero_mask(void) {
     g_ax_buf[0] = 'x'; g_ax_len = 1;
     g_ax_ctx_buf[0] = 'y'; g_ax_ctx_len = 1;
     pthread_mutex_unlock(&g_ax_mu);
-    assert(hex_mac_ax_caret_prefetch(0) == 0);
+    assert(hex_mac_ax_caret_prefetch_pid(0, 0) == 0);
     assert(hex_mac_ax_caret_prefix(out, sizeof(out)) == 0);
     assert(hex_mac_ax_screen_context(out, sizeof(out)) == 0);
     if (secure) printf("note: secure input active (screen locked); verified fail-closed, skipped unlocked live read\n");
+}
+
+static void test_correction_cancel_scrubs_and_invalidates(void) {
+    uint8_t out[64];
+    pthread_mutex_lock(&g_corr_mu);
+    uint64_t before_gen = atomic_load_explicit(&g_corr_gen, memory_order_acquire);
+    memcpy(g_corr_buf, "secret text", 11);
+    g_corr_len = 11;
+    g_corr_ready = true;
+    pthread_mutex_unlock(&g_corr_mu);
+
+    hex_mac_ax_correction_cancel();
+
+    pthread_mutex_lock(&g_corr_mu);
+    uint64_t after_gen = atomic_load_explicit(&g_corr_gen, memory_order_acquire);
+    assert(after_gen == before_gen + 1u);
+    assert(g_corr_len == 0);
+    assert(!g_corr_ready);
+    for (size_t i = 0; i < 16; i++) assert(g_corr_buf[i] == 0);
+    pthread_mutex_unlock(&g_corr_mu);
+    assert(hex_mac_ax_correction_poll(out, sizeof(out)) == -1);
+}
+
+static void test_ax_pid_binding_rejects_mismatch(void) {
+    assert(!ax_element_matches_pid(NULL, 1234));
+    AXUIElementRef self_app = AXUIElementCreateApplication(getpid());
+    assert(self_app != NULL);
+    assert(ax_element_matches_pid(self_app, getpid()));
+    assert(!ax_element_matches_pid(self_app, 0));
+    assert(!ax_element_matches_pid(self_app, -1));
+    assert(!ax_element_matches_pid(self_app, getpid() + 1));
+    CFRelease(self_app);
+    // Explicit PID entry points fail closed on non-positive PIDs without any sync AX IPC.
+    assert(hex_mac_ax_caret_prefetch_pid(3u, 0) == 0);
+    assert(hex_mac_ax_caret_prefetch_pid(3u, -1) == 0);
+    assert(hex_mac_ax_url_prefetch_pid(0) == 0);
+    assert(hex_mac_ax_url_prefetch_pid(-1) == 0);
+    assert(hex_mac_ax_correction_prefetch_pid(0) == 0);
+    assert(hex_mac_ax_correction_prefetch_pid(-1) == 0);
 }
 
 int main(void) {
@@ -107,6 +147,8 @@ int main(void) {
         test_sanitize_http_url();
         test_walk_iframe_and_truncation();
         test_url_slot_ring_and_zero_mask();
+        test_correction_cancel_scrubs_and_invalidates();
+        test_ax_pid_binding_rejects_mismatch();
     }
     printf("ok: ax_url_tests (ASan + UBSan)\n");
     return 0;

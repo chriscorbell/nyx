@@ -1,0 +1,492 @@
+/// Regression tests for Meeting architectural invariants:
+///   - Single authoritative `MeetingSettings` (no UI-to-runtime clobber after NeverOffer)
+///   - Single monotonic `CallEndedState` timer (toggling StopOnEnd off cancels countdown cleanly)
+///   - Recoverable meeting publication (disk error retains state in `Publishing` and succeeds on retry)
+///   - `CapsuleKind` wire code round-trip and unknown-tag rejection
+///   - 3-hour meeting (~2,160 lines) echo suppression + publication + 50-meeting list latency
+namespace hex
+
+test "meetings: NeverOffer policy survives subsequent Settings toggles and SQLite reload" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let dir = std.r#test.TempDir.with_prefix("orphic-m-bug1-")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path = "${dir.path()}/history.db"
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+
+        let app = new_test_app(mut db, dir.path())
+        app.meetings = init_live_meetings(mut db, db_path)
+        app.meetings.settings.enabled = true
+        assert save_meeting_settings(mut db, app.meetings.settings) is .Ok
+        // User visits Meetings tab (populates UI mirror before NeverOffer).
+        publish_meeting_settings(mut app)
+        assert app.history.meetings.settings.policy_for("us.zoom.xos") is .Ask
+
+        // User leaves tab and clicks "Never" on a Zoom offer capsule.
+        set_meeting_provider_policy(mut app, "us.zoom.xos", "Zoom", .NeverOffer, mut db)
+        assert app.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
+        assert app.history.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
+
+        // User later toggles another meeting setting in Settings UI (and automatic summaries).
+        apply_meeting_ui_action(mut app, .ToggleMenuBarTimer, 1_000_000_000, mut db)
+        apply_meeting_ui_action(mut app, .Summary { act: .ToggleAutomatic }, 2_000_000_000, mut db)
+
+        // NeverOffer MUST survive in runtime, UI mirror, and SQLite.
+        assert app.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
+        assert app.history.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
+        let reloaded = load_meeting_settings(mut db, db_path)
+        assert reloaded.policy_for("us.zoom.xos") is .NeverOffer
+        assert !reloaded.menu_bar_timer
+        assert !reloaded.write_notes
+    }
+}
+
+test "meetings: disabling stop_when_call_ends mid-countdown cancels auto-stop completely" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let dir = std.r#test.TempDir.with_prefix("orphic-m-bug2-")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path = "${dir.path()}/history.db"
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+
+        let app = new_test_app(mut db, dir.path())
+        app.meetings = init_live_meetings(mut db, db_path)
+        app.meetings.settings.enabled = true
+        app.meetings.settings.stop_when_call_ends = true
+        publish_meeting_settings(mut app)
+
+        let t0_ms: u64 = 100_000
+        let t0_ns: u64 = 100_000_000_000
+        assert start_live_meeting(mut app.meetings, true, .Some("Standup"), .Some("Zoom"), "us.zoom.xos", t0_ms, t0_ns) is .Ok
+        defer close_live_meetings(mut app.meetings, t0_ms + 60_000, t0_ns + 60_000_000_000)
+
+        let zoom: Vec<ActiveMicApp> = [ActiveMicApp { pid: 42, bundle_id: "us.zoom.xos", canonical_key: "us.zoom.xos", display_name: "Zoom", is_browser: false }]
+        let empty: Vec<ActiveMicApp> = []
+        assert app.meetings.detector.observe(zoom.view_of(), app.meetings.settings, true, t0_ms + 1_000) is .None
+        assert app.meetings.detector.observe(empty.view_of(), app.meetings.settings, true, t0_ms + 2_000) is .None
+        let ev = app.meetings.detector.observe(empty.view_of(), app.meetings.settings, true, t0_ms + 5_500)
+        assert ev == MeetingDetectEvent.CallEnded { app_label: "Zoom" }
+        meeting_on_call_ended(mut app.meetings, "Zoom", t0_ns + 5_500_000_000)
+        assert app.meetings.call_ended is CallEndedState.Countdown
+
+        // User disables "Stop when call ends" 5 seconds into the 30-second countdown.
+        apply_meeting_ui_action(mut app, .ToggleStopOnEnd, t0_ns + 10_500_000_000, mut db)
+        assert !app.meetings.settings.stop_when_call_ends
+        assert app.meetings.call_ended == CallEndedState.Ended { app_label: "Zoom" }
+        assert app.meetings.call_ended.deadline_ns() is .None
+
+        // Advance past the original 30-second deadline on BOTH detector and monotonic timer.
+        for sec in 6..45u64 {
+            assert app.meetings.detector.observe(empty.view_of(), app.meetings.settings, true, t0_ms + sec * 1_000) is .None
+            assert !meeting_call_ended_due(mut app.meetings, t0_ns + sec * 1_000_000_000)
+        }
+        assert app.meetings.menu_state is .Recording
+    }
+}
+
+test "meetings: transient disk failure during publication retains lines and succeeds on retry" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let dir = "/mem/pub-retry/m1"
+        std.sys.Fs.make_dir_all(dir)?
+        let m = MeetingManifest {
+            id: "m1",
+            title: "Retry Call",
+            status: .Transcribing,
+            created_at_ms: 10_000,
+        }
+        assert write_meeting_manifest(dir, m) is .Ok
+
+        let rt = LiveMeetingRuntime {}
+        rt.active_dir = dir.clone()
+        rt.active_manifest = .Some(m)
+        rt.menu_state = MeetingMenuState.Transcribing { id: .Some("m1") }
+        rt.live_lines = [
+            MeetingLine.new(.System, 0, 1_500, "Did we ship the fix?"),
+            MeetingLine.new(.Microphone, 2_000, 3_500, "Yes, it landed today."),
+        ]
+
+        // Obstruct `manifest.json` with a directory so atomic write fails transiently.
+        std.sys.Fs.remove("${dir}/${MEETING_MANIFEST_FILE}")?
+        std.sys.Fs.make_dir_all("${dir}/${MEETING_MANIFEST_FILE}")?
+
+        let t0_ns: u64 = 50_000_000_000
+        assert !finalize_live_meeting_publication(mut rt, 20_000, t0_ns)
+        // Must enter retryable `Publishing` without destroying active manifest, dir, or lines.
+        assert rt.menu_state is MeetingMenuState.Publishing
+        assert rt.active_manifest is .Some
+        assert rt.active_dir == dir
+        assert rt.live_lines.len() == 2
+        assert rt.pub_retry.prepared && rt.pub_retry.attempts == 1
+        assert rt.pub_retry.retry_ns == t0_ns + 2_000_000_000
+        assert meeting_next_deadline_ns(rt, MeetingUiState {}) == .Some(rt.pub_retry.retry_ns)
+
+        // Clear the disk obstruction and retry at the backoff deadline.
+        std.sys.Fs.remove_tree("${dir}/${MEETING_MANIFEST_FILE}")?
+        assert finalize_live_meeting_publication(mut rt, 22_000, rt.pub_retry.retry_ns)
+        assert rt.menu_state is .Idle
+        assert rt.active_manifest is .None && rt.active_dir == "" && rt.live_lines.len() == 0
+        assert rt.last_completed_dir == dir
+
+        let .Ok(loaded) = meeting_load_dir(dir, false) else {
+            assert false
+            return
+        }
+        assert loaded.manifest.status is .Complete
+        assert loaded.lines.len() == 2
+        assert loaded.lines[0].text == "Did we ship the fix?"
+        assert loaded.lines[1].text == "Yes, it landed today."
+    }
+}
+
+test "meetings: CapsuleKind wire codes round-trip and reject unknown tags" {
+    let all = [
+        CapsuleKind.Hidden,
+        CapsuleKind.Recording,
+        CapsuleKind.Offer,
+        CapsuleKind.CallEnded,
+        CapsuleKind.Reminder,
+        CapsuleKind.Saved,
+        CapsuleKind.NoSound,
+    ]
+    for k in all {
+        assert CapsuleKind.from_wire_code(k.wire_code()) == .Some(k)
+    }
+    assert CapsuleKind.from_wire_code(7u64) is .None
+    assert CapsuleKind.from_wire_code(999u64) is .None
+}
+
+test "meetings: deferred quit preserves Publishing ownership across retry and exits cleanly on recovery or bounded failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let dir = std.r#test.TempDir.with_prefix("orphic-m-pubquit-")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, dir.path())
+        let _ = app.machine.step(.CancelRequested { t_ns: 10 })
+        app.meetings = LiveMeetingRuntime.new(MeetingSettings { enabled: true }, "${dir.path()}/meetings")
+
+        let t0_ms: u64 = 200_000
+        let t0_ns: u64 = 200_000_000_000
+        let .Ok(mid) = start_live_meeting(mut app.meetings, true, .Some("Quit Pub"), .Some("Zoom"), "us.zoom.xos", t0_ms, t0_ns) else {
+            assert false
+            return
+        }
+        let mdir = app.meetings.active_dir.clone()
+        app.meetings.live_lines.push(MeetingLine.new(.System, 0, 1_500, "Please remember to publish."))
+        assert app.meetings.writer is .Some
+
+        // Obstruct manifest.json before requesting graceful quit.
+        std.sys.Fs.remove("${mdir}/${MEETING_MANIFEST_FILE}")?
+        std.sys.Fs.make_dir_all("${mdir}/${MEETING_MANIFEST_FILE}")?
+
+        let no_evs: Vec<Event> = []
+        assert !request_live_quit(mut app, no_evs.view_of())
+        assert app.running && app.quit_requested
+        assert app.meetings.menu_state is MeetingMenuState.Publishing
+        assert app.meetings.writer is .Some
+        assert app.meetings.live_lines.len() == 1
+        assert step_live_deferred_quit(mut app).meeting_publishing && app.running
+
+        // New meeting starts via ctl and UI must be refused while quit is pending.
+        let ctl_evs: Vec<Event> = []
+        assert eval_live_ctl_raw(mut app, "meeting start NewCall", 0, t0_ns + 1_000, mut db, mut ctl_evs) == .Some("err shutting down\n")
+
+        // Disk recovers: next step_live_meeting publishes Complete and deferred quit exits cleanly.
+        std.sys.Fs.remove_tree("${mdir}/${MEETING_MANIFEST_FILE}")?
+        let retry_ns = app.meetings.pub_retry.retry_ns
+        step_live_meeting(mut app.meetings, 0, false, false, mut app.asr_broker, t0_ms + 3_000, retry_ns)
+        assert app.meetings.menu_state is .Idle && app.meetings.writer is .None
+        assert !step_live_deferred_quit(mut app).blocks_quit() && !app.running
+        let .Ok(loaded) = meeting_load_dir(mdir, false) else {
+            assert false
+            return
+        }
+        assert loaded.manifest.status is .Complete && loaded.manifest.id == mid && loaded.lines.len() == 1
+    }
+}
+
+test "meetings: 3-hour echo, dense overlap, continuous speech, and speaker attribution scale subquadratically" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        // 1. Realistic 3-hour call with non-empty EchoEnvelope + speaker evidence + timed words.
+        let lines: Vec<MeetingLine> = Vec.with_capacity(2_160)
+        let env = EchoEnvelope.new()
+        let k_alice = ParticipantKey { num: 1u32 }
+        let k_bob = ParticipantKey { num: 2u32 }
+        let evidence: Vec<SpeakerEvidence> = [
+            SpeakerEvidence.Participant { participant: SpeakerParticipant { key: k_alice, name: .Some(SpeakerName { text: "Alice" }), is_local: false, at_ms: 0 } },
+            SpeakerEvidence.Participant { participant: SpeakerParticipant { key: k_bob, name: .Some(SpeakerName { text: "Bob" }), is_local: false, at_ms: 0 } },
+        ]
+        let timed: Vec<TimedMeetingLine> = []
+        for i in 0..1_080u64 {
+            let t0 = i * 10_000
+            let sys_line = MeetingLine.new(.System, t0, t0 + 4_000, "Remote update number ${i} discussing roadmap milestones.")
+            lines.push(sys_line.clone())
+            let holder = if i % 2 == 0 { k_alice } else { k_bob }
+            for k in 0..9u64 {
+                evidence.push(SpeakerEvidence.Floor { at_ms: t0 + k * 500, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+            }
+            timed.push(TimedMeetingLine {
+                key: MeetingLineKey.of(sys_line),
+                words: [
+                    TranscriptWord { t0: t0, t1: t0 + 1_000, text: "Remote" },
+                    TranscriptWord { t0: t0 + 1_000, t1: t0 + 2_000, text: "update" },
+                ],
+            })
+            let echo_slot = i % 5 == 0
+            // Populate dense varying-amplitude acoustic frames (40 x 20 ms = 800 ms) so
+            // EchoEnvelope exceeds ECHO_MIN_SYSTEM_FRAMES (25) and ECHO_MIN_ACTIVE_FRAMES (10)
+            // with strong system-to-mic correlation on bleed turns and high local energy on local turns.
+            if i < 20 {
+                let sys_buf: Vec<f32> = Vec.with_capacity(40 * 320)
+                let mic_buf: Vec<f32> = Vec.with_capacity(40 * 320)
+                for fr in 0..40u64 {
+                    let sys_amp: f32 = if fr % 2 == 0 { 0.04f32 } else { 0.28f32 }
+                    let mic_amp: f32 = if echo_slot { sys_amp * 0.15f32 } else { 0.45f32 }
+                    for s in 0..320u64 {
+                        let sign: f32 = if s % 2 == 0 { 1.0f32 } else { -1.0f32 }
+                        sys_buf.push(sys_amp * sign)
+                        mic_buf.push(mic_amp * sign)
+                    }
+                }
+                env.push(.System, t0 + 400, sys_buf.view_of(), 16_000)
+                env.push(.Microphone, t0 + 400, mic_buf.view_of(), 16_000)
+            }
+            if echo_slot {
+                lines.push(MeetingLine.new(.Microphone, t0 + 400, t0 + 4_200, "Remote update number ${i} discussing roadmap milestones."))
+            } else {
+                lines.push(MeetingLine.new(.Microphone, t0 + 5_000, t0 + 8_500, "Local reply number ${i} confirming the next step."))
+            }
+        }
+        // Prove EchoEnvelope produces genuine `.Bleed` AND `.Local` acoustic classifications!
+        // Build a focused acoustic envelope with >= 40 varying frames in the 120s coupling window.
+        let ac_env = EchoEnvelope.new()
+        let ac_sys: Vec<f32> = Vec.with_capacity(50 * 320)
+        let ac_bleed: Vec<f32> = Vec.with_capacity(50 * 320)
+        let ac_local: Vec<f32> = Vec.with_capacity(50 * 320)
+        for fr in 0..50u64 {
+            let sys_amp: f32 = if fr % 3 == 0 { 0.04f32 } else if fr % 3 == 1 { 0.14f32 } else { 0.32f32 }
+            for s in 0..320u64 {
+                let sign: f32 = if s % 2 == 0 { 1.0f32 } else { -1.0f32 }
+                ac_sys.push(sys_amp * sign)
+                ac_bleed.push(sys_amp * 0.12f32 * sign)
+                ac_local.push(0.55f32 * sign)
+            }
+        }
+        // Context frames (coupled bleed) + bleed utterance at 10_000..11_000 + local utterance at 15_000..16_000:
+        ac_env.push(.System, 6_000, ac_sys.view_of(), 16_000)
+        ac_env.push(.Microphone, 6_000, ac_bleed.view_of(), 16_000)
+        ac_env.push(.System, 10_000, ac_sys.view_of(), 16_000)
+        ac_env.push(.Microphone, 10_000, ac_bleed.view_of(), 16_000)
+        ac_env.push(.System, 15_000, ac_sys.view_of(), 16_000)
+        ac_env.push(.Microphone, 15_000, ac_local.view_of(), 16_000)
+        assert ac_env.assess(10_000, 11_000) == .Some(EchoSignal.Bleed)
+        assert ac_env.assess(15_000, 16_000) == .Some(EchoSignal.Local)
+
+        let (kept, dropped) = suppress_microphone_echo(lines.view_of(), env)
+        assert dropped == 216
+        assert kept.len() == 2_160 - 216
+
+        let speakers = MeetingSpeakers {}
+        let key_map: Vec<SpeakerKeyBinding> = []
+        resolve_split_meeting_speakers(evidence.view_of(), timed.view_of(), mut speakers, mut kept, mut key_map)
+        assert speakers.items.len() == 2
+
+        // 2. Deterministic scaling proof on worst-case continuous microphone speech (unmatched tokens
+        //    spanning the ENTIRE recording): ops(10x) MUST stay <= 12x ops(1x) (linear, NOT 100x quadratic!).
+        let build_continuous_ops: fn(u64) -> u64 = { n =>
+            let raw_rem: Vec<RemoteEchoItem> = Vec.with_capacity(n)
+            let spoken: Vec<str> = Vec.with_capacity(n * 4)
+            for j in 0..n {
+                let s = j * 1_000
+                raw_rem.push(RemoteEchoItem { start_ms: s, end_ms: s + 800, toks: ["alpha", "beta", "gamma", "r${j}"] })
+                spoken.push("local_${j}")
+                spoken.push("word_${j}")
+                spoken.push("extra_${j}")
+                spoken.push("unique_${j}")
+            }
+            let idx = RemoteEchoIndex.build(move raw_rem)
+            let (ov, ops) = echo_token_overlap_with_ops(spoken.view_of(), 0, n * 1_000, idx)
+            assert ov == 0.0f32
+            ops
+        }
+        let ops_200 = build_continuous_ops(200)
+        let ops_2000 = build_continuous_ops(2_000)
+        assert ops_200 > 0 && ops_2000 <= ops_200 * 12
+
+        // 2b. Incremental live speaker resolution scaling WITH realistic silence pauses, local
+        //     turns, AND mid-sentence breath bridges: total line visits at 10x lines MUST stay
+        //     linear (<= 15x, NOT 99x quadratic!) AND match full resolution bit-for-bit!
+        let run_live_speaker_stream: fn(u64) -> u64 = { n =>
+            let ka = ParticipantKey { num: 1u32 }
+            let kb = ParticipantKey { num: 2u32 }
+            let kl = ParticipantKey { num: 3u32 }
+            let evs: Vec<SpeakerEvidence> = [
+                SpeakerEvidence.Participant { participant: SpeakerParticipant { key: ka, name: .Some(SpeakerName { text: "Alice" }), is_local: false, at_ms: 0 } },
+                SpeakerEvidence.Participant { participant: SpeakerParticipant { key: kb, name: .Some(SpeakerName { text: "Bob" }), is_local: false, at_ms: 0 } },
+                SpeakerEvidence.Participant { participant: SpeakerParticipant { key: kl, name: .Some(SpeakerName { text: "Me" }), is_local: true, at_ms: 0 } },
+            ]
+            let cache = LiveSpeakerCache {}
+            let spk = MeetingSpeakers {}
+            let km: Vec<SpeakerKeyBinding> = []
+            let live_lines: Vec<MeetingLine> = []
+            let total_visits: u64 = 0
+            for j in 0..n {
+                let s0 = j * 10_000
+                let holder = if j % 2 == 0 { ka } else { kb }
+                // Emit holder -> short 800 ms breath pause (Nobody/Local) -> same holder -> long silence/local gap!
+                evs.push(SpeakerEvidence.Floor { at_ms: s0, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 400, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 800, holder: .None, local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 1_200, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 1_800, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 2_400, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 3_000, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 3_600, holder: .Some(holder), local_speaking: false, took_ms: 5 })
+                // Inter-utterance silence & local speech before the next remote speaker:
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 5_500, holder: .None, local_speaking: false, took_ms: 5 })
+                evs.push(SpeakerEvidence.Floor { at_ms: s0 + 7_000, holder: .Some(kl), local_speaking: true, took_ms: 5 })
+                // Line strictly INSIDE the 800 ms breath pause (only resolves if breath bridging patched spans!):
+                live_lines.push(MeetingLine.new(.System, s0 + 500, s0 + 1_100, "Breath ${j}"))
+                live_lines.push(MeetingLine.new(.System, s0 + 1_400, s0 + 3_600, "Update ${j}"))
+                let (_, v) = resolve_meeting_speakers_incremental(evs.view_of(), mut cache, mut spk, mut live_lines, mut km, false)
+                total_visits += v
+            }
+            // Verify exact span equality AND exact line parity with full non-incremental resolution!
+            let full_spans = build_floor_spans(evs.view_of(), SpeakerRoster.of(evs.view_of()))
+            assert cache.spans.len() == full_spans.len()
+            for si in 0..full_spans.len() {
+                assert cache.spans[si].start_ms == full_spans[si].start_ms
+                assert cache.spans[si].end_ms == full_spans[si].end_ms
+                assert cache.spans[si].state == full_spans[si].state
+            }
+            let full_spk = MeetingSpeakers {}
+            let full_km: Vec<SpeakerKeyBinding> = []
+            let full_lines: Vec<MeetingLine> = []
+            for l in live_lines {
+                let c = l.clone()
+                c.speaker = .None
+                full_lines.push(c)
+            }
+            let _ = resolve_meeting_speakers(evs.view_of(), mut full_spk, mut full_lines, mut full_km, false)
+            assert spk.items.len() == 2 && full_spk.items.len() == 2
+            for j in 0..live_lines.len() {
+                assert live_lines[j].speaker == full_lines[j].speaker
+                assert live_lines[j].speaker is .Some
+            }
+            total_visits
+        }
+        let visits_100 = run_live_speaker_stream(100)
+        let visits_1000 = run_live_speaker_stream(1_000)
+        assert visits_100 > 0 && visits_1000 <= visits_100 * 15
+
+        // 3. Full publication and lazy header scan.
+        let dir = "/mem/3hr/m-3hr"
+        std.sys.Fs.make_dir_all(dir)?
+        let m = MeetingManifest {
+            id: "m-3hr",
+            title: "Three Hour Planning",
+            status: .Complete,
+            created_at_ms: 1_765_735_200_000,
+            ended_at_ms: .Some(1_765_746_000_000),
+            duration_ms: .Some(10_800_000),
+            speakers,
+        }
+        assert publish_meeting_transcript_files(dir, m, kept.view_of()) is .Ok
+        assert write_meeting_manifest(dir, m) is .Ok
+        let headers = meeting_list_headers("/mem/3hr", .None)
+        assert headers.len() == 1 && !headers[0].lines_loaded
+    }
+}
+
+test "meetings: calendar reminder Record is refused during deferred quit and keeps reminder intact" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-cal-quit-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let _ = app.machine.step(.CancelRequested { t_ns: 10 })
+        app.meetings = init_live_meetings(mut db, "${tmp.path()}/history.db")
+        app.meetings.settings.enabled = true
+        publish_meeting_settings(mut app)
+
+        // Request quit (sets quit_requested = true -> can_start_meeting() == false).
+        let no_evs: Vec<Event> = []
+        let _ = request_live_quit(mut app, no_evs.view_of())
+        assert app.quit_requested && !live_activity(app, no_evs.view_of()).can_start_meeting()
+
+        // Drive the REAL calendar-reminder Record handler through `step_meeting_calendar_and_capsule`!
+        let now_ms: u64 = 1_765_735_200_000
+        let now_ns: u64 = 5_000 * NS_PER_MS
+        let rem = CalendarEvent {
+            id: "ev-1",
+            title: "Design Review",
+            start_ms: now_ms + 60_000,
+            end_ms: now_ms + 1_800_000,
+        }
+        app.meetings.cal.events = [rem]
+        app.meetings.cal.next_poll_ns = now_ns + 60_000 * NS_PER_MS
+        app.meetings.cap.use_blood = true
+        app.meetings.cap.allow_window = false
+        let cw = MeetingCapsuleWin { headless: true }
+        cw.st.push_action(MCAP_TAG_RECORD)
+        app.meetings.cap.win = .Some(move cw)
+
+        let allow_new = live_activity(app, no_evs.view_of()).can_start_meeting()
+        step_meeting_calendar_and_capsule(mut app, now_ms, now_ns, allow_new, mut db)
+        assert app.meetings.menu_state is .Idle
+        assert app.meetings.cal.active_reminder is .Some
+        assert app.meetings.cal.dismissed_reminders.len() == 0
+        assert app.history.status_note.len() > 0
+        assert !step_live_deferred_quit(mut app).blocks_quit()
+    }
+}
+
+test "meetings: one-on-one Teams hidden window (>30s) preserves incremental live parity and O(1) trusted-end lookup" {
+    let ka = ParticipantKey { num: 1u32 }
+    let evs: Vec<SpeakerEvidence> = [
+        SpeakerEvidence.Participant { participant: SpeakerParticipant { key: ka, name: .Some(SpeakerName { text: "Alice" }), is_local: false, at_ms: 0 } },
+        SpeakerEvidence.Floor { at_ms: 1_000, holder: .Some(ka), local_speaking: false, took_ms: 5 },
+        SpeakerEvidence.Floor { at_ms: 1_500, holder: .Some(ka), local_speaking: false, took_ms: 5 },
+    ]
+    let cache = LiveSpeakerCache {}
+    let spk = MeetingSpeakers {}
+    let km: Vec<SpeakerKeyBinding> = []
+    let lines: Vec<MeetingLine> = [
+        MeetingLine.new(.System, 1_000, 1_400, "Intro"),
+    ]
+    let _ = resolve_meeting_speakers_incremental(evs.view_of(), mut cache, mut spk, mut lines, mut km, true)
+    assert lines[0].speaker is .Some
+
+    // Hide the Teams call window for 90 seconds (far past the 30 s lookback), transcribing 5 lines while hidden:
+    for i in 0..5u64 {
+        let t = 15_000 + i * 18_000
+        evs.push(SpeakerEvidence.Untrusted { at_ms: t, reason: .WindowHidden })
+        evs.push(SpeakerEvidence.Untrusted { at_ms: t + 500, reason: .WindowHidden })
+        lines.push(MeetingLine.new(.System, t, t + 4_000, "Hidden line ${i}"))
+        let _ = resolve_meeting_speakers_incremental(evs.view_of(), mut cache, mut spk, mut lines, mut km, true)
+        assert lines[lines.len() - 1].speaker is .None
+    }
+
+    // Restore Teams call window at 105 s with the same single-remote roster:
+    evs.push(SpeakerEvidence.Floor { at_ms: 105_000, holder: .Some(ka), local_speaking: false, took_ms: 5 })
+    evs.push(SpeakerEvidence.Floor { at_ms: 105_500, holder: .Some(ka), local_speaking: false, took_ms: 5 })
+    let (changed, _) = resolve_meeting_speakers_incremental(evs.view_of(), mut cache, mut spk, mut lines, mut km, true)
+    assert changed
+
+    // Compare incremental results bit-for-bit against full resolution (ALL 6 lines must resolve to Alice!):
+    let full_spk = MeetingSpeakers {}
+    let full_km: Vec<SpeakerKeyBinding> = []
+    let full_lines: Vec<MeetingLine> = []
+    for l in lines {
+        let c = l.clone()
+        c.speaker = .None
+        full_lines.push(c)
+    }
+    let _ = resolve_meeting_speakers(evs.view_of(), mut full_spk, mut full_lines, mut full_km, true)
+    assert spk.items.len() == 1 && full_spk.items.len() == 1
+    for i in 0..lines.len() {
+        assert lines[i].speaker == full_lines[i].speaker
+        assert lines[i].speaker is .Some
+    }
+}

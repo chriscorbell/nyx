@@ -34,11 +34,11 @@ priv struct OnbFacts {
 
 priv fn OnbFacts.of(st: HistoryUiState, snap: SettingsSnap) -> OnbFacts {
     let onb = st.onboarding
-    let models = st.models.view_of()
+    let models = st.general.models.view_of()
     let model = onb_model(onb, snap.download, models)
-    let options: Vec<OnboardingModelOption> = if onb.choosing { onboarding_model_options(models) } else { [] }
+    let options: Vec<OnboardingModelOption> = if onb.model_pick.choosing { onboarding_model_options(models) } else { [] }
     OnbFacts {
-        brand: if st.app_name.len() > 0 { st.app_name.clone() } else { "Orphic" }
+        brand: if st.env.app_name.len() > 0 { st.env.app_name.clone() } else { "Orphic" }
         labels: onb_key_labels(snap.hotkey)
         verb: onb_verb(snap.hotkey)
         model
@@ -92,13 +92,13 @@ priv fn onb_canvas(st: HistoryUiState, move p: OnbPaint) -> OnbCanvas {
 /// The download rides along the top on the pages between setting up and being ready.
 @budget(max_heap_allocs: 0)
 priv fn OnboardingState.pill_up(s: OnboardingState, page: OnbPage) -> bool {
-    !s.had_model && !(page is .Setup) && !(page is .Models) && !(page is .Waiting) && !(page is .Ready)
+    !s.model_pick.had_model && !(page is .Setup) && !(page is .Models) && !(page is .Waiting) && !(page is .Ready)
 }
 
 priv fn onb_setup_page(st: HistoryUiState, v: OnbCanvas, f: OnbFacts, page: OnbPage) -> OnbSetup {
     let onb = st.onboarding
     let waiting = page is .Waiting
-    let blocked = f.model.failed || (onb.stalled && !f.model.here)
+    let blocked = f.model.failed || (onb.dl.stalled && !f.model.here)
     onb_setup(v, f.model, f.why, OnbOffer {
         waiting
         way_out: blocked && f.granted
@@ -113,7 +113,7 @@ priv fn demo_y(v: OnbCanvas) -> f32 { v.h * 0.5 - 332.0 }
 /// Whether `page` leads back to the model list.
 @budget(max_heap_allocs: 0)
 priv fn OnboardingState.backs(s: OnboardingState, page: OnbPage) -> bool {
-    s.listed && (page is .Demo || page is .Writing || page is .Microphone || page is .Waiting || page is .Sketch)
+    s.model_pick.listed && (page is .Demo || page is .Writing || page is .Microphone || page is .Waiting || page is .Sketch)
 }
 
 /// How far from a side of the window the top row starts, past any window buttons there. Those keep
@@ -156,7 +156,7 @@ priv fn onb_top_skip(st: HistoryUiState, v: OnbCanvas) -> OnbSpot {
 priv fn onb_demo_skip(st: HistoryUiState, v: OnbCanvas, f: OnbFacts) -> (OnbSpot, f32) {
     let onb = st.onboarding
     let from: f32 = match onb.stage.play {
-        .Some(play) if !(onb.had_model && f.granted) => play.typing + SKIP_AFTER
+        .Some(play) if !(onb.model_pick.had_model && f.granted) => play.typing + SKIP_AFTER
         _ => 0.0
     }
     let on = OnbButtonSpec { kind: .Faint, font: ONB_SMALL, h: 24.0, px: 9.0, radius: DS_R_BADGE, arrow: 12.0, gap: 4.0 }
@@ -256,7 +256,7 @@ priv fn onboarding_dispatch(mut st: HistoryUiState, snap: SettingsSnap, ev: ui.e
         return .Close
     }
     if ev.kind == ui.engine.EV_FOCUS || ev.kind == ui.engine.EV_BLUR {
-        st.window_active = ev.kind == ui.engine.EV_FOCUS
+        st.env.window_active = ev.kind == ui.engine.EV_FOCUS
         st.dirty = true
         return .None
     }
@@ -298,7 +298,7 @@ priv fn draw_onb_page(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histo
     let onb = st.onboarding
     let g = onb.stage
     match page {
-        .Setup | .Waiting => draw_onb_setup(mut fb, mut tb, v, onb_setup_page(st, v, f, page), f.model, pill.scope, f.brand, f.why, f.model.remaining(onb.pace))
+        .Setup | .Waiting => draw_onb_setup(mut fb, mut tb, v, onb_setup_page(st, v, f, page), f.model, pill.scope, f.brand, f.why, f.model.remaining(onb.dl.samples))
         .Models => draw_onb_models(mut fb, mut tb, v, onb_models(v, f.options.len()), onb, f.options.view_of(), f.model, f.brand)
         .Demo => {
             if g.play is .Some(play) { draw_onb_demo(mut fb, mut tb, v.p, play, pill, v.w * 0.5, demo_y(v), f.labels, onb_deck_keys(snap.hotkey), f.verb, f.brand, v.now, v.still) }
@@ -373,7 +373,7 @@ priv fn draw_onboarding_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     let g = st.onboarding.stage
     let clip = fb.clips.len().to_u32()
     fb.clips.push(ui.engine.clip_rect_uniform(full, 0.0))
-    let p = OnbPaint { c: OnbColors.of(companion_is_light(st)), clip, band: 0, fonts: g.art.fonts, photo: g.art.photo, mark: g.art.mark, logo: g.art.logo, lit: st.companion_shader_ready }
+    let p = OnbPaint { c: OnbColors.of(companion_is_light(st)), clip, band: 0, fonts: g.art.fonts, photo: g.art.photo, mark: g.art.mark, logo: g.art.logo, lit: st.env.shader_ready }
     let c = p.c
     onb_fill(mut fb, p, full, 0.0, c.bg_deep)
     let m = onb_mark(fb)

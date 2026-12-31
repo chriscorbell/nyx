@@ -13,6 +13,7 @@ priv enum CmdTag {
     RunOffline
     Paste
     PasteSaved
+    DeliverPractice
     SaveHistory
     SetHud
     Cue
@@ -31,6 +32,7 @@ priv fn has_cmd(cmds: Vec<Command>, want: CmdTag) -> bool {
             Command.RunOffline => CmdTag.RunOffline
             Command.Paste => CmdTag.Paste
             Command.PasteSaved => CmdTag.PasteSaved
+            Command.DeliverPractice => CmdTag.DeliverPractice
             Command.SaveHistory => CmdTag.SaveHistory
             Command.SetHud => CmdTag.SetHud
             Command.PlayCue => CmdTag.Cue
@@ -281,20 +283,20 @@ test "paste gate: preserves original snapshot across back-to-back pastes and AX 
 test "dictation machine: stream error immediate fallback, error hold timer & offline watchdog" {
     let m = DictationMachine.new(DictationConfig.default())
     let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "com.app.Edit", t_ns: ms(0) })
-    let gen = m.gen
+    let gen = m.take_id()
     let _ = m.step(.AudioLevel { peak: 0.3, rms: 0.12, speech: true, quiet: false, sample_count: 6_400, t_ns: ms(400) })
-    let _ = m.step(.StopRequested { t_ns: ms(500) })
+    let _ = m.step(.StopRequested { t_ns: ms(500), target: .SampleNow })
     let _ = m.step(.Tick { t_ns: ms(730) })
-    assert m.phase is .Finalizing && !m.waiting_offline
+    assert m.phase() is .Finalizing && !m.is_waiting_offline()
 
     // Stream error falls back IMMEDIATELY (0 ms wait) using AbortStream (not CancelAsr!).
     let fb = m.step(.StreamFinished { gen, text: "", ok: false, t_ns: ms(750) })
-    assert m.waiting_offline
+    assert m.is_waiting_offline()
     assert has_cmd(fb, .AbortStream) && !has_cmd(fb, .CancelAsr) && has_cmd(fb, .RunOffline)
 
     // Offline failure keeps HudMode.Error visible until error_hold_ms elapses!
     let fail_cmds = m.step(.OfflineFinished { gen, text: "", ok: false, t_ns: ms(800) })
-    assert m.phase is .Idle
+    assert m.phase() is .Idle
     assert m.is_showing_error()
     assert last_hud_mode(fail_cmds) == .Some(.Error)
     let still_err = m.step(.Tick { t_ns: ms(2_000) })
@@ -306,12 +308,12 @@ test "dictation machine: stream error immediate fallback, error hold timer & off
     // Offline watchdog prevents permanent Finalizing wedge.
     let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "com.app.Edit", t_ns: ms(5_000) })
     let _ = m.step(.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 3_200, t_ns: ms(5_200) })
-    let _ = m.step(.StopRequested { t_ns: ms(5_300) })
+    let _ = m.step(.StopRequested { t_ns: ms(5_300), target: .SampleNow })
     let _ = m.step(.Tick { t_ns: ms(5_530) })
     let _ = m.step(.Tick { t_ns: ms(7_050) }) // 1.5s stream deadline -> offline
-    assert m.waiting_offline
+    assert m.is_waiting_offline()
     let wd = m.step(.Tick { t_ns: ms(37_100) }) // >30s offline deadline
-    assert m.phase is .Idle && has_cmd(wd, .CancelAsr)
+    assert m.phase() is .Idle && has_cmd(wd, .CancelAsr)
     assert last_hud_mode(wd) == .Some(.Error)
 }
 
@@ -319,65 +321,65 @@ test "dictation machine: quick tap cancels, release tail resumes & Esc invalidat
     let m = DictationMachine.new(DictationConfig.default())
     let c1 = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Term", t_ns: ms(0) })
     assert has_cmd(c1, .Start) && has_cmd(c1, .BeginStream)
-    let c2 = m.step(.StopRequested { t_ns: ms(90) })
+    let c2 = m.step(.StopRequested { t_ns: ms(90), target: .SampleNow })
     assert has_cmd(c2, .AbortStream) && !has_cmd(c2, .FinishStream)
-    assert m.phase is .Idle
+    assert m.phase() is .Idle
 
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Term", t_ns: ms(1_000) })
-    let gen = m.gen
+    let gen = m.take_id()
     let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 3_200, t_ns: ms(1_250) })
-    let _ = m.step(.StopRequested { t_ns: ms(1_600) })
-    assert m.phase is .ReleaseTail
+    let _ = m.step(.StopRequested { t_ns: ms(1_600), target: .SampleNow })
+    assert m.phase() is .ReleaseTail
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Term", t_ns: ms(1_700) })
-    assert m.phase is .Recording
-    let _ = m.step(.StopRequested { t_ns: ms(2_000) })
+    assert m.phase() is .Recording
+    let _ = m.step(.StopRequested { t_ns: ms(2_000), target: .SampleNow })
     let _ = m.step(.Tick { t_ns: ms(2_180) })
     let _ = m.step(.CancelRequested { t_ns: ms(2_200) })
-    assert m.phase is .Idle
+    assert m.phase() is .Idle
     assert m.step(.StreamFinished { gen, text: "stale", ok: true, t_ns: ms(2_250) }).len() == 0
 }
 
 test "dictation machine: 50ms stale-pause release tail floor vs 80ms min floor and 160ms recent speech" {
     let cfg = DictationConfig.default()
-    cfg.streaming_enabled = false
+    cfg.stream_mode = StreamMode.Off
     assert cfg.stale_release_tail_ms == 50u32 && cfg.min_release_tail_ms == 80u32 && cfg.release_tail_ms == 160u32
     let m = DictationMachine.new(cfg)
 
     // 1. A 60 ms delivery gap without quiet samples earns no credit (400 -> 560 ms).
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Edit", t_ns: ms(0) })
     let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 1_600, t_ns: ms(340) })
-    let _ = m.step(.StopRequested { t_ns: ms(400) })
-    assert m.phase is .ReleaseTail
+    let _ = m.step(.StopRequested { t_ns: ms(400), target: .SampleNow })
+    assert m.phase() is .ReleaseTail
     let _ = m.step(.Tick { t_ns: ms(555) })
-    assert m.phase is .ReleaseTail
+    assert m.phase() is .ReleaseTail
     let _ = m.step(.Tick { t_ns: ms(560) })
-    assert m.phase is .Finalizing
+    assert m.phase() is .Finalizing
     let _ = m.step(.CancelRequested { t_ns: ms(565) })
 
     // 2. Stale pause (silent_ms = 260 >= 120): trims all the way down to 50 ms stale floor (1_500 -> 1_550 ms).
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Edit", t_ns: ms(1_000) })
     let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 1_600, t_ns: ms(1_240) })
     let _ = m.step(.AudioLevel { peak: 0.004, rms: 0.002, speech: false, quiet: true, sample_count: 260 * 16, t_ns: ms(1_500) })
-    let _ = m.step(.StopRequested { t_ns: ms(1_500) })
-    assert m.phase is .ReleaseTail
+    let _ = m.step(.StopRequested { t_ns: ms(1_500), target: .SampleNow })
+    assert m.phase() is .ReleaseTail
     let _ = m.step(.Tick { t_ns: ms(1_545) })
-    assert m.phase is .ReleaseTail
+    assert m.phase() is .ReleaseTail
     let _ = m.step(.Tick { t_ns: ms(1_550) })
-    assert m.phase is .Finalizing
+    assert m.phase() is .Finalizing
     let _ = m.step(.CancelRequested { t_ns: ms(1_555) })
 
     // 3. Brief pause < 120 ms (silent_ms = 115) still honors 80 ms min_release_tail_ms floor.
     let cfg_short = DictationConfig.default()
-    cfg_short.streaming_enabled = false
+    cfg_short.stream_mode = StreamMode.Off
     let m2 = DictationMachine.new(cfg_short)
     let _ = m2.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Edit", t_ns: ms(0) })
     let _ = m2.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 1_600, t_ns: ms(285) })
     let _ = m2.step(.AudioLevel { peak: 0.004, rms: 0.002, speech: false, quiet: true, sample_count: 115 * 16, t_ns: ms(400) })
-    let _ = m2.step(.StopRequested { t_ns: ms(400) })
+    let _ = m2.step(.StopRequested { t_ns: ms(400), target: .SampleNow })
     let _ = m2.step(.Tick { t_ns: ms(475) })
-    assert m2.phase is .ReleaseTail
+    assert m2.phase() is .ReleaseTail
     let _ = m2.step(.Tick { t_ns: ms(480) })
-    assert m2.phase is .Finalizing
+    assert m2.phase() is .Finalizing
 }
 
 test "dot scope: 60Hz==120Hz parity, edge taper & Processing->Hidden holds 76pt width" {
@@ -445,9 +447,9 @@ test "HUD paint: single-pill and live-words glass stay within window bounds" {
         let _ = scope.step_caption(1.0 / 120.0, true)
         let _ = cap.step(1.0 / 120.0, live_caption_max_w(520.0))
     }
-    let hud = LiveHudState { mode: .Listening, shader_ready: true, pulse_phase: 0.05f32 }
-    hud.optic_v = 1.0
-    hud.optic_pulse = 1.0
+    let hud = LiveHudState { mode: .Listening, shader_ready: true, optics: HudOptics { pulse_phase: 0.05f32 } }
+    hud.optics.v = 1.0
+    hud.optics.pulse = 1.0
     let fb = ui.engine.FrameBuffers.new()
     let tb: Vec<u8> = []
     reserve_hud_buffers(mut fb, mut tb)

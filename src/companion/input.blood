@@ -53,6 +53,92 @@ priv enum VocabMode {
     Terms
 }
 
+/// Companion window chrome, shader, focus, and branding environment state.
+pub struct CompanionWindowEnv {
+    priv shader_pending: bool = false
+    priv shader_ready: bool = false
+    priv opaque_sidebar: bool = false
+    priv window_active: bool = true
+    priv blink: ui.FieldBlink = ui.FieldBlink {}
+    priv fields_dirty: bool = true
+    priv app_name: str = "Orphic"
+    priv app_version: str = HEX_VERSION
+}
+
+/// Companion accessibility-bridge focus and IME target flags.
+@derive(Copy, Eq, Show)
+pub struct CompanionAxState {
+    priv vocab: bool = false
+    priv search: bool = false
+    priv modes: bool = false
+    priv ime_target: u64 = 0
+}
+
+/// Cached word-level diff for the currently selected History entry.
+pub struct HistoryDiffCache {
+    priv id: Option<i64> = Option<i64>.None
+    priv text: str = ""
+    priv spans: Vec<DiffSpan> = []
+}
+
+/// Aggregate History counters displayed in the companion footer and stats bar.
+@derive(Copy, Eq, Show)
+pub struct HistoryStats {
+    priv filtered_count: i64 = 0
+    priv total_count: i64 = 0
+    priv total_words: i64 = 0
+    priv speaking_wpm: i64 = 0
+    priv time_saved_sec: i64 = 0
+}
+
+/// History row playback, copy feedback, delete confirmation, and view-mode state.
+@derive(Eq, Show)
+pub struct HistoryRowState {
+    priv entries_rev: u64 = 0
+    priv view_mode: HistoryViewMode = HistoryViewMode.Final
+    priv playing_id: Option<i64> = Option<i64>.None
+    priv pending_delete_id: Option<i64> = Option<i64>.None
+    priv reset_selection_pending: bool = false
+    priv clear_confirm: bool = false
+    priv copied_id: Option<i64> = Option<i64>.None
+    priv copied_until_ms: i64 = 0
+}
+
+/// General tab picker, discovered devices/models, and banner state.
+pub struct GeneralUiState {
+    priv picker: GeneralPicker = GeneralPicker.Closed
+    priv models: Vec<InstalledModel> = []
+    priv mics: Vec<AudioDevice> = []
+    priv mic_uid: str = ""
+    /// Cached read-only presence of classic Hex `settings.json` or `history.json` (never stat in draw).
+    priv hex_import_available: bool = false
+    priv suggestion: Option<WordFix> = Option<WordFix>.None
+}
+
+/// Vocabulary pane mode, derived rule mirror, and inline add/edit bar state.
+pub struct VocabUiState {
+    priv mode: VocabMode = VocabMode.Replacements
+    priv rules: Vec<Replacement> = []
+    priv terms: Vec<VocabTerm> = []
+    priv spoken: ui.TextField = ui.TextField {}
+    priv replace: ui.TextField = ui.TextField {}
+    priv focus: VocabField = VocabField.Spoken
+    priv edit: Option<VocabEdit> = .None
+    priv other: VocabDraft = VocabDraft {}
+}
+
+/// Cached proportional text measurements for General pickers and History row titles.
+pub struct CompanionMetricsCache {
+    /// Real CoreText proportional widths populated by live WindowHost.measure_text (<= 0 falls back to approx_text_w).
+    priv model_value_w: f32 = 0.0
+    priv mic_value_w: f32 = 0.0
+    priv model_value_label: str = ""
+    priv mic_value_label: str = ""
+    /// Cached CoreText-fitted single-line titles for visible History rows (cleared on set_entries/resize).
+    priv row_titles: Vec<str> = []
+    priv row_titles_w: f32 = 0.0
+}
+
 /// Interactive UI state for the companion window (pure, unit-testable without a GPU).
 pub struct HistoryUiState {
     priv width: f32 = DS_WINDOW_W
@@ -64,82 +150,34 @@ pub struct HistoryUiState {
     priv geist: GeistFonts = GeistFonts {}
     /// The window's own title bar: buttons, and the frame on Linux.
     priv chrome: WindowChrome = WindowChrome {}
-    priv companion_shader_pending: bool = false
-    priv companion_shader_ready: bool = false
+    priv env: CompanionWindowEnv = CompanionWindowEnv {}
     priv theme_mode: ThemeMode = ThemeMode.Dark
     priv system_dark: bool = true
-    /// Offscreen renders have no NSVisualEffectView, so they paint the window material themselves.
-    priv opaque_sidebar: bool = false
     /// Spring-driven control visuals (`companion_anim.blood`).
     priv anim: CompanionAnim = CompanionAnim {}
     /// Pointer position and button state for hover / press feedback.
     priv pointer: Pointer = Pointer {}
     priv query: ui.TextField = ui.TextField {}
     priv search_focus: bool = false
-    priv window_active: bool = true
-    priv blink: ui.FieldBlink = ui.FieldBlink {}
-    priv fields_dirty: bool = true
-    priv ax_vocab: bool = false
-    priv ax_search: bool = false
-    priv ax_modes: bool = false
-    priv ime_target: u64 = 0
+    priv ax: CompanionAxState = CompanionAxState {}
     /// History list scroll and General / Vocabulary page scroll (points).
     priv scroll_y: f32 = 0.0
     priv detail_scroll_y: f32 = 0.0
     priv page_scroll: f32 = 0.0
-    priv cached_diff_id: i64 = -1
-    priv cached_diff_text: str = ""
-    priv cached_diff_spans: Vec<DiffSpan> = []
-    priv pending_delete_id: i64 = -1
-    priv reset_selection_pending: bool = false
+    priv diff_cache: HistoryDiffCache = HistoryDiffCache {}
+    priv stats: HistoryStats = HistoryStats {}
+    priv list: HistoryRowState = HistoryRowState {}
     priv selected_idx: u64 = 0
     priv entries: Vec<TranscriptEntry> = []
-    priv entries_rev: u64 = 0
-    priv filtered_count: i64 = 0
-    priv total_count: i64 = 0
-    priv total_words: i64 = 0
-    priv speaking_wpm: i64 = 0
-    priv time_saved_sec: i64 = 0
-    priv hist_view_mode: HistoryViewMode = HistoryViewMode.Final
-    priv playing_id: i64 = -1
     priv status_note: str = ""
-    /// Cached read-only presence of classic Hex `settings.json` or `history.json` (never stat in draw).
-    priv hex_import_available: bool = false
-    priv suggestion: Option<WordFix> = Option<WordFix>.None
-    /// General: expanded inline picker, discovered models and inputs, the chosen input.
-    priv picker: GeneralPicker = GeneralPicker.Closed
-    priv models: Vec<InstalledModel> = []
-    priv mics: Vec<AudioDevice> = []
-    priv mic_uid: str = ""
-    /// Vocabulary: active rules, mode, and add bar.
-    priv vocab_mode: VocabMode = VocabMode.Replacements
-    priv rules: Vec<Replacement> = []
-    priv vocab_terms: Vec<VocabTerm> = []
-    priv vocab_spoken: ui.TextField = ui.TextField {}
-    priv vocab_replace: ui.TextField = ui.TextField {}
-    priv vocab_focus: VocabField = VocabField.Spoken
-    priv vocab_edit: Option<VocabEdit> = .None
-    priv other_vocab: VocabDraft = VocabDraft {}
-    /// History: inline two-step Clear confirmation is showing.
-    priv clear_confirm: bool = false
-    /// Row ID that was just copied, showing a brief green checkmark until `copied_until_ms`.
-    priv copied_id: i64 = -1
-    priv copied_until_ms: i64 = 0
-    /// Real CoreText proportional widths populated by live WindowHost.measure_text (<= 0 falls back to approx_text_w).
-    priv model_value_w: f32 = 0.0
-    priv mic_value_w: f32 = 0.0
-    priv model_value_label: str = ""
-    priv mic_value_label: str = ""
-    /// Cached CoreText-fitted single-line titles for visible History rows (cleared on set_entries/resize).
-    priv row_titles: Vec<str> = []
-    priv row_titles_w: f32 = 0.0
+    priv general: GeneralUiState = GeneralUiState {}
+    priv vocab: VocabUiState = VocabUiState {}
+    priv metrics: CompanionMetricsCache = CompanionMetricsCache {}
     priv meetings: MeetingUiState = MeetingUiState {}
     priv modes: ModesUiState = ModesUiState {}
     priv find: FindPopoverState = FindPopoverState {}
     priv shortcuts: ShortcutsSheetState = ShortcutsSheetState {}
     priv onboarding: OnboardingState = OnboardingState {}
-    priv app_name: str = "Orphic"
-    priv app_version: str = HEX_VERSION
     priv dirty: bool = true
 }
 
@@ -240,7 +278,7 @@ priv fn set_tab(mut st: HistoryUiState, tab: WindowTab) -> HistoryUiAction {
         st.meetings.renaming = false
         st.meetings.trash_confirm = false
         st.page_scroll = 0.0
-        st.clear_confirm = false
+        st.list.clear_confirm = false
     }
     st.tab = tab
     if tab is .Vocabulary { st.reveal_vocab_row() }
@@ -276,8 +314,8 @@ priv fn track_pointer(mut st: HistoryUiState, a: i32, b: i32, down: bool) {
 priv fn general_key(mut st: HistoryUiState, snap: SettingsSnap, code: i32) -> HistoryUiAction {
     if code != 27i32 { return .None }
     if snap.recording_hotkey { return .CancelRecordHotkey }
-    if !(st.picker is .Closed) {
-        st.picker = .Closed
+    if !(st.general.picker is .Closed) {
+        st.general.picker = .Closed
         st.dirty = true
         return .None
     }
@@ -290,7 +328,7 @@ priv fn companion_apply_resize(mut st: HistoryUiState, snap: SettingsSnap, a: i3
     let nw = a.to_f32() / 16.0
     let nh = b.to_f32() / 16.0
     if nw >= 320.0 && nh >= 240.0 {
-        st.fields_dirty = true
+        st.env.fields_dirty = true
         st.width = nw
         st.height = nh
         clamp_history_scroll(mut st)
@@ -321,7 +359,7 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         return .Quit
     }
     if ev.kind == ui.engine.EV_FOCUS || ev.kind == ui.engine.EV_BLUR {
-        st.window_active = ev.kind == ui.engine.EV_FOCUS
+        st.env.window_active = ev.kind == ui.engine.EV_FOCUS
         if st.onboarding.active {
             st.dirty = true
         } else {
@@ -380,7 +418,7 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         return .None
     }
     if ev.kind == ui.engine.EV_SCROLL {
-        st.fields_dirty = true
+        st.env.fields_dirty = true
         let dy = ev.b.to_f32() / 16.0
         if st.tab is .History {
             if hist_is_split(st.width) && rect_contains(hist_detail_rect(st), st.pointer.hover_x, st.pointer.hover_y) {

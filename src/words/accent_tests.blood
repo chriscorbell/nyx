@@ -96,12 +96,16 @@ test "accents: a dictation is pasted without them unless the switch is on" {
         for heard in ["Ask José for a café menu.", "Ask José for a cafe menu."] {
             // What the speech model heard, and what the writing model made of it.
             for formatted in [false, true] {
-                let m = DictationMachine.new(DictationConfig.default())
+                let cfg = DictationConfig { stream_mode: .Off, release_tail_ms: 0 }
+                let m = DictationMachine.new(cfg)
                 m.set_replacements([rule("José", "José")])
-                m.accented_letters = on
-                m.formatted = formatted
-                let pending = prepare_transcript(m, heard, 1000, false)
-                assert pending.text == want && pending.raw == heard
+                m.set_accented_letters(on)
+                let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: 0 })
+                let _ = m.step(.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 1600, t_ns: 100 * NS_PER_MS })
+                let _ = m.step(.StopRequested { t_ns: 200 * NS_PER_MS, target: .SampleNow })
+                let pending: Option<PendingTranscript> = .None
+                let _ = m.step_until_transcript(.PostProcessFinished { gen: m.take_id(), is_stream: false, text: heard.clone(), formatted, declined: [], t_ns: 1000 * NS_PER_MS }, mut pending)
+                assert pending is .Some(p) && p.text == want && p.raw == heard
             }
         }
     }

@@ -18,7 +18,7 @@ priv fn dispatch_companion_events(mut sh: ui.Window, mut st: HistoryUiState, sna
         if act is .Quit {
             action = act
         } else if act is .DeleteSelected && !(action is .DeleteSelected) && !(action is .Quit) {
-            st.pending_delete_id = if st.selected_idx < st.entries.len() { st.entries[st.selected_idx].id } else { -1 }
+            st.list.pending_delete_id = if st.selected_idx < st.entries.len() { .Some(st.entries[st.selected_idx].id) } else { .None }
             action = act
         } else if !(act is .None) && !(action is .DeleteSelected) && !(action is .Quit) {
             action = act
@@ -53,11 +53,11 @@ priv fn ensure_selected_history_detail(mut st: HistoryUiState, mut db: bsqlite.D
     }
     if move loaded is .Some(full) {
         st.entries[idx] = move full
-        st.entries_rev += 1
-        if idx < st.row_titles.len() { st.row_titles[idx] = "" }
-        if st.cached_diff_id == id {
-            st.cached_diff_id = -1
-            st.cached_diff_text = ""
+        st.list.entries_rev += 1
+        if idx < st.metrics.row_titles.len() { st.metrics.row_titles[idx] = "" }
+        if st.diff_cache.id == .Some(id) {
+            st.diff_cache.id = .None
+            st.diff_cache.text = ""
         }
         st.dirty = true
     }
@@ -66,13 +66,13 @@ priv fn ensure_selected_history_detail(mut st: HistoryUiState, mut db: bsqlite.D
 
 /// The aggregate stats describe the database, not the search results.
 priv fn refresh_filter(mut st: HistoryUiState, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Stdio } {
-    let count = st.total_count
-    let words = st.total_words
+    let count = st.stats.total_count
+    let words = st.stats.total_words
     try {
-        let rows = history_search_for_mode(mut db, st.query.value, 64, st.hist_view_mode)?
+        let rows = history_search_for_mode(mut db, st.query.value, 64, st.list.view_mode)?
         let matched = if st.query.value.trim().len() > 0 { if rows.len() < 64 { rows.len().to_i64() } else { history_search_count(mut db, st.query.value)? } } else { count }
         st.set_entries(move rows, count, words)
-        st.filtered_count = matched
+        st.stats.filtered_count = matched
         ensure_selected_history_detail(mut st, mut db)
     } catch {
         err => {
@@ -84,13 +84,13 @@ priv fn refresh_filter(mut st: HistoryUiState, mut db: bsqlite.Database) needs {
 
 priv fn refresh_history_state(mut st: HistoryUiState, mut db: bsqlite.Database, typing_wpm: u32) needs { std.sys.Fs, std.sys.Stdio } {
     try {
-        let rows = history_search_for_mode(mut db, st.query.value, 64, st.hist_view_mode)?
+        let rows = history_search_for_mode(mut db, st.query.value, 64, st.list.view_mode)?
         let an = history_analytics(mut db, typing_wpm)?
         let matched = if st.query.value.trim().len() > 0 { if rows.len() < 64 { rows.len().to_i64() } else { history_search_count(mut db, st.query.value)? } } else { an.total_dictations }
-        st.speaking_wpm = an.speaking_wpm
-        st.time_saved_sec = an.time_saved_sec
+        st.stats.speaking_wpm = an.speaking_wpm
+        st.stats.time_saved_sec = an.time_saved_sec
         st.set_entries(move rows, an.total_dictations, an.total_words)
-        st.filtered_count = matched
+        st.stats.filtered_count = matched
         ensure_selected_history_detail(mut st, mut db)
     } catch {
         err => {
@@ -114,41 +114,41 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         hotkey: ls.binding,
         anchor: normalize_anchor_for_os(hs.anchor_pref),
         preview_active: now_ns < hs.preview_until_ns,
-        perms: ls.perms,
+        perms: ls.host.perms,
         model_state: host_asr_ready_state(asr),
-        cleanup_available: ls.cleanup_available,
+        cleanup_available: ls.host.cleanup_available,
         download: ls.download,
         polish: ls.polish.clone(),
-        app_name: ls.app_name.clone(),
+        app_name: ls.host.app_name.clone(),
         updater: updater_snap_clone(ls.updater),
         cleanup_enabled: ls.cleanup_enabled,
-        login_available: ls.login_available,
-        login_enabled: ls.login_enabled,
-        dock_icon_available: ls.dock_icon_available,
+        login_available: ls.login.available,
+        login_enabled: ls.login.enabled,
+        dock_icon_available: ls.host.dock_icon_available,
         menu_bar_icon_available: hide_menu_bar_icon_supported(),
         show_dock_icon: ls.show_dock_icon,
         show_menu_bar_icon: ls.show_menu_bar_icon,
-        recording_hotkey: ls.recorder.active,
-        recording_slot: ls.recording_slot,
-        paste_last_hotkey: ls.paste_last_binding,
-        cancel_hotkey: ls.cancel_binding,
-        cancel_uses_escape: ls.cancel_uses_escape,
-        desktop_cancel_keys: ls.desktop.cancel_keys,
-        right_alt_types: ls.right_alt_types,
+        recording_hotkey: ls.shortcuts.recorder.active,
+        recording_slot: ls.shortcuts.recording_slot,
+        paste_last_hotkey: ls.shortcuts.paste_last_binding,
+        cancel_hotkey: ls.shortcuts.cancel_binding,
+        cancel_uses_escape: ls.shortcuts.cancel_uses_escape,
+        desktop_cancel_keys: ls.shortcuts.desktop.cancel_keys,
+        right_alt_types: ls.host.right_alt_types,
         paste_mode: ls.paste_mode,
         ax_continuation_enabled: ls.ax_continuation_enabled,
         screen_vocab_enabled: ls.screen_vocab_enabled,
         ask_words_enabled: ls.ask_words_enabled,
         accented_letters: ls.accented_letters,
         app_modes_enabled: ls.app_modes_enabled,
-        shortcuts_paused: ls.pause.is_suspended(),
+        shortcuts_paused: ls.shortcuts.pause.is_suspended(),
         caps_lock_dictation: ls.caps_lock_dictation,
         middle_mouse_dictation: ls.middle_mouse_dictation,
-        recorder_mask: ls.recorder.held_mask,
-        recorder_peak: ls.recorder.peak_mask,
-        shortcut_down: ls.mod_mask | (if ls.shortcut_key_down { KEYCAP_MAIN } else { 0u32 }),
+        recorder_mask: ls.shortcuts.recorder.held_mask,
+        recorder_peak: ls.shortcuts.recorder.peak_mask,
+        shortcut_down: ls.shortcuts.mod_mask | (if ls.shortcuts.shortcut_key_down { KEYCAP_MAIN } else { 0u32 }),
         retention: ls.retention,
-        mic_level: ls.mic_level,
+        mic_level: ls.host.mic_level,
         motion_preset: hs.motion_preset,
         hud_height_pt: hs.pill_height_pt,
         live_words_max_width: hs.live_words_max_width,
@@ -160,35 +160,35 @@ priv fn companion_snap(hs: LiveHudState, ls: LiveSettings, asr: u64, now_ns: u64
         save_audio_enabled: ls.save_audio_enabled,
         live_preview: ls.live_preview,
         hud_visible: ls.hud_visible,
-        live_words_available: ls.live_words_available,
-        hex_import_available: ls.hex_import_available,
+        live_words_available: ls.host.live_words_available,
+        hex_import_available: ls.host.hex_import_available,
     }
 }
 
 /// Re-reads privacy grants (1.5 s while missing, 15 s once all are granted); returns `true` on change.
 priv fn refresh_perms(mut ls: LiveSettings, now_ns: u64) -> bool needs { hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost } {
-    let gap: u64 = if ls.perms.mic_ok && ls.perms.ax_ok && ls.perms.input_ok { 15_000_000_000 } else { 1_500_000_000 }
-    if ls.perms_checked_ns != 0 && now_ns < ls.perms_checked_ns + gap { return false }
-    ls.perms_checked_ns = now_ns
+    let gap: u64 = if ls.host.perms.mic_ok && ls.host.perms.ax_ok && ls.host.perms.input_ok { 15_000_000_000 } else { 1_500_000_000 }
+    if ls.host.perms_checked_ns != 0 && now_ns < ls.host.perms_checked_ns + gap { return false }
+    ls.host.perms_checked_ns = now_ns
     let next = PermissionsSnap { mic_ok: host_mic_auth() is .Authorized, ax_ok: host_paste_ax_trusted(), input_ok: host_hotkey_trusted() }
     // Accessibility covers the keys on the Mac, unless Input Monitoring was refused.
     if std.os.macos() && !next.ax_ok { next.input_ok = true }
     if std.os.linux() && next.missing_count() > 0 {
-        next.desktop = desktop_refresh(mut ls.desktop, next.ax_ok)
+        next.desktop = desktop_refresh(mut ls.shortcuts.desktop, next.ax_ok)
     } else {
-        next.desktop = ls.desktop.grant
+        next.desktop = ls.shortcuts.desktop.grant
     }
     if next.desktop.keys is .NoKeys { next.input_ok = false }
-    let changed = next != ls.perms
-    ls.perms = next
+    let changed = next != ls.host.perms
+    ls.host.perms = next
     changed
 }
 
 /// Rescans local models and CoreAudio inputs for the inline pickers.
 priv fn refresh_devices(mut hist_st: HistoryUiState, ls: LiveSettings, audio: AudioPipeline) needs { hex_host.AudioHost, std.sys.Fs } {
-    hist_st.models = discover_models_in(ls.model_path, live_hex_models_dir(ls), ls.orphic_home)
-    hist_st.mics = host_audio_list_inputs()
-    hist_st.mic_uid = audio.device_uid.clone()
+    hist_st.general.models = discover_models_in(ls.model_path, live_hex_models_dir(ls), ls.paths.orphic_home)
+    hist_st.general.mics = host_audio_list_inputs()
+    hist_st.general.mic_uid = audio.device_uid.clone()
     hist_st.dirty = true
 }
 
@@ -238,23 +238,23 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
     if st.tab is .Meetings { sync_meeting_detail_turns_for(mut st.meetings, meeting_detail_visible(st)) }
     if handle == 0u64 { return }
     if st.tab is .General {
-        let mv = model_row_display_label_for(snap, model_label, st.models.view_of())
-        let micv = selected_mic_label(st.mic_uid, st.mics.view_of())
-        if mv != st.model_value_label || st.model_value_w <= 0.0 {
-            st.model_value_w = host_measure_body(handle, mv, st.geist.face(ui.FACE_MEDIUM))
-            st.model_value_label = mv
+        let mv = model_row_display_label_for(snap, model_label, st.general.models.view_of())
+        let micv = selected_mic_label(st.general.mic_uid, st.general.mics.view_of())
+        if mv != st.metrics.model_value_label || st.metrics.model_value_w <= 0.0 {
+            st.metrics.model_value_w = host_measure_body(handle, mv, st.geist.face(ui.FACE_MEDIUM))
+            st.metrics.model_value_label = mv
         }
-        if micv != st.mic_value_label || st.mic_value_w <= 0.0 {
-            st.mic_value_w = host_measure_body(handle, micv, st.geist.face(ui.FACE_MEDIUM))
-            st.mic_value_label = micv
+        if micv != st.metrics.mic_value_label || st.metrics.mic_value_w <= 0.0 {
+            st.metrics.mic_value_w = host_measure_body(handle, micv, st.geist.face(ui.FACE_MEDIUM))
+            st.metrics.mic_value_label = micv
         }
     } else if st.tab is .History {
         let line_w = hist_row_title_w(st.width)
         hist_sync_diff_cache(mut st)
         let n = st.entries.len()
-        if st.row_titles.len() != n || std.f32.abs(st.row_titles_w - line_w) >= 0.5 {
-            st.row_titles = Vec.filled(n, "")
-            st.row_titles_w = line_w
+        if st.metrics.row_titles.len() != n || std.f32.abs(st.metrics.row_titles_w - line_w) >= 0.5 {
+            st.metrics.row_titles = Vec.filled(n, "")
+            st.metrics.row_titles_w = line_w
         }
         if n == 0 { return }
         let vh = list_viewport_h(st)
@@ -264,9 +264,9 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
         let last = first + vis
         if last > n { last = n }
         for idx in first..last {
-            if st.row_titles[idx].len() == 0 {
-                let src = hist_row_source_text(st.hist_view_mode, st.entries[idx])
-                if src.len() > 0 { st.row_titles[idx] = fit_single_line_measured(handle, src, line_w, st.geist.face(ui.FACE_REGULAR)) }
+            if st.metrics.row_titles[idx].len() == 0 {
+                let src = hist_row_source_text(st.list.view_mode, st.entries[idx])
+                if src.len() > 0 { st.metrics.row_titles[idx] = fit_single_line_measured(handle, src, line_w, st.geist.face(ui.FACE_REGULAR)) }
             }
         }
     }
@@ -275,7 +275,7 @@ priv fn sync_companion_text_metrics(mut st: HistoryUiState, handle: u64, snap: S
 priv fn load_appearance(mut st: HistoryUiState, status: u64, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
     st.theme_mode = ThemeMode.from_slug(load_text_setting(mut db, "appearance") ?? "dark") ?? ThemeMode.Dark
     st.system_dark = host_system_is_dark()
-    if std.os.windows() { st.opaque_sidebar = companion_uses_opaque_sidebar(true, host_system_has_backdrop()) }
+    if std.os.windows() { st.env.opaque_sidebar = companion_uses_opaque_sidebar(true, host_system_has_backdrop()) }
     let _ = host_apply_app_icon(status, APP_ICON_SLUG)
 }
 
@@ -379,13 +379,13 @@ priv fn open_companion_surface(mut app: LiveRuntime, title: str, theme: ui.token
 
 priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsqlite.Database) needs { ui.WindowHost, hex_host.StatusHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Fs, std.sys.Stdio } {
     let _ = set_tab(mut app.history, tab)
-    let win_title = app.settings.app_name.clone()
-    app.history.app_name = win_title.clone()
-    app.history.app_version = host_app_version()
-    app.history.window_active = true
-    app.history.fields_dirty = true
+    let win_title = app.settings.host.app_name.clone()
+    app.history.env.app_name = win_title.clone()
+    app.history.env.app_version = host_app_version()
+    app.history.env.window_active = true
+    app.history.env.fields_dirty = true
     if app.history.theme_mode is .System { app.history.system_dark = host_system_is_dark() }
-    if std.os.windows() { app.history.opaque_sidebar = companion_uses_opaque_sidebar(true, host_system_has_backdrop()) }
+    if std.os.windows() { app.history.env.opaque_sidebar = companion_uses_opaque_sidebar(true, host_system_has_backdrop()) }
     let theme = companion_ui_theme(app.history)
     // Switch to Regular before opening or raising so AppKit activates and focuses the window.
     set_live_dock_icon_visible(mut app, true)
@@ -394,8 +394,8 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.history_open = app.companion.is_open()
         app.companion.core.sidebar_w = 0.0
         if app.history_open {
-            app.history.companion_shader_ready = false
-            app.history.companion_shader_pending = load_companion_shader(mut app.companion, host_bundle_resources_dir() ?? "")
+            app.history.env.shader_ready = false
+            app.history.env.shader_pending = load_companion_shader(mut app.companion, host_bundle_resources_dir() ?? "")
             app.history.geist.load(mut app.companion, host_bundle_resources_dir() ?? "")
             if std.os.windows() {
                 let _ = host_apply_app_icon(app.status, APP_ICON_SLUG)
@@ -414,12 +414,12 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.history.dirty = true
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
         refresh_devices(mut app.history, app.settings, app.audio)
-        if tab is .General && app.history.models.len() == 0 { app.history.picker = .Model }
-        app.history.rules = history_load_replacements(mut db)
-        app.settings.login_available = host_login_item_available()
-        app.settings.login_enabled = host_login_item_enabled()
-        app.settings.login_init_done = true
-        app.settings.perms_checked_ns = 0
+        if tab is .General && app.history.general.models.len() == 0 { app.history.general.picker = .Model }
+        app.history.vocab.rules = app.vocab.clone_rules()
+        app.settings.login.available = host_login_item_available()
+        app.settings.login.enabled = host_login_item_enabled()
+        app.settings.login.init_done = true
+        app.settings.host.perms_checked_ns = 0
         let _ = refresh_perms(mut app.settings, 1)
         if tab is .Meetings { refresh_meetings_ui(mut app, 0) }
         sync_modes_and_vocab_ui(mut app, mut db)

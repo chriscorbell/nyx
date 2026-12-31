@@ -13,7 +13,7 @@ priv fn picker_snap() -> SettingsSnap {
 
 /// Presses choice `i` of the open list.
 priv fn press_choice(mut st: HistoryUiState, snap: SettingsSnap, i: u64) -> HistoryUiAction {
-    st.picker = .Polish
+    st.general.picker = .Polish
     let r = picker_row_rect(general_layout(st.width, snap, general_open_target(st)).polish_list, i)
     general_click(mut st, snap, r.x + 60.0, r.y + 10.0)
 }
@@ -31,14 +31,14 @@ test "polish list: the row is there only with an engine, and opens its list" {
     let lay = general_layout(st.width, snap, general_open_target(st))
     assert lay.polish_row.h > 0.0 && lay.mic_row.y > lay.polish_row.y
     assert general_click(mut st, snap, lay.polish_row.x + 40.0, lay.polish_row.y + 10.0) == .RefreshDevices
-    assert st.picker == .Polish
+    assert st.general.picker == .Polish
 
     snap.polish.available = false
-    st.picker = .Closed
+    st.general.picker = .Closed
     let bare = general_layout(st.width, snap, general_open_target(st))
     assert bare.polish_row.h == 0.0 && bare.mic_row.y == bare.model_row.y + DS_ROW_H
     assert general_click(mut st, snap, bare.mic_row.x + 40.0, bare.mic_row.y + 1.0) == .RefreshDevices
-    assert st.picker == .Mic
+    assert st.general.picker == .Mic
 }
 
 test "polish list: what a press does, and what the row says" {
@@ -49,11 +49,11 @@ test "polish list: what a press does, and what the row says" {
     assert polish_row_label(snap) == "Basic cleanup"
     // A model that has to be fetched keeps the list open.
     assert press_choice(mut st, snap, 0) == .Polish { act: .Pick { slot: big } }
-    assert st.picker == .Polish
+    assert st.general.picker == .Polish
 
     snap.polish.wanted = big
     assert polish_row_label(snap) == "Waiting its turn"
-    snap.download = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_POLISH_4B, bytes_done: 42, bytes_total: 100 }
+    snap.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_POLISH_4B, bytes_done: 42, bytes_total: 100 }
     assert polish_row_label(snap) == "Downloading 42%"
     assert press_choice(mut st, snap, 0) == .Polish { act: .Stop }
     snap.download = ModelDownloadSnap {}
@@ -66,7 +66,7 @@ test "polish list: what a press does, and what the row says" {
     snap.polish.wanted = .None
     assert polish_row_label(snap) == "Qwen3.5 4B"
     assert press_choice(mut st, snap, 1) == .Polish { act: .Pick { slot: small } }
-    assert st.picker == .Closed
+    assert st.general.picker == .Closed
     assert polish_pace_label(213) == "About 0.2 s here" && polish_pace_label(758) == "About 0.8 s here" && polish_pace_label(2_100) == "Slow here"
     assert press_choice(mut st, snap, 2) == .Polish { act: .Pick { slot: .None } }
     snap.polish.on_disk = 2
@@ -91,7 +91,7 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
         let tmp = std.r#test.TempDir.with_prefix("orphic-polish-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let home = tmp.path()
-        app.settings.orphic_home = home.clone()
+        app.settings.paths.orphic_home = home.clone()
         app.polish.server_path = "/engine/llama-server"
         let slot: Option<u64> = .Some(MODEL_SLOT_POLISH_2B)
         assert !PolishSnap { asked: load_text_setting(mut db, "polish_model") is .Some }.asked
@@ -101,11 +101,11 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
         assert load_text_setting(mut db, "polish_wanted") == .Some("qwen3.5-2b")
         // No speech model yet: that one goes first.
         assert polish_fetches(app) is .None
-        app.history.models = [InstalledModel { path: "/m/a.gguf", filename: "a.gguf", display_name: "A", size_mb: 1, active: true }]
+        app.history.general.models = [InstalledModel { path: "/m/a.gguf", filename: "a.gguf", display_name: "A", size_mb: 1, active: true }]
         assert polish_fetches(app) == slot
 
         // A failure waits to be asked again.
-        polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, DL_STATE_FAILED, mut db)
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, .Failed, mut db)
         assert app.settings.polish.stopped && polish_fetches(app) is .None
         apply_polish_act(mut app, .Pick { slot }, mut db)
         assert polish_fetches(app) == slot
@@ -118,7 +118,7 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
             defer std.sys.close_quiet(move fd)
             std.sys.Fs.truncate(fd, model.bytes)?
         }
-        polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, DL_STATE_DONE, mut db)
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_2B, .Done, mut db)
         assert app.settings.polish.chosen == slot && app.settings.polish.wanted is .None && polish_fetches(app) is .None
         assert app.polish.model_path == polish_model_path(home, MODEL_SLOT_POLISH_2B) && app.polish.restart
         assert load_text_setting(mut db, "polish_model") == .Some("qwen3.5-2b") && load_text_setting(mut db, "polish_wanted") == .Some("")
@@ -134,7 +134,7 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
         let big: Option<u64> = .Some(MODEL_SLOT_POLISH_4B)
         polish_fetch_for_summaries(mut app, MODEL_SLOT_POLISH_4B, true, mut db)
         assert polish_fetches(app) == big && load_text_setting(mut db, "summary_model_wanted") == .Some("qwen3.5-4b")
-        polish_download_ended(mut app, MODEL_SLOT_POLISH_4B, DL_STATE_FAILED, mut db)
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_4B, .Failed, mut db)
         assert app.settings.polish.summaries_stopped && polish_fetches(app) is .None
         polish_fetch_for_summaries(mut app, MODEL_SLOT_POLISH_4B, true, mut db)
         let .Some(big_model) = polish_download_model(MODEL_SLOT_POLISH_4B) else { return }
@@ -143,7 +143,7 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
             defer std.sys.close_quiet(move fd)
             std.sys.Fs.truncate(fd, big_model.bytes)?
         }
-        polish_download_ended(mut app, MODEL_SLOT_POLISH_4B, DL_STATE_DONE, mut db)
+        polish_download_ended(mut app, MODEL_SLOT_POLISH_4B, .Done, mut db)
         assert app.settings.polish.for_summaries is .None && app.settings.polish.chosen == slot && app.settings.polish.has(MODEL_SLOT_POLISH_4B)
         assert app.polish.model_path == polish_model_path(home, MODEL_SLOT_POLISH_2B)
 
@@ -155,13 +155,11 @@ test "polish pick: fetched after speech, used once it lands, remembered between 
 }
 
 test "polish download: speech and cleanup models cut in" {
-    let rt = ModelDownloadRuntime { active_job_id: 3 }
-    let snap = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_POLISH_4B }
-    assert dl_cuts_in(rt, snap, MODEL_SLOT_PARAKEET) && dl_cuts_in(rt, snap, MODEL_SLOT_CLEANUP)
-    assert !dl_cuts_in(rt, snap, MODEL_SLOT_POLISH_2B)
-    snap.slot = MODEL_SLOT_COHERE
-    assert !dl_cuts_in(rt, snap, MODEL_SLOT_PARAKEET)
-    rt.active_job_id = 0
-    snap.slot = MODEL_SLOT_POLISH_4B
-    assert !dl_cuts_in(rt, snap, MODEL_SLOT_PARAKEET)
+    let rt = ModelDownloadRuntime { active: .Some(ActiveDownload { job_id: 3, slot: MODEL_SLOT_POLISH_4B }) }
+    assert dl_cuts_in(rt, MODEL_SLOT_PARAKEET) && dl_cuts_in(rt, MODEL_SLOT_CLEANUP)
+    assert !dl_cuts_in(rt, MODEL_SLOT_POLISH_2B)
+    rt.active = .Some(ActiveDownload { job_id: 3, slot: MODEL_SLOT_COHERE })
+    assert !dl_cuts_in(rt, MODEL_SLOT_PARAKEET)
+    rt.active = .None
+    assert !dl_cuts_in(rt, MODEL_SLOT_PARAKEET)
 }

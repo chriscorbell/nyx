@@ -29,13 +29,17 @@ priv struct AskWidths {
     yes: f32 = 0.0
 }
 
+/// Lifecycle phase of the floating word-learning prompt.
+pub enum AskPhase {
+    Hidden
+    Asking { fix: WordFix, until_ns: u64 }
+    Saved { fix: WordFix, until_ns: u64 }
+    Leaving { fix: WordFix, saved: bool }
+}
+
 /// The question on the screen and how far its answer is.
 pub struct AskState {
-    priv fix: Option<WordFix> = Option<WordFix>.None
-    /// Answered yes. It says so for a moment.
-    priv saved: bool = false
-    priv leaving: bool = false
-    priv until_ns: u64 = 0
+    priv phase: AskPhase = AskPhase.Hidden
     priv last_ns: u64 = 0
     priv shown: Spring = Spring {}
     priv hover: AskButton = AskButton.None
@@ -43,6 +47,66 @@ pub struct AskState {
     priv inside: bool = false
     priv dirty: bool = false
     priv widths: AskWidths = AskWidths {}
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AskState.is_visible(a: AskState) -> bool { !(a.phase is .Hidden) }
+
+@budget(max_heap_allocs: 0)
+pub fn AskState.is_saved(a: AskState) -> bool {
+    match a.phase {
+        AskPhase.Saved { .. } => true
+        AskPhase.Leaving { saved, .. } => saved
+        _ => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AskState.is_leaving(a: AskState) -> bool { a.phase is .Leaving }
+
+pub fn AskState.dismiss_now(mut a: AskState) {
+    a.phase = .Hidden
+    a.last_ns = 0
+    a.shown = Spring {}
+    a.hover = .None
+    a.pressed = .None
+    a.inside = false
+    a.dirty = true
+}
+
+pub fn AskState.mark_saved(mut a: AskState, until_ns: u64) {
+    let prev = std.mem.replace(mut a.phase, .Hidden)
+    a.phase = match move prev {
+        AskPhase.Asking { fix, .. } => .Saved { fix, until_ns }
+        AskPhase.Saved { fix, .. } => .Saved { fix, until_ns }
+        AskPhase.Leaving { fix, .. } => .Saved { fix, until_ns }
+        AskPhase.Hidden => .Hidden
+    }
+    a.hover = .None
+    a.pressed = .None
+    a.dirty = true
+}
+
+pub fn AskState.begin_leaving(mut a: AskState, saved: bool) {
+    let prev = std.mem.replace(mut a.phase, .Hidden)
+    a.phase = match move prev {
+        AskPhase.Asking { fix, .. } => .Leaving { fix, saved }
+        AskPhase.Saved { fix, .. } => .Leaving { fix, saved }
+        AskPhase.Leaving { fix, .. } => .Leaving { fix, saved }
+        AskPhase.Hidden => .Hidden
+    }
+    a.hover = .None
+    a.pressed = .None
+    a.dirty = true
+}
+
+priv fn ask_current_fix(a: AskState) -> Option<WordFix> {
+    match a.phase {
+        AskPhase.Hidden => .None
+        AskPhase.Asking { fix, .. } => .Some(fix.clone())
+        AskPhase.Saved { fix, .. } => .Some(fix.clone())
+        AskPhase.Leaving { fix, .. } => .Some(fix.clone())
+    }
 }
 
 pub struct WordAsk {
@@ -59,14 +123,22 @@ pub struct WordAsk {
     priv h: f32 = 0.0
 }
 
+@budget(max_heap_allocs: 0)
+pub fn WordAsk.is_visible(a: WordAsk) -> bool { a.now.is_visible() }
+
+pub fn WordAsk.dismiss_now(mut a: WordAsk) needs { ui.WindowHost } {
+    if a.win.is_open() { a.win.set_visible(false) }
+    a.now.dismiss_now()
+}
+
 priv fn ask_title(a: AskState) -> str {
-    let .Some(f) = a.fix else { return "" }
-    if a.saved { "Orphic will remember “${f.right}”" } else { "Remember “${f.right}”?" }
+    let .Some(f) = ask_current_fix(a) else { return "" }
+    if a.is_saved() { "Orphic will remember “${f.right}”" } else { "Remember “${f.right}”?" }
 }
 
 priv fn ask_detail(a: AskState) -> str {
-    let .Some(f) = a.fix else { return "" }
-    if a.saved { "" } else { "Orphic wrote “${f.wrong}”" }
+    let .Some(f) = ask_current_fix(a) else { return "" }
+    if a.is_saved() { "" } else { "Orphic wrote “${f.wrong}”" }
 }
 
 @budget(max_heap_allocs: 0)
@@ -85,13 +157,13 @@ priv fn ask_button_rect(box: ui.Rect, w: AskWidths, which: AskButton) -> ui.Rect
 /// The prompt inside its window.
 @budget(max_heap_allocs: 0)
 priv fn ask_box(a: AskState, win_w: f32) -> ui.Rect {
-    let w = ask_width(a.widths, a.saved)
+    let w = ask_width(a.widths, a.is_saved())
     ui.Rect.new(std.f32.round((win_w - w) * 0.5), ASK_ROOM + (1.0 - a.shown.x) * ASK_SLIDE, w, ASK_H)
 }
 
 @budget(max_heap_allocs: 0)
 priv fn ask_button_at(a: AskState, win_w: f32, x: f32, y: f32) -> AskButton {
-    if a.fix is .None || a.saved || a.leaving { return .None }
+    if !(a.phase is .Asking) { return .None }
     let box = ask_box(a, win_w)
     if rect_contains(ask_button_rect(box, a.widths, .Yes), x, y) { return .Yes }
     if rect_contains(ask_button_rect(box, a.widths, .No), x, y) { return .No }
@@ -120,10 +192,7 @@ pub fn AskState.pointer(mut a: AskState, kind: u32, x: f32, y: f32, win_w: f32) 
 }
 
 pub fn AskState.ask(mut a: AskState, fix: WordFix, now_ns: u64) {
-    a.fix = .Some(fix.clone())
-    a.saved = false
-    a.leaving = false
-    a.until_ns = now_ns + ASK_STAY_NS
+    a.phase = .Asking { fix: fix.clone(), until_ns: now_ns + ASK_STAY_NS }
     a.last_ns = 0
     a.shown = Spring {}
     a.hover = .None
@@ -134,28 +203,38 @@ pub fn AskState.ask(mut a: AskState, fix: WordFix, now_ns: u64) {
 }
 
 /// Moves on by one frame. Returns true when it is gone.
-@budget(max_heap_allocs: 0)
 pub fn AskState.step(mut a: AskState, now_ns: u64) -> bool {
-    if a.inside && !a.saved && a.until_ns < now_ns + ASK_LEAVE_NS { a.until_ns = now_ns + ASK_LEAVE_NS }
-    if now_ns >= a.until_ns { a.leaving = true }
+    let prev = std.mem.replace(mut a.phase, .Hidden)
+    a.phase = match move prev {
+        AskPhase.Hidden => .Hidden
+        AskPhase.Asking { fix, until_ns } => {
+            let ext = if a.inside && until_ns < now_ns + ASK_LEAVE_NS { now_ns + ASK_LEAVE_NS } else { until_ns }
+            if now_ns >= ext { .Leaving { fix, saved: false } } else { .Asking { fix, until_ns: ext } }
+        }
+        AskPhase.Saved { fix, until_ns } => {
+            if now_ns >= until_ns { .Leaving { fix, saved: true } } else { .Saved { fix, until_ns } }
+        }
+        AskPhase.Leaving { fix, saved } => .Leaving { fix, saved }
+    }
+    let leaving = a.phase is .Leaving
     let dt = if a.last_ns == 0 || now_ns <= a.last_ns { 0.008_333 } else { hex_dsp.f32_clamp((now_ns - a.last_ns).to_f32() / 1_000_000_000.0, 0.0, 0.05) }
     a.last_ns = now_ns
-    if a.shown.step(if a.leaving { 0.0 } else { 1.0 }, ASK_OMEGA, dt) { a.dirty = true }
-    a.leaving && a.shown.x <= 0.01
+    if a.shown.step(if leaving { 0.0 } else { 1.0 }, ASK_OMEGA, dt) { a.dirty = true }
+    leaving && a.shown.x <= 0.01
 }
 
 /// The most time the app may sleep while the question is up: a frame while it moves, and a moment otherwise.
 @budget(max_heap_allocs: 0)
 priv fn word_ask_wait_ms(a: AskState, wait_ms: u64) -> u64 {
-    if a.fix is .None { return wait_ms }
-    let most: u64 = if a.leaving || a.shown.x < 1.0 { 8 } else { 24 }
+    if a.phase is .Hidden { return wait_ms }
+    let most: u64 = if (a.phase is .Leaving) || a.shown.x < 1.0 { 8 } else { 24 }
     if wait_ms > most { most } else { wait_ms }
 }
 
 priv fn build_word_ask_frame(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, a: AskState, w: f32, h: f32) {
     fb.clear()
     tb.clear()
-    if a.fix is .None { return }
+    if a.phase is .Hidden { return }
     let pal = Palette.dark()
     let full = ui.Rect.new(0.0, 0.0, w, h)
     let op = ui.clamp01(a.shown.x)
@@ -165,7 +244,7 @@ priv fn build_word_ask_frame(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, a:
     let x = box.x + ASK_TEXT_X
     let detail = ask_detail(a)
     let mid = box.y + ASK_H * 0.5
-    if a.saved {
+    if a.is_saved() {
         mcap_draw_icon(mut fb, mut tb, .Check, ui.Rect.new(x - 2.0, mid - 7.5, 15.0, 15.0), full, pal.diff_added_ink, op)
         push_text(mut fb, mut tb, text_line(x + 20.0, mid, a.widths.text + 8.0, DS_FONT_SUB), full, ask_title(a), DS_FONT_SUB, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, color_with_alpha(pal.label_primary, op))
         return
@@ -212,7 +291,7 @@ priv fn ask_demo(shot: AskShot) -> AskState {
     let a = AskState {}
     let fix = if shot is .Long { WordFix { wrong: "the quarterly review an exporter", right: "TheQuarterlyReviewAndExporterService" } } else { WordFix { wrong: "Keelan", right: "Kaelen" } }
     a.ask(fix, 0)
-    a.saved = shot is .Saved
+    if shot is .Saved { a.mark_saved(ASK_SAVED_NS) }
     if shot is .Hovered { a.hover = .Yes }
     a.shown.x = 1.0
     a
@@ -228,7 +307,7 @@ priv fn ask_measure(mut a: AskState, handle: u64, geist: GeistFonts) -> (f32, f3
         no: ask_line_w(handle, ask_label(.No), DS_FONT_SUB, medium) + 28.0,
         yes: ask_line_w(handle, ask_label(.Yes), DS_FONT_SUB, medium) + 24.0,
     }
-    (ask_width(a.widths, a.saved) + ASK_ROOM * 2.0, ASK_H + ASK_ROOM * 2.0)
+    (ask_width(a.widths, a.is_saved()) + ASK_ROOM * 2.0, ASK_H + ASK_ROOM * 2.0)
 }
 
 priv fn ask_line_w(handle: u64, text: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } {
@@ -261,52 +340,76 @@ priv fn ask_place(mut a: WordAsk, anchor: Option<HudAnchor>) -> bool needs { ui.
 
 /// Asks about `fix`, or leaves it in History when no window can be shown.
 priv fn word_ask_start(mut app: LiveRuntime, fix: WordFix, now_ns: u64) needs { ui.WindowHost } {
+    if !app.settings.ask_words_enabled { return }
     if !app.word_ask.allow_window {
         word_ask_later(mut app, fix)
         return
     }
     app.word_ask.now.ask(fix, now_ns)
     if !ask_place(mut app.word_ask, app.hud.anchor_pref) {
-        app.word_ask.now.fix = .None
+        app.word_ask.now.dismiss_now()
         word_ask_later(mut app, fix)
+    }
+}
+
+pub fn WordAsk.configure(mut w: WordAsk, resources: str, allow_window: bool, move declined: Vec<WordFix>) {
+    w.resources = resources.clone()
+    w.allow_window = allow_window
+    w.declined = move declined
+}
+
+/// Immediately stops watching for edits, cancels any in-flight native accessibility read and
+/// zeroes its buffer, dismisses any floating prompt, and clears any pending suggestion.
+priv fn revoke_word_learning(mut app: LiveRuntime) needs { ui.WindowHost, hex_host.PasteHost } {
+    app.fixes.stop()
+    host_ax_correction_cancel()
+    app.word_ask.dismiss_now()
+    if app.history.general.suggestion is .Some {
+        app.history.general.suggestion = .None
+        app.history.dirty = true
     }
 }
 
 /// An unanswered question waits in History.
 priv fn word_ask_later(mut app: LiveRuntime, fix: WordFix) {
-    app.history.suggestion = .Some(fix.clone())
+    if !app.settings.ask_words_enabled { return }
+    app.history.general.suggestion = .Some(fix.clone())
     app.history.dirty = true
 }
 
 /// Shows the question, takes the answer, and hides it again.
-priv fn step_word_ask(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database) needs { ui.WindowHost, std.sys.Fs } {
-    let .Some(fix) = app.word_ask.now.fix.clone() else { return }
+priv fn step_word_ask(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database) needs { ui.WindowHost, hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
+    if !app.settings.ask_words_enabled {
+        if app.word_ask.is_visible() || app.fixes.is_active() || app.history.general.suggestion is .Some {
+            revoke_word_learning(mut app)
+        }
+        return
+    }
+    let .Some(fix) = ask_current_fix(app.word_ask.now) else { return }
     let answer = ask_poll(mut app.word_ask)
     if answer is .Yes {
         if remember_fix(mut app, fix, mut db) {
             let _ = app.panel.haptic(ui.HAPTIC_ALIGNMENT)
-            app.word_ask.now.saved = true
-            app.word_ask.now.until_ns = now_ns + ASK_SAVED_NS
+            app.word_ask.now.mark_saved(now_ns + ASK_SAVED_NS)
             let _ = ask_place(mut app.word_ask, app.hud.anchor_pref)
         } else {
             word_ask_later(mut app, fix)
-            app.word_ask.now.leaving = true
+            app.word_ask.now.begin_leaving(false)
         }
-        app.word_ask.now.dirty = true
     } else if answer is .No {
         decline_fix(mut app, fix, mut db)
-        app.word_ask.now.saved = false
-        app.word_ask.now.leaving = true
-    } else if app.machine.is_active() && !app.word_ask.now.leaving {
+        app.word_ask.now.begin_leaving(false)
+    } else if app.machine.is_active() && !app.word_ask.now.is_leaving() {
         // The pill needs the place.
-        if !app.word_ask.now.saved { word_ask_later(mut app, fix) }
-        app.word_ask.now.leaving = true
-    } else if now_ns >= app.word_ask.now.until_ns && !app.word_ask.now.leaving && !app.word_ask.now.saved {
+        let was_saved = app.word_ask.now.is_saved()
+        if !was_saved { word_ask_later(mut app, fix) }
+        app.word_ask.now.begin_leaving(was_saved)
+    } else if app.word_ask.now.phase is AskPhase.Asking { until_ns, .. } && now_ns >= until_ns {
         word_ask_later(mut app, fix)
     }
     let gone = app.word_ask.now.step(now_ns)
     ask_paint(mut app.word_ask, gone)
-    if gone { app.word_ask.now.fix = .None }
+    if gone { app.word_ask.now.dismiss_now() }
 }
 
 priv fn ask_poll(mut a: WordAsk) -> AskButton needs { ui.WindowHost } {
@@ -334,46 +437,59 @@ priv fn ask_paint(mut a: WordAsk, gone: bool) needs { ui.WindowHost } {
     if !a.now.dirty { return }
     build_word_ask_frame(mut a.win.core.fb, mut a.tb, a.now, a.w, a.h)
     geist_set_faces(mut a.win.core.fb, a.geist)
-    let _ = a.win.flush(a.tb.view_of(), ui.engine.FrameKind.Paint, a.now.leaving || a.now.shown.x < 1.0)
+    let _ = a.win.flush(a.tb.view_of(), ui.engine.FrameKind.Paint, a.now.is_leaving() || a.now.shown.x < 1.0)
     a.win.set_visible(true)
     a.now.dirty = false
 }
 
 priv fn close_word_ask(mut a: WordAsk) needs { ui.WindowHost } {
     if a.win.is_open() { a.win.close() }
-    a.now.fix = .None
+    a.now.dismiss_now()
 }
 
 /// Looks at the text box while a paste is watched, and asks about a fix once it has settled.
-priv fn step_fixes(mut app: LiveRuntime, mut fixes: FixWatch, now_ns: u64) needs { ui.WindowHost, hex_host.PasteHost } {
-    if fixes.until_ns == 0 { return }
-    if app.machine.is_active() || now_ns >= fixes.until_ns {
-        fixes.stop()
-        return
-    }
-    if fixes.looking {
-        if host_ax_correction_poll() is .Some(text) {
-            let rules = app.machine.replacements.view_of()
-            if fixes.look(text, rules, app.word_ask.declined.view_of(), now_ns) is .Some(f) { word_ask_start(mut app, f, now_ns) }
+priv fn step_fixes(mut app: LiveRuntime, now_ns: u64) needs { ui.WindowHost, hex_host.PasteHost } {
+    if !app.settings.ask_words_enabled {
+        if app.fixes.is_active() || app.word_ask.is_visible() || app.history.general.suggestion is .Some {
+            revoke_word_learning(mut app)
         }
         return
     }
-    if now_ns < fixes.look_ns || app.word_ask.now.fix is .Some { return }
-    fixes.look_ns = now_ns + FIX_LOOK_EVERY_NS
-    // Someone may switch to another app and come back.
-    if host_frontmost_bundle() != fixes.app { return }
-    host_ax_correction_prefetch()
-    fixes.looking = true
+    if !app.fixes.is_active() { return }
+    if app.machine.is_active() || now_ns >= app.fixes.until_ns {
+        app.fixes.stop()
+        return
+    }
+    if app.fixes.is_polling() {
+        if host_ax_correction_poll() is .Some(text) {
+            let rules = app.machine.replacements_view()
+            if app.fixes.look(text, rules, app.word_ask.declined.view_of(), now_ns) is .Some(f) { word_ask_start(mut app, f, now_ns) }
+        }
+        return
+    }
+    if app.word_ask.is_visible() { return }
+    let .Some((target_app, target_pid)) = app.fixes.take_due_target(now_ns) else { return }
+    // Someone may switch to another app or sibling process and come back; verify both app
+    // and captured PID before starting async correction polling (zero UI-thread sync AX IPC).
+    let (front, pid) = host_frontmost_snapshot()
+    if !fix_watch_target_matches(target_app, target_pid, front, pid) { return }
+    host_ax_correction_prefetch_pid(pid)
+    app.fixes.begin_polling()
 }
 
-/// Adds a fix to the vocabulary. Without a writing model nothing would tell an ordinary word from the name, so
-/// then only the name is learned.
-priv fn remember_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
+/// Adds a fix to the authoritative vocabulary store (never reading `app.history.vocab.rules`).
+/// Without a writing model nothing would tell an ordinary word from the name, so then only the name is learned.
+priv fn remember_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Database) -> bool needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
     let find = if known_reads_plain(fix.wrong) && !polish_on(app) { fix.right.clone() } else { fix.wrong.clone() }
-    let next = rules_without(app.history.rules, .None, find)
-    next.push(Replacement { find, replace: fix.right.clone(), whole_word: true })
-    if !persist_rules(next, mut app.history, mut app.machine, mut db) { return false }
-    if app.history.suggestion is .Some(s) && s == fix { app.history.suggestion = .None }
+    match vocab_remember_rule(mut app, find, fix.right, mut db) {
+        .Err(_) => {
+            app.history.vocab_warning("Could not save replacements. Try again.")
+            return false
+        }
+        .Ok(_) => ()
+    }
+    app.history.status_note = ""
+    if app.history.general.suggestion is .Some(s) && s == fix { app.history.general.suggestion = .None }
     true
 }
 
@@ -381,6 +497,6 @@ priv fn remember_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Databas
 priv fn decline_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Database) needs { std.sys.Fs } {
     if !fix_in(app.word_ask.declined.view_of(), fix) { app.word_ask.declined.push(fix.clone()) }
     save_setting_quiet(mut db, DECLINED_KEY, declined_text(app.word_ask.declined.view_of()))
-    if app.history.suggestion is .Some(s) && s == fix { app.history.suggestion = .None }
+    if app.history.general.suggestion is .Some(s) && s == fix { app.history.general.suggestion = .None }
     app.history.dirty = true
 }

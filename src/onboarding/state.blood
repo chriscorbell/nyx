@@ -145,13 +145,26 @@ pub struct OnboardingModelOption {
     priv installed_path: str
 }
 
-/// Everything the guide keeps while it is open.
-pub struct OnboardingState {
-    priv active: bool = false
-    priv step: OnboardingStep = OnboardingStep.Welcome
-    priv selected_slot: u64 = MODEL_SLOT_PARAKEET
-    /// Non-empty only when the user picked an installed non-core GGUF model.
-    priv selected_path: str = ""
+/// Accessibility-permission grant tracking and stale-TCC detection during onboarding.
+@derive(Copy, Eq, Show)
+pub struct OnboardingAxState {
+    priv asked: bool = false
+    /// On Linux, the user skipped the shortcuts-and-paste step for now.
+    priv skipped: bool = false
+    /// Accessibility is still off long after it should have come on.
+    priv stale: bool = false
+    /// Its older entry has to be cleared.
+    priv reset: bool = false
+    /// When Accessibility was asked for, whether another app came forward since, and when the
+    /// guide was back.
+    priv asked_ns: u64 = 0
+    priv left: bool = false
+    priv back_ns: u64 = 0
+}
+
+/// Model-chooser flow flags during onboarding.
+@derive(Copy, Eq, Show)
+pub struct OnboardingModelPick {
     /// The list of models is up and holds the guide until one is chosen.
     priv choosing: bool = false
     /// The model was chosen from that list, so later pages lead back to it.
@@ -160,6 +173,25 @@ pub struct OnboardingState {
     priv picked: bool = false
     /// The model was here all along: no download follows along the top.
     priv had_model: bool = false
+}
+
+/// Download throughput sampling and stall detection during onboarding.
+pub struct OnboardingDownloadPace {
+    /// The download's bytes over the last few seconds, with the time of each.
+    priv samples: Vec<(u64, u64)> = []
+    /// Bytes stopped coming a while ago.
+    priv stalled: bool = false
+}
+
+/// Everything the guide keeps while it is open.
+pub struct OnboardingState {
+    priv active: bool = false
+    priv guide_id: u64 = 1
+    priv step: OnboardingStep = OnboardingStep.Welcome
+    priv selected_slot: u64 = MODEL_SLOT_PARAKEET
+    /// Non-empty only when the user picked an installed non-core GGUF model.
+    priv selected_path: str = ""
+    priv model_pick: OnboardingModelPick = OnboardingModelPick {}
     /// The cleanup model was asked for in this run.
     priv cleanup_asked: bool = false
     /// The writing model picked so far, and whether its page is done with.
@@ -167,22 +199,8 @@ pub struct OnboardingState {
     priv wrote: bool = false
     priv mic_asked: bool = false
     priv mic_denied: bool = false
-    priv ax_asked: bool = false
-    /// On Linux, the user skipped the shortcuts-and-paste step for now.
-    priv ax_skipped: bool = false
-    /// Accessibility is still off long after it should have come on.
-    priv ax_stale: bool = false
-    /// Its older entry has to be cleared.
-    priv ax_reset: bool = false
-    /// When Accessibility was asked for, whether another app came forward since, and when the
-    /// guide was back.
-    priv ax_asked_ns: u64 = 0
-    priv ax_left: bool = false
-    priv ax_back_ns: u64 = 0
-    /// The download's bytes over the last few seconds, with the time of each.
-    priv pace: Vec<(u64, u64)> = []
-    /// Bytes stopped coming a while ago.
-    priv stalled: bool = false
+    priv ax: OnboardingAxState = OnboardingAxState {}
+    priv dl: OnboardingDownloadPace = OnboardingDownloadPace {}
     priv practice: PracticePhase = PracticePhase.Waiting
     priv practice_text: str = ""
     priv practice_error: str = ""

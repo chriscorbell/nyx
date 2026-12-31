@@ -1,0 +1,307 @@
+/// Single authoritative in-memory store for saved replacement rules.
+/// All mutations read from and commit through `VocabularyStore`, then publish the canonical
+/// snapshot to `DictationMachine`, the active ASR handle, and the companion UI copy.
+/// Presentation state (`app.history.vocab.rules`) is strictly a derived mirror and never an authority.
+namespace hex
+
+pub struct VocabularyStore {
+    priv rules: Vec<Replacement> = []
+    priv loaded: bool = false
+    priv load_error: Option<str> = Option<str>.None
+}
+
+pub fn VocabularyStore.new() -> VocabularyStore {
+    VocabularyStore { loaded: true }
+}
+
+pub fn VocabularyStore.from_rules(move rules: Vec<Replacement>) -> VocabularyStore {
+    VocabularyStore { rules: move rules, loaded: true, load_error: .None }
+}
+
+pub fn VocabularyStore.load(mut db: bsqlite.Database) -> VocabularyStore needs { std.sys.Fs } {
+    match history_load_replacements_checked(mut db) {
+        .Ok(rules) => VocabularyStore { rules: move rules, loaded: true, load_error: .None }
+        .Err(err) => VocabularyStore { rules: [], loaded: false, load_error: .Some(err) }
+    }
+}
+
+pub fn VocabularyStore.rules_view(s: VocabularyStore) -> [Replacement] {
+    s.rules.view_of()
+}
+
+pub fn VocabularyStore.clone_rules(s: VocabularyStore) -> Vec<Replacement> {
+    let out: Vec<Replacement> = Vec.with_capacity(s.rules.len())
+    for r in s.rules { out.push(r.clone()) }
+    out
+}
+
+pub fn VocabularyStore.is_ready(s: VocabularyStore) -> bool {
+    s.loaded && s.load_error is .None
+}
+
+pub fn VocabularyStore.error_message(s: VocabularyStore) -> Option<str> {
+    s.load_error.clone()
+}
+
+priv fn vocab_publish(
+    store: VocabularyStore,
+    mut machine: DictationMachine,
+    mut history: HistoryUiState,
+    asr: u64,
+) needs { hex_host.AsrHost, hex_host.PasteHost } {
+    machine.set_replacements(store.clone_rules())
+    history.vocab.rules = store.clone_rules()
+    provide { LivePasteIo } {
+        sync_asr_vocabulary(asr, machine.replacements_view(), VocabularyUse {})
+    }
+}
+
+/// Ensures `app.vocab` has a clean snapshot from SQLite before any mutation, refusing destructive
+/// overwrites if the database read itself fails.
+priv fn vocab_ensure_ready(mut store: VocabularyStore, mut db: bsqlite.Database) -> Result<(), str> needs { std.sys.Fs } {
+    if store.is_ready() { return .Ok(()) }
+    match history_load_replacements_checked(mut db) {
+        .Ok(rules) => {
+            store.rules = move rules
+            store.loaded = true
+            store.load_error = .None
+            .Ok(())
+        }
+        .Err(err) => {
+            store.load_error = .Some(err.clone())
+            .Err(err)
+        }
+    }
+}
+
+priv fn vocab_rollback_quiet(mut db: bsqlite.Database) needs { std.sys.Fs } {
+    let _ = (try { db.exec("ROLLBACK")? }).is_ok()
+}
+
+priv fn vocab_find_matching_idx(rules: [Replacement], expected_find: str, hint_idx: u64) -> Option<u64> {
+    let want = std.text.lower(expected_find)
+    if hint_idx < rules.len() && std.text.lower(rules[hint_idx].find) == want {
+        return .Some(hint_idx)
+    }
+    for i in 0..rules.len() {
+        if std.text.lower(rules[i].find) == want { return .Some(i) }
+    }
+    .None
+}
+
+priv fn vocab_rule_matches_exact(a: Replacement, b: Replacement) -> bool {
+    std.text.lower(a.find) == std.text.lower(b.find) && a.replace == b.replace && a.whole_word == b.whole_word
+}
+
+priv fn vocab_find_exact_idx(rules: [Replacement], expected: Replacement, hint_idx: u64) -> Option<u64> {
+    if hint_idx < rules.len() && vocab_rule_matches_exact(rules[hint_idx], expected) {
+        return .Some(hint_idx)
+    }
+    for i in 0..rules.len() {
+        if vocab_rule_matches_exact(rules[i], expected) { return .Some(i) }
+    }
+    .None
+}
+
+/// Reloads the authoritative store strictly from SQLite (e.g., after atomic Vocabulary v2 save or ctl set)
+/// and publishes to `machine`, ASR, and the companion mirror.
+priv fn vocab_reload_from_db(mut app: LiveRuntime, mut db: bsqlite.Database) -> Result<(), str> needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
+    match history_load_replacements_checked(mut db) {
+        .Ok(rules) => {
+            app.vocab.rules = move rules
+            app.vocab.loaded = true
+            app.vocab.load_error = .None
+            vocab_publish(app.vocab, mut app.machine, mut app.history, app.models.active_handle)
+            app.history.dirty = true
+            .Ok(())
+        }
+        .Err(err) => {
+            app.vocab.load_error = .Some(err.clone())
+            .Err(err)
+        }
+    }
+}
+
+/// Publishes the already-persisted merged replacement set (e.g. after Hex import transaction commits).
+priv fn vocab_adopt_persisted(mut app: LiveRuntime, rules: [Replacement]) needs { hex_host.AsrHost, hex_host.PasteHost } {
+    let enc = serialize_replacements_setting(rules)
+    app.vocab.rules = parse_replacements_setting(enc)
+    app.vocab.loaded = true
+    app.vocab.load_error = .None
+    vocab_publish(app.vocab, mut app.machine, mut app.history, app.models.active_handle)
+}
+
+/// Atomically adds or replaces a single word fix inside a `BEGIN IMMEDIATE` transaction against
+/// the latest persisted rules, so concurrent SQLite writers (e.g., CLI) are never overwritten.
+priv fn vocab_remember_rule(mut app: LiveRuntime, find: str, replace: str, mut db: bsqlite.Database) -> Result<(), str> needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
+    let begun = try {
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if begun.len() > 0 { return .Err(begun) }
+    let latest = match history_load_replacements_checked(mut db) {
+        .Ok(rules) => rules
+        .Err(err) => {
+            vocab_rollback_quiet(mut db)
+            app.vocab.load_error = .Some(err.clone())
+            return .Err(err)
+        }
+    }
+    let next = rules_without(latest, .None, find)
+    next.push(Replacement { find: find.clone(), replace: replace.clone(), whole_word: true })
+    let text = serialize_replacements_setting(next.view_of())
+    let write_err = try {
+        history_set_setting(mut db, "replacements", text)?
+        let _ = db.exec("COMMIT")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if write_err.len() > 0 {
+        vocab_rollback_quiet(mut db)
+        return .Err(write_err)
+    }
+    app.vocab.rules = parse_replacements_setting(text)
+    app.vocab.loaded = true
+    app.vocab.load_error = .None
+    vocab_publish(app.vocab, mut app.machine, mut app.history, app.models.active_handle)
+    app.history.dirty = true
+    .Ok(())
+}
+
+/// Transactionally inserts or updates a replacement row without requiring `LiveRuntime`.
+/// Recovers automatically via `vocab_ensure_ready` if a previous load failed transiently,
+/// merges additions against the latest locked DB rules, requires exact full-rule match on edit,
+/// and validates rename collisions against the latest locked set.
+priv fn vocab_upsert_rule_direct(
+    mut store: VocabularyStore,
+    edit_index: Option<u64>,
+    expected_rule: Option<Replacement>,
+    find: str,
+    replace: str,
+    whole_word: bool,
+    mut machine: DictationMachine,
+    mut history: HistoryUiState,
+    asr: u64,
+    mut db: bsqlite.Database,
+) -> Result<(), str> needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
+    if !store.is_ready() {
+        match vocab_ensure_ready(mut store, mut db) {
+            .Ok(_) => vocab_publish(store, mut machine, mut history, asr)
+            .Err(err) => return .Err(err)
+        }
+    }
+    let begun = try {
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if begun.len() > 0 { return .Err(begun) }
+    let latest = match history_load_replacements_checked(mut db) {
+        .Ok(rules) => rules
+        .Err(err) => {
+            vocab_rollback_quiet(mut db)
+            store.load_error = .Some(err.clone())
+            return .Err(err)
+        }
+    }
+    let next = latest
+    if edit_index is .Some(idx) {
+        let .Some(er) = expected_rule else {
+            vocab_rollback_quiet(mut db)
+            return .Err("This entry changed elsewhere.")
+        }
+        let .Some(real_idx) = vocab_find_exact_idx(next.view_of(), er, idx) else {
+            vocab_rollback_quiet(mut db)
+            store.rules = move next
+            vocab_publish(store, mut machine, mut history, asr)
+            return .Err("This entry changed elsewhere.")
+        }
+        // Reject rename collisions against any OTHER row in the latest locked set.
+        let norm_find = std.text.lower(find)
+        for j in 0..next.len() {
+            if j != real_idx && std.text.lower(next[j].find) == norm_find {
+                vocab_rollback_quiet(mut db)
+                store.rules = move next
+                vocab_publish(store, mut machine, mut history, asr)
+                return .Err("That phrase was already added elsewhere.")
+            }
+        }
+        next[real_idx] = Replacement { find: find.clone(), replace: replace.clone(), whole_word }
+    } else {
+        let dup = vocab_find_matching_idx(next.view_of(), find, next.len())
+        if dup is .Some {
+            vocab_rollback_quiet(mut db)
+            store.rules = move next
+            vocab_publish(store, mut machine, mut history, asr)
+            return .Err("That phrase was already added elsewhere.")
+        }
+        next.push(Replacement { find: find.clone(), replace: replace.clone(), whole_word })
+    }
+    let text = serialize_replacements_setting(next.view_of())
+    let write_err = try {
+        history_set_setting(mut db, "replacements", text)?
+        let _ = db.exec("COMMIT")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if write_err.len() > 0 {
+        vocab_rollback_quiet(mut db)
+        return .Err(write_err)
+    }
+    store.rules = parse_replacements_setting(text)
+    store.loaded = true
+    store.load_error = .None
+    vocab_publish(store, mut machine, mut history, asr)
+    history.dirty = true
+    .Ok(())
+}
+
+/// Transactionally deletes a replacement row from the authoritative store and publishes everywhere.
+/// Recovers automatically via `vocab_ensure_ready` if a previous load failed transiently, and
+/// requires the full rule (`find`, `replace`, `whole_word`) to still match inside `BEGIN IMMEDIATE`.
+priv fn vocab_delete_rule(mut app: LiveRuntime, index: u64, mut db: bsqlite.Database) -> Result<(), str> needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
+    if !app.vocab.is_ready() {
+        match vocab_ensure_ready(mut app.vocab, mut db) {
+            .Ok(_) => {
+                vocab_publish(app.vocab, mut app.machine, mut app.history, app.models.active_handle)
+                return .Err("Vocabulary reloaded; please retry.")
+            }
+            .Err(err) => return .Err(err)
+        }
+    }
+    if index >= app.vocab.rules.len() { return .Ok(()) }
+    let expected = app.vocab.rules[index].clone()
+    let begun = try {
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if begun.len() > 0 { return .Err(begun) }
+    let latest = match history_load_replacements_checked(mut db) {
+        .Ok(rules) => rules
+        .Err(err) => {
+            vocab_rollback_quiet(mut db)
+            app.vocab.load_error = .Some(err.clone())
+            return .Err(err)
+        }
+    }
+    let .Some(real_idx) = vocab_find_exact_idx(latest.view_of(), expected, index) else {
+        vocab_rollback_quiet(mut db)
+        app.vocab.rules = move latest
+        vocab_publish(app.vocab, mut app.machine, mut app.history, app.models.active_handle)
+        return .Err("This entry changed elsewhere.")
+    }
+    let next = rules_without(latest, .Some(real_idx), "")
+    let text = serialize_replacements_setting(next.view_of())
+    let write_err = try {
+        history_set_setting(mut db, "replacements", text)?
+        let _ = db.exec("COMMIT")?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if write_err.len() > 0 {
+        vocab_rollback_quiet(mut db)
+        return .Err(write_err)
+    }
+    app.vocab.rules = parse_replacements_setting(text)
+    app.vocab.loaded = true
+    app.vocab.load_error = .None
+    vocab_publish(app.vocab, mut app.machine, mut app.history, app.models.active_handle)
+    app.history.dirty = true
+    .Ok(())
+}

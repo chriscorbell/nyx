@@ -1,0 +1,242 @@
+/// Cross-platform acknowledged background audio archive worker.
+/// Encodes mono PCM16 WAV off the UI thread, writes atomically to a `.tmp-*` file,
+/// pushes an `ArchiveDone` completion record, and wakes the UI loop.
+namespace hex_host
+
+priv const ARCHIVE_MAX_PCM16_SAMPLES: u64 = (0xffff_ffff - 36) / 2
+
+/// Completion record produced by `ArchiveHost` after an off-thread WAV write finishes or fails.
+pub struct ArchiveDone {
+    pub archive_id: u64
+    pub row_id: i64
+    pub temp_path: str
+    pub final_path: str
+    pub bytes: i64
+    pub cleanup_ms: i64
+    pub ok: bool
+}
+
+/// Cross-platform acknowledged WAV archive service.
+pub shareable service ArchiveHost {
+    /// Opens an isolated archive worker handle (0 if a worker thread could not start).
+    fn open() -> u64
+    /// Queues PCM encoding and atomic temp-file write off the UI thread.
+    fn submit(
+        worker: u64,
+        archive_id: u64,
+        row_id: i64,
+        recordings_dir: str,
+        temp_path: str,
+        final_path: str,
+        cleanup_ms: i64,
+        sample_rate: u32,
+        pcm: [f32],
+    ) -> bool
+    /// Polls the oldest finished archive write without blocking.
+    fn poll(worker: u64) -> Option<ArchiveDone>
+    /// Drains queued writes and shuts down the worker cleanly.
+    fn close(worker: u64)
+}
+
+pub layer ArchiveLive: ArchiveHost needs { std.sys.Threads, std.sys.Fs, WakeHost } {
+    fn open() -> u64 { archive_worker_open() }
+    fn submit(
+        worker: u64,
+        archive_id: u64,
+        row_id: i64,
+        recordings_dir: str,
+        temp_path: str,
+        final_path: str,
+        cleanup_ms: i64,
+        sample_rate: u32,
+        pcm: [f32],
+    ) -> bool {
+        archive_worker_submit(worker, archive_id, row_id, recordings_dir, temp_path, final_path, cleanup_ms, sample_rate, pcm)
+    }
+    fn poll(worker: u64) -> Option<ArchiveDone> { archive_worker_poll(worker) }
+    fn close(worker: u64) { archive_worker_close(worker) }
+}
+
+/// No-op archive host for unit tests that do not exercise disk WAV archiving.
+pub layer ArchiveNone: ArchiveHost {
+    fn open() -> u64 { 0 }
+    fn submit(
+        _worker: u64,
+        _archive_id: u64,
+        _row_id: i64,
+        _recordings_dir: str,
+        _temp_path: str,
+        _final_path: str,
+        _cleanup_ms: i64,
+        _sample_rate: u32,
+        _pcm: [f32],
+    ) -> bool { false }
+    fn poll(_worker: u64) -> Option<ArchiveDone> { .None }
+    fn close(_worker: u64) {}
+}
+
+priv struct ArchiveJob {
+    archive_id: u64
+    row_id: i64
+    recordings_dir: str
+    temp_path: str
+    final_path: str
+    cleanup_ms: i64
+    sample_rate: u32
+    pcm: Vec<f32>
+}
+
+priv linear struct ArchiveWorker {
+    tx: std.sync.Channel<ArchiveJob>
+    done: std.sync.Shared<std.sync.Mutex<Vec<ArchiveDone>>>
+    thread: std.sys.Thread<()>
+}
+
+priv linear struct ArchiveThreadArg {
+    rx: std.sync.Receiver<ArchiveJob>
+    done: std.sync.Shared<std.sync.Mutex<Vec<ArchiveDone>>>
+}
+
+priv fn archive_encode_wav(samples: [f32], sample_rate: u32) -> std.bytes.Bytes {
+    let count = if samples.len() > ARCHIVE_MAX_PCM16_SAMPLES { ARCHIVE_MAX_PCM16_SAMPLES } else { samples.len() }
+    let data_bytes = (count * 2).to_u32()
+    let riff_size = 36u32 + data_bytes
+    let out = std.bytes.Bytes.with_capacity(44 + count * 2)
+    out.push_str("RIFF")
+    out.push_u32_le(riff_size)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16u32)
+    out.push_u16_le(1u16)
+    out.push_u16_le(1u16)
+    out.push_u32_le(sample_rate)
+    out.push_u32_le(sample_rate * 2u32)
+    out.push_u16_le(2u16)
+    out.push_u16_le(16u16)
+    out.push_str("data")
+    out.push_u32_le(data_bytes)
+    for i in 0..count {
+        let s = samples[i]
+        let clamped = if s != s { 0.0f32 } else if s < -1.0f32 { -1.0f32 } else if s > 1.0f32 { 1.0f32 } else { s }
+        let scaled = std.f32.round(clamped * 32_767.0f32).to_i32()
+        let u = if scaled < 0 { (scaled + 65_536).to_u16() } else { scaled.to_u16() }
+        out.push_u16_le(u)
+    }
+    out
+}
+
+priv fn archive_write_job(job: ArchiveJob) -> ArchiveDone needs { std.sys.Fs } {
+    let wav = archive_encode_wav(job.pcm.view_of(), job.sample_rate)
+    let bytes = wav.len().to_i64()
+    let ok: bool = try {
+        std.sys.Fs.make_dir_all(job.recordings_dir)?
+        std.sys.Fs.write_atomic(job.temp_path, wav.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => {
+            let _rm: bool = try {
+                std.sys.Fs.remove(job.temp_path)?
+                true
+            } catch { std.sys.IoError { .. } => false }
+            false
+        }
+    }
+    ArchiveDone {
+        archive_id: job.archive_id,
+        row_id: job.row_id,
+        temp_path: job.temp_path.clone(),
+        final_path: job.final_path.clone(),
+        bytes: if ok { bytes } else { 0 },
+        cleanup_ms: job.cleanup_ms,
+        ok,
+    }
+}
+
+priv fn archive_worker_thread(move arg: ArchiveThreadArg) needs { std.sys.Fs, WakeHost } {
+    let ArchiveThreadArg { rx, done } = move arg
+    loop {
+        let job = try { rx.recv()? } catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+        let rec = archive_write_job(job)
+        std.sync.Shared.with_mutex(done) { mut q => q.push(move rec) }
+        WakeHost.wake_ui()
+    }
+    std.sync.Receiver.release(move rx)
+    std.sync.Shared.release_mutex(move done)
+}
+
+priv fn archive_worker_drop(move w: ArchiveWorker) {
+    let ArchiveWorker { tx, done, thread } = move w
+    tx.close()
+    std.sys.Thread.join(move thread)
+    std.sync.Channel.release(move tx)
+    std.sync.Shared.release_mutex(move done)
+}
+
+priv fn archive_worker_open() -> u64 needs { std.sys.Threads, std.sys.Fs, WakeHost } {
+    let tx = std.sync.Channel.unbounded<ArchiveJob>()
+    let rx = tx.with_receiver { r => r.share() }
+    let done = std.sync.Shared.new_mutex(Vec.new<ArchiveDone>())
+    let arg = ArchiveThreadArg { rx: move rx, done: done.share() }
+    let opts = std.sys.Thread.Options { name: .Some("orphic-archive") }
+    match std.sys.Thread.spawn(move arg, opts, { move a => archive_worker_thread(move a) }) {
+        .Ok(th) => match std.hot.try_box_new_shared<ArchiveWorker>(ArchiveWorker { tx: move tx, done: move done, thread: move th }) {
+            .Ok(id) => id
+            .Err(lost) => {
+                archive_worker_drop(move lost)
+                0
+            }
+        }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg: lost, .. } = move e
+            let ArchiveThreadArg { rx: unused_rx, done: unused_done } = move lost
+            std.sync.Receiver.release(move unused_rx)
+            std.sync.Shared.release_mutex(move unused_done)
+            std.sync.Channel.release(move tx)
+            std.sync.Shared.release_mutex(move done)
+            0
+        }
+    }
+}
+
+priv fn archive_worker_submit(
+    worker: u64,
+    archive_id: u64,
+    row_id: i64,
+    recordings_dir: str,
+    temp_path: str,
+    final_path: str,
+    cleanup_ms: i64,
+    sample_rate: u32,
+    pcm: [f32],
+) -> bool {
+    if worker == 0 || pcm.len() == 0 { return false }
+    let job = ArchiveJob {
+        archive_id,
+        row_id,
+        recordings_dir: recordings_dir.clone(),
+        temp_path: temp_path.clone(),
+        final_path: final_path.clone(),
+        cleanup_ms,
+        sample_rate,
+        pcm: pcm.to_vec(),
+    }
+    std.hot.try_with_box<ArchiveWorker, bool>(worker) { w =>
+        match w.tx.send(move job) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+    } ?? false
+}
+
+priv fn archive_worker_poll(worker: u64) -> Option<ArchiveDone> {
+    if worker == 0 { return .None }
+    std.hot.try_with_box<ArchiveWorker, Option<ArchiveDone>>(worker) { w =>
+        std.sync.Shared.with_mutex(w.done) { mut q => try q.remove(0) }
+    } ?? .None
+}
+
+priv fn archive_worker_close(worker: u64) {
+    if worker == 0 { return }
+    if std.hot.try_box_into_inner<ArchiveWorker>(worker) is .Some(w) { archive_worker_drop(move w) }
+}

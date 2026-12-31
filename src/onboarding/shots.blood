@@ -117,7 +117,7 @@ pub fn OnbGame.rehearse(mut g: OnbGame, now: f32, keep: bool) -> f32 {
 priv fn stage_onboarding_shot(mut st: HistoryUiState, mut snap: SettingsSnap, shot: OnbShot) {
     let page = shot.page
     let twist = shot.twist
-    let onb = OnboardingState { active: true, picked: true, stage: OnbStage { art: st.onboarding.stage.art } }
+    let onb = OnboardingState { active: true, model_pick: OnboardingModelPick { picked: true }, stage: OnbStage { art: st.onboarding.stage.art } }
     onb.step = match page {
         .Setup | .Models => OnboardingStep.Welcome
         .Demo => .Demo
@@ -132,24 +132,24 @@ priv fn stage_onboarding_shot(mut st: HistoryUiState, mut snap: SettingsSnap, sh
     let granted = here || page is .Waiting || page is .Sketch || twist is .Failed
     let mb: u64 = if page is .Setup { 43 } else if page is .Demo || page is .Models { 227 } else { 168 }
     if page is .Models {
-        onb.choosing = true
-        onb.picked = twist is .Pick
+        onb.model_pick.choosing = true
+        onb.model_pick.picked = twist is .Pick
     }
-    onb.had_model = page is .Game && !(twist is .Turn)
+    onb.model_pick.had_model = page is .Game && !(twist is .Turn)
     if page is .Models {
         // The list is for when others are here but the recommended one isn't.
         let others: Vec<InstalledModel> = []
-        for m in st.models { if !std.text.lower(m.filename).contains("parakeet") { others.push(m.clone()) } }
-        st.models = move others
+        for m in st.general.models { if !std.text.lower(m.filename).contains("parakeet") { others.push(m.clone()) } }
+        st.general.models = move others
     } else if !here {
-        st.models = []
+        st.general.models = []
     }
     snap.perms = PermissionsSnap { mic_ok: granted || page is .Accessibility, ax_ok: granted, input_ok: true }
     if twist is .Failed {
-        snap.download = ModelDownloadSnap { failed_slot: MODEL_SLOT_PARAKEET + 1 }
+        snap.download = ModelDownloadSnap { failed_slot: .Some(MODEL_SLOT_PARAKEET) }
         st.status_note = "Couldn't reach huggingface.co"
     } else if !here {
-        snap.download = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_PARAKEET, bytes_done: mb * 1_000_000, bytes_total: 540_795_264 }
+        snap.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET, bytes_done: mb * 1_000_000, bytes_total: 540_795_264 }
     }
     snap.polish = PolishSnap { available: true, hardware: match twist {
         // Too little memory for the big one, and a laptop without a graphics card of its own.
@@ -160,10 +160,10 @@ priv fn stage_onboarding_shot(mut st: HistoryUiState, mut snap: SettingsSnap, sh
     onb.writing = onb_writing_start(snap.polish)
     onb.wrote = !(page is .Setup || page is .Models || page is .Demo || page is .Writing)
     if page is .Ready && !(twist is .Login) { snap.polish.wanted = .Some(MODEL_SLOT_POLISH_4B) }
-    onb.stalled = twist is .Stalled
+    onb.dl.stalled = twist is .Stalled
     onb.mic_denied = twist is .Denied
-    onb.ax_asked = twist is .Asked || twist is .Stale
-    onb.ax_stale = twist is .Stale
+    onb.ax.asked = twist is .Asked || twist is .Stale
+    onb.ax.stale = twist is .Stale
     snap.login_enabled = twist is .Login
     onb.model_state = .Ready
     let start: f32 = 0.0

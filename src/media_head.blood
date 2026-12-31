@@ -92,6 +92,32 @@ pub fn MediaHead.stopped(mut h: MediaHead, now_ns: u64) {
 }
 
 @budget(max_heap_allocs: 0)
+pub fn MediaHead.mark_owed_feed(mut h: MediaHead) {
+    h.owed_feed = true
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.take_owed_feed(mut h: MediaHead) -> bool {
+    let was = h.owed_feed
+    h.owed_feed = false
+    was
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.schedule_resume(mut h: MediaHead, at_ns: u64) {
+    h.resume_ns = at_ns
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaHead.take_resume_due(mut h: MediaHead, now_ns: u64) -> bool {
+    if h.resume_ns > 0 && now_ns >= h.resume_ns {
+        h.resume_ns = 0
+        return true
+    }
+    false
+}
+
+@budget(max_heap_allocs: 0)
 priv fn MediaHead.blank_end_ns(h: MediaHead) -> u64 {
     let cap = h.key_ns + MEDIA_HEAD_MAX_NS
     if h.phase is .Stopped && h.clean_ns < cap { h.clean_ns } else { cap }

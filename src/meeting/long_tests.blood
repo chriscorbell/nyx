@@ -66,7 +66,7 @@ test "meetings: >16-chunk backlog spools to disk, preserves FIFO order, and clea
             assert rt.pending_chunks[0].samples[123] == expected_first[i]
             let job_id = 100 + i
             rt.in_flight = .Some(job_id)
-            on_meeting_asr_result(mut rt, job_id, "Segment ${i}.", true, rules.view_of(), 50_000 + i)
+            on_meeting_asr_result(mut rt, job_id, "Segment ${i}.", true, rules.view_of(), 50_000 + i, (50_000 + i) * NS_PER_MS)
         }
 
         assert rt.menu_state is .Idle
@@ -106,12 +106,12 @@ test "meetings: single-chunk failure retries once, skips only that chunk, and pu
 
         // Chunk 0 succeeds.
         rt.in_flight = .Some(1)
-        on_meeting_asr_result(mut rt, 1, "First sentence.", true, rules.view_of(), 3_000)
+        on_meeting_asr_result(mut rt, 1, "First sentence.", true, rules.view_of(), 3_000, 3_000_000_000)
         assert rt.pending_chunks.len() == 2
 
         // Chunk 1 fails once -> stays queued for retry.
         rt.in_flight = .Some(2)
-        on_meeting_asr_result(mut rt, 2, "", false, rules.view_of(), 4_000)
+        on_meeting_asr_result(mut rt, 2, "", false, rules.view_of(), 4_000, 4_000_000_000)
         assert rt.pending_chunks.len() == 2
         assert rt.pending_chunks[0].retries == 1
         assert rt.skipped_chunks == 0
@@ -119,14 +119,14 @@ test "meetings: single-chunk failure retries once, skips only that chunk, and pu
 
         // Chunk 1 fails a second time -> skipped without poisoning remaining chunks.
         rt.in_flight = .Some(3)
-        on_meeting_asr_result(mut rt, 3, "", false, rules.view_of(), 5_000)
+        on_meeting_asr_result(mut rt, 3, "", false, rules.view_of(), 5_000, 5_000_000_000)
         assert rt.pending_chunks.len() == 1
         assert rt.skipped_chunks == 1
         assert rt.decode_error is .None
 
         // Chunk 2 succeeds and triggers publication of lines 0 and 2.
         rt.in_flight = .Some(4)
-        on_meeting_asr_result(mut rt, 4, "Third sentence.", true, rules.view_of(), 6_000)
+        on_meeting_asr_result(mut rt, 4, "Third sentence.", true, rules.view_of(), 6_000, 6_000_000_000)
         assert rt.menu_state is .Idle
 
         assert meeting_file_exists("${dir}/${MEETING_FINAL_NDJSON_FILE}")

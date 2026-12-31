@@ -25,7 +25,7 @@ priv fn apply_hud_update(mut hs: LiveHudState, status: u64, hud: ui.Window, mode
     }
 }
 
-priv fn submit_padded_slice(asr: u64, gen: u64, pcm: [f32]) -> bool needs { hex_host.AsrHost } {
+priv fn submit_padded_slice(asr: u64, gen: u64, pcm: [f32]) -> bool needs { AsrSubmitIo } {
     if pcm.len() == 0 { return false }
     provide { Arena } {
         // Meet Parakeet's 1.5 s minimum window AND append 400 ms trailing silence (Hex #657)
@@ -33,7 +33,7 @@ priv fn submit_padded_slice(asr: u64, gen: u64, pcm: [f32]) -> bool needs { hex_
         let total: u64 = offline_padded_len(pcm.len())
         let buf: [f32] = std.slice.new<f32>(total, 0.0)
         let _ = std.slice.copy_from(mut buf, pcm)
-        host_asr_submit_offline(asr, gen, buf)
+        AsrSubmitIo.submit_offline(asr, gen, buf)
     }
 }
 
@@ -47,16 +47,17 @@ priv fn feed_unsent_audio(asr: u64, gen: u64, mut audio: AudioPipeline) -> bool 
     ok
 }
 
-priv fn accept_partial(app: LiveRuntime, update: HostAsrEvent, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
-    if update.job_id != app.machine.gen || !app.machine.stream_started { return }
-    if app.machine.live_text.len() == 0 && update.text.trim().len() > 0 && app.machine.started_ns > 0 && now_ns > app.machine.started_ns {
-        let fp_ms = (now_ns - app.machine.started_ns) / 1_000_000
+priv fn accept_partial(app: LiveRuntime, take_id: u64, update: HostAsrEvent, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
+    if take_id != app.machine.take_id() || !app.machine.stream_started() { return }
+    let started_ns = app.machine.started_ns()
+    if app.machine.live_text().len() == 0 && update.text.trim().len() > 0 && started_ns > 0 && now_ns > started_ns {
+        let fp_ms = (now_ns - started_ns) / 1_000_000
         std.sys.Stdio.eprintln("[orphic] first_partial ms=${fp_ms} chunk_us=${update.elapsed_us} submitted_ms=${app.audio.stream_cursor / 16} ready_to_poll_us=${update.ready_to_poll_us}")
     }
-    let heard = combine_draft_partial(app.pauses.draft_prefix, update.text)
-    let own = app.machine.replacements.view_of()
+    let heard = combine_draft_partial(app.finishing.draft_prefix(), update.text)
+    let own = app.machine.replacements_view()
     let text = if app.settings.accented_letters { typed_accented(heard, own) } else { typed_plain(heard, own) }
-    events.push(Event.PartialTranscript { gen: update.job_id, text })
+    events.push(Event.PartialTranscript { gen: take_id, text })
 }
 
 /// Split the last result's measured queue wait by overlap with UI work.
@@ -88,101 +89,134 @@ pub fn ResultHandoff.accept(mut h: ResultHandoff, waited_us: u64, poll_end: u64,
 }
 
 priv fn drain_asr_events(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>, mut db: bsqlite.Database) needs { hex_host.AsrHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_net.Ctl, std.sys.Fs, std.sys.Stdio } {
-    let poller = asr_poller_host()
-    drain_asr_events_with(mut app, now_ns, mut events, mut db, mut poller)
+    provide { LiveAsrPollIo, LiveAsrSubmitIo, LivePasteIo } {
+        drain_asr_events_io(mut app, now_ns, mut events, mut db)
+    }
 }
 
-priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>, mut db: bsqlite.Database, mut poller: AsrPoller) needs { hex_host.AsrHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_net.Ctl, std.sys.Fs, std.sys.Stdio } {
+priv fn drain_asr_events_io(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>, mut db: bsqlite.Database) needs { AsrPollIo, AsrSubmitIo, PasteIo, hex_host.AsrHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_net.Ctl, std.sys.Fs, std.sys.Stdio } {
     let asr = app.models.active_handle
-    if app.retranscribe is .Some(job) && (app.machine.gen != job.job_id || now_ns >= job.deadline_ns) {
-        host_asr_cancel_all(asr, job.job_id)
-        let reason = if app.machine.gen != job.job_id { "interrupted by dictation" } else { "timed out" }
-        finish_history_decode(mut app, job, false, reason, 0, mut db)
-    }
-    while asr_poller_next(mut poller, asr) is .Some(ae) {
-        if ae.kind is .OfflineFinal || ae.kind is .OfflineError {
-            if app.meetings.in_flight == .Some(ae.job_id) {
-                app.meetings.speakers.timings_tsv = host_asr_take_timings(asr, ae.job_id)
-                on_meeting_asr_result(mut app.meetings, ae.job_id, ae.text, ae.kind is .OfflineFinal, app.machine.replacements.view_of(), host_epoch_ms().to_u64())
-                app.history.meetings.needs_refresh = true
-                continue
-            }
-            if app.retranscribe is .Some(job) && ae.job_id == job.job_id {
-                finish_history_decode(mut app, job, ae.kind is .OfflineFinal, ae.text, (ae.elapsed_us / 1000).to_i64(), mut db)
-                continue
-            }
-            if ae.job_id != app.machine.gen || !app.machine.is_active() { continue }
+    if app.retranscribe is .Some(job) {
+        let live_ticket = app.asr_broker.history_ticket()
+        let preempted = live_ticket != .Some(job.ticket)
+        if preempted || now_ns >= job.deadline_ns {
+            host_asr_cancel_all(asr, job.ticket)
+            let _ = app.asr_broker.release_history(job.ticket)
+            let reason = if preempted { "interrupted by dictation" } else { "timed out" }
+            finish_history_decode(mut app, job, false, reason, 0, mut db)
         }
+    }
+    while AsrPollIo.next(asr) is .Some(ae) {
         match ae.kind {
             HostAsrKind.ModelReady => {
                 let caps = host_asr_get_caps(asr)
                 if !app.machine.is_active() {
-                    app.models.active_streams = caps.supports_streaming
+                    app.models.set_active_streams(caps.supports_streaming)
                 }
-                app.settings.asr_max_audio_ms = caps.max_audio_ms
+                app.settings.host.asr_max_audio_ms = caps.max_audio_ms
                 let _ = host_asr_set_language(asr, app.settings.model_lang)
                 sync_live_preview_mode(mut app)
+                continue
             }
             HostAsrKind.ModelError => {
                 std.sys.Stdio.eprintln("error: ASR model load failed: ${ae.text}")
                 events.push(Event.ErrorOccurred { message: "Model load failed", t_ns: now_ns })
+                continue
             }
-            HostAsrKind.StreamPartial => {
-                if ae.job_id != app.machine.gen || !app.machine.stream_started { continue }
-                app.hud.last_asr_ms = (ae.elapsed_us / 1000).to_i64()
-                accept_partial(app, ae, now_ns, mut events)
-            }
-            HostAsrKind.StreamFinal => {
-                if ae.job_id != app.machine.gen || !app.machine.stream_started || app.machine.waiting_offline { continue }
-                app.hud.ready_to_poll_us = ae.ready_to_poll_us
-                app.hud.handoff.accept(ae.ready_to_poll_us, now_ns, host_now_ns())
-                app.hud.finish_to_poll_us = (host_now_ns() - app.hud.finish_ns) / 1000
-                app.hud.last_asr_ms = (ae.elapsed_us / 1000).to_i64()
-                let raw = filter_quiet_hallucination(app.audio.captured_16k.view_of(), ae.text)
-                app.hud.last_raw_asr = raw.clone()
-                live_finish_with_cleanup(mut app, raw, ae.job_id, true, now_ns, mut events)
-            }
-            HostAsrKind.StreamError => {
-                std.sys.Stdio.eprintln("[orphic] stream_error gen=${ae.job_id}: ${ae.text}")
-                events.push(Event.StreamFinished { gen: ae.job_id, text: "", ok: false, t_ns: now_ns })
-            }
-            HostAsrKind.OfflineFinal => {
-                app.hud.ready_to_poll_us = ae.ready_to_poll_us
-                app.hud.handoff.accept(ae.ready_to_poll_us, now_ns, host_now_ns())
-                let chunk_ms = (ae.elapsed_us / 1000).to_i64()
-                live_offline_final(mut app, ae.text, ae.job_id, chunk_ms, now_ns, mut events)
-            }
-            HostAsrKind.OfflineError => {
-                if app.chunks.gen == ae.job_id {
-                    app.chunks.reset()
-                    app.pauses.reset()
+            _ => ()
+        }
+        let .Some(owner) = app.asr_broker.route(ae.job_id) else { continue }
+        match owner {
+            AsrOwner.Meeting { .. } => {
+                let ok = ae.kind is .OfflineFinal
+                if ae.kind is .Unknown { raw } {
+                    std.sys.Stdio.eprintln("warning: unknown host ASR event kind=${raw} for meeting ticket=${ae.job_id}")
                 }
-                std.sys.Stdio.eprintln("warning: offline ASR failed: ${ae.text}")
-                events.push(Event.OfflineFinished { gen: ae.job_id, text: "", ok: false, t_ns: now_ns })
+                let _ = app.asr_broker.release_meeting(ae.job_id)
+                app.meetings.speakers.timings_tsv = if ok { host_asr_take_timings(asr, ae.job_id) } else { "" }
+                on_meeting_asr_result(mut app.meetings, ae.job_id, ae.text, ok, app.machine.replacements_view(), host_epoch_ms().to_u64(), now_ns)
+                app.history.meetings.needs_refresh = true
+            }
+            AsrOwner.History { .. } => {
+                if ae.kind is .Unknown { raw } {
+                    std.sys.Stdio.eprintln("warning: unknown host ASR event kind=${raw} for history ticket=${ae.job_id}")
+                }
+                let _ = app.asr_broker.release_history(ae.job_id)
+                if app.retranscribe is .Some(job) && job.ticket == ae.job_id {
+                    let ok = ae.kind is .OfflineFinal
+                    let msg = if ae.kind is .Unknown { raw } { "unknown ASR event kind ${raw}" } else { ae.text.clone() }
+                    finish_history_decode(mut app, job, ok, msg, (ae.elapsed_us / 1000).to_i64(), mut db)
+                }
+            }
+            AsrOwner.Dictation { take_id } => {
+                if take_id != app.machine.take_id() || !app.machine.is_active() { continue }
+                match ae.kind {
+                    HostAsrKind.StreamPartial => {
+                        if !app.machine.stream_started() { continue }
+                        app.hud.telemetry.last_asr_ms = (ae.elapsed_us / 1000).to_i64()
+                        accept_partial(app, take_id, ae, now_ns, mut events)
+                    }
+                    HostAsrKind.StreamFinal => {
+                        if !app.machine.stream_started() || app.machine.is_waiting_offline() { continue }
+                        app.hud.telemetry.ready_to_poll_us = ae.ready_to_poll_us
+                        app.hud.telemetry.handoff.accept(ae.ready_to_poll_us, now_ns, host_now_ns())
+                        app.hud.telemetry.finish_to_poll_us = (host_now_ns() - app.hud.telemetry.finish_ns) / 1000
+                        app.hud.telemetry.last_asr_ms = (ae.elapsed_us / 1000).to_i64()
+                        let raw = filter_quiet_hallucination(app.audio.captured_16k.view_of(), ae.text)
+                        app.hud.telemetry.last_raw_asr = raw.clone()
+                        live_finish_with_cleanup(mut app, raw, take_id, true, now_ns, mut events)
+                    }
+                    HostAsrKind.StreamError => {
+                        std.sys.Stdio.eprintln("[orphic] stream_error take=${take_id}: ${ae.text}")
+                        events.push(Event.StreamFinished { gen: take_id, text: "", ok: false, t_ns: now_ns })
+                    }
+                    HostAsrKind.OfflineFinal => {
+                        app.hud.telemetry.ready_to_poll_us = ae.ready_to_poll_us
+                        app.hud.telemetry.handoff.accept(ae.ready_to_poll_us, now_ns, host_now_ns())
+                        let chunk_ms = (ae.elapsed_us / 1000).to_i64()
+                        live_offline_final(mut app, ae.text, take_id, chunk_ms, now_ns, mut events)
+                    }
+                    HostAsrKind.OfflineError => {
+                        app.finishing.abort_decode_attempt(take_id)
+                        if app.asr_broker.release_dictation(take_id) is .Some(old_t) {
+                            host_asr_cancel_all(asr, old_t)
+                        }
+                        std.sys.Stdio.eprintln("warning: offline ASR failed: ${ae.text}")
+                        events.push(Event.OfflineFinished { gen: take_id, ticket: ae.job_id, text: "", ok: false, t_ns: now_ns })
+                    }
+                    HostAsrKind.Unknown { raw } => {
+                        app.finishing.abort_decode_attempt(take_id)
+                        if app.asr_broker.release_dictation(take_id) is .Some(old_t) {
+                            host_asr_cancel_all(asr, old_t)
+                        }
+                        std.sys.Stdio.eprintln("warning: unknown host ASR event kind=${raw} for take=${take_id}")
+                        events.push(Event.OfflineFinished { gen: take_id, ticket: ae.job_id, text: "", ok: false, t_ns: now_ns })
+                    }
+                    _ => ()
+                }
             }
         }
     }
-    let dh = app.models.draft_handle
-    if app.models.draft_failed && dh != 0 && dh != asr { app.models.draft_failed = false }
+    let dh = app.models.draft_handle()
     if dh != 0 && dh != asr {
-        while asr_poller_next(mut poller, dh) is .Some(de) {
+        while AsrPollIo.next(dh) is .Some(de) {
             match de.kind {
                 HostAsrKind.ModelReady => {
-                    app.models.draft_ready = true
-                    app.models.draft_failed = false
+                    app.models.mark_draft_ready()
                     sync_live_preview_mode(mut app)
-                    if app.models.draft_handle != dh { break }
+                    if app.models.draft_handle() != dh { break }
                 }
                 HostAsrKind.ModelError => {
-                    let bad = app.models.take_draft_handle()
+                    let bad = app.models.fail_draft()
                     if bad != 0 { host_asr_free(bad) }
-                    app.models.draft_failed = true
-                    app.settings.live_words_available = false
+                    app.settings.host.live_words_available = false
                     app.history.dirty = true
                     break
                 }
                 HostAsrKind.StreamPartial => {
-                    accept_partial(app, de, now_ns, mut events)
+                    if app.asr_broker.route(de.job_id) is .Some(.Dictation { take_id }) {
+                        accept_partial(app, take_id, de, now_ns, mut events)
+                    }
                 }
                 _ => ()
             }
@@ -190,28 +224,59 @@ priv fn drain_asr_events_with(mut app: LiveRuntime, now_ns: u64, mut events: Vec
     }
 }
 
-priv fn refresh_dictation_target_url(mut app: LiveRuntime) needs { hex_host.PasteHost } {
-    app.hud.target_url = ""
-    app.hud.target_url_tok = if app.settings.app_modes_enabled && app.paste_picker.custom_modes {
-        host_ax_url_prefetch()
-    } else {
-        0u64
+/// Single centralized owner of AX caret/screen/URL prefetch and invalidation across Start,
+/// Recording clicks, and Stop reconciliation. Verifies live foreground against `expected`
+/// (`app_bundle` and captured PID) before starting any async native worker; scrubs stale
+/// context immediately on mismatch or unverified target.
+priv fn sync_dictation_context_io(
+    mut tel: DictationTelemetry,
+    settings: LiveSettings,
+    custom_modes: bool,
+    expected: PasteTargetAuth,
+) needs { PasteIo } {
+    tel.target_url = ""
+    tel.target_url_tok = 0
+    tel.context_bound_app = ""
+    tel.context_bound_pid = 0
+    let ax_m = (if settings.ax_continuation_enabled { 1u32 } else { 0u32 })
+        | (if settings.screen_vocab_enabled { 2u32 } else { 0u32 })
+    let want_url = settings.app_modes_enabled && custom_modes
+    let .Verified { app_bundle: want, pid: expected_pid } = expected else {
+        PasteIo.ax_caret_prefetch_pid(0u32, 0)
+        return
     }
+    let (live_bundle, live_pid) = PasteIo.frontmost_snapshot()
+    let pid_ok = expected_pid <= 0 || (live_pid > 0 && live_pid == expected_pid)
+    if live_bundle.len() == 0 || live_bundle != want || !pid_ok {
+        PasteIo.ax_caret_prefetch_pid(0u32, 0)
+        return
+    }
+    let bind_pid = if live_pid > 0 { live_pid } else { expected_pid }
+    if ax_m != 0 {
+        PasteIo.ax_caret_prefetch_pid(ax_m, bind_pid)
+    } else {
+        PasteIo.ax_caret_prefetch_pid(0u32, 0)
+    }
+    if want_url {
+        tel.target_url_tok = PasteIo.ax_url_prefetch_pid(bind_pid)
+    }
+    tel.context_bound_app = want.clone()
+    tel.context_bound_pid = bind_pid
 }
 
-/// Freezes the dictation's start-time URL snapshot once so cleanup and app modes agree.
-priv fn latch_dictation_target_url(mut app: LiveRuntime) -> str needs { hex_host.PasteHost } {
-    if !app.settings.app_modes_enabled || !app.paste_picker.custom_modes {
-        app.hud.target_url_tok = 0
-        app.hud.target_url = ""
+/// Freezes the dictation's start-time URL snapshot once through `PasteIo` so cleanup and app modes agree.
+priv fn latch_dictation_target_url_io(mut tel: DictationTelemetry, app_modes_enabled: bool, custom_modes: bool) -> str needs { PasteIo } {
+    if !app_modes_enabled || !custom_modes {
+        tel.target_url_tok = 0
+        tel.target_url = ""
         return ""
     }
-    if app.hud.target_url_tok != 0 {
-        let tok = app.hud.target_url_tok
-        app.hud.target_url_tok = 0
-        app.hud.target_url = host_ax_url_poll(tok) ?? ""
+    if tel.target_url_tok != 0 {
+        let tok = tel.target_url_tok
+        tel.target_url_tok = 0
+        tel.target_url = PasteIo.ax_url_poll(tok) ?? ""
     }
-    app.hud.target_url.clone()
+    tel.target_url.clone()
 }
 
 /// Polls the async Cleanup v3 startup loader and publishes the runtime once warmed.
@@ -220,35 +285,30 @@ priv fn poll_cleanup_startup(mut app: LiveRuntime) needs { std.sys.Fs, std.sys.E
     if cleanup_poll_loader(mut app.cleanup_loader) is .Some(rt) {
         if app.cleanup is .Some(prev) { prev.close() }
         app.cleanup = .Some(rt)
-        app.settings.cleanup_available = true
+        app.settings.host.cleanup_available = true
         app.history.dirty = true
     }
 }
 
-priv fn emit_cleanup_finished(is_stream: bool, gen: u64, text: str, now_ns: u64, mut events: Vec<Event>) {
-    if is_stream {
-        events.push(Event.StreamFinished { gen, text: text.clone(), ok: true, t_ns: now_ns })
-    } else {
-        events.push(Event.OfflineFinished { gen, text: text.clone(), ok: true, t_ns: now_ns })
-    }
+priv fn emit_cleanup_finished(is_stream: bool, gen: u64, text: str, formatted: bool, move declined: Vec<str>, now_ns: u64, mut events: Vec<Event>) {
+    events.push(Event.PostProcessFinished { gen, is_stream, text: text.clone(), formatted, declined: move declined, t_ns: now_ns })
 }
 
 priv fn cancel_pending_cleanup(mut app: LiveRuntime) needs { hex_host.CleanupHost } {
-    if app.pending_cleanup is .Some(pc) {
-        host_cleanup_cancel(pc.job)
-        app.pending_cleanup = .None
-    }
+    app.finishing.cancel_cleanup()
 }
 
 /// Shared Cleanup v3 stage gate for stream final, joined chunks, and single offline final.
 /// Dispatches cleanup windows asynchronously off the main thread and emits the finish event on completion.
 priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>)
-    needs { hex_host.AsrHost, hex_host.PasteHost, hex_host.CleanupHost, std.sys.Stdio }
+    needs { PasteIo, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Stdio }
 {
     let cancelled = events_has_cancel(events.view_of())
-    let page_url = latch_dictation_target_url(mut app)
-    let app_name = live_target_app_name(app, app.machine.target_app)
-    let mi = live_dictation_mode_info(app.paste_picker, app.machine.target_app, app_name, page_url, app.settings.app_modes_enabled)
+    let tgt_auth = app.machine.target_auth()
+    let tgt = public_app_bundle(paste_target_bundle(tgt_auth))
+    let page_url = latch_dictation_target_url_io(mut app.hud.telemetry, app.settings.app_modes_enabled, app.paste_picker.custom_modes)
+    let app_name = live_target_app_name_io(app, tgt_auth)
+    let mi = live_dictation_mode_info(app.paste_picker, tgt, app_name, page_url, app.settings.app_modes_enabled)
     let mode_allows = !mi.matched || mi.cleanup_enabled
     let gate = CleanupGateInput {
         enabled: app.settings.cleanup_enabled,
@@ -256,34 +316,30 @@ priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is
         ready: app.cleanup is .Some,
         style: mi.style,
         cancelled,
-        current_gen: job_id == app.machine.gen,
+        current_gen: job_id == app.machine.take_id(),
     }
-    app.polish.style = mi.style
-    app.polish.allowed = mode_allows
+    app.polish.set_mode(mi.style, mode_allows)
     let signs = cleanup_is_english(app.settings.model_lang, app.settings.model_label) && !(mi.style is .Verbatim)
     let said = if signs { spoken_signs(raw) } else { raw.clone() }
     if !cleanup_should_run(gate, app.settings.model_lang, app.settings.model_label, said) {
-        app.hud.last_cleanup_ms = 0
+        app.hud.telemetry.last_cleanup_ms = 0
         live_finish_text(mut app, said, said, job_id, is_stream, now_ns, mut events)
         return
     }
     let .Some(rt) = app.cleanup else {
-        app.hud.last_cleanup_ms = 0
+        app.hud.telemetry.last_cleanup_ms = 0
         live_finish_text(mut app, said, said, job_id, is_stream, now_ns, mut events)
         return
     }
     match cleanup_start_async(rt, said, app.models.active_family, mi.style, job_id, is_stream) {
         CleanupStart.Done { text } => {
-            app.hud.last_cleanup_ms = 0
+            app.hud.telemetry.last_cleanup_ms = 0
             live_finish_text(mut app, said, text, job_id, is_stream, now_ns, mut events)
         }
         CleanupStart.Pending { pc } => {
             let dl = pc.deadline_ns + 250 * NS_PER_MS
-            cancel_pending_cleanup(mut app)
-            app.pending_cleanup = .Some(pc)
-            if app.machine.finalize_deadline_ns != 0 && app.machine.finalize_deadline_ns < dl {
-                app.machine.finalize_deadline_ns = dl
-            }
+            app.finishing.set_cleaning(job_id, move pc)
+            events.push(Event.ExtendFinalizeDeadline { gen: job_id, until_ns: dl })
         }
     }
 }
@@ -292,9 +348,9 @@ priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is
 priv fn poll_pending_cleanup(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>)
     needs { hex_host.AsrHost, hex_host.CleanupHost, std.sys.Stdio }
 {
-    let .Some(pc_in) = Option.take(mut app.pending_cleanup) else { return }
+    let .Some((take_id, pc_in)) = app.finishing.take_cleaning() else { return }
     let pc = pc_in
-    if pc.gen != app.machine.gen || !app.machine.is_active() || events_has_cancel(events.view_of()) {
+    if take_id != app.machine.take_id() || !app.machine.is_active() || events_has_cancel(events.view_of()) {
         pc.cancel()
         return
     }
@@ -303,135 +359,68 @@ priv fn poll_pending_cleanup(mut app: LiveRuntime, now_ns: u64, mut events: Vec<
         let is_stream = pc.is_stream
         let raw = pc.raw.clone()
         pc.cancel()
-        app.hud.last_cleanup_ms = 0
+        app.hud.telemetry.last_cleanup_ms = 0
         live_finish_text(mut app, raw, raw, gen, is_stream, now_ns, mut events)
         return
     }
     match pc.poll(rt, now_ns) {
-        CleanupPoll.Running => { app.pending_cleanup = .Some(pc) }
+        CleanupPoll.Running => { app.finishing.set_cleaning(take_id, move pc) }
         CleanupPoll.Done { text, ms } => {
-            app.hud.last_cleanup_ms = ms
+            app.hud.telemetry.last_cleanup_ms = ms
             live_finish_text(mut app, pc.raw, text, pc.gen, pc.is_stream, now_ns, mut events)
         }
     }
 }
-priv const MAX_PENDING_PASTE_QUEUE: u64 = 8
-priv const PENDING_PASTE_GAP_NS: u64 = 16_000_000
-
-/// Places `item` at `head` when idle, otherwise appends it to the bounded FIFO tail (dropping
-/// the oldest queued entry if the tail is already at `MAX_PENDING_PASTE_QUEUE`).
-priv fn enqueue_pending_paste(mut head: Option<PendingPaste>, mut q: Vec<PendingPaste>, move item: PendingPaste) {
-    if head is .None {
-        head = .Some(move item)
-        return
-    }
-    if q.len() >= MAX_PENDING_PASTE_QUEUE {
-        let _ = try {
-            let _ = q.remove(0)?
-            true
-        } catch {
-            NotFound => false
-        }
-    }
-    q.push(move item)
-}
-
-/// Promotes the oldest queued paste into `head` when `head` is empty, spacing its `due_ns`
-/// by at least `PENDING_PASTE_GAP_NS` and the remaining `PasteGate` settle window after `now_ns`.
-priv fn advance_pending_paste(mut head: Option<PendingPaste>, mut q: Vec<PendingPaste>, gate: PasteGate, now_ns: u64) {
-    if head is .Some || q.len() == 0 {
-        return
-    }
-    let next = q.remove(0) ?? return
-    let wait = gate.wait_ns(now_ns)
-    let gap = if wait > PENDING_PASTE_GAP_NS {
-        wait
-    } else {
-        PENDING_PASTE_GAP_NS
-    }
-    let min_due = if now_ns > std.u64.MAX - gap {
-        std.u64.MAX
-    } else {
-        now_ns + gap
-    }
-    if next.due_ns < min_due {
-        next.due_ns = min_due
-    }
-    head = .Some(move next)
-}
-
-priv fn execute_paste_now(
+/// Handles every paste outcome uniformly (immediate dictation, deferred dictation, paste-last, picker).
+/// Arms `FixWatch` strictly after a dictation paste succeeds, using the final mode-formatted text.
+priv fn handle_paste_outcome(
     mut app: LiveRuntime,
-    text: str,
+    move outcome: PasteOutcome,
     now_ns: u64,
-    release_ns: u64,
-    target_bundle: str,
-    target_url: str,
-    mut events: Vec<Event>,
-    mut pb: PasteBoard,
-) needs { hex_host.PasteHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
-    let paste_start = pb_clock_ns(pb, now_ns)
-    let pre_cc = pb_change_count(pb)
-    // Preserve original clipboard across back-to-back pastes, or adopt key-down pre_snap with zero IPC.
-    if app.pending_snap != 0 && app.paste_gate.should_keep_snapshot(pre_cc) {
-        pb_drop_snap(mut pb, app.hud.pre_snap)
-        app.hud.pre_snap = 0
-    } else if app.hud.pre_snap != 0 && pre_cc == app.hud.pre_snap_cc {
-        pb_drop_snap(mut pb, app.pending_snap)
-        app.pending_snap = app.hud.pre_snap
-        app.hud.pre_snap = 0
-    } else {
-        pb_drop_snap(mut pb, app.hud.pre_snap)
-        app.hud.pre_snap = 0
-        pb_drop_snap(mut pb, app.pending_snap)
-        app.pending_snap = pb_snapshot(mut pb)
-    }
-    let page_url = if release_ns > 0 && app.settings.app_modes_enabled { target_url } else { "" }
-    let mode_target = if release_ns > 0 { DictationModeTarget { bundle: target_bundle.clone(), name: live_target_app_name(app, target_bundle), url: page_url.clone() } } else { DictationModeTarget {} }
-    let out_text = if release_ns > 0 { apply_live_dictation_mode(app.paste_picker, text, mode_target, app.settings.app_modes_enabled) } else { text.clone() }
-    if release_ns > 0 && app.settings.paste_mode is .CopyOnly {
-        pb_drop_snap(mut pb, app.pending_snap)
-        app.pending_snap = 0
-        app.paste_gate.cancel_restore()
-        let ok = pb_copy_user(mut pb, out_text)
-        if !ok { events.push(Event.ErrorOccurred { message: "Copy failed", t_ns: now_ns }) }
-        return
-    }
-    let (sent, post_cc) = pb_perform(mut pb, out_text)
-    let t_pasted = pb_clock_ns(pb, now_ns)
-    let paste_ms: u64 = if release_ns > 0 && t_pasted > release_ns { (t_pasted - release_ns) / 1_000_000 } else { 0 }
-    let clipboard_us = (t_pasted - paste_start) / 1000
-    std.sys.Stdio.eprintln("[orphic] paste paste_after_release_ms=${paste_ms} sent=${sent} clipboard_us=${clipboard_us} prepare_us=${app.hud.paste_prepare_us}")
-    if sent {
-        let _ = app.paste_gate.begin_paste(post_cc, t_pasted)
-        if release_ns > 0 && app.settings.paste_mode is .PasteAndCopy {
-            pb_drop_snap(mut pb, app.pending_snap)
-            app.pending_snap = 0
-            app.paste_gate.cancel_restore()
-            let _ = pb_copy_user(mut pb, out_text)
+    mut followups: Vec<Event>,
+    ax_supported: bool = host_ax_context_supported(),
+) {
+    match move outcome {
+        PasteOutcome.Sent { origin, final_text, target_bundle, target_pid, pasted_ns, .. } => {
+            if origin is .Dictation {
+                app.machine.record_paste_sent(final_text, target_bundle)
+            }
+            if origin is .Dictation && app.settings.ask_words_enabled && ax_supported {
+                app.fixes.start(final_text, target_bundle, pasted_ns, target_pid)
+            } else {
+                app.fixes.stop()
+            }
         }
-    } else {
-        // AX permission missing or send failed: leave transcript safely on clipboard!
-        pb_drop_snap(mut pb, app.pending_snap)
-        app.pending_snap = 0
-        app.paste_gate.cancel_restore()
-        let msg = if std.os.macos() { "Copied (enable Accessibility)" } else if std.os.windows() { "Copied (paste blocked)" } else { "Copied to clipboard" }
-        events.push(Event.ErrorOccurred { message: msg, t_ns: now_ns })
+        PasteOutcome.Copied { .. } => {
+            app.fixes.stop()
+        }
+        PasteOutcome.TargetChangedCopied { message, .. } => {
+            app.fixes.stop()
+            app.history.status_note = message.clone()
+            app.history.dirty = true
+            followups.push(Event.DeliveryFailed { message, t_ns: now_ns })
+        }
+        PasteOutcome.Failed { message, .. } => {
+            app.fixes.stop()
+            app.history.status_note = message.clone()
+            app.history.dirty = true
+            followups.push(Event.DeliveryFailed { message, t_ns: now_ns })
+        }
     }
 }
 
 /// Drain shortcuts and cancellation first, even when a cue is due on this tick.
 priv fn flush_start_feedback(mut app: LiveRuntime, voice: bool, now_ns: u64) needs { ui.WindowHost, hex_host.AudioHost } {
-    if !app.cues.take_start(app.machine.phase, voice, now_ns) { return }
+    if !app.cues.take_start(app.machine.phase(), voice, now_ns) { return }
     let _ = app.settings.sfx.play(.Start)
     if app.hud.haptics_enabled { let _ = app.panel.haptic(ui.HAPTIC_ALIGNMENT) }
 }
 
 /// `settled` text already has its known words right.
-priv fn live_shape_text(text: str, rules: [Replacement], app_bundle: str, settings: LiveSettings, settled: bool) -> str needs { hex_host.PasteHost } {
+priv fn live_shape_text(text: str, rules: [Replacement], app_bundle: str, settings: LiveSettings, settled: bool) -> str needs { PasteIo } {
     let shaped = format_spoken_text(text)
     if settings.screen_vocab_enabled && !settled && shaped.len() > 0 {
-        if host_ax_screen_context() is .Some(sc_ctx) && sc_ctx.len() > 0 {
+        if PasteIo.ax_screen_context() is .Some(sc_ctx) && sc_ctx.len() > 0 {
             let terms = extract_screen_terms(sc_ctx)
             if terms.len() > 0 {
                 let named = apply_screen_vocab(shaped, terms.view_of())
@@ -440,36 +429,57 @@ priv fn live_shape_text(text: str, rules: [Replacement], app_bundle: str, settin
         }
     }
     if settings.app_modes_enabled && shaped.len() > 0 {
-        shaped = apply_app_mode_formatting(shaped, detect_app_mode(app_bundle))
+        shaped = apply_app_mode_formatting(shaped, detect_app_mode(public_app_bundle(app_bundle)))
     }
     if settings.ax_continuation_enabled && shaped.len() > 0 && shaped.byte(0) != ' ' {
-        if host_ax_caret_prefix() is .Some(ax_pre) && ax_pre.len() > 0 {
+        if PasteIo.ax_caret_prefix() is .Some(ax_pre) && ax_pre.len() > 0 {
             shaped = caret_continuation_join(ax_pre, shaped)
         }
     }
     shaped
 }
 
-priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut db: bsqlite.Database, mut followups: Vec<Event>, mut pb: PasteBoard) needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio } {
+priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut db: bsqlite.Database, mut followups: Vec<Event>) needs { PasteIo, AsrSubmitIo, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, std.sys.Fs, std.sys.Stdio } {
+    // Drop stale attempt-scoped decode failures if a newer ticket already superseded `ticket`.
+    match event {
+        Event.OfflineFinished { gen, ticket, ok: false, .. }
+        | Event.TakeDecodeFailed { gen, ticket, .. } => {
+            if ticket != 0 && app.asr_broker.dictation_ticket(gen) is .Some(cur_t) && cur_t != ticket {
+                return
+            }
+        }
+        _ => ()
+    }
     if event is Event.AudioLevel { rms, speech, sample_count, t_ns, .. } {
-        if app.machine.phase is .Recording {
+        if app.machine.phase() is .Recording {
             let _ = app.media_gate.on_audio(rms, speech, sample_count, t_ns)
         }
     }
-    if event is Event.PasteLastRequested { app_bundle: pl_bundle, .. } && app.machine.phase is .Idle {
-        let _ = paste_live_latest(mut app, mut db, pl_bundle, now_ns)
-        return
+    // Bind practice destination immutably at take start (and resume practice across ReleaseTail).
+    let eff_event = match event {
+        Event.StartRequested { is_tap_mode, t_ns, .. } => {
+            if ((app.machine.phase() is .Idle) && onboarding_should_capture_paste(app)) || app.machine.is_practice() {
+                Event.StartPracticeRequested { guide_id: app.history.onboarding.guide_id, is_tap_mode, t_ns }
+            } else {
+                event
+            }
+        }
+        other => other
     }
-    if event is Event.TargetAppChanged { refresh_dictation_target_url(mut app) }
-    if event is Event.StartRequested && app.machine.phase is .Idle && app.models.unloaded_idle { let _ = wake_speech_model(mut app, now_ns) }
+    if (eff_event is Event.StartRequested || eff_event is Event.StartPracticeRequested) && (app.machine.phase() is .Idle) && app.models.unloaded_idle {
+        let _ = wake_speech_model(mut app, now_ns)
+    }
     let pending: Option<PendingTranscript> = .None
-    app.machine.accented_letters = app.settings.accented_letters
-    let cmds = app.machine.step_until_transcript(event, mut pending)
+    let cmds = app.machine.step_until_transcript(eff_event, mut pending)
     if pending is .Some(p) {
         let prepare_ns = host_now_ns()
-        let shaped = live_shape_text(p.text, app.machine.replacements.view_of(), app.machine.target_app, app.settings, app.machine.formatted)
+        let shaped = if p.destination is .Practice {
+            format_spoken_text(p.text)
+        } else {
+            live_shape_text(p.text, app.machine.replacements_view(), take_target_app(p.destination), app.settings, p.formatted)
+        }
         app.machine.commit_transcript(p, shaped, mut cmds)
-        app.hud.paste_prepare_us = (host_now_ns() - prepare_ns) / 1000
+        app.hud.telemetry.paste_prepare_us = (host_now_ns() - prepare_ns) / 1000
     }
     let asr = app.models.active_handle
     let stream_asr = app.models.stream_handle()
@@ -482,128 +492,137 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                     asr = app.models.active_handle
                     stream_asr = app.models.stream_handle()
                 }
+                let (_, preempted) = app.asr_broker.begin_dictation(gen)
+                cancel_preempted_asr(mut app, asr, preempted)
                 audio_begin_capture(mut app.audio, pre_roll_ms)
                 live_media_begin(mut app, now_ns)
                 // Speech may already be in the ring. Align subsequent frames to
                 // the actual head length, even when the mic has only just opened.
-                app.machine.total_samples = app.audio.captured_16k.len()
-                live_reset_capture(mut app.pauses, mut app.chunks, gen, live_pauses_enabled(app.machine.cfg, app.models))
-                app.hud.finish_ns = 0
-                app.hud.last_raw_asr = ""
-                app.hud.finish_to_poll_us = 0
-                app.hud.ready_to_poll_us = 0
-                app.hud.handoff = ResultHandoff {}
-                let ax_m = (if app.settings.ax_continuation_enabled { 1u32 } else { 0u32 }) | (if app.settings.screen_vocab_enabled { 2u32 } else { 0u32 })
-                if ax_m != 0 { host_ax_caret_prefetch(ax_m) }
+                let _ = app.machine.step_until_transcript(Event.SyncCaptureSamples { sample_count: app.audio.captured_16k.len() }, mut pending)
+                app.finishing.reset_for_take(gen, live_pauses_enabled(app.machine.stream_mode(), app.models))
+                app.hud.telemetry.finish_ns = 0
+                app.hud.telemetry.last_raw_asr = ""
+                app.hud.telemetry.finish_to_poll_us = 0
+                app.hud.telemetry.ready_to_poll_us = 0
+                app.hud.telemetry.handoff = ResultHandoff {}
+                sync_dictation_context_io(mut app.hud.telemetry, app.settings, app.paste_picker.custom_modes, app.machine.target_auth())
                 app.polish.wake(now_ns)
-                refresh_dictation_target_url(mut app)
                 if app.settings.hud_visible {
                     position_hud_on_pointer(mut app.panel, mut app.hud, now_ns)
                     app.hud.positioned_for_show = true
                 }
-                app.hud.last_cleanup_ms = 0
-                app.hud.trigger_ns = now_ns
-                app.hud.release_ns = 0
-                app.media_gate.arm(app.machine.is_tap_mode, now_ns, app.audio.voice.idle_rms)
+                app.hud.telemetry.last_cleanup_ms = 0
+                app.hud.telemetry.trigger_ns = now_ns
+                app.hud.telemetry.release_ns = 0
+                app.media_gate.arm(app.machine.is_tap_mode(), now_ns, app.audio.voice.idle_rms)
             }
             Command.StopCapture => {
                 app.media_gate.disarm()
-                app.hud.tail_ms = if app.hud.release_ns > 0 { (now_ns - app.hud.release_ns) / NS_PER_MS } else { 0 }
+                app.hud.telemetry.tail_ms = if app.hud.telemetry.release_ns > 0 { (now_ns - app.hud.telemetry.release_ns) / NS_PER_MS } else { 0 }
                 live_media_end(mut app, now_ns)
             }
             Command.BeginStream { gen } => {
                 if stream_asr != 0 {
-                    let vocabulary = asr_vocabulary(app.machine.replacements.view_of(), live_vocabulary_use(app))
+                    let ticket = ensure_live_dictation_ticket(mut app, asr, gen)
+                    let vocabulary = asr_vocabulary(app.machine.replacements_view(), live_vocabulary_use(app))
                     let _ = host_asr_set_vocabulary(stream_asr, vocabulary)
-                    if !host_asr_submit_stream_begin(stream_asr, gen) {
+                    if !host_asr_submit_stream_begin(stream_asr, ticket) {
                         followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                     }
                 }
             }
             Command.FeedStream { gen } => {
-                if !live_feed_stream(mut app, stream_asr, gen, now_ns) {
+                let ticket = ensure_live_dictation_ticket(mut app, asr, gen)
+                if !live_feed_stream(mut app, stream_asr, ticket, now_ns) {
                     followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                 }
             }
             Command.FinishStream { gen } => {
                 polish_note_screen(mut app)
-                app.hud.finish_ns = host_now_ns()
+                app.hud.telemetry.finish_ns = host_now_ns()
                 live_media_blank(mut app, now_ns, true)
-                let fed = stream_asr != 0 && feed_unsent_audio(stream_asr, gen, mut app.audio)
-                if !fed || !host_asr_submit_stream_finalize(stream_asr, gen) {
+                let ticket = ensure_live_dictation_ticket(mut app, asr, gen)
+                let fed = stream_asr != 0 && feed_unsent_audio(stream_asr, ticket, mut app.audio)
+                if !fed || !host_asr_submit_stream_finalize(stream_asr, ticket) {
                     followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
                 }
             }
             Command.AbortStream { gen } => {
-                if stream_asr != 0 { host_asr_cancel_stream(stream_asr, gen) }
+                if stream_asr != 0 {
+                    if app.asr_broker.dictation_ticket(gen) is .Some(ticket) {
+                        host_asr_cancel_stream(stream_asr, ticket)
+                    }
+                }
             }
             Command.CancelAsr { gen } => {
-                app.hud.last_raw_asr = ""
+                app.hud.telemetry.last_raw_asr = ""
                 app.media_gate.disarm()
-                host_asr_cancel_all(asr, gen)
-                if stream_asr != 0 && stream_asr != asr { host_asr_cancel_all(stream_asr, gen) }
-                app.chunks.reset()
-                app.pauses.reset()
+                if app.asr_broker.release_dictation(gen) is .Some(ticket) {
+                    host_asr_cancel_all(asr, ticket)
+                    if stream_asr != 0 && stream_asr != asr { host_asr_cancel_all(stream_asr, ticket) }
+                }
+                app.finishing.cancel_all()
+                app.polish.clear_job()
                 live_media_end(mut app, now_ns)
                 audio_clear_capture(mut app.audio)
             }
             Command.RunOffline { gen } => {
-                app.hud.finish_ns = host_now_ns()
+                app.hud.telemetry.finish_ns = host_now_ns()
                 live_media_blank(mut app, now_ns, true)
-                sync_asr_vocabulary(asr, app.machine.replacements.view_of(), live_vocabulary_use(app))
+                sync_asr_vocabulary(asr, app.machine.replacements_view(), live_vocabulary_use(app))
                 polish_note_screen(mut app)
                 live_run_offline(mut app, gen, now_ns, mut followups)
             }
-            Command.Paste { text: out_text, app_bundle, remember_last, .. } => {
-                if remember_last && onboarding_should_capture_paste(app) {
+            Command.DeliverPractice { guide_id, text: out_text, .. } => {
+                if app.history_open && app.history.onboarding.captures_practice() && app.history.onboarding.guide_id == guide_id {
                     onboarding_capture_practice_paste(mut app, out_text)
-                    continue
                 }
+                app.hud.telemetry.last_raw_asr = ""
+                app.hud.telemetry.last_cleanup_ms = 0
+                app.hud.telemetry.release_ns = 0
+                app.finishing.cancel_all()
+                audio_clear_capture(mut app.audio)
+            }
+            Command.Paste { gen, text: out_text, target_auth, remember_last } => {
                 if remember_last {
                     app.paste_picker.last_dictation_ms = host_epoch_ms()
                 } else {
-                    app.hud.paste_prepare_us = 0
+                    app.hud.telemetry.paste_prepare_us = 0
                 }
                 if out_text.len() > 0 {
-                    let rel_ns = app.hud.release_ns
-                    let page_url_s = if remember_last || rel_ns > 0 { latch_dictation_target_url(mut app) } else { "" }
-                    if remember_last && !(rel_ns > 0 && app.settings.paste_mode is .CopyOnly) {
-                        app.hud.last_pasted_text = out_text.clone()
-                        app.hud.last_pasted_app = app_bundle.clone()
-                        app.hud.last_pasted_ns = now_ns
-                    }
-                    let wait = app.paste_gate.wait_ns(now_ns)
-                    if wait == 0 && app.pending_paste is .None {
-                        execute_paste_now(mut app, out_text, now_ns, rel_ns, app_bundle, page_url_s, mut followups, mut pb)
+                    let rel_ns = app.hud.telemetry.release_ns
+                    let page_url_s = if remember_last || rel_ns > 0 {
+                        latch_dictation_target_url_io(mut app.hud.telemetry, app.settings.app_modes_enabled, app.paste_picker.custom_modes)
                     } else {
-                        let queued = PendingPaste { text: out_text.clone(), due_ns: now_ns + wait, target_bundle: app_bundle.clone(), target_url: page_url_s, release_ns: rel_ns }
-                        enqueue_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, move queued)
+                        ""
+                    }
+                    let ctx = PasteContext {
+                        app_modes_enabled: app.settings.app_modes_enabled,
+                        paste_mode: app.settings.paste_mode,
+                        target_app_name: live_target_app_name_io(app, target_auth),
+                        paste_prepare_us: app.hud.telemetry.paste_prepare_us,
+                    }
+                    if app.paste.submit_dictation(gen, out_text, target_auth, page_url_s, rel_ns, app.paste_picker, ctx, now_ns) is .Some(outcome) {
+                        handle_paste_outcome(mut app, move outcome, now_ns, mut followups)
                     }
                 }
             }
-            Command.PasteSaved { app_bundle, .. } => {
-                let _ = paste_live_latest(mut app, mut db, app_bundle, now_ns)
+            Command.PasteSaved { target, .. } => {
+                let _ = paste_live_latest(mut app, mut db, target, now_ns)
             }
             Command.SaveHistory { final_text, app_bundle, duration_ms, .. } => {
                 saved_history = true
                 // The machine formats Cleanup's output. History's Raw and Diff need the input.
-                let saved: bool = if app.settings.retention.is_disabled() || onboarding_should_capture_paste(app) {
+                let saved: bool = if app.settings.retention.is_disabled() {
                     false
                 } else {
                     try {
-                        let row_id = history_record(mut db, HistoryInsert { created_ms: host_epoch_ms(), raw_text: app.hud.last_raw_asr.clone(), final_text: final_text.clone(), app_bundle: app_bundle.clone(), model_name: app.settings.model_label.clone(), duration_ms: duration_ms.to_i64(), asr_ms: app.hud.last_asr_ms, cleanup_ms: app.hud.last_cleanup_ms })?
-                        if app.settings.save_audio_enabled && app.settings.recordings_dir.len() > 0 && app.audio.captured_16k.len() > 0 {
-                            let archive = if app.audio.take.phase is .Recording && app.audio.take.pcm.len() > 0 {
-                                archive_dictation_wav_async(app.settings.recordings_dir, row_id, app.audio.take.pcm.view_of(), 48_000)
+                        let row_id = history_record(mut db, HistoryInsert { created_ms: host_epoch_ms(), raw_text: app.hud.telemetry.last_raw_asr.clone(), final_text: final_text.clone(), app_bundle: public_app_bundle(app_bundle), model_name: app.settings.model_label.clone(), duration_ms: duration_ms.to_i64(), asr_ms: app.hud.telemetry.last_asr_ms, cleanup_ms: app.hud.telemetry.last_cleanup_ms })?
+                        if app.settings.save_audio_enabled && app.settings.paths.recordings_dir.len() > 0 && app.audio.captured_16k.len() > 0 {
+                            if app.audio.take.phase is .Recording && app.audio.take.pcm.len() > 0 {
+                                let _ = app.archive.submit(app.settings.paths.recordings_dir, row_id, app.audio.take.pcm.view_of(), 48_000, app.hud.telemetry.last_cleanup_ms)
                             } else {
-                                archive_dictation_wav_async(app.settings.recordings_dir, row_id, app.audio.captured_16k.view_of(), 16_000)
-                            }
-                            if archive is .Some((ap, ab)) {
-                                history_set_audio(mut db, row_id, ap, ab, app.hud.last_cleanup_ms)?
-                                if (row_id % 16) == 0 {
-                                    let evicted = prune_recordings_cap(app.settings.recordings_dir, RECORDINGS_MAX_BYTES)
-                                    if evicted.len() > 0 { history_clear_audio_metadata(mut db, evicted.view_of())? }
-                                }
+                                let _ = app.archive.submit(app.settings.paths.recordings_dir, row_id, app.audio.captured_16k.view_of(), 16_000, app.hud.telemetry.last_cleanup_ms)
                             }
                         }
                         app.menu.recents_dirty = true
@@ -616,20 +635,20 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                     }
                 }
                 let done_ns = host_now_ns()
-                let after_rel_ms: u64 = if app.hud.release_ns > 0 && done_ns > app.hud.release_ns { (done_ns - app.hud.release_ns) / 1_000_000 } else { 0 }
-                app.hud.last_raw_asr = ""
-                std.sys.Stdio.eprintln("[orphic] done audio_ms=${duration_ms} asr_ms=${app.hud.last_asr_ms} cleanup_ms=${app.hud.last_cleanup_ms} after_release_ms=${after_rel_ms} tail_ms=${app.hud.tail_ms} finish_to_poll_us=${app.hud.finish_to_poll_us} ready_to_poll_us=${app.hud.ready_to_poll_us} ready_draw_us=${app.hud.handoff.draw_us} ready_flush_us=${app.hud.handoff.flush_us} ready_poll_us=${app.hud.handoff.poll_us}")
-                app.hud.last_cleanup_ms = 0
-                app.settings.last_activity_ns = now_ns
-                app.hud.release_ns = 0
-                app.pauses.reset()
+                let after_rel_ms: u64 = if app.hud.telemetry.release_ns > 0 && done_ns > app.hud.telemetry.release_ns { (done_ns - app.hud.telemetry.release_ns) / 1_000_000 } else { 0 }
+                app.hud.telemetry.last_raw_asr = ""
+                std.sys.Stdio.eprintln("[orphic] done audio_ms=${duration_ms} asr_ms=${app.hud.telemetry.last_asr_ms} cleanup_ms=${app.hud.telemetry.last_cleanup_ms} after_release_ms=${after_rel_ms} tail_ms=${app.hud.telemetry.tail_ms} finish_to_poll_us=${app.hud.telemetry.finish_to_poll_us} ready_to_poll_us=${app.hud.telemetry.ready_to_poll_us} ready_draw_us=${app.hud.telemetry.handoff.draw_us} ready_flush_us=${app.hud.telemetry.handoff.flush_us} ready_poll_us=${app.hud.telemetry.handoff.poll_us}")
+                app.hud.telemetry.last_cleanup_ms = 0
+                app.settings.host.last_activity_ns = now_ns
+                app.hud.telemetry.release_ns = 0
+                app.finishing.reset_pauses()
                 if saved && app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
                 audio_clear_capture(mut app.audio)
             }
             Command.SetHud { mode, live_text } => apply_hud_update(mut app.hud, app.status, app.panel, mode, live_text)
             Command.PlayCue { kind } => {
                 if kind is .Start {
-                    app.cues = CaptureCues.start(app.settings.matcher, app.machine.is_tap_mode, now_ns)
+                    app.cues = CaptureCues.start(app.settings.shortcuts.matcher, app.machine.is_tap_mode(), now_ns)
                     continue
                 }
                 if !app.cues.allows(kind) { continue }
@@ -643,6 +662,9 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 }
             }
         }
+    }
+    if !app.machine.is_active() {
+        app.asr_broker.clear_dictation()
     }
     // Idle with no pending save means any leftover audio belongs to a discarded take;
     // keep an explicitly armed 48k take and never clear while offline decode is active.

@@ -42,57 +42,18 @@ priv fn handle_live_ctl(mut app: LiveRuntime, ctl: u64, now_ns: u64, mut db: bsq
 priv fn effective_dictation_active(base_active: bool, events: [Event]) -> bool {
     let cur = base_active
     for ev in events {
-        if ev is Event.StartRequested {
+        if ev is Event.StartRequested || ev is Event.StartPracticeRequested {
             cur = true
-        } else if ev is Event.StopRequested || ev is Event.CancelRequested {
+        } else if ev is Event.StopRequested || ev is Event.CancelRequested || ev is Event.PracticeClosed {
             cur = false
         }
     }
     cur
 }
 
-/// True when dictation is active/draining after folding same-tick events in order.
-/// Start sets busy, Cancel clears it (resets to Idle), and Stop preserves it (drains ReleaseTail/Finalizing).
+/// True when dictation is active/draining after folding same-tick events in order (non-practice).
 priv fn dictation_busy_or_queued(base_active: bool, events: [Event]) -> bool {
-    let busy = base_active
-    for ev in events {
-        if ev is Event.StartRequested {
-            busy = true
-        } else if ev is Event.CancelRequested {
-            busy = false
-        }
-    }
-    busy
-}
-
-/// Snapshot of the conditions that defer live-app shutdown until work drains.
-@derive(Copy)
-pub struct ShutdownGates {
-    priv dictation_busy: bool = false
-    priv pending_cleanup: bool = false
-    priv pending_paste: bool = false
-    priv retranscribe: bool = false
-    priv paste_restore: bool = false
-}
-
-/// True when any in-flight dictation, paste, cleanup, or retranscribe gate blocks exit.
-pub fn ShutdownGates.is_blocked(g: ShutdownGates) -> bool {
-    g.dictation_busy
-        || g.pending_cleanup
-        || g.pending_paste
-        || g.retranscribe
-        || g.paste_restore
-}
-
-/// Captures all shutdown-blocking gates for `app`, folding any queued same-tick `events`.
-priv fn live_shutdown_gates(app: LiveRuntime, events: [Event]) -> ShutdownGates {
-    ShutdownGates {
-        dictation_busy: dictation_busy_or_queued(app.machine.is_active(), events),
-        pending_cleanup: app.pending_cleanup is .Some || polish_is_pending(app),
-        pending_paste: app.pending_paste is .Some || app.pending_paste_queue.len() > 0,
-        retranscribe: app.retranscribe is .Some,
-        paste_restore: app.paste_gate.has_pending_restore(),
-    }
+    dictation_busy_or_queued_for(base_active, .None, events)
 }
 
 /// Control-socket reply for a `quit` command given whether shutdown is currently blocked.
@@ -100,49 +61,44 @@ priv fn ctl_quit_reply(blocked: bool) -> str {
     if blocked { "ok quitting-after-idle\n" } else { "ok quit\n" }
 }
 
-@derive(Copy, Eq)
-priv struct ShutdownState {
-    running: bool = true
-    quit_requested: bool = false
+/// Re-evaluates `AppActivity.blocks_quit()` at the end of a tick and clears `app.running`
+/// once a deferred quit has drained every active gate.
+priv fn step_live_deferred_quit(mut app: LiveRuntime) -> AppActivity {
+    let no_events: Vec<Event> = []
+    let act = live_activity(app, no_events.view_of())
+    if app.quit_requested && !act.blocks_quit() {
+        app.running = false
+    }
+    act
 }
 
-/// Applies a quit request against `st`; returns `true` if shutdown is immediate.
-priv fn apply_quit_request(mut st: ShutdownState, gates: ShutdownGates) -> bool {
-    if gates.is_blocked() {
-        st.quit_requested = true
+/// Requests graceful shutdown through `AppActivity.blocks_quit()`:
+/// - Always sets `app.quit_requested = true` so graceful-exit hooks (like staged Mac update apply)
+///   run identically for both immediate and deferred quits.
+/// - Stops any active meeting recording first so its remaining chunks finish transcribing and
+///   publish cleanly before exit.
+/// Returns `true` when exit proceeds immediately without deferring.
+priv fn request_live_quit(mut app: LiveRuntime, events: [Event]) -> bool
+    needs { hex_host.AsrHost, hex_host.AudioHost, std.sys.Fs }
+{
+    app.quit_requested = true
+    if app.meetings.menu_state is .Recording {
+        let _ = stop_live_meeting(mut app.meetings, host_epoch_ms().to_u64(), host_now_ns())
+    }
+    let act = live_activity(app, events)
+    if act.blocks_quit() {
         false
     } else {
-        st.running = false
+        app.running = false
         true
     }
 }
 
-/// Clears `st.running` once a deferred quit has drained every active shutdown gate.
-priv fn finish_deferred_quit(mut st: ShutdownState, gates: ShutdownGates) {
-    if st.quit_requested && !gates.is_blocked() {
-        st.running = false
+priv fn events_has_stop_or_cancel(events: [Event]) -> bool {
+    for ev in events {
+        if ev is Event.StopRequested || ev is Event.CancelRequested { return true }
     }
-}
-
-/// Re-evaluates `live_shutdown_gates` at the end of a tick and clears `app.running` once a deferred quit drains.
-priv fn step_live_deferred_quit(mut app: LiveRuntime) -> ShutdownGates {
-    let no_events: Vec<Event> = []
-    let gates = live_shutdown_gates(app, no_events.view_of())
-    let shut = ShutdownState { running: app.running, quit_requested: app.quit_requested }
-    finish_deferred_quit(mut shut, gates)
-    app.running = shut.running
-    gates
-}
-
-/// Defers shutdown via `quit_requested` while dictation or in-flight background work is draining;
-/// otherwise clears `running` immediately. Returns `true` for immediate shutdown, `false` if deferred.
-priv fn request_live_quit(mut app: LiveRuntime, events: [Event]) -> bool {
-    let gates = live_shutdown_gates(app, events)
-    let st = ShutdownState { running: app.running, quit_requested: app.quit_requested }
-    let imm = apply_quit_request(mut st, gates)
-    app.running = st.running
-    app.quit_requested = st.quit_requested
-    imm
+    false
 }
 
 /// Applies one same-tick dictation control command against the queued `events` batch.
@@ -153,21 +109,28 @@ priv fn ctl_step_dictation_cmd(
     app_bundle: str,
     now_ns: u64,
     mut events: Vec<Event>,
+    stop_target: StopTarget,
+    target_pid: i64 = 0,
+    target_supported: bool = true,
 ) -> Option<str> {
     let eff_active = effective_dictation_active(base_active, events.view_of())
     let busy_active = dictation_busy_or_queued(base_active, events.view_of())
+    let eff_stop = match stop_target {
+        StopTarget.SampleNow => if app_bundle.len() > 0 { StopTarget.Captured { target: .Verified { app_bundle: app_bundle.clone(), pid: if target_pid > 0 { target_pid } else { 0 } } } } else { StopTarget.SampleNow }
+        other => other.clone()
+    }
     match cmd {
         CtlCommand.StartDictate => {
             if busy_active {
                 .Some("ok already-active\n")
             } else {
-                events.push(Event.StartRequested { is_tap_mode: true, app_bundle: app_bundle.clone(), t_ns: now_ns })
+                events.push(Event.StartRequested { is_tap_mode: true, app_bundle: app_bundle.clone(), target_pid, target_supported, t_ns: now_ns })
                 .Some("ok starting\n")
             }
         }
         CtlCommand.StopDictate => {
             if eff_active {
-                events.push(Event.StopRequested { t_ns: now_ns })
+                events.push(Event.StopRequested { t_ns: now_ns, target: eff_stop })
                 .Some("ok stopping\n")
             } else {
                 .Some("ok idle\n")
@@ -175,12 +138,12 @@ priv fn ctl_step_dictation_cmd(
         }
         CtlCommand.ToggleDictate => {
             if eff_active {
-                events.push(Event.StopRequested { t_ns: now_ns })
+                events.push(Event.StopRequested { t_ns: now_ns, target: eff_stop })
                 .Some("ok stopping\n")
             } else if busy_active {
                 .Some("ok already-active\n")
             } else {
-                events.push(Event.StartRequested { is_tap_mode: true, app_bundle: app_bundle.clone(), t_ns: now_ns })
+                events.push(Event.StartRequested { is_tap_mode: true, app_bundle: app_bundle.clone(), target_pid, target_supported, t_ns: now_ns })
                 .Some("ok starting\n")
             }
         }
@@ -192,21 +155,24 @@ priv fn ctl_step_dictation_cmd(
     }
 }
 
-/// Like `ctl_step_dictation_cmd`, but refuses to start a new dictation once shutdown is requested.
+/// Like `ctl_step_dictation_cmd`, but enforces `AppActivity.can_start_dictation()`.
 priv fn ctl_step_dictation_guarded(
     cmd: CtlCommand,
     base_active: bool,
     app_bundle: str,
     now_ns: u64,
-    shutdown: ShutdownState,
+    can_start: bool,
     mut events: Vec<Event>,
+    stop_target: StopTarget,
+    target_pid: i64 = 0,
+    target_supported: bool = true,
 ) -> Option<str> {
     let eff_active = effective_dictation_active(base_active, events.view_of())
     let wants_start = cmd is CtlCommand.StartDictate || (cmd is CtlCommand.ToggleDictate && !eff_active)
-    if wants_start && (!shutdown.running || shutdown.quit_requested) {
+    if wants_start && !can_start {
         return .Some("err shutting down\n")
     }
-    ctl_step_dictation_cmd(cmd, base_active, app_bundle, now_ns, mut events)
+    ctl_step_dictation_cmd(cmd, base_active, app_bundle, now_ns, mut events, stop_target, target_pid, target_supported)
 }
 
 /// Evaluates one unwrapped control command and returns `.Some((is_err, body))` (or `.None` when deferred
@@ -215,6 +181,7 @@ priv fn eval_live_ctl_outcome(
     mut app: LiveRuntime,
     unwrapped_req: str,
     ctl: u64,
+    framed: CtlFrameMode,
     now_ns: u64,
     mut db: bsqlite.Database,
     mut events: Vec<Event>,
@@ -230,14 +197,19 @@ priv fn eval_live_ctl_outcome(
         return .Some((ctl_reply_looks_err(mresp), mresp))
     }
     if cmd is CtlCommand.StartDictate || cmd is CtlCommand.StopDictate || cmd is CtlCommand.ToggleDictate || cmd is CtlCommand.CancelDictate {
-        let can_start = app.running && !app.quit_requested
-        let bundle = if can_start && (cmd is CtlCommand.StartDictate || cmd is CtlCommand.ToggleDictate) && !dictation_busy_or_queued(active, events.view_of()) {
-            host_frontmost_bundle()
+        let act = live_activity(app, events.view_of())
+        let can_start = act.can_start_dictation()
+        let (bundle, pid) = if (cmd is CtlCommand.StartDictate && can_start && !act.dictation_active)
+            || cmd is CtlCommand.StopDictate
+            || (cmd is CtlCommand.ToggleDictate && (act.dictation_active || can_start))
+        {
+            host_frontmost_snapshot()
         } else {
-            ""
+            ("", 0i64)
         }
-        let shut = ShutdownState { running: app.running, quit_requested: app.quit_requested }
-        return match ctl_step_dictation_guarded(cmd, active, bundle, now_ns, shut, mut events) {
+        let supported = host_frontmost_supported()
+        let stop_t = StopTarget.Captured { target: paste_target_auth(bundle, supported, pid) }
+        return match ctl_step_dictation_guarded(cmd, active, bundle, now_ns, can_start, mut events, stop_t, pid, supported) {
             .Some(dresp) => .Some((ctl_reply_looks_err(dresp), dresp))
             .None => .None
         }
@@ -246,7 +218,7 @@ priv fn eval_live_ctl_outcome(
     let reply_explicit_err = false
     let resp = match cmd {
         CtlCommand.Quit => ctl_quit_reply(!request_live_quit(mut app, events.view_of()))
-        CtlCommand.QuitUnlessMeeting => if app.meetings.menu_state is .Idle {
+        CtlCommand.QuitUnlessMeeting => if !live_activity(app, events.view_of()).blocks_installer_quit() {
             ctl_quit_reply(!request_live_quit(mut app, events.view_of()))
         } else {
             "err a meeting is being recorded\n"
@@ -348,7 +320,7 @@ priv fn eval_live_ctl_outcome(
             }
         }
         CtlCommand.RetranscribeEntry { id } => {
-            match ctl_retranscribe_entry(mut app, id, active, asr, ctl, now_ns, mut db) {
+            match ctl_retranscribe_entry(mut app, id, asr, ctl, framed, now_ns, mut db) {
                 .Some(r) => r
                 .None => return .None
             }
@@ -365,8 +337,11 @@ priv fn eval_live_ctl_outcome(
         _ => "err unsupported in live mode (use --headless-daemon for mode/level/transcribe)\n"
     }
     if reload_rules {
-        app.machine.set_replacements(history_load_replacements(mut db))
-        sync_asr_vocabulary(asr, app.machine.replacements.view_of(), VocabularyUse {})
+        if vocab_reload_from_db(mut app, mut db) is .Err(e) {
+            std.sys.Stdio.eprintln("warning: failed to reload replacements after ctl set: ${e}")
+            resp = "err reload replacements: ${e}\n"
+            reply_raw_ok = false
+        }
     }
     let is_err = if reply_raw_ok { reply_explicit_err } else { ctl_reply_looks_err(resp) }
     .Some((is_err, resp))
@@ -374,7 +349,7 @@ priv fn eval_live_ctl_outcome(
 
 priv fn eval_live_ctl_raw(mut app: LiveRuntime, raw_req: str, ctl: u64, now_ns: u64, mut db: bsqlite.Database, mut events: Vec<Event>) -> Option<str> needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Fs, std.sys.Stdio, hex_host.StatusHost } {
     let (framed, unwrapped_req) = ctl_unwrap_framed(raw_req)
-    match eval_live_ctl_outcome(mut app, unwrapped_req, ctl, now_ns, mut db, mut events) {
+    match eval_live_ctl_outcome(mut app, unwrapped_req, ctl, framed, now_ns, mut db, mut events) {
         .Some((is_err, body)) => .Some(ctl_frame_reply(framed, is_err, body))
         .None => .None
     }

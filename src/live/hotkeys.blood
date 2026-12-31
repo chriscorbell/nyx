@@ -80,19 +80,19 @@ priv fn compute_hotkey_wake_filter(
     active: bool,
     paste_held: bool,
 ) -> HotkeyWakeFilter {
-    let wake_all = active || ls.recorder.active || paste_held
-        || (ls.pending_click is .Some)
-        || (ls.pause.state is .Resuming)
-        || ls.matcher.chord_held || ls.matcher.toggled_on
-        || ls.matcher.locked_hands_free || ls.matcher.press_ns != 0
+    let wake_all = active || ls.shortcuts.recorder.active || paste_held
+        || (ls.shortcuts.pending_click is .Some)
+        || (ls.shortcuts.pause.state is .Resuming)
+        || ls.shortcuts.matcher.chord_held || ls.shortcuts.matcher.toggled_on
+        || ls.shortcuts.matcher.locked_hands_free || ls.shortcuts.matcher.press_ns != 0
     let f = HotkeyWakeFilter { valid: true, wake_all }
-    if wake_all || ls.pause.is_suspended() { return f }
+    if wake_all || ls.shortcuts.pause.is_suspended() { return f }
     if ls.binding.key_code is .Some {
         hk_add_key_binding(mut f, .Some(ls.binding))
     } else {
         f.bare_mod_spec = hk_encode_bare_mod_spec(ls.binding)
     }
-    hk_add_key_binding(mut f, ls.paste_last_binding)
+    hk_add_key_binding(mut f, ls.shortcuts.paste_last_binding)
     f
 }
 
@@ -108,13 +108,13 @@ priv fn hk_encode_swallow_chord(ob: Option<HotkeyBinding>) -> u64 {
 }
 
 priv fn compute_hotkey_swallow_chords(ls: LiveSettings) -> HotkeySwallowChords {
-    if ls.pause.is_suspended() { return HotkeySwallowChords { valid: true } }
-    if ls.recorder.active {
+    if ls.shortcuts.pause.is_suspended() { return HotkeySwallowChords { valid: true } }
+    if ls.shortcuts.recorder.active {
         return HotkeySwallowChords { valid: true, c7: hk_encode_swallow_chord(.Some(HotkeyBinding { key_code: .Some(KEY_MICROPHONE) })) }
     }
     // Keep paste-last and the primary dictation key chord armed across holds, ReleaseTail,
     // Finalizing, and hands-free so ⌥⇧V never leaks and toggle-stop/Mic (176) stays swallowed.
-    HotkeySwallowChords { valid: true, c0: hk_encode_swallow_chord(ls.paste_last_binding), c7: hk_encode_swallow_chord(.Some(ls.binding)) }
+    HotkeySwallowChords { valid: true, c0: hk_encode_swallow_chord(ls.shortcuts.paste_last_binding), c7: hk_encode_swallow_chord(.Some(ls.binding)) }
 }
 
 @derive(Copy)
@@ -124,14 +124,15 @@ priv struct PendingClick {
     click_ns: u64
 }
 
-@derive(Copy)
 priv struct HotkeyTriggers {
     paste_open: bool = false
     paste_close: bool = false
     pause_changed: bool = false
     slow_resume: bool = false
     caps_reset_failed: bool = false
-    url_refresh: bool = false
+    context_refresh: bool = false
+    context_target: str = ""
+    context_pid: i64 = 0
 }
 
 /// Whether a listener may start. One that starts before Accessibility is on makes macOS note down a
@@ -149,6 +150,16 @@ priv struct HotkeyTapState {
     swallow_active: bool
 }
 
+/// Resets transient listener caches whenever the global hotkey tap starts, upgrades, or stops.
+priv fn reset_hotkey_listener_state(mut ls: LiveSettings, refresh_perms_now: bool) {
+    ls.shortcuts.held_keys.clear()
+    ls.shortcuts.aux.reset_transient()
+    ls.shortcuts.aux.synced_mask = 0xFFu8
+    ls.shortcuts.hk_wake.valid = false
+    ls.shortcuts.hk_swallow.valid = false
+    if refresh_perms_now { ls.host.perms_checked_ns = 0 }
+}
+
 priv fn ensure_hotkey_running(
     state: HotkeyTapState,
     mut ls: LiveSettings,
@@ -157,52 +168,42 @@ priv fn ensure_hotkey_running(
 ) -> HotkeyTapState needs { hex_host.HotkeyHost, hex_host.PasteHost, std.sys.Stdio } {
     if dictation_active { return state }
     let handle = state.handle
-    if ls.desktop.ask_at_ns is .Some(at) && now_ns >= at {
-        ls.desktop.ask_at_ns = .None
+    if ls.shortcuts.desktop.ask_at_ns is .Some(at) && now_ns >= at {
+        ls.shortcuts.desktop.ask_at_ns = .None
         host_hotkey_stop(handle)
         handle = 0
-    } else if ls.next_hotkey_retry_ns != 0 && now_ns < ls.next_hotkey_retry_ns || ls.desktop.listens() {
+    } else if ls.host.next_hotkey_retry_ns != 0 && now_ns < ls.host.next_hotkey_retry_ns || ls.shortcuts.desktop.listens() {
         return state
     }
     if handle == 0 {
-        ls.next_hotkey_retry_ns = now_ns + 1_500_000_000
-        if !ls.desktop.listens() && !may_listen() { return HotkeyTapState { handle: 0, swallow_active: false } }
+        ls.host.next_hotkey_retry_ns = now_ns + 1_500_000_000
+        if !ls.shortcuts.desktop.listens() && !may_listen() { return HotkeyTapState { handle: 0, swallow_active: false } }
         let next = host_hotkey_start()
         if next != 0 {
-            ls.held_keys.clear()
-            ls.aux.reset_transient()
-            ls.aux.synced_mask = 0xFFu8
-            ls.hk_wake.valid = false
-            ls.hk_swallow.valid = false
-            ls.perms_checked_ns = 0
+            reset_hotkey_listener_state(mut ls, true)
             std.sys.Stdio.eprintln("[orphic] global hotkey listener started")
             return HotkeyTapState { handle: next, swallow_active: false }
         }
         return HotkeyTapState { handle: 0, swallow_active: false }
     }
     if host_hotkey_is_active(state.handle) {
-        ls.next_hotkey_retry_ns = now_ns + 30_000_000_000
+        ls.host.next_hotkey_retry_ns = now_ns + 30_000_000_000
         return state
     }
     let better = if std.os.linux() { host_hotkey_trusted() } else { host_paste_ax_trusted() }
     if better {
         // Still refused ordinary keys after this: look again now and then.
-        ls.next_hotkey_retry_ns = now_ns + 3_000_000_000
+        ls.host.next_hotkey_retry_ns = now_ns + 3_000_000_000
         let next = host_hotkey_start()
         if next != 0 && host_hotkey_is_active(next) {
             host_hotkey_stop(state.handle)
-            ls.held_keys.clear()
-            ls.aux.reset_transient()
-            ls.aux.synced_mask = 0xFFu8
-            ls.hk_wake.valid = false
-            ls.hk_swallow.valid = false
-            ls.perms_checked_ns = 0
+            reset_hotkey_listener_state(mut ls, true)
             std.sys.Stdio.eprintln("[orphic] global hotkey listener upgraded to active tap")
             return HotkeyTapState { handle: next, swallow_active: false }
         }
         if next != 0 { host_hotkey_stop(next) }
     } else {
-        ls.next_hotkey_retry_ns = now_ns + (if std.os.linux() { 5_000_000_000 } else { 500_000_000 })
+        ls.host.next_hotkey_retry_ns = now_ns + (if std.os.linux() { 5_000_000_000 } else { 500_000_000 })
     }
     state
 }
@@ -231,25 +232,31 @@ priv fn apply_aux_action(
     mut capturing: bool,
     mut esc_recording: bool,
     mut target: str,
+    mut target_pid: i64,
     t_ns: u64,
     mut events: Vec<Event>,
-) needs { hex_host.PasteHost } {
+) needs { PasteIo } {
     match act {
         AuxTriggerAction.StartHandsFree => {
             active = true
             capturing = true
             esc_recording = true
-            ls.pending_click = .None
-            ls.matcher.lock_hands_free()
-            target = host_frontmost_bundle()
-            events.push(Event.StartRequested { is_tap_mode: true, app_bundle: target.clone(), t_ns })
+            ls.shortcuts.pending_click = .None
+            ls.shortcuts.matcher.lock_hands_free()
+            let (bundle, pid) = PasteIo.frontmost_snapshot()
+            let supported = PasteIo.has_frontmost_identity()
+            target = bundle.clone()
+            target_pid = pid
+            events.push(Event.StartRequested { is_tap_mode: true, app_bundle: bundle, target_pid: pid, target_supported: supported, t_ns })
         }
         AuxTriggerAction.StopHandsFree => {
             capturing = false
             esc_recording = false
-            ls.matcher.clear_lock()
-            ls.matcher.chord_held = false
-            events.push(Event.StopRequested { t_ns })
+            ls.shortcuts.matcher.clear_lock()
+            ls.shortcuts.matcher.chord_held = false
+            let (bundle, pid) = PasteIo.frontmost_snapshot()
+            let stop_auth = paste_target_auth(bundle, PasteIo.has_frontmost_identity(), pid)
+            events.push(Event.StopRequested { t_ns, target: .Captured { target: stop_auth } })
         }
         AuxTriggerAction.None => ()
     }
@@ -316,52 +323,87 @@ priv fn drain_hotkeys(
     hk: u64, mut ls: LiveSettings, machine: DictationMachine, now_ns: u64,
     paste_picker_open: bool, mut triggers: HotkeyTriggers,
     mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
-) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost } {
-    drain_hotkeys_with(hk, [], mut ls, machine, now_ns, paste_picker_open, mut triggers, mut paste_gesture, mut events)
+) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost } {
+    provide { LivePasteIo } {
+        drain_hotkeys_with_io(hk, [], mut ls, machine, now_ns, paste_picker_open, mut triggers, mut paste_gesture, mut events)
+    }
 }
 
 priv fn drain_hotkeys_with(
     hk: u64, move injected: Vec<PolledHotkeyEvent>, mut ls: LiveSettings, machine: DictationMachine,
     now_ns: u64, paste_picker_open: bool, mut triggers: HotkeyTriggers,
     mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
-) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost } {
-    let rec_out = RecorderResult.None
-    // Commands run after the poll. Reflect transitions now so a drag queued with key-down
-    // cannot dirty the chord without also cancelling the just-started recording.
-    let active = machine.is_active()
-    let capturing = machine.phase is .Recording || machine.phase is .ReleaseTail
-    let esc_recording = machine.phase is .Recording
-    if !active && !ls.matcher.chord_held {
-        ls.matcher.toggled_on = false
-        ls.matcher.locked_hands_free = false
+) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost } {
+    provide { LivePasteIo } {
+        drain_hotkeys_with_io(hk, move injected, mut ls, machine, now_ns, paste_picker_open, mut triggers, mut paste_gesture, mut events)
     }
-    let recording_keys = ls.recorder.active
+}
+
+priv fn drain_hotkeys_with_io(
+    hk: u64, move injected: Vec<PolledHotkeyEvent>, mut ls: LiveSettings, machine: DictationMachine,
+    now_ns: u64, paste_picker_open: bool, mut triggers: HotkeyTriggers,
+    mut paste_gesture: PasteLastGesture, mut events: Vec<Event>,
+) -> RecorderResult needs { hex_host.HotkeyHost, hex_host.PasteHost, PasteIo } {
+    let rec_out = RecorderResult.None
+    // Commands run after the poll. Reflect both machine phase AND any already-queued Stop/Cancel
+    // events from earlier Stage 3 sources (status menu, ctl, HUD) so a same-tick pointer click
+    // never retargets or refreshes AX/URL after a stop was already queued.
+    let phase = machine.phase()
+    let active = machine.is_active()
+    let capturing = phase is .Recording || phase is .ReleaseTail
+    let esc_recording = phase is .Recording
+    for prior_ev in events {
+        match prior_ev {
+            Event.StopRequested { .. } => {
+                capturing = false
+                esc_recording = false
+            }
+            Event.CancelRequested { .. } => {
+                active = false
+                capturing = false
+                esc_recording = false
+            }
+            _ => ()
+        }
+    }
+    let is_tap = machine.is_tap_mode()
+    let heard = machine.heard_signal()
+    let machine_target = machine.target_app()
+    let machine_target_pid = machine.target_pid()
+    if !active && !ls.shortcuts.matcher.chord_held {
+        ls.shortcuts.matcher.toggled_on = false
+        ls.shortcuts.matcher.locked_hands_free = false
+    }
+    let recording_keys = ls.shortcuts.recorder.active
     if recording_keys {
         // A release intercepted by the recorder can no longer end a held take.
-        if machine.phase is .Recording && !machine.is_tap_mode && !ls.matcher.locked_hands_free &&
+        if phase is .Recording && !is_tap && !ls.shortcuts.matcher.locked_hands_free &&
            (ls.binding.mode is .Hold || ls.binding.mode is .HoldOrDoubleTap) {
             events.push(Event.CancelRequested { t_ns: now_ns })
             active = false
             capturing = false
             esc_recording = false
         }
-        ls.matcher = HotkeyMatcher.synced(ls.binding, active)
+        ls.shortcuts.matcher = HotkeyMatcher.synced(ls.binding, active)
         sync_matcher_flags(mut ls)
-        ls.pending_click = .None
+        ls.shortcuts.pending_click = .None
     }
     let target: str = ""
-    if ls.pending_click is .Some(p) {
-        if !capturing || ls.matcher.press_ns != p.press_ns || machine.heard_signal || now_ns > p.click_ns + 60 * NS_PER_MS {
-            ls.pending_click = .None
+    let target_pid: i64 = 0
+    if ls.shortcuts.pending_click is .Some(p) {
+        if !capturing || ls.shortcuts.matcher.press_ns != p.press_ns || heard || now_ns > p.click_ns + 60 * NS_PER_MS {
+            ls.shortcuts.pending_click = .None
         } else if host_ax_click_poll(p.ticket) is .Some(is_text) {
-            ls.pending_click = .None
-            let cur = host_frontmost_bundle()
-            if cur.len() > 0 && cur != machine.target_app {
-                events.push(Event.TargetAppChanged { app_bundle: cur })
-                let ax_m = (if ls.ax_continuation_enabled { 1u32 } else { 0u32 }) | (if ls.screen_vocab_enabled { 2u32 } else { 0u32 })
-                if ax_m != 0 { host_ax_caret_prefetch(ax_m) }
+            ls.shortcuts.pending_click = .None
+            let (cur, cur_pid) = PasteIo.frontmost_snapshot()
+            let pid_diff = cur_pid > 0 && machine_target_pid > 0 && cur_pid != machine_target_pid
+            if esc_recording && cur.len() > 0 && (cur != machine_target || pid_diff) {
+                events.push(Event.TargetAppChanged { app_bundle: cur.clone(), target_pid: cur_pid, target_supported: PasteIo.has_frontmost_identity() })
+                triggers.context_refresh = true
+                triggers.context_target = cur
+                triggers.context_pid = cur_pid
             } else if !is_text {
-                let _ = ls.matcher.step(.PointerClick { t_ns: p.click_ns, preserve_dictation: false }, true)
+                let _ = ls.shortcuts.matcher.step(.PointerClick { t_ns: p.click_ns, preserve_dictation: false }, true)
                 events.push(Event.CancelRequested { t_ns: now_ns })
                 active = false
                 capturing = false
@@ -370,28 +412,24 @@ priv fn drain_hotkeys_with(
         }
     }
     if hk == 0 {
-        ls.held_keys.clear()
-        ls.aux.reset_transient()
-        ls.aux.synced_mask = 0xFFu8
-        ls.hk_wake.valid = false
-        ls.hk_swallow.valid = false
+        reset_hotkey_listener_state(mut ls, false)
     } else {
         let want_mask: u8 = (if ls.caps_lock_dictation { 1u8 } else { 0u8 }) | (if ls.middle_mouse_dictation { 2u8 } else { 0u8 })
-        if want_mask != ls.aux.synced_mask {
+        if want_mask != ls.shortcuts.aux.synced_mask {
             host_hotkey_set_aux_triggers(hk, AuxTriggerFlags { caps_lock: ls.caps_lock_dictation, middle_mouse: ls.middle_mouse_dictation })
-            ls.aux.synced_mask = want_mask
-            if !ls.middle_mouse_dictation { ls.aux.reset_transient() }
+            ls.shortcuts.aux.synced_mask = want_mask
+            if !ls.middle_mouse_dictation { ls.shortcuts.aux.reset_transient() }
         }
     }
-    if ls.pause.is_suspended() || recording_keys {
-        ls.aux.reset_transient()
+    if ls.shortcuts.pause.is_suspended() || recording_keys {
+        ls.shortcuts.aux.reset_transient()
     }
-    if ls.pause.is_suspended() {
-        ls.pending_click = .None
+    if ls.shortcuts.pause.is_suspended() {
+        ls.shortcuts.pending_click = .None
         paste_gesture.cancel()
     }
     let is_tap_binding = ls.binding.mode is .Tap
-    let aux_allowed = !recording_keys && !ls.pause.is_suspended()
+    let aux_allowed = !recording_keys && !ls.shortcuts.pause.is_suspended()
     // Drain up to the full 256-entry host ring (8 x 32) so a hotkey that wakes the
     // idle loop is never stranded behind queued unrelated typing.
     let polled = if injected.len() > 0 { move injected } else { host_hotkey_poll_ordered(hk) }
@@ -403,43 +441,43 @@ priv fn drain_hotkeys_with(
         for ev in more { polled.push(ev) }
         extra_batches += 1
     }
-    if ls.desktop.listens() { polled = desktop_events(mut ls, move polled, if recording_keys { .Idle } else { machine.phase }, now_ns) }
+    if ls.shortcuts.desktop.listens() { polled = desktop_events(mut ls, move polled, if recording_keys { .Idle } else { phase }, now_ns) }
     for pev in polled {
         if pev is PolledHotkeyEvent.Aux { ev: aev } {
             if aev is AuxTriggerEvent.Reset {
-                ls.held_keys.clear()
-                ls.shortcut_key_down = false
+                ls.shortcuts.held_keys.clear()
+                ls.shortcuts.shortcut_key_down = false
             }
             if !aux_allowed {
-                ls.aux.reset_transient()
+                ls.shortcuts.aux.reset_transient()
                 continue
             }
             match aev {
                 AuxTriggerEvent.Reset => {
-                    ls.aux.reset_transient()
+                    ls.shortcuts.aux.reset_transient()
                     paste_gesture.cancel()
                 }
-                AuxTriggerEvent.MiddleDown { t_ns } => ls.aux.middle.on_down(ls.middle_mouse_dictation, t_ns)
+                AuxTriggerEvent.MiddleDown { t_ns } => ls.shortcuts.aux.middle.on_down(ls.middle_mouse_dictation, t_ns)
                 AuxTriggerEvent.MiddleDrag { t_ns } => {
-                    let tk = aux_take_state(active, capturing, machine.is_tap_mode, ls.matcher)
-                    let fired = ls.aux.middle.poll(ls.middle_mouse_dictation, t_ns, tk)
-                    apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, t_ns, mut events)
-                    ls.aux.middle.reset()
+                    let tk = aux_take_state(active, capturing, is_tap, ls.shortcuts.matcher)
+                    let fired = ls.shortcuts.aux.middle.poll(ls.middle_mouse_dictation, t_ns, tk)
+                    apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, mut target_pid, t_ns, mut events)
+                    ls.shortcuts.aux.middle.reset()
                 }
                 AuxTriggerEvent.MiddleUp { t_ns } => {
-                    let tk = aux_take_state(active, capturing, machine.is_tap_mode, ls.matcher)
-                    let fired = ls.aux.middle.poll(ls.middle_mouse_dictation, t_ns, tk)
-                    apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, t_ns, mut events)
-                    ls.aux.middle.reset()
+                    let tk = aux_take_state(active, capturing, is_tap, ls.shortcuts.matcher)
+                    let fired = ls.shortcuts.aux.middle.poll(ls.middle_mouse_dictation, t_ns, tk)
+                    apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, mut target_pid, t_ns, mut events)
+                    ls.shortcuts.aux.middle.reset()
                 }
                 AuxTriggerEvent.CapsLock { on, t_ns } => {
-                    let tk0 = aux_take_state(active, capturing, machine.is_tap_mode, ls.matcher)
-                    let fired = ls.aux.middle.poll(ls.middle_mouse_dictation, t_ns, tk0)
-                    apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, t_ns, mut events)
-                    let tk = aux_take_state(active, capturing, machine.is_tap_mode, ls.matcher)
-                    let (act, reset_off) = ls.aux.caps.on_edge(ls.caps_lock_dictation, if on { CapsEdge.On } else { CapsEdge.Off }, t_ns, tk)
+                    let tk0 = aux_take_state(active, capturing, is_tap, ls.shortcuts.matcher)
+                    let fired = ls.shortcuts.aux.middle.poll(ls.middle_mouse_dictation, t_ns, tk0)
+                    apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, mut target_pid, t_ns, mut events)
+                    let tk = aux_take_state(active, capturing, is_tap, ls.shortcuts.matcher)
+                    let (act, reset_off) = ls.shortcuts.aux.caps.on_edge(ls.caps_lock_dictation, if on { CapsEdge.On } else { CapsEdge.Off }, t_ns, tk)
                     if reset_off && !host_hotkey_reset_caps_lock(hk) { triggers.caps_reset_failed = true }
-                    apply_aux_action(act, mut ls, mut active, mut capturing, mut esc_recording, mut target, t_ns, mut events)
+                    apply_aux_action(act, mut ls, mut active, mut capturing, mut esc_recording, mut target, mut target_pid, t_ns, mut events)
                 }
             }
             continue
@@ -447,37 +485,37 @@ priv fn drain_hotkeys_with(
         let PolledHotkeyEvent.Key { ev: raw_rk } = pev else { continue }
         if aux_allowed && ls.middle_mouse_dictation {
             let ev_t = raw_event_ts(raw_rk)
-            let tk = aux_take_state(active, capturing, machine.is_tap_mode, ls.matcher)
-            let fired = ls.aux.middle.poll(true, ev_t, tk)
-            apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, ev_t, mut events)
+            let tk = aux_take_state(active, capturing, is_tap, ls.shortcuts.matcher)
+            let fired = ls.shortcuts.aux.middle.poll(true, ev_t, tk)
+            apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, mut target_pid, ev_t, mut events)
         }
-        if raw_rk is RawKeyEvent.ModifiersChanged { mask, .. } { ls.mod_mask = mask }
-        if raw_rk is RawKeyEvent.KeyDown { code, is_repeat: false, .. } { ls.held_keys.key_down(code) }
-        if raw_rk is RawKeyEvent.KeyUp { code, .. } { ls.held_keys.key_up(code) }
+        if raw_rk is RawKeyEvent.ModifiersChanged { mask, .. } { ls.shortcuts.mod_mask = mask }
+        if raw_rk is RawKeyEvent.KeyDown { code, is_repeat: false, .. } { ls.shortcuts.held_keys.key_down(code) }
+        if raw_rk is RawKeyEvent.KeyUp { code, .. } { ls.shortcuts.held_keys.key_up(code) }
         // The key that committed this chord may also be released in this batch.
         let watched = match rec_out {
             RecorderResult.Committed { binding } => binding.key_code
             _ => ls.binding.key_code
         }
-        if raw_rk is RawKeyEvent.KeyUp { code, .. } && watched == .Some(code) { ls.shortcut_key_down = false }
-        if raw_rk is RawKeyEvent.KeyDown { code, .. } && watched == .Some(code) { ls.shortcut_key_down = true }
-        if ls.hud_hovering_pill && (raw_rk is RawKeyEvent.PointerDown || raw_rk is RawKeyEvent.PointerClick || raw_rk is RawKeyEvent.PointerDrag) {
+        if raw_rk is RawKeyEvent.KeyUp { code, .. } && watched == .Some(code) { ls.shortcuts.shortcut_key_down = false }
+        if raw_rk is RawKeyEvent.KeyDown { code, .. } && watched == .Some(code) { ls.shortcuts.shortcut_key_down = true }
+        if ls.host.hud_hovering_pill && (raw_rk is RawKeyEvent.PointerDown || raw_rk is RawKeyEvent.PointerClick || raw_rk is RawKeyEvent.PointerDrag) {
             continue
         }
         if recording_keys {
-            let r = ls.recorder.step(raw_rk)
-            if r is RecorderResult.Committed { binding } { ls.shortcut_key_down = binding.key_code is .Some }
+            let r = ls.shortcuts.recorder.step(raw_rk)
+            if r is RecorderResult.Committed { binding } { ls.shortcuts.shortcut_key_down = binding.key_code is .Some }
             if !(r is .None) { rec_out = r }
             continue
         }
-        if ls.pause.is_suspended() {
-            ls.pending_click = .None
+        if ls.shortcuts.pause.is_suspended() {
+            ls.shortcuts.pending_click = .None
             paste_gesture.cancel()
             continue
         }
-        if active && matches_paste_last_binding(ls.cancel_binding, raw_rk) {
-            ls.matcher.cancel_active(ls.mod_mask)
-            ls.pending_click = .None
+        if active && matches_paste_last_binding(ls.shortcuts.cancel_binding, raw_rk) {
+            ls.shortcuts.matcher.cancel_active(ls.shortcuts.mod_mask)
+            ls.shortcuts.pending_click = .None
             active = false
             capturing = false
             esc_recording = false
@@ -487,7 +525,7 @@ priv fn drain_hotkeys_with(
         if paste_gesture.held {
             if active {
                 paste_gesture.cancel()
-            } else if ls.paste_last_binding is .Some(pb) && pb.key_code is .Some(tk) {
+            } else if ls.shortcuts.paste_last_binding is .Some(pb) && pb.key_code is .Some(tk) {
                 let is_own_key = match raw_rk {
                     RawKeyEvent.KeyUp { code, .. } => code == tk
                     RawKeyEvent.KeyDown { code, .. } => code == tk
@@ -496,7 +534,9 @@ priv fn drain_hotkeys_with(
                 match paste_gesture.on_edge(pb, raw_rk) {
                     PasteGestureAction.OpenPicker => { triggers.paste_open = true }
                     PasteGestureAction.PasteLatest => {
-                        events.push(Event.PasteLastRequested { app_bundle: host_frontmost_bundle(), t_ns: now_ns })
+                        let (front, pid) = PasteIo.frontmost_snapshot()
+                        let pl_auth = paste_target_auth(front, PasteIo.has_frontmost_identity(), pid)
+                        events.push(Event.PasteLastRequested { target: pl_auth, t_ns: now_ns })
                     }
                     PasteGestureAction.None => ()
                 }
@@ -507,12 +547,12 @@ priv fn drain_hotkeys_with(
         }
         let ev_mask = match raw_rk {
             RawKeyEvent.KeyDown { mask, .. } => mask
-            _ => ls.mod_mask
+            _ => ls.shortcuts.mod_mask
         }
         let take = HotkeyTakeFlags { active, capturing, esc_recording }
         let sec_consumed = false
-        if matches_paste_last_binding(ls.paste_last_binding, raw_rk) {
-            let paste_ok = hk_can_preempt_for_paste_last(take, ls.matcher, ev_mask, machine.heard_signal)
+        if matches_paste_last_binding(ls.shortcuts.paste_last_binding, raw_rk) {
+            let paste_ok = hk_can_preempt_for_paste_last(take, ls.shortcuts.matcher, ev_mask, heard)
             if paste_picker_open {
                 triggers.paste_close = true
                 paste_gesture.cancel()
@@ -529,8 +569,8 @@ priv fn drain_hotkeys_with(
             }
         }
         if sec_consumed {
-            if active { ls.pending_click = .None }
-            hk_consume_secondary_preempt(mut ls.matcher, mut take, ev_mask, now_ns, mut events)
+            if active { ls.shortcuts.pending_click = .None }
+            hk_consume_secondary_preempt(mut ls.shortcuts.matcher, mut take, ev_mask, now_ns, mut events)
             active = take.active
             capturing = take.capturing
             esc_recording = take.esc_recording
@@ -539,20 +579,24 @@ priv fn drain_hotkeys_with(
         let rk = match raw_rk {
             RawKeyEvent.PointerClick { t_ns, .. } => {
                 if capturing {
-                    ls.pending_click = .None
-                    let cur = host_frontmost_bundle()
-                    let prior = if target.len() > 0 { target } else { machine.target_app }
-                    let changed = cur.len() > 0 && cur != prior
-                    let probe = ls.matcher
-                    if changed {
-                        target = cur.clone()
-                        events.push(Event.TargetAppChanged { app_bundle: cur })
-                    } else if !machine.heard_signal && probe.step(raw_rk, true) is HotkeyAction.Cancel {
-                        ls.pending_click = .Some(PendingClick { ticket: host_ax_click_begin(), press_ns: ls.matcher.press_ns, click_ns: t_ns })
+                    ls.shortcuts.pending_click = .None
+                    if esc_recording {
+                        let (cur, cur_pid) = PasteIo.frontmost_snapshot()
+                        let prior_pid = if target.len() > 0 { target_pid } else { machine_target_pid }
+                        let pid_changed = cur_pid > 0 && prior_pid > 0 && cur_pid != prior_pid
+                        let changed = cur.len() > 0 && ((if target.len() > 0 { cur != target } else { cur != machine_target }) || pid_changed)
+                        let probe = ls.shortcuts.matcher
+                        if changed {
+                            target = cur.clone()
+                            target_pid = cur_pid
+                            events.push(Event.TargetAppChanged { app_bundle: cur.clone(), target_pid: cur_pid, target_supported: PasteIo.has_frontmost_identity() })
+                        } else if !heard && probe.step(raw_rk, true) is HotkeyAction.Cancel {
+                            ls.shortcuts.pending_click = .Some(PendingClick { ticket: host_ax_click_begin(), press_ns: ls.shortcuts.matcher.press_ns, click_ns: t_ns })
+                        }
+                        triggers.context_refresh = true
+                        triggers.context_target = cur
+                        triggers.context_pid = cur_pid
                     }
-                    let ax_m = (if ls.ax_continuation_enabled { 1u32 } else { 0u32 }) | (if ls.screen_vocab_enabled { 2u32 } else { 0u32 })
-                    if ax_m != 0 { host_ax_caret_prefetch(ax_m) }
-                    if !changed && ls.app_modes_enabled { triggers.url_refresh = true }
                     RawKeyEvent.PointerClick { t_ns, preserve_dictation: true }
                 } else {
                     raw_rk
@@ -560,25 +604,33 @@ priv fn drain_hotkeys_with(
             }
             _ => raw_rk
         }
-        match ls.matcher.step(rk, active) {
+        match ls.shortcuts.matcher.step(rk, active) {
             HotkeyAction.Start { emit_chord_breaker, .. } => {
-                if emit_chord_breaker && hk != 0 { host_hotkey_post_chord_breaker(ls.mod_mask) }
+                if emit_chord_breaker && hk != 0 { host_hotkey_post_chord_breaker(ls.shortcuts.mod_mask) }
                 active = true
                 capturing = true
                 esc_recording = true
-                ls.pending_click = .None
-                target = host_frontmost_bundle()
-                events.push(Event.StartRequested { is_tap_mode: is_tap_binding, app_bundle: target.clone(), t_ns: now_ns })
+                ls.shortcuts.pending_click = .None
+                let (bundle, pid) = PasteIo.frontmost_snapshot()
+                let supported = PasteIo.has_frontmost_identity()
+                target = bundle.clone()
+                target_pid = pid
+                events.push(Event.StartRequested { is_tap_mode: is_tap_binding, app_bundle: bundle, target_pid: pid, target_supported: supported, t_ns: now_ns })
             }
             HotkeyAction.Stop => {
+                capturing = false
                 esc_recording = false
-                events.push(Event.StopRequested { t_ns: now_ns })
+                triggers.context_refresh = false
+                let (bundle, pid) = PasteIo.frontmost_snapshot()
+                let stop_auth = paste_target_auth(bundle, PasteIo.has_frontmost_identity(), pid)
+                events.push(Event.StopRequested { t_ns: now_ns, target: .Captured { target: stop_auth } })
             }
             HotkeyAction.Cancel => {
                 active = false
                 capturing = false
                 esc_recording = false
-                ls.pending_click = .None
+                triggers.context_refresh = false
+                ls.shortcuts.pending_click = .None
                 events.push(Event.CancelRequested { t_ns: now_ns })
             }
             HotkeyAction.None => {
@@ -589,30 +641,30 @@ priv fn drain_hotkeys_with(
         }
     }
     if !aux_allowed {
-        ls.aux.reset_transient()
+        ls.shortcuts.aux.reset_transient()
     } else if ls.middle_mouse_dictation && !ring_saturated {
-        let tk = aux_take_state(active, capturing, machine.is_tap_mode, ls.matcher)
-        let fired = ls.aux.middle.poll(true, now_ns, tk)
-        apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, now_ns, mut events)
+        let tk = aux_take_state(active, capturing, is_tap, ls.shortcuts.matcher)
+        let fired = ls.shortcuts.aux.middle.poll(true, now_ns, tk)
+        apply_aux_action(fired, mut ls, mut active, mut capturing, mut esc_recording, mut target, mut target_pid, now_ns, mut events)
     }
-    if ls.pause.poll(now_ns, ls.held_keys.is_neutral(ls.mod_mask)) {
+    if ls.shortcuts.pause.poll(now_ns, ls.shortcuts.held_keys.is_neutral(ls.shortcuts.mod_mask)) {
         triggers.pause_changed = true
-        ls.matcher = HotkeyMatcher.synced(ls.binding, active)
+        ls.shortcuts.matcher = HotkeyMatcher.synced(ls.binding, active)
         sync_matcher_flags(mut ls)
-        ls.aux.reset_transient()
+        ls.shortcuts.aux.reset_transient()
         paste_gesture.cancel()
     }
-    if ls.pause.take_slow_resume_warning(now_ns) { triggers.slow_resume = true }
+    if ls.shortcuts.pause.take_slow_resume_warning(now_ns) { triggers.slow_resume = true }
     if hk != 0 {
         let want_wake = compute_hotkey_wake_filter(ls, active, paste_gesture.held)
-        if want_wake != ls.hk_wake {
+        if want_wake != ls.shortcuts.hk_wake {
             host_hotkey_set_wake_filter(hk, want_wake)
-            ls.hk_wake = want_wake
+            ls.shortcuts.hk_wake = want_wake
         }
         let want_swallow = compute_hotkey_swallow_chords(ls)
-        if want_swallow != ls.hk_swallow {
+        if want_swallow != ls.shortcuts.hk_swallow {
             host_hotkey_set_swallow_chords(hk, want_swallow)
-            ls.hk_swallow = want_swallow
+            ls.shortcuts.hk_swallow = want_swallow
         }
     }
     rec_out
@@ -620,20 +672,22 @@ priv fn drain_hotkeys_with(
 
 /// Commit panel actions before draining key-up so hands-free survives the same poll.
 /// Cancel and Done take the ordinary command path (paste snapshot, release tail, final ASR).
-priv fn handle_hud_action(mut app: LiveRuntime, action: HudPillAction, now_ns: u64, mut events: Vec<Event>) needs { ui.WindowHost } {
-    if action is .None || !(app.machine.phase is .Recording) { return }
-    app.settings.pending_click = .None
+priv fn handle_hud_action(mut app: LiveRuntime, action: HudPillAction, now_ns: u64, mut events: Vec<Event>) needs { ui.WindowHost, hex_host.PasteHost } {
+    if action is .None || !(app.machine.phase() is .Recording) { return }
+    app.settings.shortcuts.pending_click = .None
     if action is .LockHandsFree {
-        app.settings.matcher.lock_hands_free()
-        app.machine.is_tap_mode = true
+        app.settings.shortcuts.matcher.lock_hands_free()
+        events.push(Event.LockHandsFree)
         if app.hud.haptics_enabled { let _ = app.panel.haptic(ui.HAPTIC_GENERIC) }
         return
     }
-    app.settings.matcher.clear_lock()
-    app.settings.matcher.chord_held = false
+    app.settings.shortcuts.matcher.clear_lock()
+    app.settings.shortcuts.matcher.chord_held = false
     if action is .Cancel {
         events.push(Event.CancelRequested { t_ns: now_ns })
     } else {
-        events.push(Event.StopRequested { t_ns: now_ns })
+        let (bundle, pid) = host_frontmost_snapshot()
+        let stop_auth = paste_target_auth(bundle, host_frontmost_supported(), pid)
+        events.push(Event.StopRequested { t_ns: now_ns, target: .Captured { target: stop_auth } })
     }
 }

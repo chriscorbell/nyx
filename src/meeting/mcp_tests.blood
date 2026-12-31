@@ -261,12 +261,12 @@ test "meeting mcp: non-string since fails and save_meeting_settings clears reten
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let s = MeetingSettings { retention: .Some(.Week), output_folder: "/tmp/custom-m" }
-        save_meeting_settings(mut db, s)
+        assert save_meeting_settings(mut db, s) is .Ok
         let r1 = load_meeting_settings(mut db, "history.db")
         assert r1.retention == .Some(.Week) && r1.output_folder == "/tmp/custom-m"
         s.retention = .None
         s.output_folder = "   "
-        save_meeting_settings(mut db, s)
+        assert save_meeting_settings(mut db, s) is .Ok
         let r2 = load_meeting_settings(mut db, "history.db")
         assert r2.retention is .None && r2.output_folder == "Orphic Meetings"
     }
@@ -540,11 +540,10 @@ test "mmcpt: meeting copy feedback scopes by id and kind and expires at 1500ms" 
 test "mmcpt: call-ended 30s countdown uses ceiling seconds and CallReturned clears it" {
     let rt = LiveMeetingRuntime {}
     rt.settings.stop_when_call_ends = true
-    let t0_ms: u64 = 50_000
     let t0_ns: u64 = 50_000_000_000
 
-    meeting_on_call_ended(mut rt, "Zoom", .Some(t0_ms + 30_000), t0_ms, t0_ns)
-    assert !rt.call_ended_active && rt.call_ended_deadline_ns == 0
+    meeting_on_call_ended(mut rt, "Zoom", t0_ns)
+    assert !rt.call_ended.is_active() && rt.call_ended.deadline_ns() is .None
 
     rt.menu_state = MeetingMenuState.Recording {
         id: "m1",
@@ -552,34 +551,30 @@ test "mmcpt: call-ended 30s countdown uses ceiling seconds and CallReturned clea
         started_at_ms: 1_000,
         app: .Some("Zoom"),
         warning: .None,
-        stopping: false,
     }
-    meeting_on_call_ended(mut rt, "Zoom", .Some(t0_ms + 30_000), t0_ms, t0_ns)
-    assert rt.call_ended_active && rt.call_ended_app == "Zoom"
-    assert rt.call_ended_deadline_ns == t0_ns + MEETING_AUTO_STOP_GRACE_NS
-    assert meeting_countdown_sec(rt.call_ended_deadline_ns, t0_ns) == 30
-    assert meeting_countdown_sec(rt.call_ended_deadline_ns, t0_ns + 999_999_999) == 30
-    assert meeting_countdown_sec(rt.call_ended_deadline_ns, t0_ns + 1_000_000_000) == 29
-    assert meeting_countdown_sec(rt.call_ended_deadline_ns, t0_ns + 29_999_999_999) == 1
-    assert meeting_countdown_sec(rt.call_ended_deadline_ns, t0_ns + 30_000_000_000) == 0
+    meeting_on_call_ended(mut rt, "Zoom", t0_ns)
+    assert rt.call_ended.is_active() && rt.call_ended.app_label() == "Zoom"
+    let dl = rt.call_ended.deadline_ns() ?? 0u64
+    assert dl == t0_ns + MEETING_AUTO_STOP_GRACE_NS
+    assert meeting_countdown_sec(dl, t0_ns) == 30
+    assert meeting_countdown_sec(dl, t0_ns + 999_999_999) == 30
+    assert meeting_countdown_sec(dl, t0_ns + 1_000_000_000) == 29
+    assert meeting_countdown_sec(dl, t0_ns + 29_999_999_999) == 1
+    assert meeting_countdown_sec(dl, t0_ns + 30_000_000_000) == 0
     assert !meeting_call_ended_due(mut rt, t0_ns + 29_999_999_999)
 
     meeting_clear_call_ended(mut rt)
-    assert !rt.call_ended_active && rt.call_ended_deadline_ns == 0 && rt.call_ended_app == ""
+    assert !rt.call_ended.is_active() && rt.call_ended.deadline_ns() is .None && rt.call_ended.app_label() == ""
     assert rt.menu_state is .Recording
 
-    meeting_on_call_ended(mut rt, "Zoom", .Some(t0_ms + 30_000), t0_ms, t0_ns)
+    meeting_on_call_ended(mut rt, "Zoom", t0_ns)
     assert meeting_call_ended_due(mut rt, t0_ns + 30_000_000_000)
-    assert !rt.call_ended_active && rt.call_ended_deadline_ns == 0
+    assert !rt.call_ended.is_active() && rt.call_ended.deadline_ns() is .None
 
     rt.settings.stop_when_call_ends = false
-    meeting_on_call_ended(mut rt, "Zoom", .Some(t0_ms + 30_000), t0_ms, t0_ns)
+    meeting_on_call_ended(mut rt, "Zoom", t0_ns)
     assert !meeting_call_ended_due(mut rt, t0_ns + 30_000_000_000)
-    assert rt.call_ended_active && rt.call_ended_deadline_ns == 0
-
-    meeting_clear_call_ended(mut rt)
-    meeting_on_call_ended(mut rt, "Zoom", .None, t0_ms, t0_ns)
-    assert rt.call_ended_active && rt.call_ended_deadline_ns == 0
+    assert rt.call_ended.is_active() && rt.call_ended.deadline_ns() is .None
 }
 
 test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
@@ -594,26 +589,26 @@ test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
     rt.detector.active_offer_key = "us.zoom.xos"
     let t0_ns: u64 = 100_000_000_000
     meeting_set_offer(mut rt, cand, t0_ns)
-    assert rt.active_offer is .Some
-    assert rt.offer_expires_ns == t0_ns + 20_000_000_000
+    assert rt.offer.active is .Some
+    assert rt.offer.expires_ns == t0_ns + 20_000_000_000
     assert !meeting_expire_offer(mut rt, 10_000, t0_ns + 19_999_999_999)
-    assert rt.active_offer is .Some
+    assert rt.offer.active is .Some
     assert meeting_expire_offer(mut rt, 30_000, t0_ns + 20_000_000_000)
-    assert rt.active_offer is .None && rt.offer_expires_ns == 0
+    assert rt.offer.active is .None && rt.offer.expires_ns == 0
     assert rt.detector.active_offer_id == 0 && rt.detector.snoozed_key == "us.zoom.xos"
 
     let ui_st = MeetingUiState {}
     assert meeting_next_deadline_ns(rt, ui_st) is .None
     assert MEETING_READY_TIMEOUT_NS == 15_000_000_000
-    rt.saved_toast_until_ns = t0_ns + 400_000_000
+    rt.cap.saved_toast_until_ns = t0_ns + 400_000_000
     meeting_extend_saved_toast(mut rt, t0_ns)
-    assert rt.saved_toast_until_ns == t0_ns + 1_500_000_000
-    rt.saved_toast_until_ns = t0_ns + 10_000_000_000
+    assert rt.cap.saved_toast_until_ns == t0_ns + 1_500_000_000
+    rt.cap.saved_toast_until_ns = t0_ns + 10_000_000_000
     meeting_extend_saved_toast(mut rt, t0_ns)
-    assert rt.saved_toast_until_ns == t0_ns + 10_000_000_000
+    assert rt.cap.saved_toast_until_ns == t0_ns + 10_000_000_000
     ui_st.copied_meeting_until_ns = t0_ns + 1_500_000_000
-    rt.call_ended_deadline_ns = t0_ns + 30_000_000_000
-    rt.offer_expires_ns = t0_ns + 20_000_000_000
+    rt.call_ended = CallEndedState.Countdown { app_label: "Zoom", deadline_ns: t0_ns + 30_000_000_000 }
+    rt.offer.expires_ns = t0_ns + 20_000_000_000
     assert meeting_next_deadline_ns(rt, ui_st) == .Some(t0_ns + 1_500_000_000)
 
     assert meeting_capsule_level(MeetingMute { paused: false, mic_muted: true }, 0.8f32, 0.35f32) == 0.35f32

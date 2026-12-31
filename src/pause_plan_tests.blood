@@ -123,14 +123,14 @@ test "live room tone after startup zeros cannot extend the release tail and ambi
     for i in 12..30 { room_frame(mut ap, mut m, i * 20, 0.08) }
     // Quiet at room floor (0.014 <= 1.55 * 0.012 = 0.0186) trims cleanly down to 80 ms floor.
     for i in 30..35 { room_frame(mut ap, mut m, i * 20, 0.014) }
-    let _ = m.step(.StopRequested { t_ns: 696 * NS_PER_MS })
-    assert m.tail_due_ns == 776 * NS_PER_MS
+    let _ = m.step(.StopRequested { t_ns: 696 * NS_PER_MS, target: .SampleNow })
+    assert m.tail_due_ns() == 776 * NS_PER_MS
     for i in 35..40 {
         room_frame(mut ap, mut m, i * 20, 0.014)
         let _ = m.step(.Tick { t_ns: i * 20 * NS_PER_MS })
     }
-    assert m.phase is .Finalizing
-    assert m.quiet_samples == 100 * 16
+    assert m.phase() is .Finalizing
+    assert m.quiet_samples() == 100 * 16
 
     // Ambiguous trailing syllable (rms = 0.019 against room = 0.010, speech = 0.039) must NOT count as quiet!
     let ap2 = AudioPipeline.new()
@@ -139,14 +139,15 @@ test "live room tone after startup zeros cannot extend the release tail and ambi
     for i in 1..10 { room_frame(mut ap2, mut m2, i * 20, 0.010) }
     for i in 10..20 { room_frame(mut ap2, mut m2, i * 20, 0.039) }
     for i in 20..25 { room_frame(mut ap2, mut m2, i * 20, 0.019) }
-    let _ = m2.step(.StopRequested { t_ns: 500 * NS_PER_MS })
-    assert m2.quiet_samples == 0 && m2.tail_due_ns == 660 * NS_PER_MS
+    let _ = m2.step(.StopRequested { t_ns: 500 * NS_PER_MS, target: .SampleNow })
+    assert m2.quiet_samples() == 0 && m2.tail_due_ns() == 660 * NS_PER_MS
 }
 
 test "48 kHz callback-sized drains: a noisy mic preserves ongoing speech and ends on room tone" {
     let ap = AudioPipeline.new()
     let m = DictationMachine.new(DictationConfig.default())
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "", t_ns: 0 })
+    let last_tail_due: u64 = 0
     // 256 HAL samples -> alternating 85/86 sample drains. Exercise decimator
     // history, DC rejection, digital mute, varying gain, and a word across key-up.
     provide { Arena } {
@@ -166,62 +167,18 @@ test "48 kHz callback-sized drains: a noisy mic preserves ongoing speech and end
             let events: Vec<Event> = []
             let _ = live_levels(mut ap.voice, out[0..n], true, ns, mut events)
             for ev in events { let _ = m.step(ev) }
-            if i == 59 { assert !m.heard_signal }
+            if i == 59 { assert !m.heard_signal() }
             if i == 89 {
-                assert m.heard_signal
-                let _ = m.step(.StopRequested { t_ns: ns })
+                assert m.heard_signal()
+                let _ = m.step(.StopRequested { t_ns: ns, target: .SampleNow })
             }
+            if m.phase() is .ReleaseTail { last_tail_due = m.tail_due_ns() }
             let _ = m.step(.Tick { t_ns: ns })
-            if i >= 90 && i < 135 { assert m.phase is .ReleaseTail }
+            if i >= 90 && i < 135 { assert m.phase() is .ReleaseTail }
         }
     }
-    assert m.phase is .Finalizing
-    assert m.tail_due_ns >= 720 * NS_PER_MS && m.tail_due_ns <= 770 * NS_PER_MS
-}
-
-test "hardware-gated webcam mic: post-speech AGC decay does not extend tail past 160ms base and quiet triggers opt-in speculation" {
-    let ap = AudioPipeline.new()
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    // Idle hardware gate shuts to 0.001 before press.
-    for _ in 0..50 { let _ = ap.voice.classify(0.001, 320, false) }
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "", t_ns: 0 })
-    let gen = m.gen
-    // Active speech at rms = 0.075 (typical Insta360 Link 2 Pro voice level).
-    for i in 1..15 { room_frame(mut ap, mut m, i * 20, 0.075) }
-    // Quiet at 0.002 triggers opt-in speculative finalize; single 20 ms click must NOT wipe it.
-    for i in 15..32 { room_frame(mut ap, mut m, i * 20, 0.002) }
-    assert m.speculative_in_flight
-    let _ = m.step(.StreamFinished { gen, text: "instant paste", ok: true, t_ns: 660 * NS_PER_MS })
-    assert m.speculative_ready
-    room_frame(mut ap, mut m, 680, 0.030)
-    assert m.speculative_ready
-    let stop = m.step(.StopRequested { t_ns: 700 * NS_PER_MS })
-    assert m.phase is .Idle && m.last_pasted == "Instant paste" && stop.len() >= 4
-}
-
-test "confirmed 2-frame resumed speech invalidates opt-in speculative pre-finalize and falls back to offline" {
-    let ap = AudioPipeline.new()
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    for _ in 0..50 { let _ = ap.voice.classify(0.001, 320, false) }
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "", t_ns: 0 })
-    let gen = m.gen
-    for i in 1..15 { room_frame(mut ap, mut m, i * 20, 0.05) }
-    for i in 15..32 { room_frame(mut ap, mut m, i * 20, 0.001) }
-    assert m.speculative_in_flight
-    // Two consecutive voiced frames (40 ms) clearly confirm resumed speech.
-    room_frame(mut ap, mut m, 540, 0.030)
-    room_frame(mut ap, mut m, 560, 0.030)
-    assert !m.speculative_in_flight && !m.stream_started
-    let _ = m.step(.StopRequested { t_ns: 560 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
-    let late = m.step(.StreamFinished { gen, text: "partial", ok: true, t_ns: 560 * NS_PER_MS })
-    assert late.len() == 0 && !m.speculative_ready
-    let _ = m.step(.Tick { t_ns: 730 * NS_PER_MS })
-    assert m.waiting_offline
+    assert m.phase() is .Finalizing
+    assert last_tail_due >= 720 * NS_PER_MS && last_tail_due <= 770 * NS_PER_MS
 }
 
 test "MediaEngageGate is voice-gated in Hold mode, ignores silent chords/clicks/speakers, and immediate in Tap" {
@@ -261,13 +218,13 @@ test "MediaGuard DuckOutput restores cleanly even when released mid-ramp" {
     let mg = MediaGuard.new()
     let t0 = 5_000_000_000u64
     assert mg.begin(.DuckOutput, .Some(0.60f32), .Some(false), true) == MediaAction.SetVolume(0.60f32 * MEDIA_DUCK_RATIO)
-    mg.ramp_done_ns = t0 + MEDIA_RAMP_SETTLE_NS
+    mg.set_ramp_done_ns(t0 + MEDIA_RAMP_SETTLE_NS)
     // Released 60 ms later while volume is mid-ramp (0.40 instead of 0.12): MUST still restore 0.60!
     assert mg.end_at(.Some(0.40f32), .Some(false), t0 + 60_000_000u64) == MediaAction.SetVolume(0.60f32)
 
     // Once ramp settled, manual user volume change is still respected.
     assert mg.begin(.DuckOutput, .Some(0.60f32), .Some(false), true) == MediaAction.SetVolume(0.60f32 * MEDIA_DUCK_RATIO)
-    mg.ramp_done_ns = t0 + MEDIA_RAMP_SETTLE_NS
+    mg.set_ramp_done_ns(t0 + MEDIA_RAMP_SETTLE_NS)
     assert mg.end_at(.Some(0.40f32), .Some(false), t0 + 500_000_000u64) == MediaAction.None
 }
 
@@ -309,7 +266,7 @@ test "Live Words feeds the whole pre-roll first, then follows PCM across uneven 
 
     // Seven 512-sample callbacks at 48 kHz drained together, then the
     // eighth crosses the frame boundary on the very next tick.
-    m.total_samples = ap.captured_16k.len()
+    let _ = m.step(.SyncCaptureSamples { sample_count: ap.captured_16k.len() })
     for i in 1..8 {
         let n = i * 512 / 3 - (i - 1) * 512 / 3
         let early = m.step(.AudioLevel { peak: 0.02, rms: 0.01, speech: true, quiet: false, sample_count: n, t_ns: 92 * NS_PER_MS })

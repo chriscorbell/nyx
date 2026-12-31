@@ -1,0 +1,163 @@
+/// Shared UTF-8-safe bounded per-line newline framer and non-blocking stdout/stderr pump
+/// for local helper child processes (Polish, Summary, Updater).
+/// Preserves multi-byte UTF-8 sequences split across arbitrary pipe read boundaries and
+/// discards oversized logical lines through their terminating `\n` without corrupting
+/// subsequent valid lines in the same or later reads.
+namespace hex
+
+priv const HELPER_MAX_LINE_BYTES: u64 = 1_048_576
+
+pub struct LineByteFramer {
+    priv buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv max_bytes: u64 = HELPER_MAX_LINE_BYTES
+    priv line_len: u64 = 0
+    priv discarding_line: bool = false
+    priv overflowed: bool = false
+}
+
+pub fn LineByteFramer.new() -> LineByteFramer {
+    LineByteFramer {}
+}
+
+pub fn LineByteFramer.with_max_bytes(max_bytes: u64) -> LineByteFramer {
+    LineByteFramer { max_bytes: if max_bytes > 0 { max_bytes } else { HELPER_MAX_LINE_BYTES } }
+}
+
+pub fn LineByteFramer.clear(mut f: LineByteFramer) {
+    f.buf.clear()
+    f.line_len = 0
+    f.discarding_line = false
+    f.overflowed = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn LineByteFramer.has_overflowed(f: LineByteFramer) -> bool {
+    f.overflowed
+}
+
+@budget(max_heap_allocs: 0)
+pub fn LineByteFramer.is_discarding(f: LineByteFramer) -> bool {
+    f.discarding_line
+}
+
+@budget(max_heap_allocs: 0)
+pub fn LineByteFramer.buffered_len(f: LineByteFramer) -> u64 {
+    f.buf.len()
+}
+
+/// Truncates `f.buf` back to the last complete `\n`-terminated line, dropping the oversized
+/// incomplete tail without losing any previously completed lines.
+priv fn framer_drop_incomplete_tail(mut f: LineByteFramer) {
+    let view = f.buf.view_of()
+    let keep = if view.len() >= f.line_len { view.len() - f.line_len } else { 0u64 }
+    let next = std.bytes.Bytes.new()
+    if keep > 0 {
+        next.push_bytes(view[0..keep])
+    }
+    f.buf = move next
+    f.line_len = 0
+}
+
+pub fn LineByteFramer.push_bytes(mut f: LineByteFramer, bytes: [u8]) {
+    if bytes.len() == 0 { return }
+    let i: u64 = 0
+    let n = bytes.len()
+    while i < n {
+        if f.discarding_line {
+            while i < n && bytes[i] != '\n' { i += 1 }
+            if i < n && bytes[i] == '\n' {
+                f.discarding_line = false
+                f.line_len = 0
+                i += 1
+            }
+            continue
+        }
+        let seg_start = i
+        while i < n && bytes[i] != '\n' { i += 1 }
+        let seg_len = i - seg_start
+        let has_nl = i < n && bytes[i] == '\n'
+        let next_line_len = f.line_len + seg_len
+        if next_line_len > f.max_bytes {
+            f.overflowed = true
+            framer_drop_incomplete_tail(mut f)
+            if has_nl {
+                f.discarding_line = false
+                i += 1
+            } else {
+                f.discarding_line = true
+            }
+            continue
+        }
+        if seg_len > 0 {
+            f.buf.push_bytes(bytes[seg_start..i])
+            f.line_len = next_line_len
+        }
+        if has_nl {
+            f.buf.push_bytes(bytes[i..(i + 1)])
+            f.line_len = 0
+            i += 1
+        }
+    }
+}
+
+pub fn LineByteFramer.push_str(mut f: LineByteFramer, s: str) {
+    if s.len() == 0 { return }
+    f.push_bytes(std.bytes.of_str(s).view_of())
+}
+
+/// Drains every `\n`-terminated line currently buffered, leaving any trailing partial line
+/// (including an incomplete multi-byte UTF-8 sequence) intact until subsequent chunks arrive.
+pub fn LineByteFramer.drain_lines(mut f: LineByteFramer) -> Vec<str> {
+    let out: Vec<str> = []
+    let view = f.buf.view_of()
+    let start: u64 = 0
+    for i in 0..view.len() {
+        if view[i] != '\n' { continue }
+        let end = if i > start && view[i - 1] == '\r' { i - 1 } else { i }
+        if (try std.text.from_utf8_slice(view[start..end])).ok() is .Some(line) {
+            out.push(move line)
+        }
+        start = i + 1
+    }
+    if start > 0 {
+        let rest = std.bytes.Bytes.new()
+        if start < view.len() {
+            rest.push_bytes(view[start..view.len()])
+        }
+        f.buf = move rest
+    }
+    out
+}
+
+/// Flushes a final unterminated line at EOF (returns `.None` if the trailing line overflowed).
+pub fn LineByteFramer.flush_eof(mut f: LineByteFramer) -> Option<str> {
+    if f.discarding_line {
+        f.discarding_line = false
+        f.line_len = 0
+        f.buf.clear()
+        return .None
+    }
+    if f.buf.len() == 0 { return .None }
+    let view = f.buf.view_of()
+    let end = if view[view.len() - 1] == '\r' { view.len() - 1 } else { view.len() }
+    let res = (try std.text.from_utf8_slice(view[0..end])).ok()
+    f.buf.clear()
+    f.line_len = 0
+    res
+}
+
+/// Non-blocking stdout read into `framer`; returns number of raw bytes read.
+priv fn helper_pump_stdout(mut ch: std.sys.IoChild, mut framer: LineByteFramer) -> u64 {
+    let chunk = std.bytes.Bytes.new()
+    let got = try { ch.read_stdout_within(mut chunk, 0u64)? } catch { std.sys.IoError { .. } => 0u64 }
+    if chunk.len() > 0 {
+        framer.push_bytes(chunk.view_of())
+    }
+    if got > 0 { got } else { chunk.len() }
+}
+
+/// Drains non-blocking stderr bytes so helper processes never stall on a full pipe.
+priv fn helper_drain_stderr(mut ch: std.sys.IoChild) {
+    let chunk = std.bytes.Bytes.new()
+    let _n = try { ch.read_stderr_within(mut chunk, 0u64)? } catch { std.sys.IoError { .. } => 0u64 }
+}

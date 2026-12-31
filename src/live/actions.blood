@@ -4,10 +4,10 @@ namespace hex
 /// Rebinds the dictation hotkey, keeping the matcher in step with any active session. The Hotkey
 /// stage itself shows the new chord, so no status note repeats it.
 priv fn set_binding(nb: HotkeyBinding, active: bool, mut ls: LiveSettings, mut hist_st: HistoryUiState, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    ls.recorder.cancel()
-    ls.shortcut_key_down = false
+    ls.shortcuts.recorder.cancel()
+    ls.shortcuts.shortcut_key_down = false
     ls.binding = nb
-    ls.matcher = HotkeyMatcher.synced(nb, active)
+    ls.shortcuts.matcher = HotkeyMatcher.synced(nb, active)
     sync_matcher_flags(mut ls)
     save_setting_quiet(mut db, "hotkey", nb.slug())
     hist_st.status_note = ""
@@ -23,12 +23,12 @@ priv fn open_privacy(mut ls: LiveSettings, pane: PrivacyPane) needs { hex_host.A
     } else {
         let _ = host_open_settings_pane(pane)
     }
-    ls.perms_checked_ns = 0
+    ls.host.perms_checked_ns = 0
 }
 
 /// Applies a hotkey recorder outcome from the global key tap.
 priv fn apply_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut db: bsqlite.Database) needs { ui.WindowHost, std.sys.Fs } {
-    if !(app.settings.recording_slot is .Primary) {
+    if !(app.settings.shortcuts.recording_slot is .Primary) {
         apply_slot_recorder_result(mut app, r, mut db)
         return
     }
@@ -37,11 +37,11 @@ priv fn apply_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut db: b
         RecorderResult.None => ()
         RecorderResult.Changed => app.history.dirty = true
         RecorderResult.Cancelled => app.history.dirty = true
-        RecorderResult.ResetDefault => set_binding(hotkey_default_like(app.settings.binding, app.settings.right_alt_types), active, mut app.settings, mut app.history, mut db)
+        RecorderResult.ResetDefault => set_binding(hotkey_default_like(app.settings.binding, app.settings.host.right_alt_types), active, mut app.settings, mut app.history, mut db)
         RecorderResult.Committed { binding } => {
-            let down = app.settings.shortcut_key_down
+            let down = app.settings.shortcuts.shortcut_key_down
             set_binding(binding, active, mut app.settings, mut app.history, mut db)
-            app.settings.shortcut_key_down = down
+            app.settings.shortcuts.shortcut_key_down = down
             // A non-modifier commits on key-down, including taps shorter than one frame.
             if binding.key_code is .Some { app.history.anim.keys[9] = Spring { x: 1.0 } }
             if app.hud.haptics_enabled { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
@@ -61,29 +61,32 @@ priv fn rules_without(rules: Vec<Replacement>, skip: Option<u64>, find: str) -> 
     out
 }
 
-/// The active ASR worker serializes history and live jobs. Reserve a generation so a new
-/// dictation can preempt this job without cancelling its own stream.
+/// The active ASR worker serializes history and live jobs via `AsrBroker`.
 @derive(Copy)
 priv struct HistoryDecode {
-    job_id: u64
+    ticket: u64
     row_id: i64
     deadline_ns: u64
     ctl: u64
+    framed: CtlFrameMode = CtlFrameMode.Raw
 }
 
-priv fn queue_history_decode(mut app: LiveRuntime, row_id: i64, path: str, ctl: u64, now_ns: u64) -> bool
+priv fn queue_history_decode(mut app: LiveRuntime, row_id: i64, path: str, ctl: u64, framed: CtlFrameMode, now_ns: u64) -> bool
     needs { hex_host.AsrHost, std.sys.Fs }
 {
     let _ = wake_speech_model(mut app, now_ns)
     let asr = app.models.active_handle
-    if app.machine.is_active() || app.retranscribe is .Some || asr == 0 { return false }
+    let empty_evs: Vec<Event> = []
+    if !live_activity(app, empty_evs.view_of()).can_start_retranscribe() || asr == 0 { return false }
     let .Some(clip) = history_load_audio_clip(path) else { return false }
     let pcm = wav_to_16k(move clip)
-    let job_id = app.machine.gen + 1
-    if !host_asr_submit_offline(asr, job_id, pcm.view_of()) { return false }
-    app.machine.gen = job_id
-    let deadline_ns = now_ns + app.machine.cfg.offline_deadline_ms.to_u64() * NS_PER_MS
-    app.retranscribe = .Some(HistoryDecode { job_id, row_id, deadline_ns, ctl })
+    let .Some(ticket) = app.asr_broker.begin_history(row_id) else { return false }
+    if !host_asr_submit_offline(asr, ticket, pcm.view_of()) {
+        let _ = app.asr_broker.release_history(ticket)
+        return false
+    }
+    let deadline_ns = now_ns + app.machine.offline_deadline_ms().to_u64() * NS_PER_MS
+    app.retranscribe = .Some(HistoryDecode { ticket, row_id, deadline_ns, ctl, framed })
     app.history.status_note = "Re-transcribing…"
     app.history.dirty = true
     true
@@ -93,9 +96,10 @@ priv fn finish_history_decode(mut app: LiveRuntime, job: HistoryDecode, ok: bool
     needs { hex_net.Ctl, std.sys.Fs, std.sys.Stdio }
 {
     app.retranscribe = .None
+    let _ = app.asr_broker.release_history(job.ticket)
     let saved = false
     let response = if ok {
-        let own = app.machine.replacements.view_of()
+        let own = app.machine.replacements_view()
         let processed = if app.settings.accented_letters {
             typed_accented(process_transcript(text, own, ContinuationState.new(), 0, ""), own)
         } else {
@@ -114,7 +118,7 @@ priv fn finish_history_decode(mut app: LiveRuntime, job: HistoryDecode, ok: bool
     }
     app.history.status_note = if saved { "Re-transcribed (${ms} ms)" } else { "Re-transcribe failed" }
     app.history.dirty = true
-    if job.ctl != 0 { host_ctl_reply(job.ctl, response) }
+    if job.ctl != 0 { host_ctl_reply(job.ctl, ctl_frame_reply(job.framed, !saved, response)) }
 }
 
 priv fn format_hex_import_note(res: HexLiveImportResult) -> str {
@@ -155,7 +159,7 @@ priv fn format_hex_import_note(res: HexLiveImportResult) -> str {
 }
 
 priv fn run_ui_import_from_hex(mut app: LiveRuntime, mut db: bsqlite.Database)
-    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
     match import_live_from_hex_dir(mut app, live_hex_data_dir(app.settings), mut db) {
         .Err(.Read(e)) => {
@@ -186,16 +190,19 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.MinimizeWindow => host_frame_minimize()
         HistoryUiAction.MaximizeWindow => host_frame_maximize()
         HistoryUiAction.Close => {
-            if app.history.playing_id >= 0 {
+            if app.history.onboarding.active {
+                events.push(Event.PracticeClosed { guide_id: app.history.onboarding.guide_id, t_ns: now_ns })
+            }
+            if app.history.list.playing_id is .Some {
                 host_play_stop()
-                app.history.playing_id = -1
+                app.history.list.playing_id = .None
             }
             app.history.find.close()
             app.history.shortcuts.close()
             app.history.blur_fields()
             cancel_hotkey_recording(mut app)
             app.companion.close()
-            app.history.window_active = false
+            app.history.env.window_active = false
             app.history_open = false
             sync_live_dock_icon(mut app)
         }
@@ -207,33 +214,37 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             ensure_selected_history_detail(mut app.history, mut db)
             if app.history.selected_idx < app.history.entries.len() {
                 let row = app.history.entries[app.history.selected_idx]
-                let ok = host_paste_copy_user(hist_copy_text(app.history.hist_view_mode, row))
+                let ok = host_paste_copy_user(hist_copy_text(app.history.list.view_mode, row))
                 app.history.status_note = if ok { "Copied to clipboard" } else { "Copy failed" }
                 if ok {
-                    app.history.copied_id = row.id
-                    app.history.copied_until_ms = host_epoch_ms() + 1_200
+                    app.history.list.copied_id = .Some(row.id)
+                    app.history.list.copied_until_ms = host_epoch_ms() + 1_200
                 }
                 if tick { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
                 app.history.dirty = true
             }
         }
         HistoryUiAction.DeleteSelected => {
-            let snap_id = app.history.pending_delete_id
-            app.history.pending_delete_id = -1
-            let del_id = if snap_id >= 0 { snap_id } else if app.history.selected_idx < app.history.entries.len() { app.history.entries[app.history.selected_idx].id } else { -1 }
-            if del_id >= 0 {
-                if app.history.playing_id == del_id {
+            let snap_id = app.history.list.pending_delete_id
+            app.history.list.pending_delete_id = .None
+            let del_opt: Option<i64> = match snap_id {
+                .Some(id) => .Some(id)
+                .None => if app.history.selected_idx < app.history.entries.len() { .Some(app.history.entries[app.history.selected_idx].id) } else { .None }
+            }
+            if del_opt is .Some(del_id) {
+                if app.history.list.playing_id == .Some(del_id) {
                     host_play_stop()
-                    app.history.playing_id = -1
+                    app.history.list.playing_id = .None
                 }
                 let res: Result<bool, str> = try {
-                    .Ok(history_remove_audio(mut db, del_id, app.settings.recordings_dir)?)
+                    .Ok(history_remove_audio(mut db, del_id, app.settings.paths.recordings_dir)?)
                 } catch {
                     err => .Err(bsqlite.error_text(err))
                 }
                 match res {
                     .Ok(ok) => {
                         if ok {
+                            app.archive.note_row_deleted(del_id)
                             app.history.status_note = "Deleted 1 transcript"
                             app.menu.recents_dirty = true
                             refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
@@ -259,19 +270,19 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             }
         }
         HistoryUiAction.ToggleRecordHotkey => {
-            if app.settings.desktop.grant.owns_keys() {
+            if app.settings.shortcuts.desktop.grant.owns_keys() {
                 desktop_open_settings(mut app)
-            } else if app.settings.recorder.active && app.settings.recording_slot is .Primary {
+            } else if app.settings.shortcuts.recorder.active && app.settings.shortcuts.recording_slot is .Primary {
                 cancel_hotkey_recording(mut app)
             } else {
-                app.settings.recording_slot = .Primary
-                app.settings.recorder.begin(app.settings.binding.mode)
+                app.settings.shortcuts.recording_slot = .Primary
+                app.settings.shortcuts.recorder.begin(app.settings.binding.mode)
                 app.history.status_note = ""
                 app.history.dirty = true
             }
         }
         HistoryUiAction.CancelRecordHotkey => cancel_hotkey_recording(mut app)
-        HistoryUiAction.ResetHotkey => set_binding(hotkey_default_like(app.settings.binding, app.settings.right_alt_types), active, mut app.settings, mut app.history, mut db)
+        HistoryUiAction.ResetHotkey => set_binding(hotkey_default_like(app.settings.binding, app.settings.host.right_alt_types), active, mut app.settings, mut app.history, mut db)
         HistoryUiAction.SetMotion { preset } => {
             app.hud.motion_preset = preset
             save_setting_quiet(mut db, "hud_motion", preset.slug())
@@ -332,7 +343,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             app.history.dirty = true
         }
         HistoryUiAction.AcceptSuggestion => {
-            if app.history.suggestion.clone() is .Some(fix) {
+            if app.history.general.suggestion.clone() is .Some(fix) {
                 if !remember_fix(mut app, fix, mut db) { return }
                 hist_clamp_both(mut app.history)
                 app.history.status_note = "Added “${fix.right}” to your vocabulary"
@@ -341,7 +352,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             }
         }
         HistoryUiAction.DismissSuggestion => {
-            if app.history.suggestion.clone() is .Some(fix) { decline_fix(mut app, fix, mut db) }
+            if app.history.general.suggestion.clone() is .Some(fix) { decline_fix(mut app, fix, mut db) }
             hist_clamp_both(mut app.history)
         }
         HistoryUiAction.ToggleCleanup => {
@@ -401,7 +412,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.SelectMic { uid } => select_live_mic(mut app, uid, mut db)
         HistoryUiAction.CycleHistoryViewMode => {
             hist_cycle_view_mode(mut app.history)
-            if !(app.history.hist_view_mode is .Final) && history_has_unloaded(app.history.entries.view_of()) {
+            if !(app.history.list.view_mode is .Final) && history_has_unloaded(app.history.entries.view_of()) {
                 refresh_filter(mut app.history, mut db)
             } else {
                 ensure_selected_history_detail(mut app.history, mut db)
@@ -411,11 +422,11 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.PlayAudioRow { index } => {
             if index < app.history.entries.len() {
                 let row = app.history.entries[index]
-                if app.history.playing_id == row.id {
+                if app.history.list.playing_id == .Some(row.id) {
                     host_play_stop()
-                    app.history.playing_id = -1
-                } else if !app.settings.silent_gate && history_load_audio_clip(row.audio_path) is .Some(clip) && host_play_pcm_f32(clip.samples.view_of(), clip.sample_rate) {
-                    app.history.playing_id = row.id
+                    app.history.list.playing_id = .None
+                } else if !app.settings.host.silent_gate && history_load_audio_clip(row.audio_path) is .Some(clip) && host_play_pcm_f32(clip.samples.view_of(), clip.sample_rate) {
+                    app.history.list.playing_id = .Some(row.id)
                 } else {
                     app.history.status_note = "Playback unavailable"
                 }
@@ -432,7 +443,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
                 } else {
                     let row_id = row.id
                     let path = row.audio_path.clone()
-                    if !queue_history_decode(mut app, row_id, path, 0, now_ns) && app.retranscribe is .None {
+                    if !queue_history_decode(mut app, row_id, path, 0, .Raw, now_ns) && app.retranscribe is .None {
                         app.history.status_note = "Re-transcribe failed"
                     }
                 }
@@ -441,29 +452,42 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         }
         HistoryUiAction.SetVocabMode { mode } => {
             app.history.switch_vocab(mode)
-            if tick && app.history.vocab_mode == mode { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
+            if tick && app.history.vocab.mode == mode { let _ = app.companion.haptic(ui.HAPTIC_ALIGNMENT) }
         }
         HistoryUiAction.ImportFromHex => run_ui_import_from_hex(mut app, mut db)
-        HistoryUiAction.AddReplacement => commit_replacement(mut app.history, mut app.machine, mut db)
+        HistoryUiAction.AddReplacement => commit_replacement(mut app.vocab, mut app.history, mut app.machine, app.models.active_handle, mut db)
         HistoryUiAction.DeleteReplacement { index } => {
-            let rules = rules_without(app.history.rules, .Some(index), "")
-            if persist_rules(rules, mut app.history, mut app.machine, mut db) { clamp_vocab_scroll(mut app.history) }
+            match vocab_delete_rule(mut app, index, mut db) {
+                .Ok(_) => {
+                    app.history.status_note = ""
+                    clamp_vocab_scroll(mut app.history)
+                }
+                .Err(msg) => {
+                    let note = if msg.len() > 0 && (msg.contains("elsewhere") || msg.contains("reloaded")) { msg } else { "Could not save replacements. Try again." }
+                    app.history.vocab_warning(note)
+                }
+            }
         }
         HistoryUiAction.SetRetention { retention } => {
             app.settings.retention = retention
             save_setting_quiet(mut db, "history_retention", retention.slug())
-            prune_history(mut db, retention, app.settings.recordings_dir)
+            prune_history(mut db, retention, app.settings.paths.recordings_dir)
+            app.archive.note_history_pruned(mut db)
             refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
         }
         HistoryUiAction.ClearHistory => {
-            if app.history.playing_id >= 0 {
+            if app.history.list.playing_id is .Some {
                 host_play_stop()
-                app.history.playing_id = -1
+                app.history.list.playing_id = .None
             }
             let res: Result<i64, str> = try {
-                .Ok(history_clear_all_audio(mut db, app.settings.recordings_dir)?)
+                .Ok(history_clear_all_audio(mut db, app.settings.paths.recordings_dir)?)
             } catch {
                 err => .Err(bsqlite.error_text(err))
+            }
+            match res {
+                .Ok(_) => app.archive.note_history_cleared()
+                .Err(_) => ()
             }
             match res {
                 .Ok(n) => {
@@ -487,7 +511,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.ExtraSettings { act: eact } => apply_extra_settings_action(mut app, eact, now_ns, mut db, mut events)
         HistoryUiAction.VocabV2 { act: vact } => apply_vocab_v2_action(mut app, vact, mut db)
         HistoryUiAction.Modes { act: mact } => apply_modes_ui_action(mut app, mact, host_epoch_ms().to_u64(), mut db)
-        HistoryUiAction.Onboarding { act: oact } => apply_onboarding_action(mut app, oact, mut db)
+        HistoryUiAction.Onboarding { act: oact } => apply_onboarding_action(mut app, oact, now_ns, mut db, mut events)
         HistoryUiAction.PreviewHud => {
             if now_ns < app.hud.preview_until_ns {
                 app.hud.preview_until_ns = 0
@@ -518,7 +542,7 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
     }
     app.hud.preview_sync_pending = false
     if app.models.active_handle != 0 && host_asr_ready_state(app.models.active_handle) is .Ready {
-        app.models.active_streams = host_asr_get_caps(app.models.active_handle).supports_streaming
+        app.models.set_active_streams(host_asr_get_caps(app.models.active_handle).supports_streaming)
     }
     if !app.settings.hud_visible || !app.settings.live_preview {
         let old_draft = app.models.take_draft_handle()
@@ -531,15 +555,13 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
     if app.models.active_streams {
         let old_draft = app.models.take_draft_handle()
         if old_draft != 0 { host_asr_free(old_draft) }
-    } else if app.models.active_handle != 0 && app.models.draft_handle == 0 && !app.models.draft_failed {
+    } else if app.models.active_handle != 0 && app.models.draft_handle() == 0 && !app.models.draft_failed() {
         // A separate streaming-capable Parakeet worker leaves the final model free for offline chunks.
-        if discover_streaming_draft_path_in(live_hex_models_dir(app.settings), app.settings.orphic_home) is .Some(dp) {
+        if discover_streaming_draft_path_in(live_hex_models_dir(app.settings), app.settings.paths.orphic_home) is .Some(dp) {
             if !path_eq(dp, app.models.active_path) {
                 let dh = host_asr_load_async(dp, app.settings.compute_device.use_gpu(), 0)
                 if dh != 0 {
-                    app.models.draft_handle = dh
-                    app.models.draft_path = dp
-                    app.models.draft_ready = false
+                    app.models.begin_draft_load(dh, dp)
                 }
             }
         }
@@ -549,8 +571,8 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
     let sh_streams = !sh_ready || host_asr_get_caps(sh).supports_streaming
     let mode = resolve_live_words_mode(app.models.live_words_mode(), sh_ready, sh_streams)
     let avail = !(mode is .Off)
-    if avail != app.settings.live_words_available {
-        app.settings.live_words_available = avail
+    if avail != app.settings.host.live_words_available {
+        app.settings.host.live_words_available = avail
         app.history.dirty = true
     }
     app.machine.set_stream_mode(mode)

@@ -275,7 +275,7 @@ priv fn draw_chrome_backdrop(mut fb: ui.engine.FrameBuffers, st: HistoryUiState,
         return
     }
     // A wide soft shadow for depth, and a tight one that sets the edge off from what's behind.
-    let depth: f32 = if st.window_active { 0.42 } else { 0.24 }
+    let depth: f32 = if st.env.window_active { 0.42 } else { 0.24 }
     let open = ui.Rect.zero()
     fb.quads.push(ui.engine.quad(full, open, ui.engine.QUAD_RECT, 0u32, CHROME_RADIUS, 0.0, pal.vibrancy_standin, ui.Color.clear(), 13.0, 6.0, depth, 1.0))
     fb.quads.push(ui.engine.quad(full, open, ui.engine.QUAD_RECT, 0u32, CHROME_RADIUS, 0.0, pal.vibrancy_standin, ui.Color.clear(), 2.0, 1.0, depth * 0.6, 1.0))
@@ -295,7 +295,7 @@ priv fn draw_chrome_buttons(mut fb: ui.engine.FrameBuffers, st: HistoryUiState, 
             let fill = if red { pal.danger_fill } else if pressed { pal.group_border } else { pal.button_hover }
             fill_rect(mut fb, r, full, if c.look is .Linux { DS_R_CONTROL } else { 0.0 }, fill)
         }
-        let ink = if red { pal.knob } else if st.window_active || lit { pal.label_primary } else { pal.label_tertiary }
+        let ink = if red { pal.knob } else if st.env.window_active || lit { pal.label_primary } else { pal.label_tertiary }
         draw_chrome_glyph(mut fb, b, c.maximized, (r.x + r.w * 0.5, r.y + r.h * 0.5), full, ink)
     }
 }

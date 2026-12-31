@@ -1,0 +1,613 @@
+/// Monotonic meeting timers, typed `CallEndedState` and `CapsuleKind` wire codecs,
+/// decomposed runtime sub-structs, and one-way `MeetingSettings` publication helpers.
+namespace hex
+
+/// Calendar polling and upcoming-meeting reminder state for `LiveMeetingRuntime`.
+pub struct MeetingCalendarState {
+    priv events: Vec<CalendarEvent> = []
+    priv change_gen: u64 = 18_446_744_073_709_551_615u64
+    priv next_poll_ns: u64 = 0
+    priv last_fetch_ns: u64 = 0
+    priv dismissed_reminders: Vec<str> = []
+    priv active_reminder: Option<CalendarEvent> = Option<CalendarEvent>.None
+}
+
+/// Floating meeting capsule window, wire-sync diff state, and post-save toast state.
+pub struct MeetingCapsuleSync {
+    priv corner: CapsuleCorner = CapsuleCorner.TopRight
+    priv flags_shown: u64 = 0
+    priv kind_shown: CapsuleKind = CapsuleKind.Hidden
+    priv last_sec: u64 = 0
+    priv last_title: str = ""
+    priv last_subtitle: str = ""
+    priv last_url: str = ""
+    priv last_meter_ns: u64 = 0
+    priv use_blood: bool = false
+    priv allow_window: bool = false
+    /// Where the app's own files are, for the capsule's fonts.
+    priv resources: str = ""
+    priv win: Option<MeetingCapsuleWin> = .None
+    priv saved_toast_id: str = ""
+    priv saved_toast_title: str = ""
+    priv saved_toast_until_ns: u64 = 0
+    priv saved_toast_duration_sec: u64 = 0
+}
+
+/// Active call-offer banner and timeout state.
+pub struct MeetingOfferState {
+    priv active: Option<MeetingCandidate> = Option<MeetingCandidate>.None
+    priv expires_ns: u64 = 0
+    priv more_open: bool = false
+}
+
+/// Deferred publication retry state when final disk writes fail transiently.
+@derive(Copy, Eq, Show)
+pub struct MeetingPublishState {
+    priv prepared: bool = false
+    priv retry_ns: u64 = 0
+    priv attempts: u64 = 0
+}
+
+/// Revision cursors syncing `live_lines` into the open companion detail view.
+@derive(Copy, Eq, Show)
+pub struct MeetingLiveSync {
+    priv lines_rev: u64 = 0
+    priv synced_rev: u64 = 0
+    priv synced_items_rev: u64 = 0
+    /// How many lines the page shows of them.
+    priv synced_len: u64 = 0
+}
+
+/// Active dual-track audio tap, resampler, echo envelope, and mute/pause state.
+pub struct MeetingCaptureState {
+    priv sys_tap_handle: u64 = 0
+    priv sys_resampler: MeetingResampler16k = MeetingResampler16k.new()
+    priv system_pcm: Vec<f32> = []
+    priv started_ns: u64 = 0
+    priv last_save_us: u64 = 0
+    priv echo_env: EchoEnvelope = EchoEnvelope.new()
+    priv paused: bool = false
+    priv mic_muted: bool = false
+    priv sys_level: f32 = 0.0f32
+}
+
+/// Single monotonic call-ended state on `LiveMeetingRuntime` (replaces dual wall-clock/monotonic timers).
+@derive(Eq, Show)
+pub enum CallEndedState {
+    None
+    /// The call ended while auto-stop was disabled (or disabled mid-countdown): banner stays up, never auto-stops.
+    Ended { app_label: str }
+    /// The call ended with auto-stop armed on the monotonic clock.
+    Countdown { app_label: str, deadline_ns: u64 }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CallEndedState.is_active(s: CallEndedState) -> bool { !(s is .None) }
+
+@budget(max_heap_allocs: 0)
+pub fn CallEndedState.deadline_ns(s: CallEndedState) -> Option<u64> {
+    match s {
+        CallEndedState.Countdown { deadline_ns, .. } => if deadline_ns > 0 { .Some(deadline_ns) } else { .None }
+        _ => .None
+    }
+}
+
+pub fn CallEndedState.app_label(s: CallEndedState) -> str {
+    match s {
+        CallEndedState.Ended { app_label } | CallEndedState.Countdown { app_label, .. } => app_label.clone()
+        CallEndedState.None => ""
+    }
+}
+
+/// Cancels any armed auto-stop deadline while preserving the call-ended banner.
+pub fn CallEndedState.cancel_auto_stop(mut s: CallEndedState) {
+    if s is CallEndedState.Countdown { app_label, .. } {
+        s = CallEndedState.Ended { app_label: app_label.clone() }
+    }
+}
+
+/// Typed floating meeting capsule kind matching native `hex_mac_meeting_capsule_update` wire codes.
+@derive(Copy, Eq, Show)
+pub enum CapsuleKind {
+    Hidden
+    Recording
+    Offer
+    CallEnded
+    Reminder
+    Saved
+    NoSound
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CapsuleKind.wire_code(k: CapsuleKind) -> u64 {
+    match k {
+        CapsuleKind.Hidden => MCAP_KIND_HIDDEN
+        CapsuleKind.Recording => MCAP_KIND_RECORDING
+        CapsuleKind.Offer => MCAP_KIND_OFFER
+        CapsuleKind.CallEnded => MCAP_KIND_CALL_ENDED
+        CapsuleKind.Reminder => MCAP_KIND_REMINDER
+        CapsuleKind.Saved => MCAP_KIND_SAVED
+        CapsuleKind.NoSound => MCAP_KIND_NO_SOUND
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CapsuleKind.from_wire_code(code: u64) -> Option<CapsuleKind> {
+    if code == MCAP_KIND_HIDDEN { .Some(.Hidden) }
+    else if code == MCAP_KIND_RECORDING { .Some(.Recording) }
+    else if code == MCAP_KIND_OFFER { .Some(.Offer) }
+    else if code == MCAP_KIND_CALL_ENDED { .Some(.CallEnded) }
+    else if code == MCAP_KIND_REMINDER { .Some(.Reminder) }
+    else if code == MCAP_KIND_SAVED { .Some(.Saved) }
+    else if code == MCAP_KIND_NO_SOUND { .Some(.NoSound) }
+    else { .None }
+}
+
+/// Exponential retry backoff (`2 s`, `4 s`, `8 s`, `16 s`, capped at `30 s`) for failed meeting publication writes.
+@budget(max_heap_allocs: 0)
+priv fn meeting_publish_backoff_ns(attempts: u64) -> u64 {
+    let shift = if attempts > 4 { 4u64 } else { attempts }
+    let secs = 2u64 << shift
+    let capped = if secs > 30u64 { 30u64 } else { secs }
+    capped * 1_000_000_000u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_min_deadline(best: Option<u64>, cand: u64) -> Option<u64> {
+    if cand == 0 {
+        return best
+    }
+    match best {
+        .Some(cur) => .Some(if cand < cur { cand } else { cur })
+        .None => .Some(cand)
+    }
+}
+
+/// Earliest pending monotonic deadline (`ns`) across meeting copy feedback, call-ended
+/// countdown, offer timeout, saved toast, publication retry, in-flight ASR decode timeout,
+/// calendar polling, and Blood capsule animations; `.None` when all meeting timers are idle.
+@budget(max_heap_allocs: 0)
+priv fn meeting_next_deadline_ns(rt: LiveMeetingRuntime, ui_st: MeetingUiState) -> Option<u64> {
+    let best: Option<u64> = .None
+    best = meeting_min_deadline(best, ui_st.copied_meeting_until_ns)
+    if rt.call_ended.deadline_ns() is .Some(cdl) {
+        best = meeting_min_deadline(best, cdl)
+    }
+    if !rt.offer.more_open { best = meeting_min_deadline(best, rt.offer.expires_ns) }
+    best = meeting_min_deadline(best, rt.cap.saved_toast_until_ns)
+    if rt.menu_state is .Publishing {
+        best = meeting_min_deadline(best, rt.pub_retry.retry_ns)
+    }
+    if rt.in_flight is .Some {
+        best = meeting_min_deadline(best, rt.decode_deadline)
+    }
+    if rt.settings.enabled && rt.cal.next_poll_ns > 0 {
+        best = meeting_min_deadline(best, rt.cal.next_poll_ns)
+    }
+    best = meeting_min_deadline(best, meeting_capsule_next_deadline_ns(rt))
+    best
+}
+
+priv fn meeting_expire_copied_note(mut st: HistoryUiState, now_ns: u64) {
+    if !st.meetings.expire_copied(now_ns) {
+        return
+    }
+    if st.status_note == "Copied Markdown" || st.status_note == "Copied agent prompt" {
+        st.status_note = ""
+    }
+    st.dirty = true
+}
+
+priv fn meeting_clear_offer(mut rt: LiveMeetingRuntime) {
+    rt.offer.active = .None
+    rt.offer.expires_ns = 0
+    rt.offer.more_open = false
+}
+
+priv fn meeting_set_offer(mut rt: LiveMeetingRuntime, candidate: MeetingCandidate, now_ns: u64) {
+    rt.offer.active = .Some(candidate.clone())
+    rt.offer.expires_ns = meeting_sat_add_u64(now_ns, MEETING_OFFER_TIMEOUT_NS)
+    rt.offer.more_open = false
+}
+
+priv fn meeting_expire_offer(mut rt: LiveMeetingRuntime, now_ms: u64, now_ns: u64) -> bool {
+    if rt.offer.active is .None {
+        rt.offer.expires_ns = 0
+        return false
+    }
+    if rt.offer.more_open || rt.offer.expires_ns == 0 || now_ns < rt.offer.expires_ns {
+        return false
+    }
+    rt.detector.dismiss_offer(now_ms)
+    meeting_clear_offer(mut rt)
+    true
+}
+
+priv fn meeting_clear_call_ended(mut rt: LiveMeetingRuntime) {
+    rt.call_ended = CallEndedState.None
+}
+
+priv fn meeting_reset_call_state(mut rt: LiveMeetingRuntime) {
+    meeting_clear_call_ended(mut rt)
+    rt.capture.sys_level = 0.0f32
+    rt.capture.system_pcm.clear()
+}
+
+priv fn meeting_on_call_ended(mut rt: LiveMeetingRuntime, app_label: str, now_ns: u64) {
+    if !(rt.menu_state is .Recording) {
+        return
+    }
+    if rt.settings.stop_when_call_ends {
+        let due = meeting_sat_add_u64(now_ns, MEETING_AUTO_STOP_GRACE_NS)
+        rt.call_ended = CallEndedState.Countdown {
+            app_label: app_label.clone(),
+            deadline_ns: if due == 0 { 1u64 } else { due },
+        }
+    } else {
+        rt.call_ended = CallEndedState.Ended { app_label: app_label.clone() }
+    }
+}
+
+priv fn meeting_call_ended_due(mut rt: LiveMeetingRuntime, now_ns: u64) -> bool {
+    if !(rt.menu_state is .Recording) {
+        return false
+    }
+    let CallEndedState.Countdown { app_label, deadline_ns } = rt.call_ended else {
+        return false
+    }
+    if deadline_ns == 0 || now_ns < deadline_ns {
+        return false
+    }
+    if !rt.settings.stop_when_call_ends {
+        rt.call_ended = CallEndedState.Ended { app_label: app_label.clone() }
+        return false
+    }
+    meeting_clear_call_ended(mut rt)
+    true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_countdown_sec(deadline_ns: u64, now_ns: u64) -> u64 {
+    if deadline_ns <= now_ns {
+        0u64
+    } else {
+        (deadline_ns - now_ns - 1u64) / 1_000_000_000u64 + 1u64
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_capsule_level(mute: MeetingMute, mic_level: f32, sys_level: f32) -> f32 {
+    if mute.paused {
+        return 0.0f32
+    }
+    let mic = if mute.mic_muted { 0.0f32 } else { mic_level }
+    hex_dsp.f32_max(mic, sys_level)
+}
+
+priv fn meeting_extend_saved_toast(mut rt: LiveMeetingRuntime, now_ns: u64) {
+    let min_until = meeting_sat_add_u64(now_ns, MEETING_COPIED_FEEDBACK_NS)
+    if rt.cap.saved_toast_until_ns < min_until {
+        rt.cap.saved_toast_until_ns = min_until
+    }
+}
+
+/// Incremental speaker-timeline cache avoiding quadratic live re-resolution as lines arrive.
+priv struct LiveSpeakerCache {
+    roster: SpeakerRoster = SpeakerRoster {}
+    polls: Vec<FloorPoll> = []
+    spans: Vec<FloorSpan> = []
+    said_corrs: Vec<(SpeakerInterval, Option<ParticipantKey>)> = []
+    named_corrs: Vec<(ParticipantKey, SpeakerName)> = []
+    latest_trusted_end: Option<u64> = Option<u64>.None
+    earliest_unassigned_line: u64 = 0
+    ev_cursor: u64 = 0
+    line_cursor: u64 = 0
+    needs_full_rebuild: bool = true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn live_note_trusted_span(mut latest: Option<u64>, sp: FloorSpan) {
+    if !floor_span_is_trusted(sp) { return }
+    latest = match latest {
+        .Some(prev) => .Some(if sp.end_ms > prev { sp.end_ms } else { prev })
+        .None => .Some(sp.end_ms)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn trusted_end_advanced(prev: Option<u64>, now: Option<u64>) -> bool {
+    match (prev, now) {
+        (.None, .Some(_)) => true
+        (.Some(a), .Some(b)) => b > a
+        _ => false
+    }
+}
+
+priv fn live_floor_poll_of(ev: SpeakerEvidence, roster: SpeakerRoster) -> Option<FloorPoll> {
+    match ev {
+        SpeakerEvidence.Floor { at_ms, holder, took_ms, .. } => {
+            let look: FloorLook = if took_ms > SPEAKER_MAX_LOOK_MS {
+                .Untrusted
+            } else {
+                match holder {
+                    .Some(k) => if roster.is_remote(k) {
+                        .Holder { key: k }
+                    } else if roster.person(k).is_some() {
+                        .Local
+                    } else {
+                        .Unobserved
+                    }
+                    .None => .Nobody
+                }
+            }
+            .Some(FloorPoll { at_ms, look })
+        }
+        SpeakerEvidence.Untrusted { at_ms, .. } => .Some(FloorPoll { at_ms, look: .Untrusted })
+        _ => .None
+    }
+}
+
+priv fn live_floor_span_between(a: FloorPoll, b: FloorPoll) -> Option<FloorSpan> {
+    if b.at_ms <= a.at_ms { return .None }
+    let state: FloorSpanState = if b.at_ms - a.at_ms > SPEAKER_POLL_REACH_MS {
+        .Unobserved
+    } else {
+        match (a.look, b.look) {
+            (.Untrusted, _) | (_, .Untrusted) => .Untrusted
+            (.Unobserved, _) | (_, .Unobserved) => .Unobserved
+            (.Holder { key: ka }, .Holder { key: kb }) => if ka == kb { .Held { key: ka } } else { .Handover }
+            (.Holder { key: ka }, _) => .Edge { key: ka }
+            (_, .Holder { key: kb }) => .Edge { key: kb }
+            _ => .Nobody
+        }
+    }
+    .Some(FloorSpan { start_ms: a.at_ms, end_ms: b.at_ms, state })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn first_meeting_line_from(lines: [MeetingLine], min_start_ms: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = lines.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if lines[mid].start_ms < min_start_ms { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn apply_resolved_speaker_to_line(
+    mut line: MeetingLine,
+    roster: SpeakerRoster,
+    spans: [FloorSpan],
+    said_corrs: [(SpeakerInterval, Option<ParticipantKey>)],
+    named_corrs: [(ParticipantKey, SpeakerName)],
+    mut speakers: MeetingSpeakers,
+    mut key_map: Vec<SpeakerKeyBinding>,
+    mostly: bool,
+    latest_trusted_end: Option<u64>,
+) -> bool {
+    if !(line.source is .System) { return false }
+    let changed = false
+    let resolved: Option<SpeakerId> = match resolve_line_key(line, roster, spans, said_corrs, mostly, latest_trusted_end) {
+        .None => .None
+        .Some(key) => {
+            let .Some(person) = roster.person(key) else { return false }
+            if person.is_local {
+                .None
+            } else {
+                let corr_name: Option<SpeakerName> = .None
+                for (ck, cn) in named_corrs {
+                    if ck == key { corr_name = .Some(cn.clone()) }
+                }
+                let shown: Option<(SpeakerName, NameSource)> = match corr_name {
+                    .Some(cn) => .Some((cn, NameSource.User))
+                    .None => match person.name {
+                        .Some(pn) => .Some((pn, NameSource.CallApp))
+                        .None => .None
+                    }
+                }
+                match shown {
+                    .None => .None
+                    .Some((nm, src)) => {
+                        let sid = match binding_for_key(key_map.view_of(), key) {
+                            .Some(existing) => existing
+                            .None => {
+                                let reused: Option<SpeakerId> = match line.speaker {
+                                    .Some(ls) => if speakers.name_of(ls).is_some() && !binding_uses_id(key_map.view_of(), ls) {
+                                        .Some(ls)
+                                    } else {
+                                        .None
+                                    }
+                                    .None => .None
+                                }
+                                let chosen = match reused {
+                                    .Some(r) => r
+                                    .None => {
+                                        let by_name: Option<SpeakerId> = .None
+                                        for item in speakers.items {
+                                            if item.from is .CallApp && item.name.text == nm.text && !binding_uses_id(key_map.view_of(), item.id) {
+                                                by_name = .Some(item.id)
+                                                break
+                                            }
+                                        }
+                                        match by_name {
+                                            .Some(b) => b
+                                            .None => {
+                                                changed = true
+                                                speakers.add(nm, src)
+                                            }
+                                        }
+                                    }
+                                }
+                                key_map.push(SpeakerKeyBinding { key, id: chosen })
+                                chosen
+                            }
+                        }
+                        let prev_name = speakers.name_of(sid)
+                        if speakers.rename(sid, nm, src) && prev_name != .Some(nm.text.clone()) {
+                            changed = true
+                        }
+                        .Some(sid)
+                    }
+                }
+            }
+        }
+    }
+    if line.speaker != resolved {
+        line.speaker = resolved
+        changed = true
+    }
+    changed
+}
+
+/// Incrementally resolves newly appended lines and affected trailing intervals in
+/// `O(new_ev + log L + affected_lines)` — including in-place breath-bridge patching across
+/// silence and local-speech pauses — without full timeline rebuilds during ordinary calls.
+/// Returns `(changed, visited_lines)`.
+priv fn resolve_meeting_speakers_incremental(
+    evidence: [SpeakerEvidence],
+    mut cache: LiveSpeakerCache,
+    mut speakers: MeetingSpeakers,
+    mut lines: Vec<MeetingLine>,
+    mut key_map: Vec<SpeakerKeyBinding>,
+    mostly: bool = false,
+) -> (bool, u64) {
+    if evidence.len() == 0 { return (false, 0) }
+    if evidence.len() < cache.ev_cursor { cache.needs_full_rebuild = true }
+    let prev_trusted_end = cache.latest_trusted_end
+    let dirty_from_ms: u64 = std.u64.MAX
+    if !cache.needs_full_rebuild {
+        for i in cache.ev_cursor..evidence.len() {
+            let ev = evidence[i]
+            match ev {
+                SpeakerEvidence.Participant | SpeakerEvidence.Stale | SpeakerEvidence.Correction => {
+                    cache.needs_full_rebuild = true
+                    break
+                }
+                _ => {
+                    if live_floor_poll_of(ev, cache.roster) is .Some(poll) {
+                        let m = cache.polls.len()
+                        if m > 0 && poll.at_ms < cache.polls[m - 1].at_ms {
+                            cache.needs_full_rebuild = true
+                            break
+                        }
+                        cache.polls.push(poll)
+                        if m > 0 {
+                            let prev = cache.polls[m - 1]
+                            if live_floor_span_between(prev, poll) is .Some(sp) {
+                                cache.spans.push(sp)
+                                live_note_trusted_span(mut cache.latest_trusted_end, sp)
+                                if prev.at_ms < dirty_from_ms { dirty_from_ms = prev.at_ms }
+                            }
+                            // Patch brief mid-sentence breath gaps (<= SPEAKER_BREATH_SPAN_MS) in place
+                            // instead of rebuilding the full timeline on every pause or local turn.
+                            if poll.look is .Holder { key: now_key } && (prev.look is .Nobody || prev.look is .Local) {
+                                let run_start = m
+                                let can_bridge = true
+                                while run_start > 0 && (cache.polls[run_start - 1].look is .Nobody || cache.polls[run_start - 1].look is .Local) {
+                                    if poll.at_ms - cache.polls[run_start - 1].at_ms > SPEAKER_BREATH_SPAN_MS
+                                        || cache.polls[run_start].at_ms - cache.polls[run_start - 1].at_ms > SPEAKER_POLL_REACH_MS
+                                    {
+                                        can_bridge = false
+                                        break
+                                    }
+                                    run_start -= 1
+                                }
+                                if can_bridge && run_start > 0 && run_start < m {
+                                    let before = cache.polls[run_start - 1]
+                                    let span_ok = poll.at_ms - before.at_ms <= SPEAKER_BREATH_SPAN_MS
+                                        && cache.polls[run_start].at_ms - before.at_ms <= SPEAKER_POLL_REACH_MS
+                                    if span_ok && before.look is .Holder { key: was_key } && was_key == now_key {
+                                        let old_spans: u64 = 0
+                                        for k in (run_start - 1)..m {
+                                            if cache.polls[k + 1].at_ms > cache.polls[k].at_ms { old_spans += 1 }
+                                        }
+                                        for k in run_start..m { cache.polls[k].look = .Holder { key: was_key } }
+                                        if old_spans <= cache.spans.len() {
+                                            cache.spans.truncate(cache.spans.len() - old_spans)
+                                        }
+                                        for k in (run_start - 1)..m {
+                                            if live_floor_span_between(cache.polls[k], cache.polls[k + 1]) is .Some(sp) {
+                                                cache.spans.push(sp)
+                                                live_note_trusted_span(mut cache.latest_trusted_end, sp)
+                                            }
+                                        }
+                                        if before.at_ms < dirty_from_ms { dirty_from_ms = before.at_ms }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    cache.ev_cursor = evidence.len()
+    let start_idx: u64 = if cache.needs_full_rebuild {
+        cache.roster = SpeakerRoster.of(evidence)
+        let (built_polls, built_spans) = build_floor_polls_and_spans(evidence, cache.roster)
+        cache.polls = move built_polls
+        cache.spans = move built_spans
+        cache.latest_trusted_end = compute_latest_trusted_end_ms(cache.spans.view_of())
+        cache.earliest_unassigned_line = 0
+        cache.said_corrs.clear()
+        cache.named_corrs.clear()
+        for ev in evidence {
+            if ev is SpeakerEvidence.Correction { correction } {
+                match correction {
+                    SpeakerCorrection.Said { during, by } => cache.said_corrs.push((during, by))
+                    SpeakerCorrection.Named { key, name } => cache.named_corrs.push((key, name.clone()))
+                }
+            }
+        }
+        cache.needs_full_rebuild = false
+        0
+    } else {
+        let s = if cache.line_cursor < lines.len() { cache.line_cursor } else { lines.len() }
+        if dirty_from_ms < std.u64.MAX {
+            let lookback = if dirty_from_ms > 30_000 { dirty_from_ms - 30_000 } else { 0 }
+            let d_idx = first_meeting_line_from(lines.view_of(), lookback)
+            if d_idx < s { s = d_idx }
+        }
+        // One-on-one Teams (`mostly: true`) resolves earlier hidden-window lines once trusted
+        // floor evidence resumes later: revisit from `earliest_unassigned_line` when trusted end advances.
+        if mostly && cache.roster.only_remote().is_some()
+            && trusted_end_advanced(prev_trusted_end, cache.latest_trusted_end)
+            && cache.earliest_unassigned_line < s
+        {
+            s = cache.earliest_unassigned_line
+        }
+        s
+    }
+    let changed = false
+    let visited: u64 = 0
+    for idx in start_idx..lines.len() {
+        visited += 1
+        if apply_resolved_speaker_to_line(
+            mut lines[idx],
+            cache.roster,
+            cache.spans.view_of(),
+            cache.said_corrs.view_of(),
+            cache.named_corrs.view_of(),
+            mut speakers,
+            mut key_map,
+            mostly,
+            cache.latest_trusted_end,
+        ) {
+            changed = true
+        }
+    }
+    if start_idx <= cache.earliest_unassigned_line {
+        let scan = if start_idx < cache.earliest_unassigned_line { start_idx } else { cache.earliest_unassigned_line }
+        let next_un = lines.len()
+        for idx in scan..lines.len() {
+            if lines[idx].source is .System && lines[idx].speaker is .None {
+                next_un = idx
+                break
+            }
+        }
+        cache.earliest_unassigned_line = next_un
+    }
+    cache.line_cursor = lines.len()
+    (changed, visited)
+}

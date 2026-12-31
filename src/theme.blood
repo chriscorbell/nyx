@@ -1,6 +1,6 @@
 /// Every color Orphic draws with: the steps of Vercel's Geist (https://vercel.com/geist/colors) and the
-/// indigo of Orphic's own logo. Views name `Palette` and `OnbColors` fields only, so
-/// `color-lint audit src --allow 0` stays clean across the codebase.
+/// indigo of Orphic's own logo. Views name `Palette` and `OnbColors` fields only;
+/// `src/core_purity_tests.blood` rejects raw color constructors and literals outside this file.
 namespace hex
 
 /// Named text alignment values matching `ui.TextRun.align`.
@@ -315,7 +315,7 @@ priv fn companion_is_light(st: HistoryUiState) -> bool {
 priv fn companion_palette(st: HistoryUiState) -> Palette {
     let light = companion_is_light(st)
     let pal = Palette.of(light)
-    if std.os.windows() && !st.opaque_sidebar {
+    if std.os.windows() && !st.env.opaque_sidebar {
         // Translucent active pill over live DWM Mica so the selected row stays distinct from
         // ~#202020 dark / ~#F3F3F3 light Mica while keeping sidebar text on grayscale AA.
         // Use mid-dark neutral sRGB (not low-alpha white) in dark mode so linear-light blending
@@ -346,6 +346,13 @@ priv fn color_with_alpha(c: ui.Color, alpha: f32) -> ui.Color {
     ui.Color.with_alpha(c, ui.clamp01(alpha))
 }
 
+/// Unpacks an already-encoded GPU linear RGBA `simd<f16, 4>` value back into `ui.Color`.
+@budget(max_heap_allocs: 0)
+priv fn color_from_gpu_f16x4(v: simd<f16, 4>) -> ui.Color {
+    let c = std.simd.f16x4.to_array(v)
+    ui.Color { r: c[0].to_f32(), g: c[1].to_f32(), b: c[2].to_f32(), a: c[3].to_f32() }
+}
+
 /// Converts a linear RGB channel in `ui.Color` back to perceptual sRGB `0..255` for `TextRun`.
 @budget(max_heap_allocs: 0)
 priv fn linear_to_srgb_u8(v: f32) -> u8 {
@@ -363,6 +370,33 @@ priv fn alpha_to_u8(a: f32) -> u8 {
     (hex_dsp.f32_clamp(a, 0.0, 1.0) * 255.0 + 0.5).to_u8()
 }
 
+/// Builds a `ui.engine.TextRun` tinted with semantic color `col`.
+@budget(max_heap_allocs: 0)
+priv fn color_text_run(
+    rect: ui.Rect,
+    clip: ui.Rect,
+    byte_off: u32,
+    byte_len: u32,
+    size_pt: f32,
+    face: u8,
+    align: u8,
+    col: ui.Color,
+) -> ui.engine.TextRun {
+    ui.engine.text_run(
+        rect,
+        clip,
+        byte_off,
+        byte_len,
+        size_pt,
+        face,
+        align,
+        linear_to_srgb_u8(col.r),
+        linear_to_srgb_u8(col.g),
+        linear_to_srgb_u8(col.b),
+        alpha_to_u8(col.a),
+    )
+}
+
 /// Appends `text` bytes to `tb` and pushes a `ui.TextRun` tinted with semantic color `col`.
 priv fn push_text(
     mut fb: ui.engine.FrameBuffers,
@@ -378,19 +412,7 @@ priv fn push_text(
     if text.len() == 0 { return }
     let off = tb.len().to_u32()
     tb.push_str(text)
-    fb.runs.push(ui.engine.text_run(
-        rect,
-        clip,
-        off,
-        text.len().to_u32(),
-        size_pt,
-        face,
-        align,
-        linear_to_srgb_u8(col.r),
-        linear_to_srgb_u8(col.g),
-        linear_to_srgb_u8(col.b),
-        alpha_to_u8(col.a),
-    ))
+    fb.runs.push(color_text_run(rect, clip, off, text.len().to_u32(), size_pt, face, align, col))
 }
 
 /// Appends `text` bytes to `tb` and pushes a sub-pixel shifted `ui.TextRun` (`TextRun.shifted`)
@@ -412,19 +434,7 @@ priv fn push_text_shifted(
     if text.len() == 0 || col.a <= 0.004 { return }
     let off = tb.len().to_u32()
     tb.push_str(text)
-    fb.runs.push(ui.engine.text_run(
-        rect,
-        clip,
-        off,
-        text.len().to_u32(),
-        size_pt,
-        face,
-        align,
-        linear_to_srgb_u8(col.r),
-        linear_to_srgb_u8(col.g),
-        linear_to_srgb_u8(col.b),
-        alpha_to_u8(col.a),
-    ).shifted(dx, dy, loose))
+    fb.runs.push(color_text_run(rect, clip, off, text.len().to_u32(), size_pt, face, align, col).shifted(dx, dy, loose))
 }
 
 /// The first-run guide's colors: the same steps as `Palette`, under the names its drawing kit works with.

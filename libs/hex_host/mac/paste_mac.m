@@ -612,19 +612,38 @@ static void start_paced_typing(NSString *text, pid_t target_pid, NSString *targe
     });
 }
 
-uint64_t hex_mac_send_cmd_v(void) {
+static NSString *frontmost_app_identity(NSRunningApplication *app) {
+    if (!app) return nil;
+    NSString *bid = app.bundleIdentifier;
+    if (bid.length > 0) return bid;
+    pid_t pid = app.processIdentifier;
+    return pid > 0 ? [NSString stringWithFormat:@"pid:%d", (int)pid] : nil;
+}
+
+uint64_t hex_mac_send_cmd_v_target(const uint8_t *expected_utf8, uint64_t expected_len, int64_t expected_pid) {
     if (!AXIsProcessTrusted()) return 0;
+    if (!expected_utf8 || expected_len == 0) return 2u;
+    NSString *expected_bid = [[NSString alloc] initWithBytes:expected_utf8 length:(NSUInteger)expected_len encoding:NSUTF8StringEncoding];
+    if (!expected_bid || expected_bid.length == 0) return 2u;
+    __block bool target_mismatch = false;
     __block bool use_paced = false; __block pid_t target_pid = 0;
     __block NSString *paced_text = nil, *target_bid = nil;
     __block HexPasteText *paste_obj = nil;
     on_main(^{
         NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+        NSString *ident = frontmost_app_identity(front);
+        pid_t front_pid = front ? front.processIdentifier : 0;
+        if (!ident || ![ident isEqualToString:expected_bid] || (expected_pid > 0 && (front_pid <= 0 || (int64_t)front_pid != expected_pid))) {
+            target_mismatch = true;
+            return;
+        }
         NSString *bid = front.bundleIdentifier;
         if (bid && hex_is_remote_desktop_bundle_cstr(bid.UTF8String) && current_paste && current_paste.changeCount == [NSPasteboard generalPasteboard].changeCount) {
             use_paced = true; paste_obj = current_paste; paced_text = current_paste.text;
-            target_bid = [bid copy]; target_pid = front.processIdentifier;
+            target_bid = [bid copy]; target_pid = front_pid;
         }
     });
+    if (target_mismatch) return 2u;
     if (use_paced) {
         if (paced_text.length > 0) start_paced_typing(paced_text, target_pid, target_bid, paste_obj);
         return 1u;
@@ -635,6 +654,7 @@ uint64_t hex_mac_send_cmd_v(void) {
     CFRelease(src);
     return ok ? 1u : 0u;
 }
+uint64_t hex_mac_frontmost_supported(void) { return 1u; }
 
 uint64_t hex_mac_frontmost_app(uint8_t *bundle_out, uint64_t bundle_cap, int64_t *pid_out, uint64_t pid_cap) {
     __block uint64_t out_n = 0;
@@ -643,8 +663,8 @@ uint64_t hex_mac_frontmost_app(uint8_t *bundle_out, uint64_t bundle_cap, int64_t
             NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
             if (!app) return;
             if (pid_out && pid_cap > 0) pid_out[0] = (int64_t)app.processIdentifier;
-            NSString *bid = app.bundleIdentifier ?: @"";
-            const char *utf8 = bid.UTF8String;
+            NSString *ident = frontmost_app_identity(app) ?: @"";
+            const char *utf8 = ident.UTF8String;
             uint64_t len = utf8 ? strlen(utf8) : 0;
             uint64_t n = hex_utf8_safe_prefix(utf8, len, bundle_cap);
             if (bundle_out && n > 0) memcpy(bundle_out, utf8, (size_t)n);

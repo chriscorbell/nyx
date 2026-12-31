@@ -153,17 +153,17 @@ test "design system radii stay concentric and General layout shifts for the bann
     }
     // The Speech model row discloses an inline picker (asking for a rescan); a row picks a model.
     snap.perms = PermissionsSnap {}
-    st.models = [InstalledModel { path: "/m/qwen.gguf", filename: "qwen.gguf", display_name: "Qwen", size_mb: 2048, active: false }]
+    st.general.models = [InstalledModel { path: "/m/qwen.gguf", filename: "qwen.gguf", display_name: "Qwen", size_mb: 2048, active: false }]
     let l0 = general_layout(st.width, snap, general_open_target(st))
     assert general_click(mut st, snap, l0.model_row.x + 40.0, l0.model_row.y + 10.0) == .RefreshDevices
-    assert st.picker == GeneralPicker.Model
+    assert st.general.picker == GeneralPicker.Model
     let l1 = general_layout(st.width, snap, general_open_target(st))
     assert l1.model_list.h > 0.0 && l1.mic_row.y > l0.mic_row.y
     let pr = picker_row_rect(l1.model_list, 0)
     assert general_click(mut st, snap, pr.x + 60.0, pr.y + 10.0) == .SelectModel { path: "/m/qwen.gguf" }
-    assert st.picker == GeneralPicker.Closed
+    assert st.general.picker == GeneralPicker.Closed
     // Mic picker: row 0 is System Default.
-    st.mics = [AudioDevice { uid: "usb", name: "USB", is_default: false }]
+    st.general.mics = [AudioDevice { uid: "usb", name: "USB", is_default: false }]
     assert general_click(mut st, snap, l0.mic_row.x + 40.0, l0.mic_row.y + 10.0) == .RefreshDevices
     let l2 = general_layout(st.width, snap, general_open_target(st))
     let mr = picker_row_rect(l2.mic_list, 1)
@@ -211,23 +211,23 @@ test "vocabulary add bar, history retention & clear, pointer hover" {
         assert companion_handle_event(mut st, snap, ckey(13i32)) == .None
         let _ = companion_handle_event(mut st, snap, ctxt(111i32))
         let _ = companion_handle_event(mut st, snap, ctxt(107i32))
-        assert st.vocab_spoken.value == "ok" && st.vocab_focus == VocabField.Spoken
+        assert st.vocab.spoken.value == "ok" && st.vocab.focus == VocabField.Spoken
         let _ = companion_handle_event(mut st, snap, ckey(9i32))
         let _ = companion_handle_event(mut st, snap, ctxt(75i32))
-        assert st.vocab_replace.value == "K" && st.vocab_focus == VocabField.Replace
+        assert st.vocab.replace.value == "K" && st.vocab.focus == VocabField.Replace
         assert companion_handle_event(mut st, snap, ckey(13i32)) == .AddReplacement
         let _ = companion_handle_event(mut st, snap, ckey(127i32))
-        assert st.vocab_replace.value == ""
+        assert st.vocab.replace.value == ""
         let lay = vocab_layout(st)
-        assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: ((lay.spoken.x + 4.0) * 16.0).to_i32(), b: ((lay.spoken.y + 4.0) * 16.0).to_i32(), t_ns: 0 }) == .None && st.vocab_focus == VocabField.Spoken
+        assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: ((lay.spoken.x + 4.0) * 16.0).to_i32(), b: ((lay.spoken.y + 4.0) * 16.0).to_i32(), t_ns: 0 }) == .None && st.vocab.focus == VocabField.Spoken
         let _ = companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 0, a: 0, b: 0, t_ns: 1 })
         assert !st.pointer.mouse_down
         assert vocab_click(mut st, lay.add_btn.x + 4.0, lay.add_btn.y + 4.0) == .AddReplacement
-        st.rules = parse_replacements_setting("open code=>OpenCode\nkit=>Kit")
+        st.vocab.rules = parse_replacements_setting("open code=>OpenCode\nkit=>Kit")
         let lay2 = vocab_layout(st)
         let tr = vocab_trash_rect(group_row_rect(lay2.list, 1, DS_ROW_H))
         assert vocab_click(mut st, tr.x + 12.0, tr.y + 12.0) == .DeleteReplacement { index: 1 }
-        assert companion_handle_event(mut st, snap, ckey(27i32)) == .None && st.vocab_spoken.value == ""
+        assert companion_handle_event(mut st, snap, ckey(27i32)) == .None && st.vocab.spoken.value == ""
         assert companion_handle_event(mut st, snap, ckey(27i32)) == .Close
 
         // History action bar: retention capsule and a two-step Clear.
@@ -240,11 +240,11 @@ test "vocabulary add bar, history retention & clear, pointer hover" {
         assert history_click(mut st, seg.x + 6.0, seg.y + 8.0) == .SetRetention { retention: HistoryRetention.Off }
         assert history_click(mut st, seg.x + seg.w - 6.0, seg.y + 8.0) == .SetRetention { retention: HistoryRetention.Forever }
         let cl = history_clear_rect(st)
-        assert history_click(mut st, cl.x + 6.0, cl.y + 6.0) == .None && st.clear_confirm
+        assert history_click(mut st, cl.x + 6.0, cl.y + 6.0) == .None && st.list.clear_confirm
         let cancel = history_confirm_rect(st, 0)
         let confirm = history_confirm_rect(st, 1)
         assert cancel.x + cancel.w < confirm.x
-        assert history_click(mut st, confirm.x + 6.0, confirm.y + 6.0) == .ClearHistory && !st.clear_confirm
+        assert history_click(mut st, confirm.x + 6.0, confirm.y + 6.0) == .ClearHistory && !st.list.clear_confirm
 
         // Pointer tracking: moves set hover (and redraw); negative coordinates mean the pointer left.
         st.dirty = false
@@ -385,18 +385,18 @@ test "one field owns the composition and the other keeps its own undo stack" {
         let st = HistoryUiState.new()
         let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
         st.tab = .Vocabulary
-        st.vocab_mode = .Replacements
-        st.vocab_spoken.set("greeting")
-        st.vocab_spoken.select_all()
-        st.vocab_spoken.preedit("こん", 6, 6)
+        st.vocab.mode = .Replacements
+        st.vocab.spoken.set("greeting")
+        st.vocab.spoken.select_all()
+        st.vocab.spoken.preedit("こん", 6, 6)
         assert companion_handle_event(mut st, snap, ckey(9)) == .None
-        assert st.vocab_spoken.marked_line.len() == 0 && st.vocab_spoken.value == "greeting"
+        assert st.vocab.spoken.marked_line.len() == 0 && st.vocab.spoken.value == "greeting"
         assert companion_handle_event(mut st, snap, ctxt(0xe9)) == .None
         assert companion_handle_event(mut st, snap, ckey(13)) == .AddReplacement
         let z = ckey('z')
         z.mods = 1
-        assert companion_handle_event(mut st, snap, z) == .None && st.vocab_replace.value.len() == 0
-        assert st.vocab_spoken.value == "greeting"
+        assert companion_handle_event(mut st, snap, z) == .None && st.vocab.replace.value.len() == 0
+        assert st.vocab.spoken.value == "greeting"
         let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_A11Y))
         st.layout_fields(0)
         st.sync_fields(mut sh)
@@ -408,7 +408,7 @@ test "one field owns the composition and the other keeps its own undo stack" {
 }
 
 test "editing an existing replacement keeps its slot, boundary mode, add draft and dictionary in sync" {
-    let ok = provide { std.sys.Host, ui.WindowHost } {
+    let ok = provide { std.sys.Host, ui.WindowHost, hex_host.AsrHost, hex_host.PasteHost } {
         (try {
             let db = history_open_memory()?
             defer { bsqlite.Database.close(move db) }
@@ -416,20 +416,23 @@ test "editing an existing replacement keeps its slot, boundary mode, add draft a
             st.tab = .Vocabulary
             let machine = DictationMachine.new(DictationConfig.default())
             let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
-            st.rules = parse_replacements_setting("open code=>OpenCode\n~git=>Git\nweb kit=>WebKit")
-            st.vocab_spoken.set("another draft")
+            let init_rules = parse_replacements_setting("open code=>OpenCode\n~git=>Git\nweb kit=>WebKit")
+            history_save_replacements(mut db, init_rules.view_of())?
+            let vocab = VocabularyStore.from_rules(init_rules.clone())
+            st.vocab.rules = move init_rules
+            st.vocab.spoken.set("another draft")
             let lay = vocab_layout(st)
             let row = group_row_rect(lay.list, 1, DS_ROW_H)
             assert vocab_click(mut st, lay.replace.x + 4.0, row.y + 16.0) == .None
-            assert st.vocab_focus == .Replace && st.vocab_replace.selected() == "Git"
+            assert st.vocab.focus == .Replace && st.vocab.replace.selected() == "Git"
             assert companion_handle_event(mut st, snap, ctxt('X')) == .None
-            assert st.vocab_replace.value == "X"
+            assert st.vocab.replace.value == "X"
             assert companion_handle_event(mut st, snap, ckey(9)) == .None
-            st.vocab_spoken.set("hub")
+            st.vocab.spoken.set("hub")
             assert companion_handle_event(mut st, snap, ckey(13)) == .AddReplacement
-            commit_replacement(mut st, mut machine, mut db)
-            assert st.vocab_edit is .None && st.vocab_spoken.value == "another draft"
-            assert st.rules.len() == 3 && st.rules[1].find == "hub" && !st.rules[1].whole_word
+            commit_replacement(mut vocab, mut st, mut machine, 0, mut db)
+            assert st.vocab.edit is .None && st.vocab.spoken.value == "another draft"
+            assert st.vocab.rules.len() == 3 && st.vocab.rules[1].find == "hub" && !st.vocab.rules[1].whole_word
             assert apply_replacements("open code github web kit", machine.replacements.view_of()) == "OpenCode gitX WebKit"
             let saved = history_load_replacements(mut db)
             assert serialize_replacements_setting(saved.view_of()) == "open code=>OpenCode\n~hub=>X\nweb kit=>WebKit"
@@ -442,43 +445,46 @@ test "editing an existing replacement keeps its slot, boundary mode, add draft a
 test "duplicate and stale renames never replace a different rule and Escape restores the draft" {
     let st = HistoryUiState.new()
     st.tab = .Vocabulary
-    st.rules = parse_replacements_setting("open code=>OpenCode\npara keet=>Parakeet")
-    st.vocab_spoken.set("draft")
+    st.vocab.rules = parse_replacements_setting("open code=>OpenCode\npara keet=>Parakeet")
+    st.vocab.spoken.set("draft")
     st.edit_vocab_row(1, .Spoken)
-    st.vocab_spoken.set("OPEN CODE")
+    st.vocab.spoken.set("OPEN CODE")
     assert !st.validate_vocab() && st.status_note.len() > 0
     st.switch_vocab(.Terms)
-    assert st.vocab_mode is .Replacements
-    st.vocab_spoken.set("other")
-    st.rules = parse_replacements_setting("open code=>OpenCode\nremote=>Remote")
+    assert st.vocab.mode is .Replacements
+    st.vocab.spoken.set("other")
+    st.vocab.rules = parse_replacements_setting("open code=>OpenCode\nremote=>Remote")
     assert !st.validate_vocab()
     assert vocab_key(mut st, 27) == .None
-    assert st.vocab_edit is .None && st.vocab_spoken.value == "draft" && st.rules[1].find == "remote"
+    assert st.vocab.edit is .None && st.vocab.spoken.value == "draft" && st.vocab.rules[1].find == "remote"
     st.switch_vocab(.Terms)
-    assert st.vocab_spoken.value == ""
-    st.vocab_spoken.set("my email")
+    assert st.vocab.spoken.value == ""
+    st.vocab.spoken.set("my email")
     st.switch_vocab(.Replacements)
-    assert st.vocab_spoken.value == "draft"
+    assert st.vocab.spoken.value == "draft"
 }
 
 test "a scrolled inline edit keeps focus on the row and a failed write leaves it editable" {
-    let ok = provide { std.sys.Host } {
+    let ok = provide { std.sys.Host, hex_host.AsrHost, hex_host.PasteHost } {
         (try {
             let db = history_open_memory()?
             defer { bsqlite.Database.close(move db) }
             let st = HistoryUiState.new()
             st.tab = .Vocabulary
             let machine = DictationMachine.new(DictationConfig.default())
-            for i in 0..50u64 { st.rules.push(Replacement { find: "word ${i}", replace: "old" }) }
+            let seed: Vec<Replacement> = []
+            for i in 0..50u64 { seed.push(Replacement { find: "word ${i}", replace: "old" }) }
+            let vocab = VocabularyStore.from_rules(seed.clone())
+            st.vocab.rules = move seed
             st.edit_vocab_row(48, .Replace)
             let row = active_vocab_layout(st)
             assert row.replace.y + row.replace.h <= st.height && st.page_scroll > 0.0
             assert vocab_key(mut st, 9) == .None && active_vocab_layout(st).spoken.y == row.spoken.y
-            st.vocab_replace.set("new")
+            st.vocab.replace.set("new")
             let _ = db.exec("DROP TABLE settings")?
-            commit_replacement(mut st, mut machine, mut db)
-            assert st.vocab_edit is .Some && st.vocab_replace.value == "new" && st.status_note.len() > 0
-            assert machine.replacements.len() == 0 && st.rules[48].replace == "old"
+            commit_replacement(mut vocab, mut st, mut machine, 0, mut db)
+            assert st.vocab.edit is .Some && st.vocab.replace.value == "new" && st.status_note.len() > 0
+            assert machine.replacements.len() == 0 && st.vocab.rules[48].replace == "old"
             true
         }).ok() ?? false
     }
@@ -524,9 +530,9 @@ test "AX focus reaches every described field" {
         st.meetings.detail_open = true
         st.meetings.renaming = true
         st.dirty = false
-        st.fields_dirty = false
+        st.env.fields_dirty = false
         assert companion_handle_event(mut st, snap, cax(AX_MEETING_TITLE, ui.engine.A11Y_ACT_FOCUS)) == .None
-        assert st.dirty && st.fields_dirty
+        assert st.dirty && st.env.fields_dirty
     }
 }
 
@@ -645,12 +651,12 @@ test "Find and Shortcuts modals clear window_active and stop caret blink on blur
         st.find.open_reset()
         assert !st.tick_blink(1_000_000_000) && st.tick_blink(1_600_000_000)
         st.dirty = false
-        assert companion_handle_event(mut st, snap, blur) == .None && !st.window_active && st.dirty && st.find.open
+        assert companion_handle_event(mut st, snap, blur) == .None && !st.env.window_active && st.dirty && st.find.open
         st.dirty = false
-        assert !st.tick_blink(2_200_000_000) && !st.tick_blink(2_800_000_000) && !st.dirty && st.blink.focus(st.window_active) is .Inactive
+        assert !st.tick_blink(2_200_000_000) && !st.tick_blink(2_800_000_000) && !st.dirty && st.env.blink.focus(st.env.window_active) is .Inactive
         let focus = ui.engine.HostEvent { kind: ui.engine.EV_FOCUS, mods: 0, a: 0, b: 0, t_ns: 0 }
-        assert companion_handle_event(mut st, snap, focus) == .None && st.window_active && st.dirty && st.blink.focus(st.window_active) is .Visible && !st.tick_blink(3_000_000_000) && st.tick_blink(3_600_000_000)
+        assert companion_handle_event(mut st, snap, focus) == .None && st.env.window_active && st.dirty && st.env.blink.focus(st.env.window_active) is .Visible && !st.tick_blink(3_000_000_000) && st.tick_blink(3_600_000_000)
         assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 47, b: 0, t_ns: 0 }) == .None && st.shortcuts.open && !st.find.open
-        assert companion_handle_event(mut st, snap, blur) == .None && !st.window_active && !st.tick_blink(4_200_000_000) && !st.tick_blink(4_800_000_000)
+        assert companion_handle_event(mut st, snap, blur) == .None && !st.env.window_active && !st.tick_blink(4_200_000_000) && !st.tick_blink(4_800_000_000)
     }
 }

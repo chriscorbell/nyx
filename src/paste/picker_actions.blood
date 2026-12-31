@@ -7,12 +7,6 @@ namespace hex
 /// receives the synthetic Cmd+V; matches Rust Hex's return-to-app settle.
 priv const PPA_FOCUS_SETTLE_NS: u64 = 40_000_000
 priv const PPA_FOCUS_TIMEOUT_NS: u64 = 300_000_000
-priv struct PendingPickerPaste {
-    text: str
-    target_bundle: str
-    due_ns: u64
-    deadline_ns: u64
-}
 
 priv struct LivePastePickerRuntime {
     gesture: PasteLastGesture = PasteLastGesture {}
@@ -22,9 +16,8 @@ priv struct LivePastePickerRuntime {
     win: Option<PastePickerWin> = .None
     /// Where the app's own files are, for the picker's fonts.
     resources: str = ""
-    target_bundle: str = ""
+    target: PasteTargetAuth = PasteTargetAuth.Unsupported
     last_dictation_ms: i64 = 0
-    pending_item: Option<PendingPickerPaste> = .None
     modes: Vec<DictationMode> = []
     custom_modes: bool = false
 }
@@ -54,7 +47,7 @@ priv fn close_live_paste_picker(mut rt: LivePastePickerRuntime) needs { ui.Windo
     } else { false }
     if (!had_blood && rt.open) || host_paste_picker_is_open() { host_paste_picker_close() }
     rt.open = false
-    rt.target_bundle = ""
+    rt.target = .Unsupported
     rt.rows = []
 }
 
@@ -65,13 +58,21 @@ priv struct LiveModeEntry {
     style: DictationStyle = DictationStyle.Polished
 }
 
-/// Reads the frontmost app's display name for mode matching when it still matches `target_bundle`.
-priv fn live_target_app_name(app: LiveRuntime, target_bundle: str) -> str needs { hex_host.PasteHost } {
+/// Reads the frontmost app's display name for mode matching ONLY when the live foreground still
+/// matches the target authorization (including captured PID when known), never leaking another
+/// process's display name or `pid:`/`xid:` fallbacks.
+priv fn live_target_app_name_io(app: LiveRuntime, target: PasteTargetAuth) -> str needs { PasteIo } {
     if !app.settings.app_modes_enabled || !app.paste_picker.custom_modes { return "" }
-    if target_bundle.len() == 0 || host_frontmost_bundle() == target_bundle {
-        return host_frontmost_app_name()
+    let matches = match target {
+        PasteTargetAuth.Unverified => false
+        PasteTargetAuth.Unsupported => !PasteIo.has_frontmost_identity()
+        PasteTargetAuth.Verified { app_bundle: want, pid: want_pid } => {
+            let (front, front_pid) = PasteIo.frontmost_snapshot()
+            want.len() > 0 && front == want && (want_pid <= 0 || (front_pid > 0 && front_pid == want_pid))
+        }
     }
-    ""
+    if !matches { return "" }
+    public_app_bundle(PasteIo.frontmost_app_name())
 }
 
 /// Resolves the active app/URL mode once, including its `DictationStyle`.
@@ -104,34 +105,65 @@ priv fn apply_live_dictation_mode(rt: LivePastePickerRuntime, text: str, target:
     if has_lead_space && styled.len() > 0 { " ${styled}" } else { styled }
 }
 
-/// Pastes `text` into `target_bundle` as soon as the clipboard is free.
-priv fn ppa_paste_text(mut app: LiveRuntime, text: str, target_bundle: str, now_ns: u64) -> bool {
-    if text.len() == 0 { return false }
-    let queued = PendingPaste {
-        text: text.clone(),
-        due_ns: now_ns + app.paste_gate.wait_ns(now_ns),
-        target_bundle: target_bundle.clone(),
-        target_url: "",
-        release_ns: 0,
+/// Typed wire action decoded from either the native macOS picker panel or Blood picker window.
+@derive(Copy, Eq, Show)
+pub enum PickerAction {
+    None
+    Paste
+    Copy
+    Dismiss
+    PasteRaw
+    CopyRaw
+    Unknown { raw: u64 }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn decode_picker_action(raw: u64) -> PickerAction {
+    if raw == 0 {
+        .None
+    } else if raw == 1 {
+        .Paste
+    } else if raw == 2 {
+        .Copy
+    } else if raw == 4 {
+        .Dismiss
+    } else if raw == 5 {
+        .PasteRaw
+    } else if raw == 6 {
+        .CopyRaw
+    } else {
+        .Unknown { raw }
     }
-    enqueue_pending_paste(mut app.pending_paste, mut app.pending_paste_queue, move queued)
+}
+
+/// Pastes `text` into `target` as soon as the clipboard is free.
+priv fn ppa_paste_text(mut app: LiveRuntime, text: str, target: PasteTargetAuth, now_ns: u64) -> bool needs { std.sys.Stdio } {
+    if text.len() == 0 { return false }
+    let (_, evicted) = app.paste.enqueue_paste_last(text, target, now_ns)
+    if evicted is .Some(.Failed { message, .. }) {
+        app.history.status_note = message
+        app.history.dirty = true
+    }
     true
 }
 
 /// Pastes the newest dictation, for a tap of the Paste Last shortcut and the menu bar's Paste Last.
-priv fn paste_live_latest(mut app: LiveRuntime, mut db: bsqlite.Database, app_bundle: str, now_ns: u64) -> bool needs { std.sys.Fs } {
+priv fn paste_live_latest(mut app: LiveRuntime, mut db: bsqlite.Database, target: PasteTargetAuth, now_ns: u64) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let transcripts: Vec<TranscriptEntry> = (try history_recent(mut db, 32i64)).ok() ?? []
-    let .Some(text) = latest_paste_text(transcripts.view_of(), app.machine.last_pasted, app.paste_picker.last_dictation_ms) else { return false }
-    ppa_paste_text(mut app, text, app_bundle, now_ns)
+    let .Some(text) = latest_paste_text(transcripts.view_of(), app.machine.last_pasted(), app.paste_picker.last_dictation_ms) else { return false }
+    ppa_paste_text(mut app, text, target, now_ns)
 }
 
 priv fn open_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, now_ms: i64) -> bool
-    needs { ui.WindowHost, hex_host.StatusHost, std.sys.Fs }
+    needs { ui.WindowHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs }
 {
     if !paste_picker_supported() { return false }
     let transcripts: Vec<TranscriptEntry> = (try history_recent(mut db, 32i64)).ok() ?? []
     let rows = build_paste_picker_rows(transcripts.view_of(), now_ms, 32u64)
     if rows.len() == 0 { return false }
+    // Capture the target authorization (including PID) before opening the picker across ALL entry points.
+    let (front, front_pid) = host_frontmost_snapshot()
+    let captured_target = paste_target_auth(front, host_frontmost_supported(), front_pid)
     if app.history.theme_mode is .System { app.history.system_dark = host_system_is_dark() }
     if app.paste_picker.use_blood_ui {
         if app.paste_picker.win is .Some { close_live_paste_picker(mut app.paste_picker) }
@@ -146,34 +178,21 @@ priv fn open_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, n
         let tsv = serialize_paste_picker_rows_tsv(rows.view_of())
         if !host_paste_picker_open(tsv, 0u64, companion_is_light(app.history)) { return false }
     }
+    app.paste_picker.target = captured_target
     app.paste_picker.rows = rows
     app.paste_picker.open = true
     true
 }
 
 priv fn step_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, now_ns: u64, now_ms: i64)
-    needs { ui.WindowHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs }
+    needs { ui.WindowHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
 {
-    if app.paste_picker.pending_item is .Some(pi) && now_ns >= pi.due_ns {
-        let ready = pi.target_bundle.len() == 0
-            || now_ns >= pi.deadline_ns
-            || host_frontmost_bundle() == pi.target_bundle
-        if ready {
-            let text = pi.text.clone()
-            let tgt = pi.target_bundle.clone()
-            app.paste_picker.pending_item = .None
-            let _ = ppa_paste_text(mut app, text, tgt, now_ns)
-        }
-    }
     if app.paste_picker.gesture.on_tick(now_ns) is .OpenPicker {
         if !app.paste_picker.open {
-            let tgt = host_frontmost_bundle()
-            if open_live_paste_picker(mut app, mut db, now_ms) {
-                app.paste_picker.target_bundle = tgt
-            }
+            let _ = open_live_paste_picker(mut app, mut db, now_ms)
         }
     }
-    let (act, idx) = if app.paste_picker.win is .Some {
+    let (raw_act, idx) = if app.paste_picker.win is .Some {
         let taken = std.mem.replace(mut app.paste_picker.win, .None)
         let .Some(w) = taken else { return }
         let res = ppw_poll(mut w, now_ns, companion_ui_theme(app.history), companion_palette(app.history))
@@ -195,10 +214,15 @@ priv fn step_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, n
         }
         res
     }
-    let keep_open = act == 2 || act == 6
-    let target_bundle = app.paste_picker.target_bundle.clone()
-    let raw = act == 5 || act == 6
-    let picked: Option<str> = if act == 4 || idx >= app.paste_picker.rows.len() {
+    let act = decode_picker_action(raw_act)
+    if act is .Unknown { raw } {
+        std.sys.Stdio.eprintln("warning: unknown paste picker action tag=${raw}")
+        return
+    }
+    let keep_open = act is .Copy || act is .CopyRaw
+    let target_auth = app.paste_picker.target.clone()
+    let raw = act is .PasteRaw || act is .CopyRaw
+    let picked: Option<str> = if (act is .Dismiss) || (act is .None) || idx >= app.paste_picker.rows.len() {
         .None
     } else {
         let r = app.paste_picker.rows[idx]
@@ -208,15 +232,21 @@ priv fn step_live_paste_picker(mut app: LiveRuntime, mut db: bsqlite.Database, n
         close_live_paste_picker(mut app.paste_picker)
     }
     let .Some(text) = picked else { return }
-    if keep_open {
-        let _ = host_paste_copy_user(text)
-    } else if act == 1 || act == 5 {
-        app.paste_picker.pending_item = .Some(PendingPickerPaste {
-            text,
-            target_bundle,
-            due_ns: now_ns + PPA_FOCUS_SETTLE_NS,
-            deadline_ns: now_ns + PPA_FOCUS_TIMEOUT_NS,
-        })
+    match act {
+        PickerAction.Copy | PickerAction.CopyRaw => {
+            if !host_paste_copy_user(text) {
+                app.history.status_note = "Copy failed"
+                app.history.dirty = true
+            }
+        }
+        PickerAction.Paste | PickerAction.PasteRaw => {
+            let (_, evicted) = app.paste.enqueue_picker(text, target_auth, now_ns, PPA_FOCUS_SETTLE_NS, PPA_FOCUS_TIMEOUT_NS)
+            if evicted is .Some(.Failed { message, .. }) {
+                app.history.status_note = message
+                app.history.dirty = true
+            }
+        }
+        _ => ()
     }
 }
 
@@ -228,24 +258,23 @@ priv fn ppa_load_vocab_terms(mut db: bsqlite.Database) -> Result<Vec<VocabTerm>,
     }
 }
 
-priv fn ppa_save_vocab_terms(mut db: bsqlite.Database, terms: [VocabTerm]) -> bool needs { std.sys.Fs } {
-    let serialized = hexwords_v1_serialize(terms)
-    let reps = vocab_to_replacements(terms)
-    let begun: bool = history_try_exec(mut db, "BEGIN IMMEDIATE")
-    if !begun { return false }
-    let old_terms = match ppa_load_vocab_terms(mut db) {
+/// Commits `next_terms` and reconciles managed replacements against `old_terms` inside an already-open
+/// `BEGIN IMMEDIATE` transaction. Rolls back on any error.
+priv fn ppa_commit_vocab_terms_locked(mut db: bsqlite.Database, old_terms: [VocabTerm], next_terms: [VocabTerm]) -> Result<(), str> needs { std.sys.Fs } {
+    let serialized = hexwords_v1_serialize(next_terms)
+    let reps = vocab_to_replacements(next_terms)
+    let old_reps = vocab_to_replacements(old_terms)
+    let raw_existing = match history_load_replacements_checked(mut db) {
         .Ok(v) => v
-        .Err(_) => {
+        .Err(err) => {
             let _ = history_try_exec(mut db, "ROLLBACK")
-            return false
+            return .Err(err)
         }
     }
-    let old_reps = vocab_to_replacements(old_terms.view_of())
-    let raw_existing = history_load_replacements(mut db)
     let existing: Vec<Replacement> = []
     for e in raw_existing {
         let was_managed = for o in old_reps {
-            if std.text.eq_fold(o.find, e.find) && o.replace == e.replace { break true }
+            if vocab_rule_matches_exact(o, e) { break true }
         } else {
             false
         }
@@ -264,11 +293,115 @@ priv fn ppa_save_vocab_terms(mut db: bsqlite.Database, terms: [VocabTerm]) -> bo
         history_save_replacements(mut db, existing.view_of())?
         let _ = db.exec("COMMIT")?
     }) {
-        .Ok(_) => true
-        .Err(_) => {
+        .Ok(_) => .Ok(())
+        .Err(e) => {
             let _ = history_try_exec(mut db, "ROLLBACK")
-            false
+            .Err(bsqlite.error_text(e))
         }
+    }
+}
+
+/// Atomically merges `incoming` into persisted Vocabulary v2 terms inside one `BEGIN IMMEDIATE`
+/// transaction so concurrent UI and CLI writers never erase each other's terms or rules.
+priv fn ppa_merge_vocab_terms_tx(mut db: bsqlite.Database, incoming: [VocabTerm]) -> Result<(Vec<VocabTerm>, u64), str> needs { std.sys.Fs } {
+    if !history_try_exec(mut db, "BEGIN IMMEDIATE") { return .Err("database busy") }
+    let old_terms = match ppa_load_vocab_terms(mut db) {
+        .Ok(v) => v
+        .Err(e) => {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            return .Err(e)
+        }
+    }
+    let merged = vocab_merge_terms(old_terms.view_of(), incoming)
+    let added = if merged.len() > old_terms.len() { merged.len() - old_terms.len() } else { 0u64 }
+    match ppa_commit_vocab_terms_locked(mut db, old_terms.view_of(), merged.view_of()) {
+        .Ok(_) => .Ok((merged, added))
+        .Err(e) => .Err(e)
+    }
+}
+
+/// Atomically inserts or updates one Vocabulary v2 term inside `BEGIN IMMEDIATE`, checking full
+/// `(term, sounds_like)` match and rename collisions against the latest locked rows.
+priv fn ppa_upsert_vocab_term_tx(
+    mut db: bsqlite.Database,
+    edit_expected: Option<(u64, str, str)>,
+    entry: VocabTerm,
+) -> Result<Vec<VocabTerm>, str> needs { std.sys.Fs } {
+    if !history_try_exec(mut db, "BEGIN IMMEDIATE") { return .Err("database busy") }
+    let old_terms = match ppa_load_vocab_terms(mut db) {
+        .Ok(v) => v
+        .Err(e) => {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            return .Err(e)
+        }
+    }
+    let next: Vec<VocabTerm> = if edit_expected is .Some((hint_idx, exp_term, exp_sounds)) {
+        let match_idx: Option<u64> = if hint_idx < old_terms.len()
+            && old_terms[hint_idx].term == exp_term
+            && vocab_join_sounds_like(old_terms[hint_idx].sounds_like.view_of()) == exp_sounds
+        {
+            .Some(hint_idx)
+        } else {
+            let found: Option<u64> = .None
+            for i in 0..old_terms.len() {
+                if old_terms[i].term == exp_term && vocab_join_sounds_like(old_terms[i].sounds_like.view_of()) == exp_sounds {
+                    found = .Some(i)
+                    break
+                }
+            }
+            found
+        }
+        let .Some(real_idx) = match_idx else {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            return .Err("This term changed elsewhere. Cancel and reopen it.")
+        }
+        for i in 0..old_terms.len() {
+            if i != real_idx && std.text.eq_fold(old_terms[i].term, entry.term) {
+                let _ = history_try_exec(mut db, "ROLLBACK")
+                return .Err("That term already exists.")
+            }
+        }
+        let updated: Vec<VocabTerm> = []
+        for i in 0..old_terms.len() {
+            if i == real_idx { updated.push(entry.clone()) } else { updated.push(old_terms[i].clone()) }
+        }
+        updated
+    } else {
+        let inc: Vec<VocabTerm> = [entry.clone()]
+        vocab_merge_terms(old_terms.view_of(), inc.view_of())
+    }
+    match ppa_commit_vocab_terms_locked(mut db, old_terms.view_of(), next.view_of()) {
+        .Ok(_) => .Ok(next)
+        .Err(e) => .Err(e)
+    }
+}
+
+/// Atomically deletes one Vocabulary v2 term inside `BEGIN IMMEDIATE`, requiring exact `(term, sounds_like)` match.
+priv fn ppa_delete_vocab_term_tx(mut db: bsqlite.Database, target_term: str, target_sounds: str) -> Result<Vec<VocabTerm>, str> needs { std.sys.Fs } {
+    if !history_try_exec(mut db, "BEGIN IMMEDIATE") { return .Err("database busy") }
+    let old_terms = match ppa_load_vocab_terms(mut db) {
+        .Ok(v) => v
+        .Err(e) => {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            return .Err(e)
+        }
+    }
+    let next: Vec<VocabTerm> = []
+    let removed = false
+    for i in 0..old_terms.len() {
+        if !removed && old_terms[i].term == target_term && vocab_join_sounds_like(old_terms[i].sounds_like.view_of()) == target_sounds {
+            removed = true
+            continue
+        }
+        next.push(old_terms[i].clone())
+    }
+    if !removed {
+        let _ = history_try_exec(mut db, "ROLLBACK")
+        return .Err("That term was already modified elsewhere.")
+    }
+    match ppa_commit_vocab_terms_locked(mut db, old_terms.view_of(), next.view_of()) {
+        .Ok(_) => .Ok(next)
+        .Err(e) => .Err(e)
     }
 }
 
@@ -316,20 +449,16 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
                     }
                 }
             }
-            let base = match ppa_load_vocab_terms(mut db) {
-                .Ok(v) => v
+            match ppa_merge_vocab_terms_tx(mut db, incoming.view_of()) {
+                .Ok((merged, _)) => {
+                    println("imported=${incoming.len()} total=${merged.len()}")
+                    return 0u8
+                }
                 .Err(e) => {
-                    std.sys.Stdio.eprintln("error: ${e}")
+                    std.sys.Stdio.eprintln("error: failed to save vocabulary: ${e}")
                     return 1u8
                 }
             }
-            let merged = vocab_merge_terms(base.view_of(), incoming.view_of())
-            if !ppa_save_vocab_terms(mut db, merged.view_of()) {
-                std.sys.Stdio.eprintln("error: failed to save vocabulary")
-                return 1u8
-            }
-            println("imported=${incoming.len()} total=${merged.len()}")
-            return 0u8
         }
         if sub == "add" {
             if args.len() < 2 {
@@ -345,20 +474,16 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
                 k += 1
             }
             let incoming: Vec<VocabTerm> = [VocabTerm { term, sounds_like: sl }]
-            let base = match ppa_load_vocab_terms(mut db) {
-                .Ok(v) => v
+            match ppa_merge_vocab_terms_tx(mut db, incoming.view_of()) {
+                .Ok((merged, _)) => {
+                    println("total=${merged.len()}")
+                    return 0u8
+                }
                 .Err(e) => {
-                    std.sys.Stdio.eprintln("error: ${e}")
+                    std.sys.Stdio.eprintln("error: failed to save vocabulary: ${e}")
                     return 1u8
                 }
             }
-            let merged = vocab_merge_terms(base.view_of(), incoming.view_of())
-            if !ppa_save_vocab_terms(mut db, merged.view_of()) {
-                std.sys.Stdio.eprintln("error: failed to save vocabulary")
-                return 1u8
-            }
-            println("total=${merged.len()}")
-            return 0u8
         }
         std.sys.Stdio.eprintln("usage: orphic vocab <export-csv|import-csv|export-json|import-json|add>")
         return 2u8

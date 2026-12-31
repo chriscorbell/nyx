@@ -64,16 +64,16 @@ test "missing_core_speech_count filters already installed models case-insensitiv
     assert model_picker_row_count(one.view_of()) == 2
 
     let st = HistoryUiState.new()
-    st.picker = .Model
+    st.general.picker = .Model
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     snap.model_state = .Failed
     let lay = general_layout(st.width, snap, general_open_target(st))
     let r0 = picker_row_rect(lay.model_list, 0)
     assert general_click(mut st, snap, r0.x + 50.0, r0.y + 10.0) == .ModelDownload { act: .Start { slot: MODEL_SLOT_PARAKEET } }
-    snap.download = ModelDownloadSnap { state: DL_STATE_DOWNLOADING, slot: MODEL_SLOT_PARAKEET, bytes_done: 50, bytes_total: 100 }
+    snap.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET, bytes_done: 50, bytes_total: 100 }
     assert model_row_display_label(snap, "", 0) == "Downloading 50%"
     assert general_click(mut st, snap, r0.x + 50.0, r0.y + 10.0) == .ModelDownload { act: .Cancel }
-    snap.download.state = DL_STATE_VERIFYING
+    snap.download.phase = .Verifying
     assert model_row_display_label(snap, "", 0) == "Verifying…"
 }
 
@@ -176,51 +176,53 @@ test "model download guards concurrent Start and finalizes terminal lifecycle cl
     assert dl_action_allowed(rt, .Start { slot: MODEL_SLOT_PARAKEET })
 
     let j1 = dl_reserve_job(mut rt)
-    assert j1 == .Some(1u64) && rt.next_job_id == 2 && rt.active_job_id == 0
+    assert j1 == .Some(1u64) && rt.next_job_id == 2 && rt.active is .None
     // If host start failed (no dl_mark_started), a retry can still reserve the next id.
     let j2 = dl_reserve_job(mut rt)
     assert j2 == .Some(2u64) && rt.next_job_id == 3
     dl_mark_started(mut rt, mut snap, 2, MODEL_SLOT_PARAKEET, 1000)
-    assert rt.active_job_id == 2 && snap.state == DL_STATE_DOWNLOADING && snap.cleanup_warming
+    assert rt.active == .Some(ActiveDownload { job_id: 2, slot: MODEL_SLOT_PARAKEET }) && snap.phase is .Downloading && snap.cleanup_warming
 
     // Concurrent Start is rejected while Cancel remains allowed, leaving active download untouched.
     assert !dl_action_allowed(rt, .Start { slot: MODEL_SLOT_COHERE })
     assert dl_action_allowed(rt, .Cancel)
     assert dl_reserve_job(mut rt) is .None
-    assert rt.active_job_id == 2 && rt.next_job_id == 3 && snap.slot == MODEL_SLOT_PARAKEET
+    assert rt.active == .Some(ActiveDownload { job_id: 2, slot: MODEL_SLOT_PARAKEET }) && rt.next_job_id == 3 && snap.slot == MODEL_SLOT_PARAKEET
 
-    // Progress updates only mark dirty on percent or state change.
-    assert dl_apply_progress(mut rt, mut snap, DL_STATE_DOWNLOADING, MODEL_SLOT_PARAKEET, 250, 1000, true)
+    // Progress updates only mark dirty on percent or phase change, and reject mismatched slot.
+    assert !dl_apply_progress(mut rt, mut snap, .Downloading, MODEL_SLOT_COHERE, 250, 1000, true)
+    assert dl_apply_progress(mut rt, mut snap, .Downloading, MODEL_SLOT_PARAKEET, 250, 1000, true)
     assert snap.bytes_done == 250 && rt.last_pct == 25
-    assert !dl_apply_progress(mut rt, mut snap, DL_STATE_DOWNLOADING, MODEL_SLOT_PARAKEET, 250, 1000, true)
-    assert dl_apply_progress(mut rt, mut snap, DL_STATE_VERIFYING, MODEL_SLOT_PARAKEET, 1000, 1000, true)
-    assert snap.state == DL_STATE_VERIFYING
+    assert !dl_apply_progress(mut rt, mut snap, .Downloading, MODEL_SLOT_PARAKEET, 250, 1000, true)
+    assert dl_apply_progress(mut rt, mut snap, .Verifying, MODEL_SLOT_PARAKEET, 1000, 1000, true)
+    assert snap.phase is .Verifying
 
-    // Mismatched job id and non-terminal state do not finalize the active job.
-    assert !dl_finalize(mut rt, mut snap, DL_STATE_DONE, 99, MODEL_SLOT_PARAKEET, false)
-    assert !dl_finalize(mut rt, mut snap, DL_STATE_DOWNLOADING, 2, MODEL_SLOT_PARAKEET, false)
-    assert rt.active_job_id == 2
+    // Mismatched job id or slot does not finalize the active job, and raw active codes decode cleanly.
+    assert !dl_finalize(mut rt, mut snap, .Done, 99, MODEL_SLOT_PARAKEET, false)
+    assert !dl_finalize(mut rt, mut snap, .Done, 2, MODEL_SLOT_COHERE, false)
+    assert decode_download_outcome(DL_STATE_DOWNLOADING) is .None
+    assert rt.active == .Some(ActiveDownload { job_id: 2, slot: MODEL_SLOT_PARAKEET })
 
-    // Failure records failed_slot = slot + 1, clears active_job_id, and blocks duplicate handling.
-    assert dl_finalize(mut rt, mut snap, DL_STATE_FAILED, 2, MODEL_SLOT_PARAKEET, false)
-    assert rt.active_job_id == 0 && rt.handled_job_id == 2
-    assert snap.state == DL_STATE_IDLE && snap.failed_slot == MODEL_SLOT_PARAKEET + 1 && !snap.cleanup_warming
-    assert !dl_finalize(mut rt, mut snap, DL_STATE_FAILED, 2, MODEL_SLOT_PARAKEET, false)
+    // Failure records failed_slot = .Some(slot), clears active, and blocks duplicate handling.
+    assert dl_finalize(mut rt, mut snap, .Failed, 2, MODEL_SLOT_PARAKEET, false)
+    assert rt.active is .None && rt.handled_job_id == 2
+    assert snap.phase is .Idle && snap.failed_slot == .Some(MODEL_SLOT_PARAKEET) && !snap.cleanup_warming
+    assert !dl_finalize(mut rt, mut snap, .Failed, 2, MODEL_SLOT_PARAKEET, false)
 
     // Subsequent Done and Cancelled lifecycles clear failed_slot and re-arm Start.
     assert dl_action_allowed(rt, .Start { slot: MODEL_SLOT_COHERE })
     let j3 = dl_reserve_job(mut rt)
     assert j3 == .Some(3u64)
     dl_mark_started(mut rt, mut snap, 3, MODEL_SLOT_COHERE, 2000)
-    assert snap.failed_slot == 0
-    assert dl_finalize(mut rt, mut snap, DL_STATE_DONE, 3, MODEL_SLOT_COHERE, true)
-    assert rt.active_job_id == 0 && snap.state == DL_STATE_IDLE && snap.failed_slot == 0 && snap.cleanup_warming
+    assert snap.failed_slot is .None
+    assert dl_finalize(mut rt, mut snap, .Done, 3, MODEL_SLOT_COHERE, true)
+    assert rt.active is .None && snap.phase is .Idle && snap.failed_slot is .None && snap.cleanup_warming
 
     let j4 = dl_reserve_job(mut rt)
     assert j4 == .Some(4u64)
     dl_mark_started(mut rt, mut snap, 4, MODEL_SLOT_PARAKEET, 500)
-    assert dl_finalize(mut rt, mut snap, DL_STATE_CANCELLED, 4, MODEL_SLOT_PARAKEET, false)
-    assert rt.active_job_id == 0 && snap.state == DL_STATE_IDLE && snap.failed_slot == 0
+    assert dl_finalize(mut rt, mut snap, .Cancelled, 4, MODEL_SLOT_PARAKEET, false)
+    assert rt.active is .None && snap.phase is .Idle && snap.failed_slot is .None
 }
 
 test "resolve_orphic_home derives state dir from db_path when env is unset" {

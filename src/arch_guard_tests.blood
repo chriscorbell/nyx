@@ -1,0 +1,795 @@
+/// Executable architectural guardrail tests enforced by `./scripts/test.sh`:
+///   1. Sealed state-machine field-write protection across all 15 sealed owners (including nested
+///      field assignments and mutating collection calls, plus negative self-tests)
+///   2. Narrow `mut ...: LiveRuntime` coordinator file allowlist AND per-file function ceilings
+///   3. Presentation/view persistence prohibition (auto-discovered view modules, high-level helpers
+///      AND direct `bsqlite.` / `db.exec` calls, plus negative self-tests)
+///   4. Struct field-count budget (`<= 35` fields on runtime/state structs)
+///   5. Zero production `in_memory: bool` flags (scanning EVERY line including struct bodies,
+///      plus negative self-test)
+///   6. Host wire-tag round-trips and explicit unknown-tag rejection (`HostAsrKind`, `CapsuleKind`,
+///      `MeetingCapsuleAction`, `PickerAction`, `DownloadPhase`, `DownloadOutcome`)
+///   7. Settings registry completeness across ALL 23 boolean keys (including all 7 meetings keys),
+///      verifying live runtime state mutation AND unhandled-key rejection
+///   8. `docs/ARCHITECTURE.md` path existence AND per-file symbol/variant accuracy verification
+namespace hex
+
+priv fn arch_collect_src_files(include_tests: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    let stack: Vec<str> = ["src"]
+    while !stack.is_empty() {
+        let dir = stack.pop() ?? ""
+        if dir.is_empty() { continue }
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+        for e in entries {
+            let path = "${dir}/${e.name}"
+            if e.kind is std.sys.FileKind.Dir {
+                stack.push(path)
+                continue
+            }
+            if !(e.kind is std.sys.FileKind.File) || !e.name.ends_with(".blood") { continue }
+            if !include_tests && e.name.ends_with("_tests.blood") { continue }
+            out.push(path)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Strips `//` line comments and string literals from one line so lexical guards ignore docs/messages.
+priv fn arch_strip_comments_and_strings(line: str) -> str {
+    let out = Vec.with_capacity<u8>(line.len())
+    let n = line.len()
+    let i: u64 = 0
+    let in_str = false
+    while i < n {
+        let b = line.byte(i)
+        if in_str {
+            if b == '\\' {
+                i += 2
+                continue
+            }
+            if b == '"' { in_str = false }
+            out.push(' ')
+            i += 1
+        } else if b == '/' && i + 1 < n && line.byte(i + 1) == '/' {
+            break
+        } else if b == '"' {
+            in_str = true
+            out.push(' ')
+            i += 1
+        } else {
+            out.push(b)
+            i += 1
+        }
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+priv fn arch_is_sealed_mut_method(method: str) -> bool {
+    method == "push"
+        || method == "push_str"
+        || method == "clear"
+        || method == "remove"
+        || method == "pop"
+        || method == "reset"
+        || method == "insert"
+        || method == "sort"
+        || method == "append"
+        || method == "drain"
+        || method == "truncate"
+        || method == "swap"
+        || method.starts_with("set_")
+}
+
+/// True when `code` mutates `prefix.<field>` via direct/nested assignment, indexed write,
+/// `mut app.<owner>.<field>` borrow, direct owner replacement (`app.<owner> =`), or nested
+/// mutating calls (`.reset(`, `.push(`, `.clear(`, `.remove(`, `.pop(`, `.insert(`, `.sort(`, etc.).
+/// Ignores comparisons (`==`, `!=`, `<=`, `>=`) and match arms (`=>`).
+priv fn arch_has_sealed_mutation(code: str, prefix: str, allow_owner_replace: bool = false) -> bool {
+    let n = code.len()
+    let plen = prefix.len()
+    if !allow_owner_replace && plen > 1 && prefix.ends_with(".") {
+        let bare = prefix[0..(plen - 1)]
+        let blen = bare.len()
+        let bi: u64 = 0
+        while bi + blen <= n {
+            let at_start = bi == 0 || !core_is_ident_byte(code.byte(bi - 1))
+            if at_start && std.text.matches_at(code, bi, bare) {
+                let after = bi + blen
+                let after_ok = (after >= n || !core_is_ident_byte(code.byte(after))) && (after >= n || code.byte(after) != '.')
+                if after_ok {
+                    let k = after
+                    while k < n && (code.byte(k) == ' ' || code.byte(k) == '\t') { k += 1 }
+                    if k < n && code.byte(k) == '=' {
+                        let nb = if k + 1 < n { code.byte(k + 1) } else { 0u8 }
+                        if nb != '=' && nb != '>' { return true }
+                    }
+                }
+            }
+            bi += 1
+        }
+    }
+    if n < plen + 2 { return false }
+    let i: u64 = 0
+    while i + plen < n {
+        let at_word_start = i == 0 || !core_is_ident_byte(code.byte(i - 1))
+        if at_word_start && std.text.matches_at(code, i, prefix) {
+            // Check mutable borrow of an internal field (`mut app.<owner>.<field>`).
+            let mb = i
+            while mb > 0 && (code.byte(mb - 1) == ' ' || code.byte(mb - 1) == '\t') { mb -= 1 }
+            if mb >= 3 && std.text.matches_at(code, mb - 3, "mut") && (mb == 3 || !core_is_ident_byte(code.byte(mb - 4))) {
+                return true
+            }
+            let j = i + plen
+            if j < n && core_is_ident_byte(code.byte(j)) {
+                // Walk arbitrary nested field + subscript chains (`a.b[0].c[k].d`), stopping before `(`.
+                let last_dot: u64 = i + plen - 1
+                while j < n {
+                    while j < n && core_is_ident_byte(code.byte(j)) { j += 1 }
+                    while j < n && code.byte(j) == '[' {
+                        let depth: u64 = 1
+                        j += 1
+                        while j < n && depth > 0 {
+                            if code.byte(j) == '[' { depth += 1 } else if code.byte(j) == ']' { depth -= 1 }
+                            j += 1
+                        }
+                    }
+                    if j < n && code.byte(j) == '.' && j + 1 < n && core_is_ident_byte(code.byte(j + 1)) {
+                        last_dot = j
+                        j += 1
+                    } else {
+                        break
+                    }
+                }
+                if j < n && code.byte(j) == '(' {
+                    // Reject mutating method calls on any nested field (e.g. `app.finishing.pauses.reset()`,
+                    // `app.finishing.chunks.spans[0].reset()`).
+                    let method = code[(last_dot + 1)..j]
+                    let has_field_before_method = last_dot > i + plen - 1
+                    if has_field_before_method && arch_is_sealed_mut_method(method) {
+                        return true
+                    }
+                } else {
+                    while j < n && (code.byte(j) == ' ' || code.byte(j) == '\t') { j += 1 }
+                    if j < n {
+                        let b = code.byte(j)
+                        if b == '=' {
+                            let next_b = if j + 1 < n { code.byte(j + 1) } else { 0u8 }
+                            if next_b != '=' && next_b != '>' { return true }
+                        } else if (b == '+' || b == '-' || b == '|' || b == '&') && j + 1 < n && code.byte(j + 1) == '=' {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn arch_in_list(item: str, list: [str]) -> bool {
+    for x in list {
+        if x == item { return true }
+    }
+    false
+}
+
+priv fn arch_is_presentation_file(path: str) -> bool {
+    path.ends_with("/view.blood")
+        || path.ends_with("_view.blood")
+        || path.ends_with("/detail.blood")
+        || path.ends_with("/pages.blood")
+        || path.ends_with("/chrome.blood")
+        || path.ends_with("/anim.blood")
+        || path == "src/hud/compare.blood"
+        || path == "src/shortcuts_view.blood"
+        || path == "src/scope_view.blood"
+}
+
+priv fn arch_calls_fn_prefix(code: str, prefix: str) -> bool {
+    let n = code.len()
+    let plen = prefix.len()
+    if n < plen + 2 { return false }
+    let i: u64 = 0
+    while i + plen < n {
+        let at_start = i == 0 || !core_is_ident_byte(code.byte(i - 1))
+        if at_start && std.text.matches_at(code, i, prefix) {
+            let j = i + plen
+            while j < n && core_is_ident_byte(code.byte(j)) { j += 1 }
+            if j < n && code.byte(j) == '(' { return true }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn arch_view_forbidden_call(code: str) -> Option<str> {
+    let forbidden: Vec<str> = [
+        "history_open(",
+        "history_record(",
+        "history_remove(",
+        "history_remove_audio(",
+        "history_clear_all",
+        "history_clear_audio",
+        "history_prune",
+        "history_set_",
+        "history_save_",
+        "history_try_exec(",
+        "history_rollback_",
+        "prune_history(",
+        "ppa_save_",
+        "ppa_merge_vocab_",
+        "ppa_upsert_vocab_",
+        "ppa_delete_vocab_",
+        "write_meeting_manifest(",
+        "publish_meeting_transcript_files(",
+        "bsqlite.",
+        "db.exec(",
+        "db.exec_params(",
+        "db.query(",
+        "db.query_params(",
+    ]
+    for f in forbidden {
+        if code.contains(f) { return .Some(f.clone()) }
+    }
+    if arch_calls_fn_prefix(code, "save_") { return .Some("save_*(") }
+    .None
+}
+
+priv fn arch_line_has_in_memory_flag(line: str) -> bool {
+    arch_strip_comments_and_strings(line).contains("in_memory: bool")
+}
+
+priv fn arch_count_mut_live_runtime_in_text(txt: str) -> u64 {
+    let count: u64 = 0
+    for line in txt.lines() {
+        let code = arch_strip_comments_and_strings(line)
+        if code.contains("mut ") && code.contains(": LiveRuntime") {
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn arch_check_struct_budget_in_text(path: str, txt: str, exempt: [str]) -> Vec<str> {
+    let violations: Vec<str> = []
+    let lines = txt.lines()
+    // 1. Scan EVERY line independently (including inside struct bodies!) for `in_memory: bool`.
+    for li in 0..lines.len() {
+        if arch_line_has_in_memory_flag(lines[li]) {
+            violations.push("${path}:${li + 1} production in_memory: bool")
+        }
+    }
+    // 2. Scan struct field counts against the 35-field budget.
+    let i: u64 = 0
+    while i < lines.len() {
+        let code = arch_strip_comments_and_strings(lines[i]).trim()
+        let is_struct = (code.starts_with("pub struct ") || code.starts_with("priv struct ")) && code.ends_with("{")
+        if is_struct {
+            let after = if code.starts_with("pub struct ") { code[11..code.len()].trim() } else { code[12..code.len()].trim() }
+            let end_name: u64 = 0
+            while end_name < after.len() && core_is_ident_byte(after.byte(end_name)) { end_name += 1 }
+            let sname = after[0..end_name]
+            let j = i + 1
+            let fields: u64 = 0
+            while j < lines.len() && !lines[j].starts_with("}") {
+                let fc = arch_strip_comments_and_strings(lines[j]).trim()
+                if fc.len() > 0 && fc.contains(":") { fields += 1 }
+                j += 1
+            }
+            if fields > 35 && !arch_in_list(sname, exempt) {
+                violations.push("${path}:${i + 1} struct ${sname} has ${fields} fields (> 35)")
+            }
+            i = j
+        }
+        i += 1
+    }
+    violations
+}
+
+test "arch guard 1: all 15 sealed state machines reject direct, nested, indexed, mut-borrow, owner-replace, and collection writes" {
+    // Negative & positive self-tests covering EVERY mutation pattern enforced by Guard 1.
+    assert arch_has_sealed_mutation("app.machine.phase = .Idle", "app.machine.")
+    assert arch_has_sealed_mutation("app.machine = DictationMachine.new(cfg)", "app.machine.")
+    assert !arch_has_sealed_mutation("app.machine = DictationMachine.new(cfg)", "app.machine.", true)
+    assert arch_has_sealed_mutation("foo(mut app.finishing.pauses)", "app.finishing.")
+    assert arch_has_sealed_mutation("app.finishing.chunks.gen = 7", "app.finishing.")
+    assert arch_has_sealed_mutation("app.finishing.chunks.spans[0] = sp", "app.finishing.")
+    assert arch_has_sealed_mutation("app.vocab.rules[0].replace = v", "app.vocab.")
+    assert arch_has_sealed_mutation("app.finishing.chunks.spans[0].reset()", "app.finishing.")
+    assert arch_has_sealed_mutation("app.finishing.pauses.reset()", "app.finishing.")
+    assert arch_has_sealed_mutation("app.finishing.chunks.spans.push(sp)", "app.finishing.")
+    assert arch_has_sealed_mutation("app.paste.queue.clear()", "app.paste.")
+    assert arch_has_sealed_mutation("app.paste.queue.remove(0)", "app.paste.")
+    assert arch_has_sealed_mutation("app.paste.queue.pop()", "app.paste.")
+    assert arch_has_sealed_mutation("app.vocab.rules.insert(0, r)", "app.vocab.")
+    assert arch_has_sealed_mutation("app.vocab.rules.sort()", "app.vocab.")
+    assert arch_has_sealed_mutation("app.models.staging = .Empty", "app.models.")
+    assert arch_has_sealed_mutation("app.media_head.resume_ns += 10", "app.media_head.")
+    assert !arch_has_sealed_mutation("if app.machine.phase == .Idle {", "app.machine.")
+    assert !arch_has_sealed_mutation("app.machine.set_replacements(r)", "app.machine.")
+    assert !arch_has_sealed_mutation("let x = app.paste.has_pending_paste()", "app.paste.")
+    assert !arch_has_sealed_mutation("app.finishing.cancel_all()", "app.finishing.")
+    assert !arch_has_sealed_mutation("app.finishing.reset_pauses()", "app.finishing.")
+
+    provide { std.sys.Host } {
+        let files = arch_collect_src_files(false)?
+        let violations: Vec<str> = []
+        let sealed: Vec<(str, str)> = [
+            ("app.machine.", "src/machine.blood"),
+            ("app.asr_broker.", "src/asr_broker.blood"),
+            ("app.finishing.", "src/live/finishing.blood"),
+            ("app.vocab.", "src/vocab/store.blood"),
+            ("app.models.", "src/model/swap.blood"),
+            ("app.paste.", "src/paste/coordinator.blood"),
+            ("app.archive.", "src/history/audio_archive.blood"),
+            ("app.fixes.", "src/words/fix.blood"),
+            ("app.word_ask.", "src/words/ask.blood"),
+            ("app.media.", "src/media_guard.blood"),
+            ("app.media_gate.", "src/media_guard.blood"),
+            ("app.media_head.", "src/media_head.blood"),
+            ("app.updater.", "src/updater_actions.blood"),
+            ("app.polish.", "src/polish/engine.blood"),
+            ("app.summary.", "src/summary/live.blood"),
+        ]
+        for path in files {
+            let txt = std.sys.Fs.read_text(path)?
+            let lines = txt.lines()
+            for li in 0..lines.len() {
+                let code = arch_strip_comments_and_strings(lines[li])
+                for (prefix, owner) in sealed {
+                    if path == owner { continue }
+                    if prefix == "app.updater." && path == "src/updater_feed.blood" { continue }
+                    if prefix == "app.polish." && path == "src/polish/live.blood" { continue }
+                    let allow_init_replace = path == "src/live/app.blood"
+                    if arch_has_sealed_mutation(code, prefix, allow_init_replace) {
+                        violations.push("${path}:${li + 1} mutates ${prefix}")
+                    }
+                }
+            }
+        }
+        let detail = std.text.join(violations, "; ")
+        assert detail == ""
+    }
+}
+
+test "arch guard 2: mut LiveRuntime is capped per file (zero unapproved files or helper growth)" {
+    // Negative self-test proving a new broad signature is caught.
+    assert arch_count_mut_live_runtime_in_text("priv fn leak(mut app: LiveRuntime) {}\n") == 1
+    assert arch_count_mut_live_runtime_in_text("// priv fn doc(mut app: LiveRuntime) {}\n") == 0
+
+    let budgets: Vec<(str, u64)> = [
+        ("src/hex_history_import.blood", 1),
+        ("src/hex_import.blood", 1),
+        ("src/hex_import_modes.blood", 1),
+        ("src/hud/wayland.blood", 1),
+        ("src/live/actions.blood", 6),
+        ("src/live/chunks.blood", 7),
+        ("src/live/companion.blood", 4),
+        ("src/live/ctl.blood", 5),
+        ("src/live/ctl_cmds.blood", 11),
+        ("src/live/desktop_keys.blood", 4),
+        ("src/live/dispatch.blood", 12),
+        ("src/live/hotkeys.blood", 1),
+        ("src/live/idle.blood", 3),
+        ("src/live/loop.blood", 6),
+        ("src/live/media.blood", 6),
+        ("src/live/settings.blood", 11),
+        ("src/live/stages.blood", 7),
+        ("src/live/status.blood", 4),
+        ("src/meeting/actions.blood", 7),
+        ("src/meeting/ctl.blood", 4),
+        ("src/model/download_actions.blood", 4),
+        ("src/modes/actions.blood", 5),
+        ("src/onboarding/actions.blood", 11),
+        ("src/paste/picker_actions.blood", 4),
+        ("src/polish/live.blood", 18),
+        ("src/summary/live.blood", 7),
+        ("src/ui_polish_actions.blood", 11),
+        ("src/updater_actions.blood", 10),
+        ("src/updater_feed.blood", 1),
+        ("src/vocab/store.blood", 5),
+        ("src/words/ask.blood", 7),
+    ]
+    provide { std.sys.Host } {
+        let files = arch_collect_src_files(false)?
+        let violations: Vec<str> = []
+        for path in files {
+            let txt = std.sys.Fs.read_text(path)?
+            let cnt = arch_count_mut_live_runtime_in_text(txt)
+            if cnt == 0 { continue }
+            let limit: Option<u64> = .None
+            for (bp, max_c) in budgets {
+                if bp == path {
+                    limit = .Some(max_c)
+                    break
+                }
+            }
+            match limit {
+                .None => violations.push("${path} unapproved (${cnt} mut LiveRuntime)")
+                .Some(max_c) => if cnt > max_c { violations.push("${path} grew to ${cnt} (> ${max_c})") }
+            }
+        }
+        let detail = std.text.join(violations, "; ")
+        assert detail == ""
+    }
+}
+
+test "arch guard 3: auto-discovered presentation views never call SQLite or persistence writers" {
+    // Negative self-tests proving high-level and raw SQLite calls (including queries) are rejected.
+    assert arch_view_forbidden_call("let _ = db.exec(\"DELETE FROM transcripts\")") is .Some
+    assert arch_view_forbidden_call("let _ = db.query(\"SELECT * FROM settings\")") is .Some
+    assert arch_view_forbidden_call("let _ = db.query_params(\"SELECT 1\", [])") is .Some
+    assert arch_view_forbidden_call("let r = bsqlite.Database.open(p)") is .Some
+    assert arch_view_forbidden_call("save_meeting_settings(mut db, s)") is .Some
+    assert arch_view_forbidden_call("save_progress(mut db, s)") is .Some
+    assert arch_view_forbidden_call("history_try_exec(mut db, \"DELETE\")") is .Some
+    assert arch_view_forbidden_call("history_clear_all_audio(mut db, d)") is .Some
+    assert arch_view_forbidden_call("if a.save_audio.step(1.0) {}") is .None
+    assert arch_view_forbidden_call("draw_row(mut fb, mut tb)") is .None
+
+    let required_views: Vec<str> = [
+        "src/companion/view.blood",
+        "src/settings/view.blood",
+        "src/settings/extra_view.blood",
+        "src/history/view.blood",
+        "src/meeting/view.blood",
+        "src/vocab/view.blood",
+        "src/vocab/v2_view.blood",
+        "src/paste/picker_view.blood",
+        "src/modes/view.blood",
+        "src/onboarding/view.blood",
+        "src/hud/compare.blood",
+        "src/shortcuts_view.blood",
+        "src/scope_view.blood",
+    ]
+    provide { std.sys.Host } {
+        for req_v in required_views {
+            assert std.sys.Fs.exists(req_v) ?? false
+            assert arch_is_presentation_file(req_v)
+        }
+        let files = arch_collect_src_files(false)?
+        let checked_views: u64 = 0
+        let violations: Vec<str> = []
+        for path in files {
+            if !arch_is_presentation_file(path) { continue }
+            checked_views += 1
+            let txt = std.sys.Fs.read_text(path)?
+            let lines = txt.lines()
+            for li in 0..lines.len() {
+                let code = arch_strip_comments_and_strings(lines[li])
+                if arch_view_forbidden_call(code) is .Some(fn_call) {
+                    violations.push("${path}:${li + 1} calls ${fn_call}")
+                }
+            }
+        }
+        // Must cover companion, settings, meetings, history, vocab, onboarding, summary, picker, modes, shortcuts, scope, hud.
+        assert checked_views >= 20
+        let detail = std.text.join(violations, "; ")
+        assert detail == ""
+    }
+}
+
+test "arch guard 4 & 5: runtime struct field budget (<= 35) and zero production in_memory flags" {
+    // Negative self-test proving an `in_memory: bool` INSIDE a struct body is caught!
+    let bad_src = "pub struct BadAdapter {\n    priv x: u64 = 0\n    priv in_memory: bool = false\n}\n"
+    let bad_v = arch_check_struct_budget_in_text("src/fake.blood", bad_src, [])
+    assert bad_v.len() == 1 && bad_v[0].contains("production in_memory: bool")
+
+    // Pure design-token tables, CLI arg bag, immutable UI snapshots, and animation spring banks.
+    let exempt: Vec<str> = [
+        "Palette",
+        "OnbColors",
+        "CliOptions",
+        "SettingsSnap",
+        "MeetingCapsuleState",
+        "CompanionAnim",
+        "DotScope",
+    ]
+    provide { std.sys.Host } {
+        let files = arch_collect_src_files(false)?
+        let violations: Vec<str> = []
+        for path in files {
+            let txt = std.sys.Fs.read_text(path)?
+            for v in arch_check_struct_budget_in_text(path, txt, exempt.view_of()) {
+                violations.push(v.clone())
+            }
+        }
+        let detail = std.text.join(violations, "; ")
+        assert detail == ""
+    }
+}
+
+test "arch guard 6: host wire-tag enums round-trip known codes and reject unknown tags" {
+    // HostAsrKind (explicit round-trip + Unknown fallback)
+    for k in [HostAsrKind.StreamPartial, .StreamFinal, .OfflineFinal, .StreamError, .OfflineError, .ModelReady, .ModelError] {
+        assert HostAsrKind.from_wire(k.wire_code()) == k
+    }
+    assert HostAsrKind.from_wire(9999) == .Unknown { raw: 9999 }
+
+    // CapsuleKind (round-trip + None on unknown)
+    for k in [CapsuleKind.Hidden, .Recording, .Offer, .CallEnded, .Reminder, .Saved, .NoSound] {
+        assert CapsuleKind.from_wire_code(k.wire_code()) == .Some(k)
+    }
+    assert CapsuleKind.from_wire_code(42) is .None
+
+    // MeetingCapsuleAction (known tags + None on unknown)
+    assert decode_meeting_capsule_tag(0) is .None
+    assert decode_meeting_capsule_tag(MCAP_TAG_RECORD) is .Record
+    assert decode_meeting_capsule_tag(MCAP_TAG_STOP) is .Stop
+    assert decode_meeting_capsule_tag(MCAP_TAG_DISMISS) is .Dismiss
+    assert decode_meeting_capsule_tag(9999) is .None
+
+    // PickerAction (known tags + Unknown on invalid wire code)
+    assert decode_picker_action(0) == .None
+    assert decode_picker_action(1) == .Paste
+    assert decode_picker_action(2) == .Copy
+    assert decode_picker_action(4) == .Dismiss
+    assert decode_picker_action(5) == .PasteRaw
+    assert decode_picker_action(6) == .CopyRaw
+    assert decode_picker_action(3) == .Unknown { raw: 3 }
+    assert decode_picker_action(999) == .Unknown { raw: 999 }
+
+    // DownloadPhase & DownloadOutcome wire decoders + unknown tag rejection
+    assert decode_download_active_phase(DL_STATE_WAITING_LOCK) == .Some(.WaitingLock)
+    assert decode_download_active_phase(DL_STATE_DOWNLOADING) == .Some(.Downloading)
+    assert decode_download_active_phase(DL_STATE_VERIFYING) == .Some(.Verifying)
+    assert decode_download_active_phase(DL_STATE_INSTALLING) == .Some(.Installing)
+    assert decode_download_active_phase(DL_STATE_IDLE) is .None
+    assert decode_download_active_phase(999) is .None
+    assert decode_download_outcome(DL_STATE_DONE) == .Some(.Done)
+    assert decode_download_outcome(DL_STATE_CANCELLED) == .Some(.Cancelled)
+    assert decode_download_outcome(DL_STATE_FAILED) == .Some(.Failed)
+    assert decode_download_outcome(DL_STATE_IDLE) is .None
+    assert decode_download_outcome(999) is .None
+}
+
+test "arch guard 7: settings registry applies EVERY boolean (core + meetings) to LIVE runtime state and rejects unknown keys" {
+    let specs = all_bool_setting_specs()
+    assert specs.len() == 23
+    for spec in specs {
+        assert lookup_bool_setting_key(spec.key) == .Some(spec.id)
+        assert bool_setting_key_str(spec.id) == spec.key
+        assert validate_setting_kv(spec.key, "true") == .Ok("1")
+        assert validate_setting_kv(spec.key, "false") == .Ok("0")
+        assert validate_setting_kv(spec.key, "not_a_bool") is .Err
+    }
+
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-set-reg-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let reload = false
+
+        // Round-trip ALL 23 boolean settings (both core AND meetings) in BOTH directions against LIVE runtime state.
+        for spec in specs {
+            let init_val = get_registered_bool(app.settings, app.meetings.settings, spec.id)
+            assert ctl_get_setting(app, spec.key, mut db) == "${bool_setting_val(init_val)}\n"
+            for target_val in [!init_val, init_val] {
+                let want = bool_setting_val(target_val)
+                assert ctl_set_setting(mut app, spec.key, want, false, 0, mut db, mut reload) == "ok ${spec.key}=${want}\n"
+                // Verify LIVE runtime field changed (not merely DB round-trip!).
+                assert get_registered_bool(app.settings, app.meetings.settings, spec.id) == target_val
+                assert ctl_get_setting(app, spec.key, mut db) == "${want}\n"
+                if spec.is_meeting {
+                    // Verify one-way UI projection matches runtime authority.
+                    assert get_registered_bool(app.settings, app.history.meetings.settings, spec.id) == target_val
+                }
+            }
+        }
+
+        // Unknown setting keys MUST return an error (never silently reply ok).
+        assert ctl_set_setting(mut app, "nonexistent_setting_key", "1", false, 0, mut db, mut reload).starts_with("err ")
+
+        // Typed non-boolean settings validate & reject bogus inputs.
+        let typed_samples: Vec<(str, str, str)> = [
+            ("sfx_preset", "felt", "bogus_sfx"),
+            ("while_dictating_media", "duck", "bogus_media"),
+            ("compute_device", "cpu", "bogus_dev"),
+            ("history_retention", "7d", "bogus_ret"),
+            ("scope_style", ScopeStyle.HexPearl.slug(), "bogus_scope"),
+            ("hud_motion", HudMotionPreset.GlassSonar.slug(), "bogus_motion"),
+            ("hud_height", "28", "99"),
+            ("live_words_max_width", "420", "111"),
+            ("appearance", "light", "sepia"),
+            ("model_lang", "en", ""),
+            ("meetings_policy", "ask", "bogus_pol"),
+            ("meetings_retention", "30d", "bogus_mret"),
+            ("paste_mode", "copy", "bogus_pm"),
+        ]
+        for (k, good, bad) in typed_samples {
+            assert validate_setting_kv(k, good) is .Ok
+            assert validate_setting_kv(k, bad) is .Err
+        }
+    }
+}
+
+priv fn arch_is_ident_token(tok: str) -> bool {
+    if tok.len() == 0 { return false }
+    for i in 0..tok.len() {
+        if !core_is_ident_byte(tok.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn arch_is_multiword_pascal(tok: str) -> bool {
+    if tok.len() < 4 || !arch_is_ident_token(tok) || tok == "SQLite" { return false }
+    let b0 = tok.byte(0)
+    if b0 < 'A' || b0 > 'Z' { return false }
+    let uppers: u64 = 0
+    let lowers: u64 = 0
+    for i in 0..tok.len() {
+        let b = tok.byte(i)
+        if b == '_' { return false }
+        if b >= 'A' && b <= 'Z' { uppers += 1 }
+        if b >= 'a' && b <= 'z' { lowers += 1 }
+    }
+    uppers >= 2 && lowers >= 2
+}
+
+priv fn arch_is_snake_ident(tok: str) -> bool {
+    if tok.len() < 4 || !arch_is_ident_token(tok) || !tok.contains("_") { return false }
+    let b0 = tok.byte(0)
+    b0 >= 'a' && b0 <= 'z'
+}
+
+priv fn arch_type_has_member(src_texts: [str], ty: str, member: str) -> bool {
+    let method_decl = "fn ${ty}.${member}("
+    for txt in src_texts {
+        if txt.contains(method_decl) { return true }
+        let owns_ty = txt.contains("struct ${ty} {") || txt.contains("enum ${ty} {") || txt.contains("service ${ty} {")
+        if owns_ty && txt.contains(member) { return true }
+    }
+    false
+}
+
+priv fn arch_verify_doc_tokens(doc: str, src_texts: [str], all_src: str) -> (u64, u64, Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let missing_paths: Vec<str> = []
+    let bad_syms: Vec<str> = []
+    let checked_paths: u64 = 0
+    let checked_syms: u64 = 0
+    let n = doc.len()
+    let i: u64 = 0
+    while i < n {
+        if doc.byte(i) == '`' {
+            let j = i + 1
+            while j < n && doc.byte(j) != '`' && doc.byte(j) != '\n' { j += 1 }
+            if j < n && doc.byte(j) == '`' {
+                let raw_tok = doc[(i + 1)..j]
+                let no_dot = if raw_tok.starts_with("./") { raw_tok[2..raw_tok.len()] } else { raw_tok }
+                let is_repo_path = no_dot.starts_with("src/") || no_dot.starts_with("libs/") || no_dot.starts_with("cmd/") || no_dot.starts_with("scripts/") || no_dot.starts_with("docs/")
+                if is_repo_path && !no_dot.contains("*") && !no_dot.contains("<") && !no_dot.contains(" ") {
+                    checked_paths += 1
+                    let clean = if no_dot.ends_with("/") { no_dot[0..(no_dot.len() - 1)] } else { no_dot }
+                    if !(std.sys.Fs.exists(clean) ?? false) {
+                        missing_paths.push(raw_tok.clone())
+                    }
+                } else if !raw_tok.contains(" ") && !raw_tok.contains("/") && !raw_tok.contains("*") && !raw_tok.contains("<") && !raw_tok.contains("[") && !raw_tok.contains("=") {
+                    let tok = if raw_tok.ends_with("()") { raw_tok[0..(raw_tok.len() - 2)].clone() } else { raw_tok.clone() }
+                    if !tok.starts_with(".") && !tok.starts_with("std.") && !tok.starts_with("ui.") && !tok.starts_with("hex_host.") && !tok.starts_with("hex_net.") && !tok.starts_with("bsqlite.") && !tok.starts_with("db.") && !tok.starts_with("app.") {
+                        if tok.contains(".") && tok.len() >= 3 && tok.byte(0) >= 'A' && tok.byte(0) <= 'Z' {
+                            let parts = tok.split(".")
+                            if parts.len() >= 2 && arch_is_ident_token(parts[0]) && arch_is_ident_token(parts[1]) {
+                                checked_syms += 1
+                                let ok = arch_type_has_member(src_texts, parts[0], parts[1])
+                                if ok && parts.len() >= 3 {
+                                    for k in 2..parts.len() {
+                                        if !arch_is_ident_token(parts[k]) || !all_src.contains(parts[k]) { ok = false }
+                                    }
+                                }
+                                if !ok { bad_syms.push(raw_tok.clone()) }
+                            }
+                        } else if arch_is_multiword_pascal(tok) {
+                            checked_syms += 1
+                            let found = all_src.contains("struct ${tok}") || all_src.contains("enum ${tok}") || all_src.contains("service ${tok}") || all_src.contains("    ${tok}")
+                            if !found { bad_syms.push(raw_tok.clone()) }
+                        } else if arch_is_snake_ident(tok) {
+                            checked_syms += 1
+                            let found = all_src.contains("fn ${tok}(") || all_src.contains(".${tok}(") || all_src.contains(" ${tok}(") || all_src.contains("${tok}:")
+                            if !found { bad_syms.push(raw_tok.clone()) }
+                        }
+                    }
+                }
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    (checked_paths, checked_syms, missing_paths, bad_syms)
+}
+
+test "arch guard 8: docs/ARCHITECTURE.md paths, owner-scoped members, and bare symbols stay in sync with the repo" {
+    provide { std.sys.Host } {
+        let doc = std.sys.Fs.read_text("docs/ARCHITECTURE.md")?
+        let src_files = arch_collect_src_files(false)?
+        let src_texts: Vec<str> = []
+        let all_src = ""
+        for sp in src_files {
+            let txt = std.sys.Fs.read_text(sp)?
+            all_src.push(txt)
+            all_src.push("\n")
+            src_texts.push(txt)
+        }
+        let host_hdr = std.sys.Fs.read_text("libs/hex_host/mac/hex_host.h")?
+        all_src.push(host_hdr)
+        all_src.push("\n")
+        src_texts.push(host_hdr)
+        let host_linux = std.sys.Fs.read_text("libs/hex_host/linux_runtime.blood")?
+        all_src.push(host_linux)
+        all_src.push("\n")
+        src_texts.push(host_linux)
+        let host_linux_util = std.sys.Fs.read_text("libs/hex_host/linux_util.blood")?
+        all_src.push(host_linux_util)
+        all_src.push("\n")
+        src_texts.push(host_linux_util)
+
+        // Negative self-tests proving Guard 8 catches bad `./` paths, mismatched Type.member pairs, and bogus symbols!
+        let (_, _, neg_p, neg_s) = arch_verify_doc_tokens(
+            "`./scripts/does-not-exist.sh` `AppActivity.reset_pauses()` `GhostRuntimeState` `missing_helper_fn`",
+            src_texts.view_of(),
+            all_src,
+        )
+        assert neg_p.len() == 1 && neg_s.len() == 3
+
+        let (checked_paths, checked_syms, missing_paths, bad_syms) = arch_verify_doc_tokens(doc, src_texts.view_of(), all_src)
+        assert checked_paths >= 30
+        assert checked_syms >= 80
+        let p_detail = std.text.join(missing_paths, ", ")
+        assert p_detail == ""
+        let r_detail = std.text.join(bad_syms, ", ")
+        assert r_detail == ""
+
+        // Verify key documented types, enum variants, and methods exist in their ACTUAL owning files.
+        let owned_symbols: Vec<(str, str)> = [
+            ("src/machine.blood", "struct DictationMachine"),
+            ("src/machine.blood", "enum TakeDestination"),
+            ("src/machine.blood", "Dictation { target: PasteTargetAuth }"),
+            ("src/machine.blood", "Practice { guide_id: u64 }"),
+            ("src/machine_queries.blood", "enum PasteTargetAuth"),
+            ("src/machine_queries.blood", "Verified { app_bundle: str, pid: i64 = 0 }"),
+            ("src/asr_broker.blood", "struct AsrBroker"),
+            ("src/live/activity.blood", "struct AppActivity"),
+            ("src/live/activity.blood", "fn AppActivity.blocks_quit"),
+            ("src/live/activity.blood", "fn AppActivity.can_start_meeting"),
+            ("src/live/finishing.blood", "struct FinishingPipeline"),
+            ("src/vocab/store.blood", "struct VocabularyStore"),
+            ("src/paste/coordinator.blood", "struct PasteCoordinator"),
+            ("src/paste/picker_actions.blood", "enum PickerAction"),
+            ("src/history/audio_archive.blood", "struct AudioArchiveCoordinator"),
+            ("src/words/fix.blood", "struct FixWatch"),
+            ("src/words/ask.blood", "struct WordAsk"),
+            ("src/model/swap.blood", "struct WarmModelPool"),
+            ("src/model/swap.blood", "enum StagingSlot"),
+            ("src/model/swap.blood", "enum DraftSlot"),
+            ("src/media_guard.blood", "struct MediaGuard"),
+            ("src/media_guard.blood", "struct MediaEngageGate"),
+            ("src/media_head.blood", "struct MediaHead"),
+            ("src/helper_proc.blood", "struct LineByteFramer"),
+            ("src/polish/engine.blood", "struct PolishRuntime"),
+            ("src/summary/live.blood", "struct SummaryRuntime"),
+            ("src/updater_actions.blood", "struct UpdaterRuntime"),
+            ("src/meeting/runtime.blood", "struct LiveMeetingRuntime"),
+            ("src/meeting/detect.blood", "Publishing { id: str, error: Option<str> }"),
+            ("src/meeting/live_helpers.blood", "enum CallEndedState"),
+            ("src/meeting/live_helpers.blood", "enum CapsuleKind"),
+            ("src/live/wake.blood", "struct WakePlan"),
+            ("src/live/stages.blood", "fn stage_sync_hotkey_tap"),
+        ]
+        let missing_syms: Vec<str> = []
+        for (owner_path, sym) in owned_symbols {
+            let src_txt = std.sys.Fs.read_text(owner_path)?
+            if !src_txt.contains(sym) {
+                missing_syms.push("${owner_path} missing `${sym}`")
+            }
+        }
+        let s_detail = std.text.join(missing_syms, "; ")
+        assert s_detail == ""
+        // Ensure stale variant name `TakeDestination.External` never creeps back into docs.
+        assert !doc.contains("TakeDestination.External")
+    }
+}

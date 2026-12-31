@@ -311,9 +311,14 @@ static void test_bounds_and_guards(void) {
 
     // SendInput guards (never reach SendInput).
     atomic_store(&g_stub_elevated, true);
-    CHECK(hex_mac_win_send_paste(0u) == 0u);
-    CHECK(hex_mac_win_send_paste(1u) == 0u);
+    CHECK(hex_mac_win_send_paste_hwnd(0u, 0) == 0u);
+    CHECK(hex_mac_win_send_paste_hwnd(1u, 0) == 0u);
     atomic_store(&g_stub_elevated, false);
+    // Mismatched expected HWND returns 2 (TargetChanged) without reaching SendInput.
+    HWND hidden = CreateWindowExW(0, L"STATIC", L"Hidden", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    CHECK(hidden != NULL && GetForegroundWindow() != hidden);
+    CHECK(hex_mac_win_send_paste_hwnd(0u, (int64_t)(intptr_t)hidden) == 2u);
+    DestroyWindow(hidden);
 }
 
 static bool raw_open_cb(void) {
