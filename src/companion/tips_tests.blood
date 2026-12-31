@@ -1,0 +1,213 @@
+/// Names of icon buttons: when they show, that each one says what a click there does, and where
+/// they are drawn.
+namespace hex
+
+priv fn tip_test_library(w_pt: f32) -> HistoryUiState {
+    let st = HistoryUiState.new()
+    st.tab = .Meetings
+    st.meetings.settings.enabled = true
+    st.meetings.set_items(sample_meetings_library(1_765_735_200_000))
+    st.width = w_pt
+    st
+}
+
+/// The pointer comes to rest in the middle of `r`.
+priv fn tip_test_rest(mut st: HistoryUiState, r: ui.Rect, now_ns: u64) {
+    track_pointer(mut st, ((r.x + r.w * 0.5) * 16.0).to_i32(), ((r.y + r.h * 0.5) * 16.0).to_i32(), false)
+    st.step_tip(now_ns)
+    st.dirty = false
+}
+
+priv fn tip_test_name(st: HistoryUiState) -> str {
+    match st.tip.shown() {
+        .Some(t) => t.label.clone()
+        .None => ""
+    }
+}
+
+priv fn tip_test_click(mut st: HistoryUiState, r: ui.Rect) -> HistoryUiAction {
+    meetings_click(mut st, SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift()), r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+test "a button's name waits for the pointer to rest, then the next button's follows at once" {
+    let st = tip_test_library(1100.0)
+    let t0: u64 = 1_000 * NS_PER_MS
+    assert st.tip.next_deadline_ns() is .None
+
+    tip_test_rest(mut st, meeting_tool_rect(st, .Copy), t0)
+    assert st.tip.shown() is .None && st.tip.next_deadline_ns() == .Some(t0 + TIP_DELAY_NS)
+    st.step_tip(t0 + TIP_DELAY_NS - 1)
+    assert st.tip.shown() is .None && !st.dirty
+    st.step_tip(t0 + TIP_DELAY_NS)
+    assert tip_test_name(st) == "Copy transcript as Markdown" && st.dirty
+    assert st.tip.next_deadline_ns() is .None
+
+    // Straight on to the next one.
+    let t1 = t0 + 2 * TIP_DELAY_NS
+    tip_test_rest(mut st, meeting_tool_rect(st, .Prompt), t1)
+    assert tip_test_name(st) == "Copy prompt for an AI agent"
+
+    // Off the buttons and soon back shows it at once. Later, it waits again.
+    let title = ui.Rect.new(meeting_detail_doc_x(st), meeting_detail_doc_top(st), 4.0, 4.0)
+    tip_test_rest(mut st, title, t1)
+    assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
+    tip_test_rest(mut st, meeting_tool_rect(st, .Rename), t1 + TIP_WARM_NS - 1)
+    assert tip_test_name(st) == "Rename"
+    tip_test_rest(mut st, title, t1 + TIP_WARM_NS)
+    let t2 = t1 + 4 * TIP_WARM_NS
+    tip_test_rest(mut st, meeting_tool_rect(st, .Rename), t2)
+    assert st.tip.shown() is .None && st.tip.next_deadline_ns() == .Some(t2 + TIP_DELAY_NS)
+}
+
+test "a press hides the name until the pointer leaves, however quick the click" {
+    let st = tip_test_library(1100.0)
+    let r = meeting_tool_rect(st, .Copy)
+    let t0: u64 = 1_000 * NS_PER_MS
+    tip_test_rest(mut st, r, t0)
+    st.step_tip(t0 + TIP_DELAY_NS)
+    assert st.tip.shown() is .Some
+
+    // Down and up again before the window looks.
+    let x = ((r.x + 6.0) * 16.0).to_i32()
+    let y = ((r.y + 6.0) * 16.0).to_i32()
+    track_pointer(mut st, x, y, true)
+    track_pointer(mut st, x, y, false)
+    let t1 = t0 + 2 * TIP_DELAY_NS
+    st.step_tip(t1)
+    assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
+    tip_test_rest(mut st, r, t1 + 9 * TIP_DELAY_NS)
+    assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
+
+    track_pointer(mut st, -1i32, -1i32, false)
+    st.step_tip(t1 + 10 * TIP_DELAY_NS)
+    tip_test_rest(mut st, r, t1 + 11 * TIP_DELAY_NS)
+    st.step_tip(t1 + 12 * TIP_DELAY_NS)
+    assert st.tip.shown() is .Some
+}
+
+test "a name goes away when the window or the page is covered" {
+    let t0: u64 = 1_000 * NS_PER_MS
+    for how in 0..6u64 {
+        let st = tip_test_library(1100.0)
+        tip_test_rest(mut st, meeting_tool_rect(st, .Rename), t0)
+        st.step_tip(t0 + TIP_DELAY_NS)
+        assert st.tip.shown() is .Some
+        match how {
+            0 => { st.env.window_active = false }
+            1 => { st.find.open = true }
+            2 => { st.shortcuts.open = true }
+            3 => { st.pointer.pointer_inside = false }
+            4 => { let _ = set_tab(mut st, .General) }
+            _ => apply_pure_meeting_ui_state(mut st, .BeginRename)
+        }
+        st.dirty = true
+        st.step_tip(t0 + 2 * TIP_DELAY_NS)
+        assert st.tip.shown() is .None && st.tip.next_deadline_ns() is .None
+    }
+}
+
+test "every icon button on the Meetings page is named for what a click there does" {
+    for w_pt in [1100.0f32, 640.0] {
+        let st = tip_test_library(w_pt)
+        if !meeting_is_split(w_pt) { apply_pure_meeting_ui_state(mut st, .SelectMeeting { index: 0, open_detail: true }) }
+        let reveal = if std.os.macos() { "Show in Finder" } else if std.os.windows() { "Show in File Explorer" } else { "Open folder" }
+        let bin = if std.os.windows() { "Move to Recycle Bin" } else { "Move to Trash" }
+        let want: Vec<(MeetingTool, str, MeetingUiAction)> = [
+            (.Copy, "Copy transcript as Markdown", .CopyMarkdown { index: 0 }),
+            (.Prompt, "Copy prompt for an AI agent", .CopyAgentPrompt { index: 0 }),
+            (.Rename, "Rename", .BeginRename),
+            (.Reveal, reveal, .RevealInFinder { index: 0 }),
+            (.Trash, bin, .AskTrash { index: 0 }),
+        ]
+        assert want.len() == MEETING_TOOLS.len()
+        for (tool, name, act) in want {
+            let r = meeting_tool_rect(st, tool)
+            assert meeting_tip_at(st, r.x + 11.0, r.y + 11.0) == .Some(Tip { button: r, label: name.clone() })
+            assert tip_test_click(mut st, r) == HistoryUiAction.Meeting { act: act.clone() }
+        }
+
+        // The trash beside a part of the transcript deletes only that part.
+        let m = st.meetings.items[0]
+        let top = meeting_detail_turns_start_y(st, m, meeting_detail_doc_w(st), meeting_detail_doc_top(st))
+        let line = meeting_detail_turn_trash_rect(ui.Rect.new(meeting_detail_doc_x(st), top, meeting_detail_doc_w(st), 40.0))
+        assert meeting_tip_at(st, line.x + 12.0, line.y + 11.0) == .Some(Tip { button: line, label: "Delete these lines" })
+        assert tip_test_click(mut st, line) is .Meeting { act: .DeleteTurnLine { .. } }
+
+        // Asking before deleting takes the buttons' place, and their names go with them.
+        apply_pure_meeting_ui_state(mut st, .AskTrash { index: 0 })
+        for t in MEETING_TOOLS {
+            let r = meeting_tool_rect(st, t)
+            assert meeting_tip_at(st, r.x + 11.0, r.y + 11.0) is .None
+        }
+    }
+}
+
+test "the arrow beside a finished summary has a name, and an unwritten one has no arrow" {
+    let st = tip_test_library(1100.0)
+    apply_summary_demo(mut st, .Done, 1_765_735_200_000)
+    let m = st.meetings.items[0]
+    let w = meeting_detail_doc_w(st)
+    let top = meeting_detail_turns_start_y(st, m, w, meeting_detail_doc_top(st)) - 24.0 - summary_height(st, m, w)
+    let r = summary_again_rect(meeting_detail_doc_x(st), top, w)
+    assert meeting_tip_at(st, r.x + r.w * 0.5, r.y + r.h * 0.5) == .Some(Tip { button: r, label: "Write the summary again" })
+    assert tip_test_click(mut st, r) is .Meeting { act: .Summary { act: .Write { .. } } }
+
+    let bare = tip_test_library(1100.0)
+    apply_summary_demo(mut bare, .Ready, 1_765_735_200_000)
+    assert meeting_tip_at(bare, r.x + r.w * 0.5, r.y + r.h * 0.5) is .None
+}
+
+test "a running meeting has no Trash, and its buttons close up" {
+    let st = tip_test_library(1100.0)
+    let trash = meeting_tool_rect(st, .Trash)
+    st.meetings.items[0].in_progress = true
+    assert meeting_tool_rect(st, .Reveal) == trash
+    assert meeting_tool_at(st, trash.x + 11.0, trash.y + 11.0) == .Some(.Reveal)
+}
+
+test "in a narrow window the list's buttons have names, and Trash asks before deleting" {
+    let st = tip_test_library(640.0)
+    let row = meeting_list_row_rect(st, 1)
+    for (k, name) in [(0u64, "Open"), (1u64, MeetingTool.Copy.label()), (2u64, MeetingTool.Reveal.label()), (3u64, MeetingTool.Trash.label())] {
+        let r = meeting_row_action_rect(row, k)
+        assert meeting_tip_at(st, r.x + 12.0, r.y + 11.0) == .Some(Tip { button: r, label: name.clone() })
+    }
+    assert meeting_tip_at(st, row.x + 40.0, row.y + 12.0) is .None
+
+    assert tip_test_click(mut st, meeting_row_action_rect(row, 3)) == HistoryUiAction.Meeting { act: .AskTrash { index: 1 } }
+    apply_pure_meeting_ui_state(mut st, .AskTrash { index: 1 })
+    assert meeting_pushed_detail(st) && st.meetings.trash_confirm && st.meetings.selected_idx == 1
+    assert tip_test_click(mut st, meeting_trash_confirm_rect(st, 1)) == HistoryUiAction.Meeting { act: .TrashMeeting { index: 1 } }
+}
+
+test "a name is drawn over the page, inside the window and clear of its button" {
+    for w_pt in [1100.0f32, 880.0, 640.0] {
+        let st = tip_test_library(w_pt)
+        if !meeting_is_split(w_pt) { apply_pure_meeting_ui_state(mut st, .SelectMeeting { index: 0, open_detail: true }) }
+        for t in MEETING_TOOLS {
+            let b = meeting_tool_rect(st, t)
+            let r = tip_rect(Tip { button: b, label: t.label() }, st.width, st.height)
+            assert r.x >= TIP_EDGE && r.x + r.w <= st.width - TIP_EDGE + 0.01
+            assert r.y + r.h <= b.y
+            // The header's own button stays whole.
+            let rec = meeting_header_record_rect(st, 0)
+            assert rect_intersect(r, rec).h == 0.0
+        }
+    }
+    // No room above, so it goes below.
+    let high = ui.Rect.new(100.0, 12.0, 22.0, 22.0)
+    assert tip_rect(Tip { button: high, label: "Rename" }, 640.0, 480.0).y >= high.y + high.h
+
+    let st = tip_test_library(1100.0)
+    let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.cmd_shift())
+    let t0: u64 = 1_000 * NS_PER_MS
+    tip_test_rest(mut st, meeting_tool_rect(st, .Rename), t0)
+    let fb = ui.engine.FrameBuffers.new()
+    let tb: Vec<u8> = []
+    build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
+    let before = fb.runs.len()
+    st.step_tip(t0 + TIP_DELAY_NS)
+    build_companion_frame(mut fb, mut tb, st, snap, seed_demo_scope(.Listening, true), "parakeet.gguf", 1_765_735_200_000)
+    assert fb.runs.len() == before + 1
+    assert (fb.runs[fb.runs.len() - 1].align & 0x80u8) != 0u8
+}

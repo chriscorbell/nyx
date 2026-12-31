@@ -108,8 +108,11 @@ priv fn meeting_detail_body_clip(st: HistoryUiState) -> ui.Rect {
 @budget(max_heap_allocs: 0)
 priv fn meeting_detail_can_trash(st: HistoryUiState) -> bool {
     let .Some(idx) = meeting_ui_active_index(st.meetings) else { return false }
-    !st.meetings.items[idx].in_progress && !st.meetings.items[idx].manifest.status.is_active()
+    meeting_can_trash(st.meetings.items[idx])
 }
+
+@budget(max_heap_allocs: 0)
+priv fn meeting_can_trash(m: LoadedMeeting) -> bool { !m.in_progress && !m.manifest.status.is_active() }
 
 /// Icon button slot `slot` packed right-to-left (0 = rightmost).
 @budget(max_heap_allocs: 0)
@@ -125,33 +128,10 @@ priv fn meeting_detail_icon_rect(st: HistoryUiState, slot: u64) -> ui.Rect {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_detail_action_slot(st: HistoryUiState, base: u64) -> u64 {
-    if meeting_detail_can_trash(st) { base + 1 } else { base }
-}
-
-@budget(max_heap_allocs: 0)
 priv fn meeting_detail_back_rect(st: HistoryUiState) -> ui.Rect {
     let bw = push_button_w("chevron.left", "All")
     let y = MEETING_SEARCH_Y - st.page_scroll + (MEETING_DETAIL_BAR_H - DS_SEG_COMPACT_H) * 0.5
     ui.Rect.new(pane_content_x(st.width), y, bw, DS_SEG_COMPACT_H)
-}
-
-@budget(max_heap_allocs: 0)
-priv fn meeting_rename_trigger_rect(st: HistoryUiState) -> ui.Rect {
-    meeting_detail_icon_rect(st, meeting_detail_action_slot(st, 1))
-}
-
-/// Detail action `k` (0 = Copy Markdown, 1 = Agent Prompt, 2 = Folder).
-@budget(max_heap_allocs: 0)
-priv fn meeting_detail_action_btn(st: HistoryUiState, k: u64) -> ui.Rect {
-    let base = if k == 0 { 3u64 } else if k == 1 { 2u64 } else { 0u64 }
-    meeting_detail_icon_rect(st, meeting_detail_action_slot(st, base))
-}
-
-/// Rightmost detail utility icon for deleting the active finished meeting.
-@budget(max_heap_allocs: 0)
-priv fn meeting_trash_btn_rect(st: HistoryUiState) -> ui.Rect {
-    meeting_detail_icon_rect(st, 0)
 }
 
 priv fn meeting_trash_confirm_label(st: HistoryUiState) -> str {
@@ -316,8 +296,26 @@ priv fn meeting_detail_content_h(st: HistoryUiState) -> f32 {
 
 // --- Click Routing -----------------------------------------------------------------------------
 
-priv fn meeting_find_trash_turn(st: HistoryUiState, idx: u64, x: f32, y: f32, turns: [MeetingTurn]) -> HistoryUiAction {
-    let m = st.meetings.items[idx]
+/// A part of the transcript whose trash button is under the pointer.
+@derive(Copy)
+priv struct TurnTrash {
+    button: ui.Rect
+    source: MeetingSource
+    start_ms: u64
+    end_ms: u64
+}
+
+/// The trash button under `(x, y)`. Only a finished transcript has them.
+priv fn meeting_turn_trash_at(st: HistoryUiState, m: LoadedMeeting, x: f32, y: f32) -> Option<TurnTrash> {
+    if !(m.source is .Final) || m.in_progress || st.meetings.trash_confirm { return .None }
+    if meeting_detail_turns_fresh(st.meetings, m) {
+        return meeting_find_trash_turn(st, m, x, y, st.meetings.detail_turns.view_of())
+    }
+    let turns = coalesce_meeting_turns(m.manifest, m.lines.view_of())
+    meeting_find_trash_turn(st, m, x, y, turns.view_of())
+}
+
+priv fn meeting_find_trash_turn(st: HistoryUiState, m: LoadedMeeting, x: f32, y: f32, turns: [MeetingTurn]) -> Option<TurnTrash> {
     let doc_x = meeting_detail_doc_x(st)
     let doc_w = meeting_detail_doc_w(st)
     let cur_y = meeting_detail_turns_start_y(st, m, doc_w, meeting_detail_doc_top(st))
@@ -327,14 +325,9 @@ priv fn meeting_find_trash_turn(st: HistoryUiState, idx: u64, x: f32, y: f32, tu
         let lines = hist_wrap_lines(turn.text, doc_w, MEETING_TURN_FONT)
         let ln = if lines.len() > 0 { lines.len() } else { 1 }
         let th = MEETING_TURN_HDR_H + ln.to_f32() * MEETING_TURN_LH
-        let row = ui.Rect.new(doc_x, cur_y, doc_w, th)
-        if rect_contains(meeting_detail_turn_trash_rect(row), x, y) {
-            return wrap_m_act(.DeleteTurnLine {
-                index: idx,
-                source: turn.source,
-                start_ms: turn.start_ms,
-                end_ms: turn.end_ms,
-            })
+        let button = meeting_detail_turn_trash_rect(ui.Rect.new(doc_x, cur_y, doc_w, th))
+        if rect_contains(button, x, y) {
+            return .Some(TurnTrash { button, source: turn.source, start_ms: turn.start_ms, end_ms: turn.end_ms })
         }
         cur_y += th + MEETING_TURN_GAP
     }
@@ -350,11 +343,14 @@ priv fn meeting_detail_hit(st: HistoryUiState, x: f32, y: f32, split: bool) -> H
         if rect_contains(meeting_rename_action_rect(st, false), x, y) { return wrap_m_act(.CancelRename) }
     }
     let .Some(idx) = meeting_active_item_index(st) else { return .None }
-    if !st.meetings.renaming && !st.meetings.trash_confirm {
-        if rect_contains(meeting_rename_trigger_rect(st), x, y) { return wrap_m_act(.BeginRename) }
-        if rect_contains(meeting_detail_action_btn(st, 0), x, y) { return wrap_m_act(.CopyMarkdown { index: idx }) }
-        if rect_contains(meeting_detail_action_btn(st, 1), x, y) { return wrap_m_act(.CopyAgentPrompt { index: idx }) }
-        if rect_contains(meeting_detail_action_btn(st, 2), x, y) { return wrap_m_act(.RevealInFinder { index: idx }) }
+    if meeting_tool_at(st, x, y) is .Some(tool) {
+        return match tool {
+            MeetingTool.Copy => wrap_m_act(.CopyMarkdown { index: idx })
+            MeetingTool.Prompt => wrap_m_act(.CopyAgentPrompt { index: idx })
+            MeetingTool.Rename => wrap_m_act(.BeginRename)
+            MeetingTool.Reveal => wrap_m_act(.RevealInFinder { index: idx })
+            MeetingTool.Trash => wrap_m_act(.AskTrash { index: idx })
+        }
     }
     if split && !rect_contains(meeting_detail_body_clip(st), x, y) { return .None }
     let m = st.meetings.items[idx]
@@ -362,14 +358,10 @@ priv fn meeting_detail_hit(st: HistoryUiState, x: f32, y: f32, split: bool) -> H
     let notes_y = meeting_detail_turns_start_y(st, m, doc_w, meeting_detail_doc_top(st)) - 24.0 - summary_height(st, m, doc_w)
     let noted = summary_hit(st, m, meeting_detail_doc_x(st), notes_y, doc_w, x, y)
     if !(noted is .None) { return noted }
-    if (m.source is .Final) && !m.in_progress && !st.meetings.trash_confirm {
-        if meeting_detail_turns_fresh(st.meetings, m) {
-            return meeting_find_trash_turn(st, idx, x, y, st.meetings.detail_turns.view_of())
-        }
-        let turns = coalesce_meeting_turns(m.manifest, m.lines.view_of())
-        return meeting_find_trash_turn(st, idx, x, y, turns.view_of())
+    match meeting_turn_trash_at(st, m, x, y) {
+        .Some(t) => wrap_m_act(.DeleteTurnLine { index: idx, source: t.source, start_ms: t.start_ms, end_ms: t.end_ms })
+        .None => .None
     }
-    .None
 }
 
 /// Routes a click in the detail reader. A pushed (narrow) detail consumes every click; the split
@@ -465,22 +457,15 @@ priv fn draw_meeting_ghost_icon(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>,
     draw_icon_action(mut fb, mut tb, r, clip, symbol, fx, rest, pal)
 }
 
+/// Draws the open meeting's icon buttons and returns where the text beside them has to stop.
 priv fn draw_meeting_detail_actions(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, m: LoadedMeeting, ptr: Pointer, clip: ui.Rect, pal: Palette) -> f32 {
-    let copied_md = st.meetings.is_copied(m.manifest.id, .Markdown)
-    let copied_prompt = st.meetings.is_copied(m.manifest.id, .AgentPrompt)
-    let r_copy = meeting_detail_action_btn(st, 0)
-    let r_agent = meeting_detail_action_btn(st, 1)
-    let r_ren = meeting_rename_trigger_rect(st)
-    let r_dir = meeting_detail_action_btn(st, 2)
-    draw_meeting_ghost_icon(mut fb, mut tb, r_copy, clip, if copied_md { "checkmark" } else { "doc.on.doc" }, ptr.on(r_copy), if copied_md { pal.status_ok } else { pal.label_secondary }, pal)
-    draw_meeting_ghost_icon(mut fb, mut tb, r_agent, clip, if copied_prompt { "checkmark" } else { "terminal" }, ptr.on(r_agent), if copied_prompt { pal.status_ok } else { pal.label_secondary }, pal)
-    draw_meeting_ghost_icon(mut fb, mut tb, r_ren, clip, "pencil", ptr.on(r_ren), pal.label_secondary, pal)
-    draw_meeting_ghost_icon(mut fb, mut tb, r_dir, clip, "folder", ptr.on(r_dir), pal.label_secondary, pal)
-    if meeting_detail_can_trash(st) {
-        let r_tr = meeting_trash_btn_rect(st)
-        draw_meeting_ghost_icon(mut fb, mut tb, r_tr, clip, "trash", ptr.on(r_tr), pal.label_secondary, pal)
+    for t in MEETING_TOOLS {
+        if !meeting_tool_visible(st, t) { continue }
+        let r = meeting_tool_rect(st, t)
+        let copied = st.meetings.is_copied(m.manifest.id, meeting_tool_copies(t))
+        draw_meeting_ghost_icon(mut fb, mut tb, r, clip, if copied { "checkmark" } else { t.symbol() }, ptr.on(r), if copied { pal.status_ok } else { pal.label_secondary }, pal)
     }
-    r_copy.x - 10.0
+    meeting_tool_rect(st, .Copy).x - 10.0
 }
 
 priv fn draw_meeting_trash_confirm(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, ptr: Pointer, clip: ui.Rect, pal: Palette) {

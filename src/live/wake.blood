@@ -40,7 +40,7 @@ priv fn WakeCollector.at(mut c: WakeCollector, deadline_ns: Option<u64>) {
     c.wait_ms = clamp_wait_deadline_ms(c.wait_ms, c.now_ns, .Some(dl))
 }
 
-/// Computes the exact event-loop poll timeout across all 16 registered timer/cadence sources.
+/// Computes the exact event-loop poll timeout across all 17 registered timer/cadence sources.
 /// Pure function (`needs {}`): unit-testable across every registered source without OS windows or clocks.
 priv fn collect_live_wake_plan(
     app: LiveRuntime,
@@ -162,6 +162,8 @@ priv fn collect_live_wake_plan(
     if app.retranscribe is .Some(job) {
         w.at(.Some(job.deadline_ns))
     }
+    // 17. The name of the icon button under the pointer in the open settings window
+    if app.history_open { w.at(app.history.tip.next_deadline_ns()) }
 
     WakePlan {
         wait_ms: w.wait_ms,
