@@ -1,6 +1,6 @@
 /// Every color Orphic draws with: the steps of Vercel's Geist (https://vercel.com/geist/colors). The app is
-/// gray, like its icon. Red and amber mean that something is wrong, recording or about to be deleted, and
-/// History's Diff has red and green. Views name `Palette` and `OnbColors` fields only;
+/// gray, like its icon. Red and amber mean that something is wrong, recording or about to be deleted,
+/// History's Diff has red and green, and the guide celebrates in color. Views name `Palette` and `OnbColors` fields only;
 /// `src/core_purity_tests.blood` rejects raw color constructors and literals outside this file.
 namespace hex
 
@@ -508,29 +508,46 @@ pub fn OnbColors.of(light: bool) -> OnbColors {
     }
 }
 
-/// The shades of the guide's people, confetti and fireworks, from the one that stands out most.
+/// The colors of the guide's confetti and fireworks, the one place the app is colorful for fun.
+@derive(Copy, Eq, Show)
+pub enum OnbParty { Cobalt, Lilac, Amber, Mint, Coral, Yuzu, Cyan }
+
+@budget(max_heap_allocs: 0)
+pub fn OnbParty.color(t: OnbParty, dark: bool) -> ui.Color {
+    let hex: u32 = match t {
+        .Cobalt => 0x034cff
+        .Lilac => if dark { 0xedb2f1 } else { 0xa753ae }
+        .Amber => 0xffb224
+        .Mint => if dark { 0xc8ffc4 } else { 0x9ff29a }
+        .Coral => if dark { 0xffd6d0 } else { 0xaf7871 }
+        .Yuzu => if dark { 0xfdffca } else { 0xdcde8d }
+        .Cyan => 0x0091ff
+    }
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+/// The shades of the guide's people, from the one that stands out most.
 @derive(Copy, Eq, Show)
 pub enum OnbTint { Ink, Slate, Stone, Mist }
 
-/// A shade as it is worn: behind a face's initial, as that initial, and at full strength.
+/// A shade as it is worn: behind a face's initial, and as that initial.
 @derive(Copy)
 priv struct OnbHue {
     fill: ui.Color
     ink: ui.Color
-    pure: ui.Color
 }
 
 @budget(max_heap_allocs: 0)
-priv fn onb_hue(fill: u32, ink: u32, pure: u32) -> OnbHue {
-    OnbHue { fill: ui.Color.from_rgb(fill, 1.0), ink: ui.Color.from_rgb(ink, 1.0), pure: ui.Color.from_rgb(pure, 1.0) }
+priv fn onb_hue(fill: u32, ink: u32) -> OnbHue {
+    OnbHue { fill: ui.Color.from_rgb(fill, 1.0), ink: ui.Color.from_rgb(ink, 1.0) }
 }
 
 @budget(max_heap_allocs: 0)
 pub fn OnbTint.hue(t: OnbTint, dark: bool) -> OnbHue {
     match t {
-        .Ink => if dark { onb_hue(0x454545, 0xededed, 0xffffff) } else { onb_hue(0xd4d4d4, 0x171717, 0x171717) }
-        .Slate => if dark { onb_hue(0x3a3a3a, 0xc9c9c9, 0xb4b4b4) } else { onb_hue(0xdbdbdb, 0x333333, 0x4d4d4d) }
-        .Stone => if dark { onb_hue(0x2e2e2e, 0xb4b4b4, 0x7d7d7d) } else { onb_hue(0xe6e6e6, 0x4d4d4d, 0x8f8f8f) }
-        .Mist => if dark { onb_hue(0x292929, 0xa1a1a1, 0x5c5c5c) } else { onb_hue(0xebebeb, 0x666666, 0xc9c9c9) }
+        .Ink => if dark { onb_hue(0x454545, 0xededed) } else { onb_hue(0xd4d4d4, 0x171717) }
+        .Slate => if dark { onb_hue(0x3a3a3a, 0xc9c9c9) } else { onb_hue(0xdbdbdb, 0x333333) }
+        .Stone => if dark { onb_hue(0x2e2e2e, 0xb4b4b4) } else { onb_hue(0xe6e6e6, 0x4d4d4d) }
+        .Mist => if dark { onb_hue(0x292929, 0xa1a1a1) } else { onb_hue(0xebebeb, 0x666666) }
     }
 }

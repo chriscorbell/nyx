@@ -315,7 +315,7 @@ priv fn onb_confetti(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32
     let fade = if still { ui.clamp01(t / 0.25) * (1.0 - ui.clamp01((t - 1.4) / 0.6)) } else { 1.0 - ui.clamp01((t - 1.8) / 0.6) }
     if fade <= 0.0 { return }
     let at = if still { 0.9 } else { t }
-    let shades: [OnbTint; 4] = [.Ink, .Stone, .Slate, .Mist]
+    let hues: [OnbParty; 7] = [.Cobalt, .Amber, .Mint, .Coral, .Lilac, .Yuzu, .Cyan]
     for i in 0..110u64 {
         let seed = (i * 11 + 3).to_f32()
         let left = i % 2 == 0
@@ -334,7 +334,7 @@ priv fn onb_confetti(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32
         let ay = half_w * s
         let bx = -half_h * s
         let by = half_h * c
-        let ink = color_with_alpha(shades[i % 4].hue(p.c.dark).pure, fade)
+        let ink = color_with_alpha(hues[i % 7].color(p.c.dark), fade)
         fb.tris.push(ui.engine.tri_solid(cx - ax - bx, py - ay - by, cx + ax - bx, py + ay - by, cx + ax + bx, py + ay + by, ink, 1.0, p.clip, ui.engine.TRI_SHARP_CA).with_band(p.band))
         fb.tris.push(ui.engine.tri_solid(cx - ax - bx, py - ay - by, cx + ax + bx, py + ay + by, cx - ax + bx, py - ay + by, ink, 1.0, p.clip, ui.engine.TRI_SHARP_AB).with_band(p.band))
     }
@@ -353,8 +353,8 @@ priv struct OnbShell {
     x: f32
     y: f32
     drift: f32
-    hue: OnbTint
-    second: OnbTint
+    hue: OnbParty
+    second: OnbParty
     sparks: u64
     speed: f32
     /// Long trails that crackle as they die.
@@ -364,10 +364,10 @@ priv struct OnbShell {
 
 /// Bursts around a card spanning 14..486 across and 0..346 down.
 priv const ONB_SHELLS: [OnbShell; 4] = [
-    OnbShell { delay: 0.0, x: -111.0, y: 76.12, drift: 40.0, hue: .Ink, second: .Slate, sparks: 170, speed: 250.0, willow: false, near: false },
-    OnbShell { delay: 0.3, x: 534.0, y: 34.6, drift: -30.0, hue: .Slate, second: .Stone, sparks: 260, speed: 420.0, willow: true, near: true },
-    OnbShell { delay: 0.62, x: 621.0, y: 276.8, drift: -40.0, hue: .Ink, second: .Stone, sparks: 140, speed: 230.0, willow: false, near: false },
-    OnbShell { delay: 0.95, x: -38.0, y: 190.3, drift: 35.0, hue: .Ink, second: .Slate, sparks: 240, speed: 400.0, willow: false, near: true },
+    OnbShell { delay: 0.0, x: -111.0, y: 76.12, drift: 40.0, hue: .Amber, second: .Yuzu, sparks: 170, speed: 250.0, willow: false, near: false },
+    OnbShell { delay: 0.3, x: 534.0, y: 34.6, drift: -30.0, hue: .Cobalt, second: .Cyan, sparks: 260, speed: 420.0, willow: true, near: true },
+    OnbShell { delay: 0.62, x: 621.0, y: 276.8, drift: -40.0, hue: .Coral, second: .Lilac, sparks: 140, speed: 230.0, willow: false, near: false },
+    OnbShell { delay: 0.95, x: -38.0, y: 190.3, drift: 35.0, hue: .Yuzu, second: .Amber, sparks: 240, speed: 400.0, willow: false, near: true },
 ]
 
 /// Light in linear rgb, brighter than white while it is hot.
@@ -407,6 +407,22 @@ pub fn OnbLight.glare(l: OnbLight, k: f32, dark: bool) -> simd<f16, 4> {
     onb_ink4(ONB_LIGHT_INK * a, ONB_LIGHT_INK * a, ONB_LIGHT_INK * a, a)
 }
 
+/// The light of a firework: added on a dark page, painted in its own color on a light one.
+@budget(max_heap_allocs: 0)
+priv fn OnbLight.ink(l: OnbLight, k: f32, dark: bool) -> simd<f16, 4> {
+    let r = l.r * k
+    let g = l.g * k
+    let b = l.b * k
+    // The host drops pixels without alpha, so light carries a little.
+    if dark { return onb_ink4(r, g, b, 0.03) }
+    let peak = hex_dsp.f32_max(r, hex_dsp.f32_max(g, b))
+    if peak <= 0.00001 { return onb_ink4(0.0, 0.0, 0.0, 0.0) }
+    let a = ui.clamp01(peak * 1.4)
+    // Deeper than the light's own hue: pale gold is lost on a white page.
+    let deep = 0.85 * a
+    onb_ink4(std.f32.pow(r / peak, 1.6) * deep, std.f32.pow(g / peak, 1.6) * deep, std.f32.pow(b / peak, 1.6) * deep, a)
+}
+
 /// A round light at (`x`, `y`), as soft as a point blurred by `sigma`.
 @budget(max_heap_allocs: 0)
 priv fn onb_light(p: OnbPaint, x: f32, y: f32, sigma: f32, ink: simd<f16, 4>) -> ui.engine.QuadInst {
@@ -435,8 +451,8 @@ priv fn onb_patch(mut fb: ui.engine.FrameBuffers, p: OnbPaint, a: (f32, f32), b:
 priv fn onb_streak(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x0: f32, y0: f32, x1: f32, y1: f32, light: OnbLight, k: f32, half: f32, halo: f32, tail: f32) {
     let dark = p.c.dark
     let core = k * min_f32(half * 2.4, 1.0)
-    let head = light.glare(core, dark)
-    let soft = light.glare(k * 0.32, dark)
+    let head = light.ink(core, dark)
+    let soft = light.ink(k * 0.32, dark)
     let w = hex_dsp.f32_max(half, 0.4)
     fb.quads.push(onb_light(p, x1, y1, halo, soft))
     let len = std.f32.hypot(x1 - x0, y1 - y0)
@@ -449,12 +465,12 @@ priv fn onb_streak(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x0: f32, y0: f32
     let ny = (x1 - x0) / len
     // It thins and dims toward the tail, which together falls off as the square.
     let thin = std.f32.sqrt(tail)
-    let last = light.glare(core * thin, dark)
+    let last = light.ink(core * thin, dark)
     let v = w * thin
     onb_patch(mut fb, p, (x0 - nx * v, y0 - ny * v), (x0 + nx * v, y0 + ny * v), (x1 + nx * w, y1 + ny * w), (x1 - nx * w, y1 - ny * w), [last, last, head, head], 0)
     if len < halo * 2.0 { return }
-    let none = light.glare(0.0, dark)
-    let dim = light.glare(k * 0.32 * thin, dark)
+    let none = light.ink(0.0, dark)
+    let dim = light.ink(k * 0.32 * thin, dark)
     let sides: [f32; 2] = [halo * 2.5, -halo * 2.5]
     for out in sides {
         onb_patch(mut fb, p, (x0, y0), (x0 + nx * out * thin, y0 + ny * out * thin), (x1 + nx * out, y1 + ny * out), (x1, y1), [dim, none, none, soft], ONB_PATCH_DA)
@@ -465,11 +481,11 @@ priv fn onb_streak(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x0: f32, y0: f32
 @budget(max_heap_allocs: 0)
 priv fn onb_lit_by(s: f32, l: f32, fall: f32) -> f32 { onb_decode(min_f32(s * (1.0 + l * fall), 1.0)) - onb_decode(s) }
 
-/// The flash of a burst at (`x`, `y`) falling on `on`, which brightens by its own color. A light surface
-/// can't get any brighter.
+/// The flash of a burst at (`x`, `y`) falling on `on`: a dark surface brightens by its own color, a
+/// light one takes on some of the burst's hue.
 priv fn onb_flash(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, light: OnbLight, strength: f32, reach: f32, on: ui.Color) {
     let peak = hex_dsp.f32_max(light.r, hex_dsp.f32_max(light.g, light.b))
-    if !p.c.dark || peak * strength <= 0.001 { return }
+    if peak * strength <= 0.001 { return }
     // What the light does right under the burst, and at 0.8 of its reach where it is down to 0.192.
     let falls: [f32; 2] = [1.0, 0.1923]
     let near: [f32; 3] = [0.0, 0.0, 0.0]
@@ -479,7 +495,11 @@ priv fn onb_flash(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, l
     for i in 0..3u64 {
         let at: [f32; 2] = [0.0, 0.0]
         for j in 0..2u64 {
-            at[j] = onb_lit_by(linear_to_srgb_u8(inks[i]).to_f32() / 255.0, lights[i] * strength, falls[j])
+            if p.c.dark {
+                at[j] = onb_lit_by(linear_to_srgb_u8(inks[i]).to_f32() / 255.0, lights[i] * strength, falls[j])
+            } else {
+                at[j] = 1.0 - std.f32.pow(1.0 - (1.0 - lights[i] / peak) * 0.2 * (1.0 - std.f32.exp(-0.45 * strength * peak * falls[j])), 2.2)
+            }
         }
         // Two round lights add up to the falloff: one that is out by there, and a wide one.
         wide[i] = min_f32(at[1] / 0.4145, at[0])
@@ -487,8 +507,15 @@ priv fn onb_flash(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, l
     }
     let inner = ui.engine.glow_quad(x, y, reach * 0.8, reach * 0.8, ui.Rect.zero(), p.quad_flags(), p.c.white, 0.38, 1.0).with_clip_ix(p.clip)
     let outer = ui.engine.glow_quad(x, y, reach * 2.2, reach * 2.2, ui.Rect.zero(), p.quad_flags(), p.c.white, 0.3, 1.0).with_clip_ix(p.clip)
-    fb.quads.push(ui.engine.QuadInst { fill: onb_ink4(wide[0], wide[1], wide[2], 0.02), ..outer })
-    fb.quads.push(ui.engine.QuadInst { fill: onb_ink4(near[0], near[1], near[2], 0.02), ..inner })
+    if p.c.dark {
+        fb.quads.push(ui.engine.QuadInst { fill: onb_ink4(wide[0], wide[1], wide[2], 0.02), ..outer })
+        fb.quads.push(ui.engine.QuadInst { fill: onb_ink4(near[0], near[1], near[2], 0.02), ..inner })
+        return
+    }
+    let a = hex_dsp.f32_max(wide[0], hex_dsp.f32_max(wide[1], wide[2]))
+    let b = hex_dsp.f32_max(near[0], hex_dsp.f32_max(near[1], near[2]))
+    fb.quads.push(ui.engine.QuadInst { fill: onb_ink4(a - wide[0], a - wide[1], a - wide[2], a), ..outer })
+    fb.quads.push(ui.engine.QuadInst { fill: onb_ink4(b - near[0], b - near[1], b - near[2], b), ..inner })
 }
 
 /// The show around a card whose stage starts at (`x`, `y`), `t` seconds in. Far shells draw with
@@ -496,14 +523,15 @@ priv fn onb_flash(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, l
 priv fn onb_fireworks(mut fb: ui.engine.FrameBuffers, back: OnbPaint, lit: OnbPaint, front: OnbPaint, x: f32, y: f32, card: ui.Rect, t: f32, still: bool) {
     if t < 0.0 || t >= ONB_FIREWORKS_SECS { return }
     let c = back.c
-    let white = OnbLight { r: 1.0, g: 1.0, b: 1.0 }
-    let ember = white.scaled(0.3)
-    let trace = white.scaled(0.7)
+    let white = OnbLight { r: 1.0, g: 0.97, b: 0.92 }
+    let ember = OnbLight { r: 1.0, g: 0.36, b: 0.08 }
+    let gold = OnbLight.of(OnbParty.Amber.color(true)).mix(white, 0.5)
     let on_card = onb_clipped(mut fb, lit, card, 16.0)
     if still {
         let glow = onb_smooth(t / 0.25) * (1.0 - onb_smooth((t - 0.35) / 0.55))
-        onb_flash(mut fb, back, card.x + card.w * 0.5, card.y + card.h * 0.4, trace, 0.55 * glow, 420.0, c.bg_deep)
-        onb_flash(mut fb, on_card, card.x + card.w * 0.5, card.y + card.h * 0.4, trace, 0.55 * glow, 420.0, c.sheet())
+        let tone = OnbLight.of(OnbParty.Amber.color(true)).mix(white, 0.4)
+        onb_flash(mut fb, back, card.x + card.w * 0.5, card.y + card.h * 0.4, tone, 0.55 * glow, 420.0, c.bg_deep)
+        onb_flash(mut fb, on_card, card.x + card.w * 0.5, card.y + card.h * 0.4, tone, 0.55 * glow, 420.0, c.sheet())
         return
     }
     for n in 0..ONB_SHELLS.len() {
@@ -520,7 +548,7 @@ priv fn onb_fireworks(mut fb: ui.engine.FrameBuffers, back: OnbPaint, lit: OnbPa
         if st < SHELL_RISE {
             let (hx, hy) = shell.climb(x, y, st, n)
             let (tx, ty) = shell.climb(x, y, hex_dsp.f32_max(st - 0.14, 0.0), n)
-            onb_streak(mut fb, p, tx, ty, hx, hy, trace, 1.1 * min_f32(bright, 1.0), 0.75 * half, 2.2, 0.0)
+            onb_streak(mut fb, p, tx, ty, hx, hy, gold, 1.1 * min_f32(bright, 1.0), 0.75 * half, 2.2, 0.0)
             onb_streak(mut fb, p, hx, hy, hx, hy, white, 1.4 * min_f32(bright, 1.0), 1.1 * half, 3.5, 1.0)
             for k in 0..14u64 {
                 let shed = onb_noise(k.to_f32(), salt + 3.0) * st
@@ -529,13 +557,13 @@ priv fn onb_fireworks(mut fb: ui.engine.FrameBuffers, back: OnbPaint, lit: OnbPa
                 let (sx, sy) = shell.climb(x, y, shed, n)
                 let (px, py) = onb_thrown(sx, sy, (onb_noise(k.to_f32(), salt + 4.0) - 0.5) * 30.0, 20.0 + onb_noise(k.to_f32(), salt + 5.0) * 30.0, age, 2.3, 90.0)
                 let left = 1.0 - age / 0.45
-                onb_streak(mut fb, p, px, py, px, py, trace, 0.55 * left * left, 0.4, 1.4, 1.0)
+                onb_streak(mut fb, p, px, py, px, py, gold, 0.55 * left * left, 0.4, 1.4, 1.0)
             }
             continue
         }
         let age = st - SHELL_RISE
-        let hue = OnbLight.of(shell.hue.hue(true).pure)
-        let second = OnbLight.of(shell.second.hue(true).pure)
+        let hue = OnbLight.of(shell.hue.color(true))
+        let second = OnbLight.of(shell.second.color(true))
         let flash = onb_smooth(age / 0.025) * std.f32.exp(-age / 0.26)
         if flash > 0.003 {
             let strength = (if shell.near { 3.2 } else { 1.2 }) * flash

@@ -136,13 +136,13 @@ priv fn draw_messages_icon(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, 
 // --- Tapbacks ---------------------------------------------------------------------------------
 
 /// A tapback's mark in the 16-unit grid centered on (`cx`, `cy`).
-priv fn draw_tap_glyph(mut fb: ui.engine.FrameBuffers, p: OnbPaint, glyph: OnbTap, cx: f32, cy: f32, ink: ui.Color, cut: ui.Color) {
+priv fn draw_tap_glyph(mut fb: ui.engine.FrameBuffers, p: OnbPaint, glyph: OnbTap, cx: f32, cy: f32, ink: ui.Color, heart: ui.Color, cut: ui.Color) {
     let k: f32 = 0.875
     let x = cx - 8.0 * k
     let y = cy - 8.0 * k
     match glyph {
         .Heart => {
-            let f = OnbFan { x, y, k, mid_x: 8.0, mid_y: 8.0, ink }
+            let f = OnbFan { x, y, k, mid_x: 8.0, mid_y: 8.0, ink: heart }
             f.from(8.0, 14.4)
             f.cubic(mut fb, p, 0.6, 9.7, 1.0, 2.0, 5.0, 2.0)
             f.cubic(mut fb, p, 6.6, 2.0, 7.5, 3.0, 8.0, 4.3)
@@ -226,7 +226,7 @@ priv fn draw_taps(mut fb: ui.engine.FrameBuffers, p: OnbPaint, taps: [OnbTapback
         let count: u64 = if newest { 3 } else { 1 }
         for j in 0..count { onb_dot(mut fb, q, cx + out * away[j], cy + away[j], dots[j] + 2.0, d.on) }
         for j in 0..count { onb_dot(mut fb, q, cx + out * away[j], cy + away[j], dots[j], fill) }
-        draw_tap_glyph(mut fb, q, taps[i].glyph, cx, cy, d.of(c.muted), fill)
+        draw_tap_glyph(mut fb, q, taps[i].glyph, cx, cy, d.of(c.muted), d.of(c.danger), fill)
         onb_settle(mut fb, m, OnbPose { ox: cx + out * 2.0, oy: cy + 2.0, scale: 0.2 + 0.8 * pop, alpha: if still { ui.clamp01(since / 0.15) } else { ui.clamp01(pop) } })
     }
 }

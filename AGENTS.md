@@ -91,8 +91,9 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 - **One design system:** everything Orphic draws, Settings, the guide, the pill and the floating windows alike, is Vercel's
   Geist: colors from `src/theme.blood`, sizes, corners and buttons from `src/design_system.blood` and `src/mac_controls.blood`,
   fonts from `resources/icons/geist`. There is no accent color: controls, the pill and the logo are
-  black, white and gray, and color is kept for red (errors, recording, anything that deletes), amber warnings and
-  the word changes in History's Diff. Icons are Lucide's on every system, from one font:
+  black, white and gray, and color is kept for red (errors, recording, anything that deletes), amber warnings,
+  the word changes in History's Diff, and the setup guide's hearts, confetti and fireworks. Icons are Lucide's on every
+  system, from one font:
   add one in `scripts/icon-font.py` and draw it with `push_symbol`, never with a system's own icons. Windows drawn in C
   take the same values from `libs/hex_host/mac/geist_host.h`, which `src/geist_tests.blood` compares with the palette
   and the font.
