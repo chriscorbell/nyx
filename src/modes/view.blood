@@ -221,28 +221,28 @@ priv fn draw_modes_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, width: 
         mdv_draw_mode_card(mut fb, mut tb, card, clip, lptr, m, pal)
     }
 }
-priv fn modes_pane_click(width: f32, height: f32, scroll_y: f32, ms: ModesUiState, x: f32, y: f32) -> Option<ModesUiAction> {
+/// The mode's card under `(x, y)`.
+priv fn modes_card_at(width: f32, height: f32, scroll_y: f32, ms: ModesUiState, x: f32, y: f32) -> Option<(u64, ui.Rect)> {
     let lay = modes_add_layout(width)
-    if rect_contains(slop(lay.add_btn, 2.0), x, y) { return .Some(ModesUiAction.AddEntry) }
     let list_clip = rect_intersect(page_clip(width, height), ui.Rect.new(lay.add.x - 1.0, lay.list_top - DS_SPACE_1, lay.add.w + 2.0, hex_dsp.f32_max(height - (lay.list_top - DS_SPACE_1), 0.0)))
     if !rect_contains(list_clip, x, y) { return .None }
-    let list_x = pane_content_x(width)
-    let list_w = pane_content_w(width)
-    let top = lay.list_top - scroll_y
-    let n = ms.modes.len()
-    for i in 0..n {
-        let card = mdv_mode_card_rect(list_x, list_w, top, i)
-        if !rect_contains(card, x, y) { continue }
-        let is_global = ms.modes[i].is_global
-        if !is_global && rect_contains(slop(mdv_mode_trash_rect(card), 4.0), x, y) {
-            return .Some(ModesUiAction.DeleteMode { index: i })
-        }
-        if rect_contains(slop(mdv_clean_rect(card), 2.0), x, y) { return .Some(ModesUiAction.ToggleModeCleanup { index: i }) }
-        let style_r = mdv_mode_seg_rect(card)
-        if segment_at(slop(style_r, 2.0), mdv_style_labels(), x, y) is .Some(si) {
-            return .Some(ModesUiAction.SetModeStyle { index: i, style: mdv_style_at(si) })
-        }
-        return .None
+    for i in 0..ms.modes.len() {
+        let card = mdv_mode_card_rect(pane_content_x(width), pane_content_w(width), lay.list_top - scroll_y, i)
+        if rect_contains(card, x, y) { return .Some((i, card)) }
+    }
+    .None
+}
+/// The mode every app starts from can't be deleted.
+priv fn mdv_mode_trash_hit(ms: ModesUiState, i: u64, card: ui.Rect, x: f32, y: f32) -> bool {
+    !ms.modes[i].is_global && rect_contains(slop(mdv_mode_trash_rect(card), 4.0), x, y)
+}
+priv fn modes_pane_click(width: f32, height: f32, scroll_y: f32, ms: ModesUiState, x: f32, y: f32) -> Option<ModesUiAction> {
+    if rect_contains(slop(modes_add_layout(width).add_btn, 2.0), x, y) { return .Some(ModesUiAction.AddEntry) }
+    let .Some((i, card)) = modes_card_at(width, height, scroll_y, ms, x, y) else { return .None }
+    if mdv_mode_trash_hit(ms, i, card, x, y) { return .Some(ModesUiAction.DeleteMode { index: i }) }
+    if rect_contains(slop(mdv_clean_rect(card), 2.0), x, y) { return .Some(ModesUiAction.ToggleModeCleanup { index: i }) }
+    if segment_at(slop(mdv_mode_seg_rect(card), 2.0), mdv_style_labels(), x, y) is .Some(si) {
+        return .Some(ModesUiAction.SetModeStyle { index: i, style: mdv_style_at(si) })
     }
     .None
 }

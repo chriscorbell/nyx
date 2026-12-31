@@ -1,6 +1,6 @@
 /// Tooltips for buttons that are only an icon. Resting the pointer on one shows its name, and
 /// moving on to the next shows that one at once. A press hides the name until the pointer leaves.
-/// Pages say what is under the pointer (`meeting_tip_at`); nothing here knows about a page.
+/// Pages say what is under the pointer (`meeting_tip_at` and the ones in `page_tips.blood`).
 /// Pure state and geometry; zero hex_host imports.
 namespace hex
 
@@ -93,19 +93,23 @@ priv fn TipState.point(mut t: TipState, move over: Option<Tip>, now_ns: u64) -> 
 }
 
 /// The named button under the pointer, unless something covers the page or the window is behind.
-priv fn companion_tip_at(st: HistoryUiState) -> Option<Tip> {
+priv fn companion_tip_at(st: HistoryUiState, snap: SettingsSnap) -> Option<Tip> {
     let p = st.pointer
     if !p.pointer_inside || p.mouse_down || !st.env.window_active { return .None }
     if st.onboarding.active || st.find.open || st.shortcuts.open { return .None }
     match st.tab {
+        WindowTab.General => general_tip_at(st, snap, p.hover_x, p.hover_y)
+        WindowTab.History => history_tip_at(st, p.hover_x, p.hover_y)
         WindowTab.Meetings => meeting_tip_at(st, p.hover_x, p.hover_y)
-        _ => .None
+        WindowTab.Vocabulary => vocab_tip_at(st, p.hover_x, p.hover_y)
+        WindowTab.Modes => modes_tip_at(st, p.hover_x, p.hover_y)
+        WindowTab.AppIcon => .None
     }
 }
 
 /// Looks for a button only when something changed; otherwise it only waits.
-pub fn HistoryUiState.step_tip(mut st: HistoryUiState, now_ns: u64) {
-    let changed = if st.dirty { st.tip.point(companion_tip_at(st), now_ns) } else { st.tip.tick(now_ns) }
+pub fn HistoryUiState.step_tip(mut st: HistoryUiState, snap: SettingsSnap, now_ns: u64) {
+    let changed = if st.dirty { st.tip.point(companion_tip_at(st, snap), now_ns) } else { st.tip.tick(now_ns) }
     if changed { st.dirty = true }
 }
 

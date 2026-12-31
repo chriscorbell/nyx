@@ -1,0 +1,65 @@
+/// Names of the icon buttons in History, Vocabulary, Modes and General's shortcuts. Each lookup
+/// finds its button the way a click does, so a name never belongs to another button.
+/// Pure geometry; zero hex_host imports.
+namespace hex
+
+/// Copy, delete, play and transcribe again: on each row of a narrow window, and once above the
+/// selected dictation in a wide one.
+priv fn history_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
+    if hist_detail_action_at(st, x, y) is .Some(kind) {
+        let entry = st.entries[st.selected_idx]
+        let .Some(button) = hist_detail_action_rect(hist_detail_rect(st), entry, kind) else { return .None }
+        return .Some(Tip { button, label: history_tool_label(st, entry, match kind { 0 => .Delete, 1 => .Copy, 2 => .Play, _ => .Again }) })
+    }
+    let .Some(idx) = history_hit_row(st, x, y) else { return .None }
+    let .Some(k) = history_row_action_at(st, idx, x, y) else { return .None }
+    let button = history_row_action_rect(history_row_rect(st, idx), k)
+    .Some(Tip { button, label: history_tool_label(st, st.entries[idx], match k { 0 => .Copy, 1 => .Delete, 2 => .Play, _ => .Again }) })
+}
+
+@derive(Copy, Eq, Show)
+priv enum HistoryTool { Copy, Delete, Play, Again }
+
+priv fn history_tool_label(st: HistoryUiState, entry: TranscriptEntry, t: HistoryTool) -> str {
+    match t {
+        HistoryTool.Copy => "Copy"
+        HistoryTool.Delete => "Delete"
+        HistoryTool.Play => if st.list.playing_id == .Some(entry.id) { "Stop" } else { "Play recording" }
+        HistoryTool.Again => if entry.has_undo() { "Undo re-transcription" } else { "Re-transcribe" }
+    }
+}
+
+/// Edit and delete on a saved row. The row being edited has save and cancel there instead.
+priv fn vocab_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
+    let lay = vocab_layout(st)
+    if rect_contains(lay.add, x, y) { return .None }
+    let .Some(i) = vocab_row_at(st, lay, x, y) else { return .None }
+    let row = group_row_rect(lay.list, i, DS_ROW_H)
+    let editing = st.vocab.edit is .Some(e) && e.index == i
+    let last = vocab_trash_rect(row)
+    if rect_contains(last, x, y) { return .Some(Tip { button: last, label: if editing { "Cancel" } else { "Delete" } }) }
+    let edit = vocab_edit_rect(row)
+    if rect_contains(edit, x, y) { return .Some(Tip { button: edit, label: if editing { "Save" } else { "Edit" } }) }
+    .None
+}
+
+priv fn modes_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
+    let .Some((i, card)) = modes_card_at(st.width, st.height, st.page_scroll, st.modes, x, y) else { return .None }
+    if !mdv_mode_trash_hit(st.modes, i, card, x, y) { return .None }
+    .Some(Tip { button: mdv_mode_trash_rect(card), label: "Delete mode" })
+}
+
+/// The button at the end of each shortcut: clears it, brings back the default, or stops listening
+/// for a new one.
+priv fn general_tip_at(st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32) -> Option<Tip> {
+    if !rect_contains(page_clip(st.width, st.height), x, y) { return .None }
+    let lay = general_layout(st.width, snap, general_open_target(st))
+    if hotkey_reset_hit(lay.stage, snap, x, y) {
+        let recording = snap.recording_hotkey && snap.recording_slot is .Primary
+        return .Some(Tip { button: hotkey_reset_rect(lay.stage), label: if recording { "Cancel" } else { "Restore default" } })
+    }
+    let .Some(slot) = sex_shortcut_icon_at(lay.prefs, snap, x, y) else { return .None }
+    let sc = extra_settings_shortcuts_card(lay.prefs, extra_shortcut_rows(snap))
+    let button = sex_icon_rect(group_row_rect(sc, if slot is .PasteLast { 0 } else { 1 }, DS_DESC_ROW_H))
+    .Some(Tip { button, label: if sex_shortcut_icon_symbol(snap, slot) == "xmark" { "Clear shortcut" } else { "Restore default" } })
+}

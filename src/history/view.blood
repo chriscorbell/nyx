@@ -156,6 +156,19 @@ priv fn history_row_action_rect(row: ui.Rect, k: u64) -> ui.Rect {
     ui.Rect.new(x, row.y + 27.0, DS_ICON_HIT, 22.0)
 }
 
+/// The button of row `idx` under `(x, y)`. A wide window has them beside the list instead.
+@budget(max_heap_allocs: 0)
+priv fn history_row_action_at(st: HistoryUiState, idx: u64, x: f32, y: f32) -> Option<u64> {
+    if hist_is_split(st.width) { return .None }
+    let entry = st.entries[idx]
+    let has_wav = entry.audio_path.len() > 0
+    for k in 0..4u64 {
+        if (k == 2 && !has_wav) || (k == 3 && !has_wav && !entry.has_undo()) { continue }
+        if rect_contains(history_row_action_rect(history_row_rect(st, idx), k), x, y) { return .Some(k) }
+    }
+    .None
+}
+
 priv fn history_show_controls(st: HistoryUiState) -> bool {
     st.stats.total_count > 0 || st.entries.len() > 0 || st.query.value.len() > 0 || st.editing() || !hist_is_split(st.width)
 }
@@ -385,22 +398,18 @@ priv fn history_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction
     if st.query.value.len() > 0 && rect_contains(history_search_clear_rect(st), x, y) {
         return clear_query(mut st)
     }
-    if history_detail_click(mut st, x, y) is .Some(dact) { return dact }
+    if history_detail_click(st, x, y) is .Some(dact) { return dact }
     if history_hit_row(st, x, y) is .Some(idx) {
-        let row = history_row_rect(st, idx)
-        let entry = st.entries[idx]
         if st.selected_idx != idx { st.detail_scroll_y = 0.0 }
         st.selected_idx = idx
         st.status_note = ""
         st.dirty = true
-        if !hist_is_split(st.width) {
-            if rect_contains(history_row_action_rect(row, 0), x, y) { return .CopySelected }
-            if rect_contains(history_row_action_rect(row, 1), x, y) { return .DeleteSelected }
-            if entry.audio_path.len() > 0 && rect_contains(history_row_action_rect(row, 2), x, y) {
-                return .PlayAudioRow { index: idx }
-            }
-            if (entry.audio_path.len() > 0 || entry.has_undo()) && rect_contains(history_row_action_rect(row, 3), x, y) {
-                return .RetranscribeOrUndoRow { index: idx }
+        if history_row_action_at(st, idx, x, y) is .Some(k) {
+            return match k {
+                0 => .CopySelected
+                1 => .DeleteSelected
+                2 => .PlayAudioRow { index: idx }
+                _ => .RetranscribeOrUndoRow { index: idx }
             }
         }
     }

@@ -407,7 +407,8 @@ priv fn clamp_history_detail_scroll(mut st: HistoryUiState) {
     st.detail_scroll_y = hex_dsp.f32_clamp(st.detail_scroll_y, 0.0, max_s)
 }
 
-priv fn history_detail_click(mut st: HistoryUiState, x: f32, y: f32) -> Option<HistoryUiAction> {
+/// The header button under `(x, y)`, by its `hist_detail_action_rect` kind.
+priv fn hist_detail_action_at(st: HistoryUiState, x: f32, y: f32) -> Option<u64> {
     if !hist_is_split(st.width) || st.entries.len() == 0 || st.selected_idx >= st.entries.len() {
         return .None
     }
@@ -416,19 +417,20 @@ priv fn history_detail_click(mut st: HistoryUiState, x: f32, y: f32) -> Option<H
     let clip = rect_intersect(hit_dr, page_clip(st.width, st.height))
     if !rect_contains(clip, x, y) || clip.h < HD_HEADER_H + 0.5 { return .None }
     let entry = st.entries[st.selected_idx]
-    if hist_detail_action_rect(dr, entry, 0) is .Some(r) && rect_contains(slop(r, 2.0), x, y) {
-        return .Some(.DeleteSelected)
-    }
-    if hist_detail_action_rect(dr, entry, 1) is .Some(r) && rect_contains(slop(r, 2.0), x, y) {
-        return .Some(.CopySelected)
-    }
-    if hist_detail_action_rect(dr, entry, 2) is .Some(r) && rect_contains(slop(r, 2.0), x, y) {
-        return .Some(.PlayAudioRow { index: st.selected_idx })
-    }
-    if hist_detail_action_rect(dr, entry, 3) is .Some(r) && rect_contains(slop(r, 2.0), x, y) {
-        return .Some(.RetranscribeOrUndoRow { index: st.selected_idx })
+    for kind in 0..4u64 {
+        if hist_detail_action_rect(dr, entry, kind) is .Some(r) && rect_contains(slop(r, 2.0), x, y) { return .Some(kind) }
     }
     .None
+}
+
+priv fn history_detail_click(st: HistoryUiState, x: f32, y: f32) -> Option<HistoryUiAction> {
+    let .Some(kind) = hist_detail_action_at(st, x, y) else { return .None }
+    .Some(match kind {
+        0 => HistoryUiAction.DeleteSelected
+        1 => HistoryUiAction.CopySelected
+        2 => HistoryUiAction.PlayAudioRow { index: st.selected_idx }
+        _ => HistoryUiAction.RetranscribeOrUndoRow { index: st.selected_idx }
+    })
 }
 
 priv fn draw_history_detail_pane(

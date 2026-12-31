@@ -86,12 +86,12 @@ test "history_detail_click routes copy, delete, play, and ignores outside clicks
     let copy_r = hist_detail_action_rect(dr, st.entries[0], 1)
     let play_r = hist_detail_action_rect(dr, st.entries[0], 2)
     assert del_r is .Some && copy_r is .Some && play_r is .Some
-    if copy_r is .Some(r) { assert history_detail_click(mut st, r.x + 8.0, r.y + 8.0) == .Some(.CopySelected) }
+    if copy_r is .Some(r) { assert history_detail_click(st, r.x + 8.0, r.y + 8.0) == .Some(.CopySelected) }
     if del_r is .Some(r) {
         assert r.x + r.w == dr.x + dr.w + 5.0
         assert std.f32.abs((r.y + r.h * 0.5) - (dr.y + 11.5)) < 0.01
-        assert history_detail_click(mut st, r.x + 8.0, r.y + 8.0) == .Some(.DeleteSelected)
-        assert history_detail_click(mut st, dr.x + dr.w + 3.0, r.y + 0.25) == .Some(.DeleteSelected)
+        assert history_detail_click(st, r.x + 8.0, r.y + 8.0) == .Some(.DeleteSelected)
+        assert history_detail_click(st, dr.x + dr.w + 3.0, r.y + 0.25) == .Some(.DeleteSelected)
     }
     let rail = DS_ROW_PX - DS_HIST_INSET
     for w in [640.0f32, DS_WINDOW_W] {
@@ -100,8 +100,8 @@ test "history_detail_click routes copy, delete, play, and ignores outside clicks
         assert std.f32.abs(hist_row_title_w(w) - (rr.w - rail * 2.0 - DS_HISTORY_AGE_W - 8.0)) < 0.01
     }
     st.width = DS_WINDOW_W
-    if play_r is .Some(r) { assert history_detail_click(mut st, r.x + 8.0, r.y + 8.0) == .Some(.PlayAudioRow { index: 0 }) }
-    assert history_detail_click(mut st, dr.x - 10.0, dr.y + 10.0) is .None
+    if play_r is .Some(r) { assert history_detail_click(st, r.x + 8.0, r.y + 8.0) == .Some(.PlayAudioRow { index: 0 }) }
+    assert history_detail_click(st, dr.x - 10.0, dr.y + 10.0) is .None
 }
 
 test "Diff mode keeps row titles clean, badges edits, and lays out styled inline spans" {

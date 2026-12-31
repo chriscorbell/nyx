@@ -90,12 +90,7 @@ priv fn companion_apply_nav(mut st: HistoryUiState, snap: SettingsSnap, code: i3
                 if n == 0 { return .None }
                 let rows = hex_dsp.f32_max(std.f32.floor(meeting_list_viewport_h(st) / DS_TALL_ROW_H) - 1.0, 1.0).to_u64()
                 let next = nav_step_index(st.meetings.selected_idx, n, rows, nav)
-                if next != st.meetings.selected_idx {
-                    st.meetings.selected_idx = next
-                    st.meetings.detail_scroll_y = 0.0
-                    reveal_selected_meeting(mut st)
-                    st.dirty = true
-                }
+                if next != st.meetings.selected_idx { move_meeting_selection(mut st, next) }
             } else {
                 companion_scroll_page(mut st, snap, nav)
             }
