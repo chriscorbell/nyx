@@ -196,3 +196,46 @@ test "destination ownership: multi-PID delivery, post-stop sibling switch refusa
         }
     }
 }
+
+test "text copied because the window changed starts without the space meant for the first app" {
+    let clip = new_mem_clipboard("orig")
+    defer release_mem_clipboard(move clip)
+    provide { std.sys.Stdio.Null, MemPasteIo(clip.share()) } {
+        let pc = PasteCoordinator.new()
+        let picker = LivePastePickerRuntime {}
+        let ctx = PasteContext { app_modes_enabled: false, paste_mode: .Paste, target_app_name: "", paste_prepare_us: 0 }
+        let notes: PasteTargetAuth = .Verified { app_bundle: "com.notes", pid: 101 }
+
+        // In the app it was meant for, the space joins it to the words before the cursor.
+        mem_clip_set_frontmost_pid(clip, "com.notes", 101)
+        assert pc.submit_dictation(1, " And more.", notes, "", 0, picker, ctx, 1_000 * NS_PER_MS) is .Some(.Sent { .. })
+        assert mem_clip_snap(clip).pastes[0] == " And more."
+
+        // Another app is in front when the paste is due.
+        mem_clip_set_frontmost_pid(clip, "com.mail", 202)
+        let out = pc.submit_dictation(2, " First case.", notes, "", 0, picker, ctx, 2_000 * NS_PER_MS)
+        assert out is .Some(.TargetChangedCopied { final_text, .. }) && final_text == "First case."
+        assert mem_clip_snap(clip).content == "First case."
+
+        // The switch happens at the last moment, and only the system's own paste call sees it.
+        mem_clip_set_frontmost_pid(clip, "com.notes", 101)
+        mem_clip_set_native_mismatch(clip, true)
+        assert pc.submit_dictation(3, " Second case.", notes, "", 0, picker, ctx, 3_000 * NS_PER_MS) is .Some(.TargetChangedCopied { .. })
+        assert mem_clip_snap(clip).content == "Second case."
+        mem_clip_set_native_mismatch(clip, false)
+
+        // The paste picker waits for the first app, and it never comes back.
+        mem_clip_set_frontmost_pid(clip, "com.mail", 202)
+        let _ = pc.enqueue_picker(" Third case.", notes, 4_000 * NS_PER_MS, 10 * NS_PER_MS, 50 * NS_PER_MS)
+        assert pc.step_pending(picker, ctx, 4_060 * NS_PER_MS) is .Some(.TargetChangedCopied { .. })
+        assert mem_clip_snap(clip).content == "Third case."
+
+        // A paste that fails in the right app is pasted there by hand, so it keeps the space.
+        mem_clip_set_frontmost_pid(clip, "com.notes", 101)
+        mem_clip_set_perform_fails(clip, true)
+        assert pc.submit_dictation(5, " Fourth case.", notes, "", 0, picker, ctx, 5_000 * NS_PER_MS) is .Some(.Failed { .. })
+        assert mem_clip_snap(clip).content == " Fourth case."
+        assert mem_clip_snap(clip).pastes.len() == 1
+        pc.close_io()
+    }
+}
