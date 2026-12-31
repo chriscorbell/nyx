@@ -1,6 +1,6 @@
 # Using Orphic
 
-Hold a key, talk, let go. Orphic types what you said into the app you're using. Everything runs on your computer.
+Hold a key, talk, let go. Orphic types what you said into the app you're using. Everything runs on your computer. It understands English only.
 
 - [Install](#install)
 - [Set up](#set-up)
