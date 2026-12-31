@@ -78,7 +78,7 @@ priv fn draw_burst(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32
     if t < 0.0 || t >= ONB_LOGIN_BURST { return }
     let left = 1.0 - t / ONB_LOGIN_BURST
     let reach = 1.0 - std.f32.exp(-7.0 * t)
-    let hues: [ui.Color; 5] = [p.c.ember, OnbTint.Yuzu.hue(p.c.dark).pure, OnbTint.Mint.hue(p.c.dark).pure, OnbTint.Cobalt.hue(p.c.dark).pure, OnbTint.Lilac.hue(p.c.dark).pure]
+    let hues: [OnbParty; 5] = [.Cyan, .Yuzu, .Mint, .Cobalt, .Lilac]
     for n in 0..16u64 {
         let a = n.to_f32() / 16.0 * ONB_TAU + 0.27 * (n % 3).to_f32()
         let dx = std.f32.cos(a)
@@ -88,7 +88,7 @@ priv fn draw_burst(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32
         let tail = hex_dsp.f32_max(tip - hex_dsp.f32_max(far * 0.5 * left, 1.0), 0.0)
         let x = cx + dx * 82.0
         let y = cy + dy * 20.0 + 24.0 * t * t
-        onb_line(mut fb, p, x + dx * tail, y + dy * tail, x + dx * tip, y + dy * tip, 2.0, color_with_alpha(hues[n % 5], left))
+        onb_line(mut fb, p, x + dx * tail, y + dy * tail, x + dx * tip, y + dy * tip, 2.0, color_with_alpha(hues[n % 5].color(p.c.dark), left))
     }
 }
 
@@ -126,12 +126,12 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
     let mark = onb_mark(fb)
     let my = lay.mark_y + LOGO_BOX * 0.5
     if from is .Some(r) && !v.still {
-        onb_orb_logo(mut fb, p, cx, my, LOGO, ONB_LOGO_SECS, 1.0)
+        onb_logo(mut fb, p, cx, my, LOGO, ONB_LOGO_SECS, 1.0)
         let u = onb_spring(v.now, 0.42, 0.0)
         onb_settle(mut fb, mark, OnbPose { ox: cx, oy: my, scale: onb_mix(r.w / LOGO, 1.0, u), dx: (r.x + r.w * 0.5 - cx) * (1.0 - u), dy: (r.y + r.h * 0.5 - my) * (1.0 - u) })
     } else {
         let rise = v.rise(0.0, 8.0)
-        onb_orb_logo(mut fb, p, cx, my, LOGO, if v.still { ONB_LOGO_SECS } else { v.now }, rise.alpha)
+        onb_logo(mut fb, p, cx, my, LOGO, if v.still { ONB_LOGO_SECS } else { v.now }, rise.alpha)
         onb_settle(mut fb, mark, OnbPose { alpha: 1.0, ..rise })
     }
     let copy = onb_mark(fb)
@@ -141,7 +141,7 @@ priv fn draw_onb_ready(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, v: OnbCa
     let home = onb_mark(fb)
     let r = lay.home
     onb_box(mut fb, p, r, 15.0, c.bg_base, 1.0, c.border_weak)
-    onb_orb_meter(mut fb, p, r.x + 12.0, r.y + 8.0, 14.0, 1.0)
+    onb_meter(mut fb, p, r.x + 12.0, r.y + 8.0, 14.0, 1.0)
     onb_fill(mut fb, p, ui.Rect.new(r.x + 36.0, r.y + 9.0, 1.0, 12.0), 0.0, c.border_weak)
     onb_text(mut fb, mut tb, p, r.x + 46.5, r.y + 9.0, onb_home_label(), ONB_SMALL, c.muted)
     onb_settle(mut fb, home, v.rise(2.0, 8.0))

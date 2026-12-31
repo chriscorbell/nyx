@@ -113,17 +113,13 @@ fn hex_burn_field(at: vec2<f32>, size: vec2<f32>, hit: vec2<f32>, seed: u32) -> 
     return clamp(0.75 * length(at - hit) / far_dist + 0.25 * noise, 0.0, 1.0);
 }
 
-// Light is added on a dark page (alpha 0 under ONE / INV_SRC_ALPHA) and painted on a light one.
+// Light is added on a dark page (alpha 0 under ONE / INV_SRC_ALPHA) and painted near black on a light one.
 fn hex_burn_emit(light: vec3<f32>, dark: bool) -> vec4<f32> {
     if (dark) {
         return vec4<f32>(light, 0.0);
     }
-    let peak = max(light.r, max(light.g, light.b));
-    if (peak > 1e-5) {
-        let a = clamp(peak * 1.6, 0.0, 1.0);
-        return vec4<f32>(light / peak * 0.85 * a, a);
-    }
-    return vec4<f32>(0.0);
+    let a = clamp(light.g * 1.6, 0.0, 1.0);
+    return vec4<f32>(vec3<f32>(0.0086 * a), a);
 }
 
 fn hex_burn(q: QuadInst, p: vec2<f32>, half_sz: vec2<f32>, aa: f32, clip_cov: f32) -> vec4<f32> {

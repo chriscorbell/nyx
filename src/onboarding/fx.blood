@@ -315,7 +315,7 @@ priv fn onb_confetti(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32
     let fade = if still { ui.clamp01(t / 0.25) * (1.0 - ui.clamp01((t - 1.4) / 0.6)) } else { 1.0 - ui.clamp01((t - 1.8) / 0.6) }
     if fade <= 0.0 { return }
     let at = if still { 0.9 } else { t }
-    let hues: [OnbTint; 7] = [.Cobalt, .Amber, .Mint, .Coral, .Lilac, .Yuzu, .Cyan]
+    let hues: [OnbParty; 7] = [.Cobalt, .Amber, .Mint, .Coral, .Lilac, .Yuzu, .Cyan]
     for i in 0..110u64 {
         let seed = (i * 11 + 3).to_f32()
         let left = i % 2 == 0
@@ -334,7 +334,7 @@ priv fn onb_confetti(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32
         let ay = half_w * s
         let bx = -half_h * s
         let by = half_h * c
-        let ink = color_with_alpha(hues[i % 7].hue(p.c.dark).pure, fade)
+        let ink = color_with_alpha(hues[i % 7].color(p.c.dark), fade)
         fb.tris.push(ui.engine.tri_solid(cx - ax - bx, py - ay - by, cx + ax - bx, py + ay - by, cx + ax + bx, py + ay + by, ink, 1.0, p.clip, ui.engine.TRI_SHARP_CA).with_band(p.band))
         fb.tris.push(ui.engine.tri_solid(cx - ax - bx, py - ay - by, cx + ax + bx, py + ay + by, cx - ax + bx, py - ay + by, ink, 1.0, p.clip, ui.engine.TRI_SHARP_AB).with_band(p.band))
     }
@@ -353,8 +353,8 @@ priv struct OnbShell {
     x: f32
     y: f32
     drift: f32
-    hue: OnbTint
-    second: OnbTint
+    hue: OnbParty
+    second: OnbParty
     sparks: u64
     speed: f32
     /// Long trails that crackle as they die.
@@ -395,19 +395,19 @@ pub fn OnbLight.scaled(a: OnbLight, k: f32) -> OnbLight { OnbLight { r: a.r * k,
 @budget(max_heap_allocs: 0)
 pub fn OnbLight.plus(a: OnbLight, b: OnbLight) -> OnbLight { OnbLight { r: a.r + b.r, g: a.g + b.g, b: a.b + b.b } }
 
-/// The light of something burning, `k` strong, as premultiplied ink: added on a dark page, painted
-/// in its own hue on a light one.
+/// How dark light is painted on a light page, in linear light.
+priv const ONB_LIGHT_INK: f32 = 0.0086
+
+/// The light of something burning, `k` strong, as premultiplied ink: added on a dark page and, since
+/// nothing is brighter than a light one, painted there in near black.
 @budget(max_heap_allocs: 0)
 pub fn OnbLight.glare(l: OnbLight, k: f32, dark: bool) -> simd<f16, 4> {
     if dark { return onb_ink4(l.r * k, l.g * k, l.b * k, 0.03) }
-    let peak = hex_dsp.f32_max(l.r, hex_dsp.f32_max(l.g, l.b))
-    let a = ui.clamp01(peak * k * 1.6)
-    if a <= 0.0001 { return onb_ink4(0.0, 0.0, 0.0, 0.0) }
-    let paint = 0.85 * a / peak
-    onb_ink4(l.r * paint, l.g * paint, l.b * paint, a)
+    let a = ui.clamp01(l.g * k * 1.6)
+    onb_ink4(ONB_LIGHT_INK * a, ONB_LIGHT_INK * a, ONB_LIGHT_INK * a, a)
 }
 
-/// The light of a firework, as `glare` but deeper on a light page.
+/// The light of a firework: added on a dark page, painted in its own color on a light one.
 @budget(max_heap_allocs: 0)
 priv fn OnbLight.ink(l: OnbLight, k: f32, dark: bool) -> simd<f16, 4> {
     let r = l.r * k
@@ -525,11 +525,11 @@ priv fn onb_fireworks(mut fb: ui.engine.FrameBuffers, back: OnbPaint, lit: OnbPa
     let c = back.c
     let white = OnbLight { r: 1.0, g: 0.97, b: 0.92 }
     let ember = OnbLight { r: 1.0, g: 0.36, b: 0.08 }
-    let gold = OnbLight.of(OnbTint.Amber.hue(true).pure).mix(white, 0.5)
+    let gold = OnbLight.of(OnbParty.Amber.color(true)).mix(white, 0.5)
     let on_card = onb_clipped(mut fb, lit, card, 16.0)
     if still {
         let glow = onb_smooth(t / 0.25) * (1.0 - onb_smooth((t - 0.35) / 0.55))
-        let tone = OnbLight.of(OnbTint.Amber.hue(true).pure).mix(white, 0.4)
+        let tone = OnbLight.of(OnbParty.Amber.color(true)).mix(white, 0.4)
         onb_flash(mut fb, back, card.x + card.w * 0.5, card.y + card.h * 0.4, tone, 0.55 * glow, 420.0, c.bg_deep)
         onb_flash(mut fb, on_card, card.x + card.w * 0.5, card.y + card.h * 0.4, tone, 0.55 * glow, 420.0, c.sheet())
         return
@@ -562,8 +562,8 @@ priv fn onb_fireworks(mut fb: ui.engine.FrameBuffers, back: OnbPaint, lit: OnbPa
             continue
         }
         let age = st - SHELL_RISE
-        let hue = OnbLight.of(shell.hue.hue(true).pure)
-        let second = OnbLight.of(shell.second.hue(true).pure)
+        let hue = OnbLight.of(shell.hue.color(true))
+        let second = OnbLight.of(shell.second.color(true))
         let flash = onb_smooth(age / 0.025) * std.f32.exp(-age / 0.26)
         if flash > 0.003 {
             let strength = (if shell.near { 3.2 } else { 1.2 }) * flash

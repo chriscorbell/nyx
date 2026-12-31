@@ -96,13 +96,11 @@ static inline float hex_burn_field(float2 at, float2 size, float2 hit, uint seed
     return clamp(0.75f * length(at - hit) / far + 0.25f * noise, 0.0f, 1.0f);
 }
 
-// Light is added on a dark page and painted on a light one.
+// Light is added on a dark page and painted near black on a light one.
 static inline float4 hex_burn_emit(float3 light, bool dark) {
     if (dark) return float4(light, 0.0f);
-    float peak = max(light.r, max(light.g, light.b));
-    if (peak <= 1e-5f) return float4(0.0f);
-    float a = clamp(peak * 1.6f, 0.0f, 1.0f);
-    return float4(light / peak * 0.85f * a, a);
+    float a = clamp(light.g * 1.6f, 0.0f, 1.0f);
+    return float4(float3(0.0086f * a), a);
 }
 
 static QuadFOut hex_burn(device const QuadInst &q, float2 p, float2 half_sz, float aa, float clip_cov) {

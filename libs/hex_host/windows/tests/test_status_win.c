@@ -175,10 +175,10 @@ static void test_icon_rgba(void) {
         }
     }
     CHECK(opaque > 1000 && semi > 50);
-    CHECK(sum_b > sum_r && sum_b > sum_g); // blue leads overall, which also checks R/B order
-    const uint8_t *bar = buf + (26 * 64 + 32) * 4, *glass = buf + (34 * 64 + 24) * 4;
-    CHECK(bar[0] > 200 && bar[1] > 200 && bar[2] > 200); // the white middle bar
-    CHECK(glass[2] > glass[0] + 30 && glass[0] > glass[1]); // the indigo glass beside it
+    CHECK(sum_r == sum_g && sum_g == sum_b); // all of it is gray
+    const uint8_t *bar = buf + (32 * 64 + 28) * 4, *tile = buf + (10 * 64 + 32) * 4;
+    CHECK(bar[0] > 200 && bar[1] > 200 && bar[2] > 200); // the white tall bar
+    CHECK(tile[0] < 20 && tile[1] < 20 && tile[2] < 20); // the black tile above it
 
     // Also verify unscaled 512x512 decode and straight (non-premultiplied) alpha on synthetic PNG.
     uint8_t *big = (uint8_t *)malloc(512u * 512u * 4u);
@@ -438,18 +438,20 @@ static void test_lifecycle_ring_and_app_icon(void) {
     CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"ruby", 4) == 1);
     CHECK(SendMessageW(comp, WM_GETICON, ICON_BIG, 0) != 0);
     CHECK(SendMessageW(comp, WM_GETICON, ICON_SMALL, 0) != 0);
-    CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"jay", 3) == 1); // PNG-only WIC fallback
 
     // Also test windows\<name>.ico path + PKEY_AppUserModel_RelaunchIconResource via PNG-in-ICO.
-    wchar_t tmp[MAX_PATH], dir[MAX_PATH], wdir[MAX_PATH], pngp[MAX_PATH], icop[MAX_PATH];
+    wchar_t tmp[MAX_PATH], dir[MAX_PATH], wdir[MAX_PATH], idir[MAX_PATH], onlyp[MAX_PATH], pngp[MAX_PATH], icop[MAX_PATH];
     CHECK(GetTempPathW(MAX_PATH, tmp) > 0);
     _snwprintf(dir, MAX_PATH - 1, L"%lshx_ico_test_%lu", tmp, GetCurrentProcessId());
     _snwprintf(wdir, MAX_PATH - 1, L"%ls\\windows", dir);
+    _snwprintf(idir, MAX_PATH - 1, L"%ls\\icons", dir);
+    _snwprintf(onlyp, MAX_PATH - 1, L"%ls\\plain.png", idir);
     _snwprintf(pngp, MAX_PATH - 1, L"%ls\\t.png", wdir);
     _snwprintf(icop, MAX_PATH - 1, L"%ls\\custom.ico", wdir);
-    (void)CreateDirectoryW(dir, NULL); (void)CreateDirectoryW(wdir, NULL);
+    (void)CreateDirectoryW(dir, NULL); (void)CreateDirectoryW(wdir, NULL); (void)CreateDirectoryW(idir, NULL);
     uint8_t px16[16 * 16 * 4]; memset(px16, 0x80, sizeof(px16));
     CHECK(write_png_bgra(pngp, px16, 16, 16));
+    CHECK(write_png_bgra(onlyp, px16, 16, 16));
     FILE *fp = _wfopen(pngp, L"rb"), *fi = _wfopen(icop, L"wb");
     CHECK(fp && fi);
     uint8_t pbuf[4096]; size_t pn = fread(pbuf, 1, sizeof(pbuf), fp); fclose(fp);
@@ -457,6 +459,7 @@ static void test_lifecycle_ring_and_app_icon(void) {
         (uint8_t)pn, (uint8_t)(pn >> 8), (uint8_t)(pn >> 16), (uint8_t)(pn >> 24), 22,0,0,0 };
     fwrite(ihdr, 1, 22, fi); fwrite(pbuf, 1, pn, fi); fclose(fi);
     wcscpy_s(g_extra_res_dir, MAX_PATH, dir);
+    CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"plain", 5) == 1); // PNG-only WIC fallback
     CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"custom", 6) == 1);
     IPropertyStore *ps = NULL;
     CHECK(SUCCEEDED(SHGetPropertyStoreForWindow(comp, &IID_IPropertyStore, (void **)&ps)) && ps);
@@ -465,8 +468,8 @@ static void test_lifecycle_ring_and_app_icon(void) {
     CHECK(pv.vt == VT_LPWSTR && pv.pwszVal && wcscmp(pv.pwszVal, icop) == 0);
     (void)PropVariantClear(&pv); IPropertyStore_Release(ps);
     g_extra_res_dir[0] = L'\0';
-    (void)DeleteFileW(icop); (void)DeleteFileW(pngp);
-    (void)RemoveDirectoryW(wdir); (void)RemoveDirectoryW(dir);
+    (void)DeleteFileW(icop); (void)DeleteFileW(pngp); (void)DeleteFileW(onlyp);
+    (void)RemoveDirectoryW(wdir); (void)RemoveDirectoryW(idir); (void)RemoveDirectoryW(dir);
 
     HWND saved_hwnd = st->hwnd;
     CHECK(hex_mac_status_close(h) == 1);

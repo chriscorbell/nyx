@@ -1,0 +1,58 @@
+/// Orphic's mark in the first-run guide: the bars of the app's icon, which are also the download meter and
+/// fill one after the other, each from its foot up.
+namespace hex
+
+/// How strong the mark shows where it isn't filled yet, on a dark page and on a light one.
+priv const MARK_CLEAR: f32 = 0.22
+priv const MARK_CLEAR_LIGHT: f32 = 0.42
+/// The mark as `tools/icon/render.py` has it, in widths of a bar: how far the middle of each bar is from
+/// the middle of the mark, and its length. The last one is the dot.
+priv const MARK_BARS: [(f32, f32); 4] = [(-2.298, 2.0), (-0.61, 5.0), (1.078, 3.0), (2.635, 1.0)]
+priv const MARK_SPAN: f32 = 6.063
+/// The sine and cosine of the 15 degrees the bars lean by.
+priv const MARK_LEAN_X: f32 = 0.258819
+priv const MARK_LEAN_Y: f32 = 0.965926
+
+/// The mark in the `size` square centered on (`cx`, `cy`), filled up to `lit`, and `shown` from 0 to 1.
+priv fn onb_bars(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, size: f32, lit: f32, shown: f32) {
+    let unit = size / MARK_SPAN
+    let ink = p.c.text
+    let clear = if p.c.dark { MARK_CLEAR } else { MARK_CLEAR_LIGHT }
+    let filled = ui.clamp01(lit) * MARK_BARS.len().to_f32()
+    for i in 0..MARK_BARS.len() {
+        let (middle, length) = MARK_BARS[i]
+        // A line's round ends reach half its width past both of its points.
+        let reach = (length - 1.0) * 0.5 * unit
+        let x = cx + middle * unit
+        let foot_x = x - reach * MARK_LEAN_X
+        let foot_y = cy + reach * MARK_LEAN_Y
+        let part = ui.clamp01(filled - i.to_f32())
+        if part < 1.0 { onb_bar(mut fb, p, foot_x, foot_y, reach * 2.0, unit, color_with_alpha(ink, clear * shown)) }
+        if part > 0.0 {
+            // The dot has no height to fill, so it fades in.
+            let a = if length > 1.0 { ui.clamp01(part * 6.0) } else { part }
+            onb_bar(mut fb, p, foot_x, foot_y, reach * 2.0 * part, unit, color_with_alpha(ink, a * shown))
+        }
+    }
+}
+
+/// A leaning bar that stands on (`x`, `y`), `length` long between the middles of its round ends.
+priv fn onb_bar(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, length: f32, width: f32, ink: ui.Color) {
+    if length < 0.05 {
+        onb_dot(mut fb, p, x, y, width * 0.5, ink)
+        return
+    }
+    onb_line(mut fb, p, x, y, x + length * MARK_LEAN_X, y - length * MARK_LEAN_Y, width, ink)
+}
+
+/// The download meter in the `size` square at (`x`, `y`), filled as `progress` goes from 0 to 1.
+priv fn onb_meter(mut fb: ui.engine.FrameBuffers, p: OnbPaint, x: f32, y: f32, size: f32, progress: f32) {
+    onb_bars(mut fb, p, x + size * 0.5, y + size * 0.5, size, progress, 1.0)
+}
+
+priv const ONB_LOGO_SECS: f32 = 0.84
+
+/// The mark on the page, centered on (`cx`, `cy`), filled over `age` seconds.
+priv fn onb_logo(mut fb: ui.engine.FrameBuffers, p: OnbPaint, cx: f32, cy: f32, size: f32, age: f32, shown: f32) {
+    onb_bars(mut fb, p, cx, cy, size, if age >= ONB_LOGO_SECS { 1.0 } else { onb_spring(age, 0.6, 0.0) }, shown)
+}

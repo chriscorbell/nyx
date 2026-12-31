@@ -14,7 +14,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chriscorbell/orphic/releases/latest"><img src="docs/preview/download.svg" height="44" alt="Download for Mac, Windows and Linux"></a>
+  <a href="https://github.com/chriscorbell/orphic/releases/latest"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/preview/download-dark.svg">
+    <img src="docs/preview/download-light.svg" height="44" alt="Download for Mac, Windows and Linux">
+  </picture></a>
 </p>
 
 <p align="center">

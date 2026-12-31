@@ -190,7 +190,7 @@ priv fn onb_spots(st: HistoryUiState, snap: SettingsSnap, v: OnbCanvas) -> Vec<O
 
 priv fn onboarding_click(st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32) -> HistoryUiAction {
     let k = onb_scale(st.width, st.height)
-    let v = onb_canvas(st, OnbPaint { c: OnbColors.of(false), clip: 0, band: 0, fonts: false, photo: ui.ImageId.none() })
+    let v = onb_canvas(st, OnbPaint { c: OnbColors.of(false), clip: 0, band: 0, fonts: false })
     for s in onb_spots(st, snap, v) {
         if rect_contains(slop(s.rect, 2.0), x / k, y / k) { return .Onboarding { act: s.act.clone() } }
     }
@@ -200,7 +200,7 @@ priv fn onboarding_click(st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32)
 /// The guide's buttons that lie in the title bar.
 priv fn onboarding_header_rects(st: HistoryUiState, snap: SettingsSnap) -> Vec<ui.Rect> {
     let k = onb_scale(st.width, st.height)
-    let v = onb_canvas(st, OnbPaint { c: OnbColors.of(false), clip: 0, band: 0, fonts: false, photo: ui.ImageId.none() })
+    let v = onb_canvas(st, OnbPaint { c: OnbColors.of(false), clip: 0, band: 0, fonts: false })
     let out: Vec<ui.Rect> = []
     for s in onb_spots(st, snap, v) {
         let r = slop(s.rect, 2.0)
@@ -373,7 +373,7 @@ priv fn draw_onboarding_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     let g = st.onboarding.stage
     let clip = fb.clips.len().to_u32()
     fb.clips.push(ui.engine.clip_rect_uniform(full, 0.0))
-    let p = OnbPaint { c: OnbColors.of(companion_is_light(st)), clip, band: 0, fonts: g.art.fonts, photo: g.art.photo, mark: g.art.mark, logo: g.art.logo, lit: st.env.shader_ready }
+    let p = OnbPaint { c: OnbColors.of(companion_is_light(st)), clip, band: 0, fonts: g.art.fonts, lit: st.env.shader_ready }
     let c = p.c
     onb_fill(mut fb, p, full, 0.0, c.bg_deep)
     let m = onb_mark(fb)

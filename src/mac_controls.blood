@@ -220,8 +220,8 @@ priv fn draw_row_icon_text(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, row:
 }
 
 /// Geist toggle at position `t` (0 = off, 1 = on) moving at `vel` (t/s): a flat track crossfading
-/// gray to accent under a round knob, which stretches up to 2.5 pt mid-flight. Hover brightens the
-/// track, press deepens it.
+/// gray to the accent under a round knob that stretches up to 2.5 pt mid-flight and is as dark as the
+/// card once the track is light. Hover brightens the track, press deepens it.
 priv fn draw_switch(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui.Rect, t: f32, vel: f32, fx: Interact, pal: Palette) {
     let k = hex_dsp.f32_clamp(t, 0.0, 1.0)
     let track = color_lerp(pal.switch_off, pal.accent, k)
@@ -235,7 +235,7 @@ priv fn draw_switch(mut fb: ui.engine.FrameBuffers, r: ui.Rect, clip: ui.Rect, t
     let inset = (r.h - DS_KNOB_W) * 0.5
     let kw = DS_KNOB_W + min_f32(std.f32.abs(vel) * 0.4, 2.5) + (if fx is .Press { 2.0 } else { 0.0 })
     let kx = r.x + inset + k * (r.w - inset * 2.0 - kw)
-    fb.quads.push(ui.engine.quad(ui.Rect.new(kx, r.y + inset, kw, DS_KNOB_W), clip, ui.engine.QUAD_RECT, 0u32, DS_KNOB_W * 0.5, 0.0, color_lerp(pal.knob_off, pal.knob, k), ui.Color.clear(), 2.0, 0.5, 0.24, 1.0))
+    fb.quads.push(ui.engine.quad(ui.Rect.new(kx, r.y + inset, kw, DS_KNOB_W), clip, ui.engine.QUAD_RECT, 0u32, DS_KNOB_W * 0.5, 0.0, color_lerp(pal.knob_off, pal.primary_ink, k), ui.Color.clear(), 2.0, 0.5, 0.24, 1.0))
 }
 
 /// Geist segmented control (its Switch): a bordered `well`, content-fit segments and a flat gray

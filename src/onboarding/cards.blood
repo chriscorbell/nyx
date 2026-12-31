@@ -93,24 +93,13 @@ priv fn OnbFan.quad(mut f: OnbFan, mut fb: ui.engine.FrameBuffers, p: OnbPaint, 
 
 // --- Faces ------------------------------------------------------------------------------------
 
-/// `person`'s round face with its top left at (`x`, `y`), nothing of it above `top`: a photo if
-/// there is one, else an initial on their color.
+/// `person`'s round face with its top left at (`x`, `y`), nothing of it above `top`: an
+/// initial on their shade of gray.
 priv fn onb_face(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint, person: OnbPerson, x: f32, y: f32, size: f32, top: f32, on: ui.Color, alpha: f32) {
     if y + size <= top || alpha <= 0.004 { return }
     let d = OnbDim { on, a: alpha }
     let r = ui.Rect.new(x, y, size, size)
     let half = size * 0.5
-    if person.name == "Jay" && !p.photo.is_none() {
-        let round = onb_clipped(mut fb, p, r, half)
-        let cut = ui.clamp01((top - y) / size)
-        // Linear light makes a half-clear photo look stronger on a dark card than it should.
-        let a = std.f32.pow(ui.clamp01(alpha), if p.c.dark { 1.75 } else { 0.66 })
-        let img = ui.engine.image_inst(ui.Rect.new(x, y + cut * size, size, size * (1.0 - cut)), ui.Rect.zero(), p.photo, p.band << ui.engine.IMAGE_DRAW_BAND_SHIFT, a)
-        img.uv = std.simd.f32x4.from_array([0.0, cut, 1.0, 1.0])
-        fb.images.push(img.with_clip_ix(round.clip))
-        onb_arc(mut fb, p, x + half, y + half, half - 0.25, 0.0, ONB_TAU, 1.0, d.of(p.c.border_weak))
-        return
-    }
     let hue = person.tint.hue(p.c.dark)
     onb_box(mut fb, p, r, half, d.of(hue.fill), 1.0, d.of(p.c.border_weak))
     let line = size * 0.6
@@ -309,20 +298,21 @@ priv fn draw_entry(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, cut: OnbPain
             let foot = bottom - NAME_H * moved(now - e.read, still)
             let box_x = if mine { r.x + r.w - w } else { left }
             let box = ui.Rect.new(onb_mix(box_x, r.x + 1.0, away), onb_mix(foot - h, r.y + 244.0, away), w, h)
-            let fill = if mine { c.accent_soft } else if c.dark { c.layer_02 } else { c.layer_01 }
-            onb_box(mut fb, p.softly(), box, 13.0, d.of(fill), 1.0, d.of(if mine { c.accent_soft_rim } else { c.border_weak }))
+            // Your own bubbles are solid, like the button a page wants pressed.
+            let fill = if mine { c.primary } else if c.dark { c.layer_02 } else { c.layer_01 }
+            onb_box(mut fb, p.softly(), box, 13.0, d.of(fill), 1.0, d.of(if mine { c.primary } else { c.border_weak }))
             if e.dots {
                 for i in 0..3u64 {
                     let turn = now * 1.7 - i.to_f32() * 0.22
                     let phase = turn - std.f32.floor(turn)
                     let lit = ui.clamp01(1.0 - std.f32.abs(phase * 2.0 - 0.5) * 2.0)
-                    let ink = onb_over(fill, c.muted, 0.35 + 0.65 * lit)
+                    let ink = onb_over(fill, if mine { c.on_primary } else { c.muted }, 0.35 + 0.65 * lit)
                     onb_dot(mut fb, p, box.x + 15.0 + i.to_f32() * 10.0, box.y + 13.5, 3.0, d.of(ink))
                 }
             }
             for i in 0..rows.len() {
                 let (a, b) = rows[i]
-                onb_text(mut fb, mut tb, p, box.x + 11.0, box.y + 5.0 + BUBBLE_LINE * i.to_f32(), e.text[a..b], font, d.of(c.text))
+                onb_text(mut fb, mut tb, p, box.x + 11.0, box.y + 5.0 + BUBBLE_LINE * i.to_f32(), e.text[a..b], font, d.of(if mine { c.on_primary } else { c.text }))
             }
             if faced {
                 let who: u64 = match e.who {

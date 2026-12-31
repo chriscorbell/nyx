@@ -125,8 +125,8 @@ float3 control_light(float2 q, float h, float depth, float band, float4 action) 
         float2 gleam = (0.030f + 0.085f * focus) * tail + glint * float2(0.32f, 0.24f);
         float2 spill = 0.022f * tail + 0.085f * glint;
         float2 light = action.x * (gleam * band + spill * exp(-max(0.0f, depth) / 5.1f));
-        float3 blush = lerp(float3(0.94f, 0.96f, 1.0f), float3(1.0f, 0.48f, 0.51f), focus.x);
-        result = blush * light.x + float3(0.86f, 0.94f, 1.0f) * light.y;
+        float3 blush = lerp(float3(0.96f, 0.96f, 0.96f), float3(1.0f, 0.48f, 0.51f), focus.x);
+        result = blush * light.x + float3(0.93f, 0.93f, 0.93f) * light.y;
     }
     return result;
 }
@@ -286,9 +286,9 @@ float4 orb_wrap_optics(
     cool += 0.66f * orb_fill + 0.74f * dock_inner;
 
     float3 pearl = is_warm ? float3(1.00f, 0.956f, 0.855f)
-                           : (is_cool ? float3(0.95f, 0.985f, 1.00f) : float3(1.00f, 0.996f, 0.99f));
+                           : (is_cool ? float3(0.95f, 0.985f, 1.00f) : float3(1.00f, 1.00f, 1.00f));
     float3 ice   = is_warm ? float3(0.42f, 0.90f, 0.94f)
-                           : (is_cool ? float3(0.54f, 0.82f, 1.00f) : float3(0.78f, 0.90f, 1.00f));
+                           : (is_cool ? float3(0.54f, 0.82f, 1.00f) : float3(0.88f, 0.88f, 0.88f));
     float3 emission = pearl * hot + ice * cool;
     if (mat >= 46) {
         if (mat == 49 || mat == 50) {
@@ -298,7 +298,7 @@ float4 orb_wrap_optics(
         emission = rim_spectrum(mat, depth / z, q, energy, syl, dock, cap_tail, lip, hot, cool, pearl, ice);
     }
 
-    float3 glint = (mat >= 48) ? float3(1.0f, 0.19f, 0.23f) : float3(0.97f, 0.98f, 1.0f);
+    float3 glint = (mat >= 48) ? float3(1.0f, 0.19f, 0.23f) : float3(0.98f, 0.98f, 0.98f);
     if (mat >= 48) {
         float edge = lip * (0.065f + 0.095f * orb_fade);
         spec += edge;
@@ -597,7 +597,6 @@ float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
         float kx  = is_hyper ? 0.30f : (is_rich ? 0.23f : (is_drop ? 0.16f : ((lens_mode == 3u) ? 0.06f : ((lens_mode == 4u) ? 0.13f : 0.11f))));
         float ky  = is_hyper ? 0.74f : (is_rich ? 0.54f : (is_drop ? 0.36f : ((lens_mode == 3u) ? 0.12f : ((lens_mode == 4u) ? 0.30f : 0.24f))));
         float bow = is_hyper ? 7.2f  : (is_rich ? 5.0f  : (is_drop ? 3.0f  : ((lens_mode == 3u) ? 0.8f  : ((lens_mode == 4u) ? 2.4f  : 2.0f))));
-        float ior = (lens_mode == 4u) ? 0.0f : (is_hyper ? 0.28f : (is_rich ? 0.22f : (is_drop ? 0.16f : ((lens_mode == 3u) ? 0.05f : 0.10f))));
         float fade_l_w = is_hyper ? 22.0f : (is_rich ? 24.0f : (is_drop ? 26.0f : ((lens_mode == 3u) ? 20.0f : 24.0f)));
         float fade_r_w = is_hyper ? 5.5f  : (is_rich ? 7.5f  : (is_drop ? 14.0f : ((lens_mode == 3u) ? 12.0f : 13.0f)));
 
@@ -625,29 +624,13 @@ float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
 
             float2 uv0 = inp.uv - inp.cell * texel;
             float2 base_c = inp.cell - inp.frac_px;
-            float spread = ior * u_lens;
-            float2 cR = base_c + D * (1.0f + spread) * px_per_pt;
-            float2 cG = base_c + D * px_per_pt;
-            float2 cB = base_c + D * (1.0f - spread) * px_per_pt;
-            float cov_r = hex_sample_glyph_safe(uv0, texel, cR, inp.size);
-            float cov_g = hex_sample_glyph_safe(uv0, texel, cG, inp.size);
-            float cov_b = hex_sample_glyph_safe(uv0, texel, cB, inp.size);
+            float cov = hex_sample_glyph_safe(uv0, texel, base_c + D * px_per_pt, inp.size);
+            if (cov <= 0.002f) { discard; }
 
-            float max_c = max(cov_r, max(cov_g, cov_b));
-            if (max_c <= 0.002f) { discard; }
-
-            float3 brgb = pow(max(float3(cov_r, cov_g, cov_b), float3(0.0f, 0.0f, 0.0f)), float3(0.85f, 0.85f, 0.85f));
-            float ba = pow(max(max_c, 0.0f), 0.85f);
+            float ink = pow(max(cov, 0.0f), 0.85f);
             float4 col = inp.color;
             float left_dim = 1.0f - 0.56f * ul * ul;
-            float3 lit_rgb = col.rgb;
-            if (lens_mode == 5u && ur > 0.001f) {
-                float3 rim_tint = (ny < 0.0f)
-                    ? lerp(float3(0.68f, 0.94f, 1.00f), float3(1.00f, 0.76f, 0.66f), saturate(-ny * 1.3f))
-                    : lerp(float3(0.68f, 0.94f, 1.00f), float3(0.80f, 0.72f, 1.00f), saturate(ny * 1.3f));
-                lit_rgb = lerp(lit_rgb, rim_tint, 0.48f * ur * ur);
-            }
-            return float4(lit_rgb * brgb * left_dim, col.a * ba) * (edge_fade * coverage_scale);
+            return float4(col.rgb * ink * left_dim, col.a * ink) * (edge_fade * coverage_scale);
         }
     }
 

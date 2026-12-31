@@ -177,50 +177,53 @@ static HICON hx_icon_from_png(const wchar_t *path, int side) {
 }
 
 // ---- Procedural 4x4-supersampled Orphic tray icon rasterizer (modes 0..6) ----
-// The crystal ball of tools/icon/render.py on its 18-unit grid, `x` from the middle and `y` from the top.
-#define HX_ORB_Y 7.4f
-#define HX_ORB_R 6.8f
+// The mark of tools/icon/render.py on its 18-unit grid, `x` and `y` from the middle.
 
-static bool hx_orb_stand(float x, float y) {
-    const float dy = y - HX_ORB_Y, t = (y - 13.2f) / 4.1f;
-    if (t < 0.0f || t > 1.0f || x * x + dy * dy < 7.55f * 7.55f) return false;
-    return fabsf(x) <= 4.3f + 1.7f * t - 3.6f * t * (1.0f - t);
+// Whether a point is on the mark drawn `width` wide: bars that lean by 15 degrees, the last of them a dot.
+static bool hx_on_mark(float x, float y, float width) {
+    static const float bars[4][2] = { { -2.298f, 2.0f }, { -0.61f, 5.0f }, { 1.078f, 3.0f }, { 2.635f, 1.0f } };
+    const float unit = width / 6.063f;
+    for (int i = 0; i < 4; i++) {
+        const float dx = x / unit - bars[i][0], dy = y / unit, reach = (bars[i][1] - 1.0f) * 0.5f;
+        float along = 0.258819f * dx - 0.965926f * dy;
+        along = along > reach ? reach : (along < -reach ? -reach : along);
+        const float ox = dx - 0.258819f * along, oy = dy + 0.965926f * along;
+        if (ox * ox + oy * oy <= 0.25f) return true;
+    }
+    return false;
 }
 
-static bool hx_orb_glare(float x, float y) { // an oval tilted by 42 degrees
-    const float dx = x + 2.604f, dy = y - HX_ORB_Y + 3.038f;
-    const float u = (0.743f * dx - 0.669f * dy) / 1.953f, v = (0.669f * dx + 0.743f * dy) / 1.085f;
-    return u * u + v * v <= 1.0f;
+// Whether a point is in the rounded tile with half side `half`, whose corners are `r`.
+static bool hx_on_tile(float x, float y, float half, float r) {
+    const float dx = fmaxf(fabsf(x) - half + r, 0.0f), dy = fmaxf(fabsf(y) - half + r, 0.0f);
+    return fabsf(x) <= half && fabsf(y) <= half && dx * dx + dy * dy <= r * r;
 }
 
 static void hx_render_tray_pbgra(uint64_t mode, bool light, int cx, int cy, uint8_t *out) {
     const float iv = light ? 26.0f : 255.0f, ink[3] = { iv, iv, iv };
     const float red[3] = { light ? 209.0f : 255.0f, light ? 42.0f : 69.0f, light ? 36.0f : 58.0f };
-    const float acc[3] = { light ? 0.0f : 76.0f, light ? 103.0f : 194.0f, light ? 192.0f : 255.0f };
     const float unit = 18.0f / (float)(cx < cy ? cx : cy);
-    // The outline is never thinner than a pixel.
-    const float ri = HX_ORB_R - (unit > 1.05f ? unit : 1.05f);
-    const bool lit = (mode == 1u || mode == 4u || mode == 5u), err = (mode == 3u);
-    const float *const base = err ? red : ink;
+    // A call's outline is never thinner than a pixel.
+    const float line = unit > 1.2f ? unit : 1.2f;
+    const bool lit = (mode == 1u || mode == 4u), err = (mode == 3u), call = (mode == 5u);
     for (int y = 0; y < cy; y++) {
         for (int x = 0; x < cx; x++) {
             float sr = 0, sg = 0, sb = 0, sa = 0;
             for (int s = 0; s < 16; s++) {
                 const float gx = ((float)x + ((float)(s & 3) + 0.5f) * 0.25f - 0.5f * (float)cx) * unit;
-                const float gy = ((float)y + ((float)(s >> 2) + 0.5f) * 0.25f - 0.5f * (float)cy) * unit + 9.0f;
-                const float by = gy - HX_ORB_Y, d2 = gx * gx + by * by;
+                const float gy = ((float)y + ((float)(s >> 2) + 0.5f) * 0.25f - 0.5f * (float)cy) * unit;
                 const float *c = NULL;
-                if (d2 > HX_ORB_R * HX_ORB_R) {
-                    if (hx_orb_stand(gx, gy)) c = base;
-                } else if (lit) { // a full ball, in the accent color for a call
-                    if (!hx_orb_glare(gx, gy)) c = (mode == 5u) ? acc : ink;
-                } else if (d2 >= ri * ri) {
-                    c = base;
-                } else if (err) { // "!" in the ball
-                    const float dv = by - 2.9f;
-                    if ((by >= -4.0f && by <= 1.0f && fabsf(gx) <= 0.95f) || gx * gx + dv * dv <= 1.1f) c = red;
-                } else if (hx_orb_glare(gx, gy)) {
-                    c = base;
+                if (lit) { // the mark cut out of a solid tile
+                    if (hx_on_tile(gx, gy, 8.3f, 4.4f) && !hx_on_mark(gx, gy, 12.0f)) c = ink;
+                } else if (err) { // "!" cut out of a red one
+                    const float dv = gy - 4.3f;
+                    const bool sign = (gy >= -5.2f && gy <= 1.6f && fabsf(gx) <= 1.1f) || gx * gx + dv * dv <= 1.7f;
+                    if (hx_on_tile(gx, gy, 8.3f, 4.4f) && !sign) c = red;
+                } else if (call) { // the mark in an outlined tile, which fills once the call is recorded
+                    const bool edge = hx_on_tile(gx, gy, 8.3f, 4.4f) && !hx_on_tile(gx, gy, 8.3f - line, 4.4f - line);
+                    if (edge || hx_on_mark(gx, gy, 11.0f)) c = ink;
+                } else if (hx_on_mark(gx, gy, 16.0f)) {
+                    c = ink;
                 }
                 if (c) { sr += c[0]; sg += c[1]; sb += c[2]; sa += 255.0f; }
             }

@@ -123,17 +123,14 @@ float hex_burn_field(float2 at, float2 size, float2 hit, uint seed) {
     return clamp(0.75f * length(at - hit) / far_dist + 0.25f * noise, 0.0f, 1.0f);
 }
 
-// Light is added on a dark page (alpha 0 under ONE / INV_SRC_ALPHA) and painted on a light one.
+// Light is added on a dark page (alpha 0 under ONE / INV_SRC_ALPHA) and painted near black on a light one.
 float4 hex_burn_emit(float3 light, bool dark) {
     float4 out_col = float4(0.0f, 0.0f, 0.0f, 0.0f);
     if (dark) {
         out_col = float4(light, 0.0f);
     } else {
-        float peak = max(light.r, max(light.g, light.b));
-        if (peak > 1e-5f) {
-            float a = clamp(peak * 1.6f, 0.0f, 1.0f);
-            out_col = float4(light / peak * 0.85f * a, a);
-        }
+        float a = clamp(light.g * 1.6f, 0.0f, 1.0f);
+        out_col = float4(0.0086f * a, 0.0086f * a, 0.0086f * a, a);
     }
     return out_col;
 }
