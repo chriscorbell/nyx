@@ -45,8 +45,8 @@ test "linux host: terminal detection, hex, autostart parsing, and web links" {
     assert !linux_eq_ascii_ci("abc", "abcd")
     assert linux_fnv1a("abc") != linux_fnv1a("abd")
     assert linux_escape_desktop_exec("/opt/a\"b\\c$$d`e") == "/opt/a\\\"b\\\\c\\$$d\\`e"
-    assert linux_escape_desktop_exec("/opt/100%f/nyx") == "/opt/100%%f/nyx"
-    assert !linux_has_control_byte("/opt/nyx")
+    assert linux_escape_desktop_exec("/opt/100%f/orphic") == "/opt/100%%f/orphic"
+    assert !linux_has_control_byte("/opt/orphic")
     assert linux_has_control_byte("/opt/a\nb")
     assert linux_has_control_byte("/opt/a\x7fb")
     assert linux_percent_encode_path("/tmp/my shot #1 (100%)?.png") == "/tmp/my%20shot%20%231%20%28100%25%29%3F.png"
@@ -145,7 +145,7 @@ test "linux host: xclip write argv and clipboard MIME selection preserve non-tex
     assert linux_pb_select_snapshot_mime("") is .None
     assert linux_pb_select_snapshot_mime("TARGETS\nTIMESTAMP\napplication/x-unknown\n") is .None
     assert linux_pb_select_text_mime("text/plain;charset=utf-8\nx-kde-passwordManagerHint\n") is .None
-    // Nyx marks the text it pastes the same way, and still has to know it again.
+    // Orphic marks the text it pastes the same way, and still has to know it again.
     assert (linux_pb_text_mime("text/plain;charset=utf-8\nx-kde-passwordManagerHint\n") ?? "") == "text/plain;charset=utf-8"
     assert linux_pb_select_snapshot_mime("image/png\norg.nspasteboard.ConcealedType\n") is .None
 
@@ -260,7 +260,7 @@ test "linux host: XDG autostart lifecycle and user-owned protection" {
             assert linux_login_item_status_impl() == 0
             assert linux_login_item_set_impl(true) == 1
             assert linux_login_item_status_impl() == 1
-            let desktop = "${dir}/autostart/nyx.desktop"
+            let desktop = "${dir}/autostart/orphic.desktop"
             let body = std.sys.Fs.read_text(desktop)?
             assert body.contains("X-Hex-Managed=true")
             assert body.contains("\nTryExec=/")
@@ -281,7 +281,7 @@ test "linux host: XDG autostart lifecycle and user-owned protection" {
             assert linux_login_item_set_impl(true) == 0
             assert linux_login_item_set_impl(false) == 0
 
-            // Symlink at nyx.desktop must also be refused and reported as disabled.
+            // Symlink at orphic.desktop must also be refused and reported as disabled.
             std.sys.Fs.remove(desktop)?
             let other = "${dir}/other.desktop"
             std.sys.write_text(other, "[Desktop Entry]\nX-Hex-Managed=true\n")?
@@ -298,20 +298,20 @@ test "linux host: app menu entries are refreshed, but never the user's own" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Random.Live, std.sys.SystemProcess, std.os.Libc } {
         let td = std.r#test.TempDir.with_prefix("bh-lin-entry")?
         defer std.r#test.TempDir.close_quiet(move td)
-        let path = "${td.path()}/applications/nyx.desktop"
-        assert linux_write_entry(path, linux_entry_text("/old/nyx", "nyx", false))
-        assert linux_write_entry(path, linux_entry_text("/a b/nyx", "/a b/ruby.png", false))
+        let path = "${td.path()}/applications/orphic.desktop"
+        assert linux_write_entry(path, linux_entry_text("/old/orphic", "orphic", false))
+        assert linux_write_entry(path, linux_entry_text("/a b/orphic", "/a b/ruby.png", false))
         let hidden = std.sys.Fs.read_text(path)?
-        assert hidden.contains("Exec=\"/a b/nyx\"") && hidden.contains("NoDisplay=true")
-        assert !linux_entry_text("/a/nyx", "nyx", true).contains("NoDisplay")
+        assert hidden.contains("Exec=\"/a b/orphic\"") && hidden.contains("NoDisplay=true")
+        assert !linux_entry_text("/a/orphic", "orphic", true).contains("NoDisplay")
 
         std.sys.write_text(path, "[Desktop Entry]\nName=Mine\n")?
-        assert linux_write_entry(path, linux_entry_text("/a/nyx", "nyx", false))
+        assert linux_write_entry(path, linux_entry_text("/a/orphic", "orphic", false))
         assert std.sys.Fs.read_text(path)?.contains("Name=Mine")
     }
 }
 
-test "linux host: a package's app menu entry replaces the one Nyx wrote" {
+test "linux host: a package's app menu entry replaces the one Orphic wrote" {
     if !std.os.linux() { return }
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Random.Live, std.sys.SystemProcess, std.os.Libc } {
         let td = std.r#test.TempDir.with_prefix("bh-lin-pkg-entry")?
@@ -321,11 +321,11 @@ test "linux host: a package's app menu entry replaces the one Nyx wrote" {
         let patch = std.sys.EnvPatch.new().set("XDG_DATA_HOME", "${td.path()}/own")?.set("XDG_DATA_DIRS", "${td.path()}/system")?
         provide { std.sys.Env.Overlay(move patch) } {
             assert linux_add_entry()
-            assert std.sys.Fs.read_text(own)?.contains("Name=Nyx")
+            assert std.sys.Fs.read_text(own)?.contains("Name=Orphic")
             let cancel = "${td.path()}/own/${LINUX_CANCEL_ENTRY_FILE}"
             assert std.sys.Fs.read_text(cancel)?.contains("NoDisplay=true")
 
-            assert linux_write_entry(packaged, linux_entry_text("/opt/nyx/bin/nyx", "nyx", true))
+            assert linux_write_entry(packaged, linux_entry_text("/opt/orphic/bin/orphic", "orphic", true))
             assert linux_add_entry()
             assert !std.sys.Fs.exists(own)? && !std.sys.Fs.exists(cancel)?
 
@@ -341,7 +341,7 @@ test "linux host: subprocess wait, capture, and stdin piping" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let empty: [str] = []
         assert linux_has_cmd("true")
-        assert !linux_has_cmd("nyx-definitely-missing-cmd-99999")
+        assert !linux_has_cmd("orphic-definitely-missing-cmd-99999")
         assert linux_spawn_wait("true", empty, 2000)
         assert !linux_spawn_wait("false", empty, 2000)
         let pargs: [str; 1] = ["hello-linux"]

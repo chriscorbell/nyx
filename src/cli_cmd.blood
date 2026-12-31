@@ -11,7 +11,7 @@ priv fn println(s: str) needs { std.sys.Stdio } {
         } catch {
             std.sys.IoError { .. } => false
         }
-        if !ok { std.sys.Stdio.eprintln("nyx: stdout write failed") }
+        if !ok { std.sys.Stdio.eprintln("orphic: stdout write failed") }
     }
 }
 
@@ -191,7 +191,7 @@ priv fn cmd_history(db_path: str, query: str, delete_id: Option<i64>) -> u8 need
         }
         let rows = history_search(mut db, query, 25)?
         let st = history_stats(mut db)?
-        println("Nyx history: ${st.0} dictations, ${st.1} words (${db_path})")
+        println("Orphic history: ${st.0} dictations, ${st.1} words (${db_path})")
         for r in rows {
             println("  #${r.id} [${r.app_bundle}] ${r.word_count}w ${r.duration_ms}ms->${r.asr_ms}ms | ${r.final_text}")
         }
@@ -309,7 +309,7 @@ priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8
 }
 
 priv fn print_help(version: str) needs { std.sys.Stdio } {
-    println("Nyx ${version} — native voice dictation in Blood")
+    println("Orphic ${version} — native voice dictation in Blood")
     println("")
     println("Usage:")
     let live_desc = if std.os.macos() { "Run live menu-bar app + Liquid Glass HUD" } else { "Run live system-tray app + floating HUD" }
@@ -320,23 +320,23 @@ priv fn print_help(version: str) needs { std.sys.Stdio } {
     }
     let render_desc = if std.os.windows() { "Offscreen D3D12 render (0 windows)" } else if std.os.linux() { "Offscreen wgpu render (0 windows)" } else { "Offscreen Display-P3 Metal render (0 windows)" }
     let daemon_desc = if std.os.windows() { "Zero-CUA loopback control daemon" } else { "Zero-CUA Unix socket daemon" }
-    println("  nyx [--hotkey PRESET] [--db P] [--socket S]    ${live_desc}")
+    println("  orphic [--hotkey PRESET] [--db P] [--socket S]    ${live_desc}")
     println(preset_desc)
-    println("  nyx --transcribe-wav FILE [--stream] [--cpu]   Transcribe WAV via Parakeet + DSP stats")
-    println("  nyx --hear JOBS [--db P] [--writing-model M]   Replay recordings through every dictation step → NDJSON")
-    println("  nyx --clean-text FILE                          Clean up text, one dictation per line → NDJSON")
-    println("  nyx --headless-render PNG [options]            ${render_desc}")
+    println("  orphic --transcribe-wav FILE [--stream] [--cpu]   Transcribe WAV via Parakeet + DSP stats")
+    println("  orphic --hear JOBS [--db P] [--writing-model M]   Replay recordings through every dictation step → NDJSON")
+    println("  orphic --clean-text FILE                          Clean up text, one dictation per line → NDJSON")
+    println("  orphic --headless-render PNG [options]            ${render_desc}")
     println("      --showcase | --scope-options | --settings-view | --oscilloscope-view | --vocabulary-view | --history-view")
     println("      --demo model,mic,banner,recording,custom,confirm,empty,loading,meeting-capsule-STATE | --pointer X,Y | --scope STYLE | --mode M --level L --text STR")
-    println("  nyx --headless-record DIR --scene NAME         Deterministic offscreen PNG sequence (--frames N --fps 60)")
-    println("  nyx --headless-daemon --socket PATH            ${daemon_desc}")
-    println("  nyx --meetings <list|show|search|summarize|transcribe-tracks|import|speaker|rename|delete|prompt> [options]")
-    println("  nyx mcp [--meetings-dir PATH] [--db P]         Run meetings MCP server over stdio")
-    println("  nyx --history [QUERY] [--delete ID] [--db P]   Query/delete SQLite FTS5 dictation history")
-    println("  nyx --import-hex [DIR] [--db P]                Read-only import of Hex vocabulary & history.json")
-    println("  nyx --setting KEY [VALUE] [--db P]             Read or write a persisted setting")
+    println("  orphic --headless-record DIR --scene NAME         Deterministic offscreen PNG sequence (--frames N --fps 60)")
+    println("  orphic --headless-daemon --socket PATH            ${daemon_desc}")
+    println("  orphic --meetings <list|show|search|summarize|transcribe-tracks|import|speaker|rename|delete|prompt> [options]")
+    println("  orphic mcp [--meetings-dir PATH] [--db P]         Run meetings MCP server over stdio")
+    println("  orphic --history [QUERY] [--delete ID] [--db P]   Query/delete SQLite FTS5 dictation history")
+    println("  orphic --import-hex [DIR] [--db P]                Read-only import of Hex vocabulary & history.json")
+    println("  orphic --setting KEY [VALUE] [--db P]             Read or write a persisted setting")
     println("      Keys: hotkey, scope (hex-pearl|hex-ember|ghost-matrix|silk-braid|horizon-line), anchor, streaming,")
     println("            haptics (true|false), replacements (\"find=>replace;~sub=>rep\")")
-    println("  nyx --quit                                     Close the running Nyx once it's idle (exit 3 during a meeting)")
-    println("  nyx --verbose | --version | --help")
+    println("  orphic --quit                                     Close the running Orphic once it's idle (exit 3 during a meeting)")
+    println("  orphic --verbose | --version | --help")
 }

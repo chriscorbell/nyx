@@ -1,5 +1,5 @@
-/// Shortcuts the desktop watches for Nyx. A Wayland app can't see keys pressed in other apps, so
-/// GNOME, KDE and others do it for one the user said yes to: Nyx suggests keys, the user keeps or
+/// Shortcuts the desktop watches for Orphic. A Wayland app can't see keys pressed in other apps, so
+/// GNOME, KDE and others do it for one the user said yes to: Orphic suggests keys, the user keeps or
 /// changes them in the desktop's own dialog, and from then on the desktop says when they go down
 /// and up. Everything here is pure: the keys both ways, and the releases a desktop forgets.
 namespace hex
@@ -34,23 +34,23 @@ priv fn desktop_answer(code: u64) -> DesktopAnswer {
 /// What a Wayland desktop can be asked for, and how that went.
 @derive(Copy, Eq, Show)
 pub struct DesktopGrant {
-    /// The desktop can watch shortcuts for Nyx, or press the paste keys.
+    /// The desktop can watch shortcuts for Orphic, or press the paste keys.
     priv watches: bool = false
     priv pastes: bool = false
     priv keys: DesktopAnswer = DesktopAnswer.Unasked
     priv paste: DesktopAnswer = DesktopAnswer.Unasked
     /// GNOME asks about pasting in words that don't say what it is about.
     priv gnome: bool = false
-    /// The desktop lends Nyx a key to cancel with for as long as a dictation lasts. A question of
+    /// The desktop lends Orphic a key to cancel with for as long as a dictation lasts. A question of
     /// its own, because every other app needs Escape the rest of the time.
     priv cancel: DesktopAnswer = DesktopAnswer.Unasked
 }
 
-/// The keys are the desktop's to change, not Nyx's.
+/// The keys are the desktop's to change, not Orphic's.
 @budget(max_heap_allocs: 0)
 pub fn DesktopGrant.owns_keys(g: DesktopGrant) -> bool { g.keys is .Allowed | .NoKeys }
 
-/// The key that cancels, as Nyx shows it: Escape unless the user picked another.
+/// The key that cancels, as Orphic shows it: Escape unless the user picked another.
 priv fn desktop_cancel_label(keys: Option<HotkeyBinding>) -> str {
     if keys is .Some(b) { sc_bare_keys(b, .Linux) } else { "Esc" }
 }
@@ -73,7 +73,7 @@ priv enum DesktopShortcut {
     Dictate
     PasteLast
     Cancel
-    /// None of them: the desktop's answer when Nyx wanted to know whether it's awake.
+    /// None of them: the desktop's answer when Orphic wanted to know whether it's awake.
     Awake
 }
 
@@ -82,7 +82,7 @@ priv fn desktop_shortcut(code: u16) -> DesktopShortcut {
     match code { 0 => .Dictate, 1 => .PasteLast, 2 => .Cancel, _ => .Awake }
 }
 
-/// Stands for keys Nyx has no name for. The desktop still says when they are pressed.
+/// Stands for keys Orphic has no name for. The desktop still says when they are pressed.
 priv const KEY_DESKTOP: u16 = 0xF0
 priv const KEY_DESKTOP_PASTE: u16 = 0xF1
 priv const KEY_DESKTOP_CANCEL: u16 = 0xF2
@@ -121,7 +121,7 @@ priv fn desktop_trigger(b: HotkeyBinding) -> Option<str> {
 }
 
 /// Turns the keys a desktop names back into a shortcut: "Press <Super>x" on GNOME, "Meta+X" on
-/// KDE. `.None` when it has none; keys Nyx doesn't know stand as `unknown_key`.
+/// KDE. `.None` when it has none; keys Orphic doesn't know stand as `unknown_key`.
 priv fn desktop_binding(raw: str, mode: HotkeyMode, unknown_key: u16) -> Option<HotkeyBinding> {
     let text = raw.trim()
     if text.is_empty() { return .None }
@@ -221,7 +221,7 @@ pub struct DesktopRepeat {
 /// Stopped repeats are believed after this long: a busy desktop is late now and then, and taking
 /// that for a release would cut the dictation short.
 priv const DESKTOP_QUIET_NS: u64 = 250_000_000
-/// A frozen desktop goes quiet too. So Nyx asks it for a sign of life after this much silence, and
+/// A frozen desktop goes quiet too. So Orphic asks it for a sign of life after this much silence, and
 /// waits for the answer and for whatever was held up behind it.
 priv const DESKTOP_PING_NS: u64 = 120_000_000
 priv const DESKTOP_CATCH_UP_NS: u64 = 100_000_000
@@ -236,7 +236,7 @@ priv const DESKTOP_MUTE_MS: u64 = 70
 @derive(Copy, Eq, Show)
 pub struct DesktopSaid {
     pressed: bool = false
-    /// When Nyx heard of it.
+    /// When Orphic heard of it.
     t_ns: u64 = 0
     /// When it happened, on a clock of the desktop's own. 0 when it didn't say.
     stamp_ms: u64 = 0
@@ -275,12 +275,12 @@ pub struct DesktopKey {
     last_ns: u64 = 0
     /// When it was last pressed or repeated, by the desktop's clock.
     stamp_ms: u64 = 0
-    /// Nyx wondered about the silence since then, and the desktop answered at `awake_ns`.
+    /// Orphic wondered about the silence since then, and the desktop answered at `awake_ns`.
     asked: bool = false
     awake_ns: u64 = 0
 }
 
-/// Nyx can't see typing or clicks on such a desktop. A dictation this long after the one before is
+/// Orphic can't see typing or clicks on such a desktop. A dictation this long after the one before is
 /// taken to go somewhere else, so it doesn't get a space in front to join them.
 priv const DESKTOP_SAME_PLACE_NS: u64 = 30_000_000_000
 
@@ -394,7 +394,7 @@ pub fn DesktopKey.settle(mut k: DesktopKey, now_ns: u64, rep: DesktopRepeat) -> 
     if k.repeating { .Up { t_ns: k.last_ns + rep.gap_ns } } else { .Lost { by_ns: k.since_ns + rep.delay_ns } }
 }
 
-/// Passes `edge` on as presses of `b`, as if Nyx had seen the keys itself.
+/// Passes `edge` on as presses of `b`, as if Orphic had seen the keys itself.
 ///
 /// `unsure` holds a press back until it repeats or ends: Paste Last means one thing tapped and
 /// another held, and a missed release would turn every tap into a hold.

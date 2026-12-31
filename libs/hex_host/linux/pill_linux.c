@@ -1,4 +1,4 @@
-// Lets the recording pill be clicked where Nyx's windows go through X11.
+// Lets the recording pill be clicked where Orphic's windows go through X11.
 //
 // The pill's window is much larger than the pill, so everything around it has to pass clicks on to
 // the app below. An X11 window takes the mouse only inside its input shape; this keeps that shape
@@ -11,7 +11,7 @@
 #include <xcb/xcb.h>
 #include <xcb/xcbext.h>
 
-#define HX_PILL_TITLE "Nyx HUD"
+#define HX_PILL_TITLE "Orphic HUD"
 #define HX_SHAPE_RECTANGLES 1u
 #define HX_SHAPE_INPUT 2u
 
@@ -86,7 +86,7 @@ static bool hx_pill_is_ours(xcb_window_t win) {
     return pid == (uint32_t)getpid();
 }
 
-// The pill has no frame, so its window sits right under the root. It lives as long as Nyx does.
+// The pill has no frame, so its window sits right under the root. It lives as long as Orphic does.
 static bool hx_pill_find(void) {
     if (g_pill.win) return true;
     xcb_query_tree_reply_t *t = xcb_query_tree_reply(g_pill.xcb, xcb_query_tree(g_pill.xcb, g_pill.root), NULL);

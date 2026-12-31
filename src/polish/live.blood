@@ -47,23 +47,23 @@ priv fn polish_launch(mut app: LiveRuntime) needs { hex_host.StatusHost, std.os.
     // With a model in use, its helper says which card there is.
     if !std.os.macos() && !app.polish.may_run() { app.settings.polish.hardware.card = polish_best_card(host_polish_cards(app.polish.server_path).view_of()) }
     if app.settings.polish.chosen is .Some(slot) {
-        std.sys.Stdio.eprintln("[nyx] polish model=${slot} engine=${app.settings.polish.available} on_disk=${app.settings.polish.has(slot)}")
+        std.sys.Stdio.eprintln("[orphic] polish model=${slot} engine=${app.settings.polish.available} on_disk=${app.settings.polish.has(slot)}")
     }
 }
 
 /// Points the engine at the chosen model, if its file is here. Called whenever either could have changed.
 priv fn polish_sync_model(mut app: LiveRuntime) needs { std.sys.Fs } {
     app.settings.polish.available = app.polish.server_path.len() > 0
-    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
     let path = match app.settings.polish.chosen {
-        .Some(slot) => if app.settings.polish.has(slot) { polish_model_path(app.settings.nyx_home, slot) } else { "" }
+        .Some(slot) => if app.settings.polish.has(slot) { polish_model_path(app.settings.orphic_home, slot) } else { "" }
         .None => ""
     }
     app.polish.use_model(path)
 }
 
 /// Which Polish models are on this computer, one bit for each.
-priv fn polish_scan_models(nyx_home: str) -> u64 needs { std.sys.Fs } {
+priv fn polish_scan_models(orphic_home: str) -> u64 needs { std.sys.Fs } {
     let bits: u64 = 0
     for i in 0..POLISH_MODEL_COUNT {
         let slot = POLISH_FIRST_SLOT + i
@@ -71,7 +71,7 @@ priv fn polish_scan_models(nyx_home: str) -> u64 needs { std.sys.Fs } {
         // The downloader checks the hash and only then gives a file its name, so the size is enough here.
         // A link says nothing about the size of the file it leads to; people keep big files elsewhere.
         let here = try {
-            let st = std.sys.Fs.stat(polish_model_path(nyx_home, slot))?
+            let st = std.sys.Fs.stat(polish_model_path(orphic_home, slot))?
             st.kind is .Symlink || st.len == m.bytes
         } catch { std.sys.IoError { .. } => false }
         if here { bits = bits | (1u64 << i) }
@@ -82,7 +82,7 @@ priv fn polish_scan_models(nyx_home: str) -> u64 needs { std.sys.Fs } {
 /// Does what was asked for and remembers it. A model that isn't here yet is fetched, and what is in use
 /// stays in use until it lands.
 priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
-    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
     app.settings.polish.stopped = false
     app.settings.polish.asked = true
     match act {
@@ -104,7 +104,7 @@ priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.D
 
 /// Fetches a model for meeting summaries only, or gives up on it. What dictations go through stays the same.
 priv fn polish_fetch_for_summaries(mut app: LiveRuntime, slot: u64, go: bool, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
-    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
     app.settings.polish.summaries_stopped = false
     app.settings.polish.for_summaries = if go && !app.settings.polish.has(slot) { .Some(slot) } else { .None }
     if !go && app.settings.polish.wanted == .Some(slot) { app.settings.polish.wanted = .None }
@@ -136,7 +136,7 @@ priv fn polish_fetches(app: LiveRuntime) -> Option<u64> {
 
 /// The download of a Polish model ended. The model that was being waited for goes into use.
 priv fn polish_download_ended(mut app: LiveRuntime, slot: u64, state: u64, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    app.settings.polish.on_disk = polish_scan_models(app.settings.nyx_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
     if app.settings.polish.for_summaries == .Some(slot) {
         let landed = state == DL_STATE_DONE && app.settings.polish.has(slot)
         if landed || state == DL_STATE_CANCELLED { app.settings.polish.for_summaries = .None } else { app.settings.polish.summaries_stopped = true }
@@ -179,7 +179,7 @@ priv fn step_polish(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>
         } else {
             ch.abort()
             app.polish.ended(now_ns)
-            std.sys.Stdio.eprintln("[nyx] polish engine ended (${app.polish.failures} of ${POLISH_MAX_FAILURES})")
+            std.sys.Stdio.eprintln("[orphic] polish engine ended (${app.polish.failures} of ${POLISH_MAX_FAILURES})")
             .None
         }
     } else {
@@ -227,7 +227,7 @@ priv fn polish_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild, now_ns: u64, 
         }
         if app.polish.state is .Ready && !(was is .Ready) {
             app.polish.last_used_ns = now_ns
-            std.sys.Stdio.eprintln("[nyx] polish ready model=${path_basename(app.polish.model_path)}")
+            std.sys.Stdio.eprintln("[orphic] polish ready model=${path_basename(app.polish.model_path)}")
         }
         return true
     }
@@ -246,13 +246,13 @@ priv fn polish_finish(mut app: LiveRuntime, job: PolishJob, outcome: PolishOutco
     app.hud.last_cleanup_ms = waited.to_i64()
     match outcome {
         .Pasted { text, ms, declined } => {
-            std.sys.Stdio.eprintln("[nyx] polish pasted words=${words} doubts=${job.heard.doubts.len()} ms=${ms} waited_ms=${waited}")
+            std.sys.Stdio.eprintln("[orphic] polish pasted words=${words} doubts=${job.heard.doubts.len()} ms=${ms} waited_ms=${waited}")
             app.machine.formatted = true
             app.machine.declined = declined.clone()
             emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
         }
         .Simpler { text, why } => {
-            std.sys.Stdio.eprintln("[nyx] polish kept the simpler text words=${words} waited_ms=${waited} (${why})")
+            std.sys.Stdio.eprintln("[orphic] polish kept the simpler text words=${words} waited_ms=${waited} (${why})")
             app.machine.formatted = false
             emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
         }

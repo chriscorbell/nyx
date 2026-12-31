@@ -128,9 +128,9 @@ if [ -n "${HEX_APPLICATION_SUPPORT_DIR:-}" ]; then
     MODELS_DIR="$HEX_APPLICATION_SUPPORT_DIR/models"
   fi
 fi
-# Nyx's own folder comes first, unless a folder was named.
-if [ -z "${HEX_APPLICATION_SUPPORT_DIR:-}" ] && ls "${NYX_HOME:-$HOME/.nyx}/models"/*.gguf >/dev/null 2>&1; then
-  MODELS_DIR="${NYX_HOME:-$HOME/.nyx}/models"
+# Orphic's own folder comes first, unless a folder was named.
+if [ -z "${HEX_APPLICATION_SUPPORT_DIR:-}" ] && ls "${ORPHIC_HOME:-$HOME/.orphic}/models"/*.gguf >/dev/null 2>&1; then
+  MODELS_DIR="${ORPHIC_HOME:-$HOME/.orphic}/models"
 fi
 MODEL_ARGS=()
 if [ "$CHECK_MODELS" = "1" ] && [ -d "$MODELS_DIR" ]; then

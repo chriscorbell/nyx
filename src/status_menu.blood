@@ -94,7 +94,7 @@ priv fn menu_meeting(state: MeetingMenuState, offer: bool) -> MenuMeeting {
 }
 
 priv struct StatusMenuSnapshot {
-    /// What the user should know first, or nothing when Nyx is ready.
+    /// What the user should know first, or nothing when Orphic is ready.
     notice: str = ""
     is_dictating: bool = false
     meeting: MenuMeeting = .Idle
@@ -109,7 +109,7 @@ priv struct StatusMenuSnapshot {
     shortcuts_paused: bool = false
     update_item_label: str = ""
     update_item_enabled: bool = false
-    app_name: str = "Nyx"
+    app_name: str = "Orphic"
 }
 
 priv fn sanitize_menu_field(s: str) -> str {
@@ -126,7 +126,7 @@ priv fn menu_flag(b: bool) -> str {
     if b { "1" } else { "0" }
 }
 
-/// Why Nyx can't listen right now, or nothing when it can.
+/// Why Orphic can't listen right now, or nothing when it can.
 priv fn build_menu_notice(model_name: str, warming_name: str, secure_input: bool) -> str {
     if secure_input {
         if std.os.macos() { return "Secure Input active · Hotkeys paused by macOS" }
@@ -216,7 +216,7 @@ priv fn build_status_menu_spec(snap: StatusMenuSnapshot) -> str {
         out.push("I\t${MENU_TAG_UPDATE}\t0\t${menu_flag(snap.update_item_enabled)}\t\t\t${sanitize_menu_field(snap.update_item_label)}\n")
     }
     out.push("I\t${MENU_TAG_SETTINGS}\t0\t1\t,\tc\tSettings…\n")
-    let app_lbl = if snap.app_name.len() > 0 { sanitize_menu_field(snap.app_name) } else { "Nyx" }
+    let app_lbl = if snap.app_name.len() > 0 { sanitize_menu_field(snap.app_name) } else { "Orphic" }
     out.push("I\t${MENU_TAG_QUIT}\t0\t1\tq\tc\tQuit ${app_lbl}\n")
     out
 }

@@ -9,7 +9,7 @@
 #define AS(p, v) atomic_store_explicit((p), (v), memory_order_release)
 #define HK_CAPS_SUPPRESS_NS 250000000uLL
 #define HK_MOD_ALT_OR_WIN   0x0FuLL
-#define HK_WND_CLASS        L"NyxHotkeyHostWnd"
+#define HK_WND_CLASS        L"OrphicHotkeyHostWnd"
 
 enum {
     HK_RING_CAP = 256u, HK_RING_MASK = 255u, HK_MAX_INSTANCES = 4u, HK_SWALLOW_MAX = 8u,

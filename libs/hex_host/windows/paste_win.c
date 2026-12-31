@@ -59,7 +59,7 @@ static BOOL CALLBACK pb_init_formats_cb(PINIT_ONCE once, PVOID param, PVOID *ctx
     g_fmt.fgd_w           = RegisterClipboardFormatW(L"FileGroupDescriptorW");
     g_fmt.fgd_a           = RegisterClipboardFormatW(L"FileGroupDescriptor");
     g_fmt.file_contents   = RegisterClipboardFormatW(L"FileContents");
-    g_fmt.restore_token   = RegisterClipboardFormatW(L"Nyx.RestoreToken");
+    g_fmt.restore_token   = RegisterClipboardFormatW(L"Orphic.RestoreToken");
     return TRUE;
 }
 
@@ -171,7 +171,7 @@ static bool pb_is_ole_or_marker(UINT fmt, const wchar_t *name) {
         || fmt == g_fmt.can_cloud || fmt == g_fmt.restore_token)) return true;
     return name[0] && (_wcsicmp(name, L"DataObject") == 0 || _wcsicmp(name, L"Ole Private Data") == 0
         || _wcsicmp(name, L"OleClipboardPersistOnFlush") == 0
-        || _wcsicmp(name, L"Nyx.RestoreToken") == 0);
+        || _wcsicmp(name, L"Orphic.RestoreToken") == 0);
 }
 
 static void pb_snap_free(PbSnap *s) {

@@ -1,18 +1,18 @@
-# Nyx
+# Orphic
 
 Native, local-only dictation and meeting notes written in **Blood**, for Macs with Apple silicon, Windows and Linux. Forked from the `blood` branch of `anomalyco/hex` and renamed. Work lands on `main`. The plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Decisions that don't change
 
-- **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and released builds checking for a new version of Nyx.
+- **Local only, forever.** No cloud model, no hosted option, no bring-your-own endpoint, no telemetry. The only network use is downloading models the user asks for, and released builds checking for a new version of Orphic.
 - **Say it better, meaning first.** The goal is to rewrite for clarity by default, within one to two seconds. Post-processing never changes a name, number, date, negation or commitment. When a check fails or a model is late, paste the simpler text.
 - **Dictation and meetings, English only.** Screen captures, dropped audio files, pressing Return after a paste, voice commands, snippets, and scripts with the local API came from Hex and were removed on purpose: don't bring them back with a pick. The roadmap lists what isn't planned.
-- **Ask before learning.** Nyx may read the current window and notice fixes after a paste, but adds a word only after a yes.
-- **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so changes picked from upstream apply cleanly. Everything a user can see says Nyx.
-- **Pick from upstream, don't merge it.** Bring over single changes that help, through `scripts/sync-upstream.sh --no-merge` and `git cherry-pick -m 1 upstream-nyx` as the roadmap describes. Never merge or pick from `upstream/blood` directly, because the script renames its tree first.
-- **Updates come only from Nyx's own feed**, and only to builds made by `scripts/release.sh`. Never point the updater at
+- **Ask before learning.** Orphic may read the current window and notice fixes after a paste, but adds a word only after a yes.
+- **Keep the internal `hex` names.** The `hex`, `hex_dsp`, `hex_asr`, `hex_net` and `hex_host` namespaces stay so changes picked from upstream apply cleanly. Everything a user can see says Orphic.
+- **Pick from upstream, don't merge it.** Bring over single changes that help, through `scripts/sync-upstream.sh --no-merge` and `git cherry-pick -m 1 upstream-orphic` as the roadmap describes. Never merge or pick from `upstream/blood` directly, because the script renames its tree first.
+- **Updates come only from Orphic's own feed**, and only to builds made by `scripts/release.sh`. Never point the updater at
   upstream's. An update must satisfy the installed app's signing requirement, so every release uses the same certificate.
-  On Windows and Linux it must be signed with Nyx's own key (`tools/update_key`), whose private half never goes into the
+  On Windows and Linux it must be signed with Orphic's own key (`tools/update_key`), whose private half never goes into the
   repository or onto GitHub. After a change to updating or an installer, run `scripts/update-test.sh`.
   See [docs/releasing.md](docs/releasing.md).
 
@@ -22,9 +22,9 @@ Native, local-only dictation and meeting notes written in **Blood**, for Macs wi
 ./scripts/install-toolchain.sh  # downloads + SHA-256-verifies Blood v0.0.25 and pinned pkg/* from anomalyco/blood
 ./scripts/bootstrap.sh          # links Blood v0.0.25 (bundled std-store), syncs pkg/*, checks transcribe.cpp & signing
 ./scripts/test.sh               # line budget (<=800), optional color-lint (0), workspace tests, blood lint (0), native host suites
-./scripts/build.sh --dev        # compiles staged binary & signs isolated Nyx Dev.app on macOS
-./scripts/run.sh                # launches isolated dev build (~/.nyx-dev, never disturbs Hex)
-./scripts/mac-remote.sh setup   # build and test on a Mac over SSH (set NYX_MAC_HOST)
+./scripts/build.sh --dev        # compiles staged binary & signs isolated Orphic Dev.app on macOS
+./scripts/run.sh                # launches isolated dev build (~/.orphic-dev, never disturbs Hex)
+./scripts/mac-remote.sh setup   # build and test on a Mac over SSH (set ORPHIC_MAC_HOST)
 ./scripts/ctl.sh state          # headless control socket (state|mode|level|screenshot|transcribe|history|reload-shaders|quit)
 ./scripts/store.sh check        # semantic store inspection (check, test, lint, show, map)
 ```
@@ -51,7 +51,7 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 - **`src/polish/` (writing model):** rewrites a dictation so it reads as if it had been typed with care. Holds the
   tested models (`catalog.blood`), prompt, meaning check (`guard.blood`, `words.blood`), the second try when that check
   finds something (`again.blood`), and the live wiring. Measure changes to any of them with `tools/writing_bench` on
-  `evals/writing`, and never tune on its fresh dictations. The model runs in `nyx --internal-polish-engine`, which owns
+  `evals/writing`, and never tune on its fresh dictations. The model runs in `orphic --internal-polish-engine`, which owns
   a bundled `llama-server` on loopback with a random port and key. Never link llama.cpp into the app: its `ggml`
   clashes with `transcribe.cpp`'s. `scripts/fetch-polish-engine.sh` pins the engine, and `POLISH_ENGINE_VERSION` in
   `place.blood` has to match it. On Windows and Linux the first start times the processor and the graphics card
@@ -66,7 +66,7 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
   remember it. Never add a word without that yes, and never keep or log the text that was read.
 - **`src/summary/` (meeting summaries):** reads a transcript in sections with the same writing model and checks every
   note against its lines (`check.blood`, `write.blood`) before keeping it. It runs in
-  `nyx --internal-summary-engine`, which stops while the user dictates. Measure prompt changes with
+  `orphic --internal-summary-engine`, which stops while the user dictates. Measure prompt changes with
   `tools/summary_bench` on `evals/meetings` first. Never save a note that skipped `summary_checked`.
 - **`vendor/release/` (vendored Blood package):** standalone Release v1 desktop auto-updater (`namespace release`).
 - **`cmd/hex/` (binary root):** the only package holding `.Net`; wires `hex_net.Live` and host layers into the `hex` core so `src/` stays `.Net`-free.
@@ -78,10 +78,10 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 
 - **Blood `0.0.25` idioms:** strict ownership (zero `.copy()` — use `move`, views, or `.clone()`), explicit `pub`/`priv` on every def, `.len()` (never field `.len`), zero semicolon-packed lines across `cmd/`, `src/`, `libs/`, and `tools/` (enforced by `src/core_purity_tests.blood`), positional `.Some(x)` / `.None` / `.Ok(x)` / `.Err(e)`, inferred integer literals, char literals (`'\n'`, `'a'`), bare `@prelude` types, and linear handles closed via `defer`.
 - **Keep `.blood/store` warm:** Blood `0.0.25` auto-syncs disk edits on `check`/`test`/`build`; scripts pass `--db` explicitly (default `.blood/store`, overridable via `BLOOD_DB`). Avoid cold reloads unless a layout change forces it.
-- **Persistent macOS codesigning (TCC rule):** never launch an unsigned or ad-hoc `.app` locally — ad-hoc CDHashes force macOS to re-prompt for Microphone, Accessibility, and Input Monitoring on every rebuild. Set `NYX_CODESIGN_ID` (or `NYX_SIGN_IDENTITY` / `CODESIGN_IDENTITY`), or create a local `"Nyx Local Dev"` certificate in Keychain; `build.sh` falls back to `"Nyx Local Dev"` and then the first available `Developer ID Application:` identity. Pass `--unsigned` only for non-launched CI artifacts. Stage `blood build` outside `.app/Contents/MacOS/` so `.publish.lock` never breaks `codesign`.
-- **Isolated Dev build:** `Nyx Dev.app` (`com.chriscorbell.nyx.dev`, `~/.nyx-dev`, separate control socket and hotkey) leaves installed `Hex` (`anomaly.hex`) untouched.
+- **Persistent macOS codesigning (TCC rule):** never launch an unsigned or ad-hoc `.app` locally — ad-hoc CDHashes force macOS to re-prompt for Microphone, Accessibility, and Input Monitoring on every rebuild. Set `ORPHIC_CODESIGN_ID` (or `ORPHIC_SIGN_IDENTITY` / `CODESIGN_IDENTITY`), or create a local `"Orphic Local Dev"` certificate in Keychain; `build.sh` falls back to `"Orphic Local Dev"` and then the first available `Developer ID Application:` identity. Pass `--unsigned` only for non-launched CI artifacts. Stage `blood build` outside `.app/Contents/MacOS/` so `.publish.lock` never breaks `codesign`.
+- **Isolated Dev build:** `Orphic Dev.app` (`com.chriscorbell.orphic.dev`, `~/.orphic-dev`, separate control socket and hotkey) leaves installed `Hex` (`anomaly.hex`) untouched.
 - **Headless debugging & silent audio:** never wake displays, steal focus, or play real audio in tests. Use `--headless-daemon --socket ...` with `scripts/ctl.sh` and `--audio-fixture clip.wav`.
-- **One design system:** everything Nyx draws, Settings, the guide, the pill and the floating windows alike, is Vercel's
+- **One design system:** everything Orphic draws, Settings, the guide, the pill and the floating windows alike, is Vercel's
   Geist: colors from `src/theme.blood`, sizes, corners and buttons from `src/design_system.blood` and `src/mac_controls.blood`,
   fonts from `resources/icons/geist`. The accent is the logo's indigo. Icons are Lucide's on every system, from one font:
   add one in `scripts/icon-font.py` and draw it with `push_symbol`, never with a system's own icons. Windows drawn in C

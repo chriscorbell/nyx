@@ -55,7 +55,7 @@ static void test_kde_active_window_headless(void) {
 
     // Non-KDE desktop returns 0 without attempting a Wayland connection.
     assert(setenv("XDG_RUNTIME_DIR", "/tmp", 1) == 0);
-    assert(setenv("WAYLAND_DISPLAY", "nyx-missing-wayland-99999", 1) == 0);
+    assert(setenv("WAYLAND_DISPLAY", "orphic-missing-wayland-99999", 1) == 0);
     assert(setenv("XDG_SESSION_TYPE", "wayland", 1) == 0);
     assert(setenv("XDG_CURRENT_DESKTOP", "GNOME", 1) == 0);
     assert(unsetenv("KDE_FULL_SESSION") == 0);
@@ -69,7 +69,7 @@ static void test_kde_active_window_headless(void) {
     assert(hex_mac_linux_kde_active_window(app, sizeof(app), title, sizeof(title), meta, 3) == 0);
 
     // Invalid WAYLAND_DISPLAY on KDE returns 0 cleanly (and repeated call hits TTL cache).
-    assert(setenv("WAYLAND_DISPLAY", "nyx-missing-wayland-99999", 1) == 0);
+    assert(setenv("WAYLAND_DISPLAY", "orphic-missing-wayland-99999", 1) == 0);
     assert(setenv("XDG_SESSION_TYPE", "wayland", 1) == 0);
     meta[0] = 4; meta[1] = 5; meta[2] = 6;
     assert(hex_mac_linux_kde_active_window(app, sizeof(app), title, sizeof(title), meta, 3) == 0);

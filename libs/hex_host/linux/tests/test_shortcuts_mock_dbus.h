@@ -12,7 +12,7 @@ typedef struct {
     atomic_bool press;      // send a press and a release, then new keys
     char        wanted[HX_KEY_TRIGGER_CAP]; // the preferred trigger for "dictate"
     char        sess[256];
-    // The same for the key that cancels, which Nyx asks for as an app of its own.
+    // The same for the key that cancels, which Orphic asks for as an app of its own.
     atomic_bool knows_cancel, press_cancel;
     atomic_int  cancel_answer, cancel_binds, cancel_closes;
     const char *cancel_keys;
@@ -97,7 +97,7 @@ static void mock_key_signal(const MockDbus *m, void *conn, const char *sess, con
     db->conn_flush(conn);
 }
 
-// Reads the keys Nyx suggests for its first shortcut out of BindShortcuts' a(sa{sv}), and returns its id.
+// Reads the keys Orphic suggests for its first shortcut out of BindShortcuts' a(sa{sv}), and returns its id.
 static const char *mock_read_wanted(const HxPortalDbus *db, HxPortalDbusIter *at, char *out, size_t cap) {
     HxPortalDbusIter list, item, dict;
     const char *id = NULL;
@@ -284,7 +284,7 @@ static void test_shortcuts_mock_live_dbus(void) {
     for (int i = 0; i < 200 && !atomic_load(&mp.ready); i++) mock_sleep_ms(5);
     hx_keys_test_reset();
 
-    // Nothing happens until Nyx asks, so no dialog ever comes up by itself.
+    // Nothing happens until Orphic asks, so no dialog ever comes up by itself.
     keys_listener_thread(&seen);
     assert(atomic_load(&mp.binds) == 0 && hex_mac_linux_shortcuts_state() == HX_KEYS_OFF);
 
@@ -302,7 +302,7 @@ static void test_shortcuts_mock_live_dbus(void) {
     keys_listener_thread(&seen);
     assert(atomic_load(&mp.binds) == 1 && atomic_load(&seen.readies) == 0);
 
-    // A yes: Nyx hears its own presses only, and knows the keys, also after the user changes them.
+    // A yes: Orphic hears its own presses only, and knows the keys, also after the user changes them.
     atomic_store(&mp.answer, 0);
     assert(hex_mac_linux_shortcuts_ask(want, sizeof(want) - 1u, NULL, 0) == 1);
     assert(pthread_create(&listener, NULL, keys_listener_thread, &seen) == 0);
@@ -333,7 +333,7 @@ static void test_shortcuts_mock_live_dbus(void) {
     atomic_store(&mp.stop, true);
     assert(pthread_join(portal, NULL) == 0);
 
-    // At login Nyx can be there before the portal is. It waits, and the shortcuts work once it's up.
+    // At login Orphic can be there before the portal is. It waits, and the shortcuts work once it's up.
     char x;
     assert(read(seen.stop_pipe[0], &x, 1) == 1);
     atomic_store(&seen.stop, false);

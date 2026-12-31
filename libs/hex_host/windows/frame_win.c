@@ -1,9 +1,9 @@
-// Lets Nyx draw its own title bar on Windows.
+// Lets Orphic draw its own title bar on Windows.
 //
 // pkg/ui already moves and resizes the window, leaves the rects we name to the page, and acts on
-// the window's buttons. It expects those 32 points high, though, and Nyx's title bar is taller. The
+// the window's buttons. It expects those 32 points high, though, and Orphic's title bar is taller. The
 // subclass here makes the whole height of it a button, and remembers which one the mouse is on, so
-// Nyx can draw them. Windows still opens its snap layouts over the maximize button.
+// Orphic can draw them. Windows still opens its snap layouts over the maximize button.
 #include "win_util.h"
 #include <commctrl.h>
 #include <math.h>
@@ -74,7 +74,7 @@ static LRESULT CALLBACK hx_frame_subclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         float s = (float)dpi / 96.0f;
         return hx_frame_hit(ht, (float)pt.x / s, (float)pt.y / s, (float)cr.right / s, g_frame.bar_pt);
     }
-    // Set before pkg/ui sees the message, because it's what wakes Nyx to draw.
+    // Set before pkg/ui sees the message, because it's what wakes Orphic to draw.
     case WM_NCMOUSEMOVE:
         g_frame.hot = hx_frame_button(wp);
         if (g_frame.pressed != g_frame.hot) g_frame.pressed = 0;

@@ -400,16 +400,16 @@ static void test_lifecycle_ring_and_app_icon(void) {
     for (uint64_t mode = 0; mode <= 5; mode++) CHECK(hex_mac_status_set_mode(h, mode) == 1);
     CHECK(hex_mac_status_set_visible(h, 0) == 0);
     CHECK(hex_mac_status_set_title(h, (const uint8_t *)" 01:23 ", 7) == 1);
-    CHECK(wcscmp(st->last_tip, L"Nyx - 01:23") == 0);
+    CHECK(wcscmp(st->last_tip, L"Orphic - 01:23") == 0);
     const char *menu = "H\tReady\nI\t1\t0\t1\t\t\tGo\n";
     CHECK(hex_mac_status_set_menu(h, (const uint8_t *)menu, strlen(menu)) == 1);
-    CHECK(wcscmp(st->last_tip, L"Nyx - 01:23\nReady") == 0);
+    CHECK(wcscmp(st->last_tip, L"Orphic - 01:23\nReady") == 0);
     CHECK(hex_mac_status_set_title(h, NULL, 0) == 1);
-    CHECK(wcscmp(st->last_tip, L"Nyx\nReady") == 0);
-    // Only the first line is about Nyx.
+    CHECK(wcscmp(st->last_tip, L"Orphic\nReady") == 0);
+    // Only the first line is about Orphic.
     const char *quiet = "I\t1\t0\t1\t\t\tGo\nH\tUpcoming\n";
     CHECK(hex_mac_status_set_menu(h, (const uint8_t *)quiet, strlen(quiet)) == 1);
-    CHECK(wcscmp(st->last_tip, L"Nyx") == 0);
+    CHECK(wcscmp(st->last_tip, L"Orphic") == 0);
     const uint8_t bad_nul[4] = { 'S', 0, '\n', 0 };
     const uint8_t bad_utf8[3] = { 'H', '\t', 0xFF };
     CHECK(hex_mac_status_set_menu(h, bad_nul, 3) == 0);
@@ -431,7 +431,7 @@ static void test_lifecycle_ring_and_app_icon(void) {
 
     // Dynamic app icon on hidden Companion window (PNG fallback via WIC).
     register_fake_blood_ui_class();
-    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Nyx", WS_OVERLAPPEDWINDOW,
+    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Orphic", WS_OVERLAPPEDWINDOW,
                                 0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
     CHECK(comp != NULL);
     CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"../ruby", 7) == 0);
@@ -700,7 +700,7 @@ static void test_title_bar_buttons(void) {
     // Nothing to do without a window.
     const float zones[5] = { 0.0f, 900.0f, 600.0f, 52.0f, 0.0f };
     CHECK(hex_mac_frame_act(FRAME_OFFERED) == 1u && hex_mac_frame_act(FRAME_STATE) == 0u && hex_mac_frame_act(FRAME_MAXIMIZE) == 0u);
-    CHECK(hex_mac_frame_take((const uint8_t *)"Nyx", 3, 0.0f) == 0u && hex_mac_frame_zones(zones, 5) == 0u);
+    CHECK(hex_mac_frame_take((const uint8_t *)"Orphic", 6, 0.0f) == 0u && hex_mac_frame_zones(zones, 5) == 0u);
 }
 
 int main(int argc, char **argv) {

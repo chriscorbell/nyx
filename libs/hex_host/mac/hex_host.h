@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-// Magic kCGEventSourceUserData marker stamped on every synthetic event posted by Nyx
+// Magic kCGEventSourceUserData marker stamped on every synthetic event posted by Orphic
 // (Cmd+V paste and 0x44 chord-breaker) so the CGEventTap
 // ignores our own synthetic input. Posted at kCGHIDEventTap (not kCGAnnotatedSessionEventTap)
 // so keystrokes reach keyboard-focused nonactivating NSPanels such as launcher windows.
@@ -181,7 +181,7 @@ uint64_t hex_mac_hud_set_alpha(float alpha);
 uint64_t hex_mac_hud_set_glass_pills(
     float px, float py, float pw, float ph, float pr, float pa,
     float cx, float cy, float cw, float ch, float cr, float ca);
-// A title bar of Nyx's own on Windows and Linux (see `FRAME_*` in host.blood).
+// A title bar of Orphic's own on Windows and Linux (see `FRAME_*` in host.blood).
 uint64_t hex_mac_frame_act(uint64_t what);
 uint64_t hex_mac_frame_take(const uint8_t *title, uint64_t len, float margin);
 uint64_t hex_mac_frame_zones(const float *numbers, uint64_t count);

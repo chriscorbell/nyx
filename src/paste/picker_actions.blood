@@ -41,7 +41,7 @@ priv fn ppa_load_modes(mut db: bsqlite.Database) -> (Vec<DictationMode>, bool) n
 
 priv fn init_live_paste_picker(mut db: bsqlite.Database) -> LivePastePickerRuntime needs { std.sys.Fs, std.sys.Env } {
     let (modes, custom) = ppa_load_modes(mut db)
-    let use_blood_ui = std.os.linux() || env_or("NYX_BLOOD_PASTE_PICKER", "") == "1"
+    let use_blood_ui = std.os.linux() || env_or("ORPHIC_BLOOD_PASTE_PICKER", "") == "1"
     LivePastePickerRuntime { use_blood_ui, modes, custom_modes: custom }
 }
 
@@ -360,7 +360,7 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
             println("total=${merged.len()}")
             return 0u8
         }
-        std.sys.Stdio.eprintln("usage: nyx vocab <export-csv|import-csv|export-json|import-json|add>")
+        std.sys.Stdio.eprintln("usage: orphic vocab <export-csv|import-csv|export-json|import-json|add>")
         return 2u8
     }
     let (modes, _) = ppa_load_modes(mut db)
@@ -409,6 +409,6 @@ priv fn cmd_vocab_modes_cli(args: [str], db_path: str, is_modes: bool) -> u8
         println(apply_dictation_style(args[2], st))
         return 0u8
     }
-    std.sys.Stdio.eprintln("usage: nyx modes <list|match|set-style|cycle-style|preview>")
+    std.sys.Stdio.eprintln("usage: orphic modes <list|match|set-style|cycle-style|preview>")
     2u8
 }

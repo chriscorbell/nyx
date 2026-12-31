@@ -37,7 +37,7 @@ static bool media_has_status(const char *dir, const char *player, const char *st
 }
 
 static void test_media_pauses_what_plays_and_resumes_only_that(void) {
-    char tmpl[] = "/tmp/nyx-playerctl-XXXXXX";
+    char tmpl[] = "/tmp/orphic-playerctl-XXXXXX";
     char *dir = mkdtemp(tmpl);
     assert(dir != NULL);
     char script[256];

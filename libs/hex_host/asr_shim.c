@@ -93,7 +93,7 @@ void hex_asr_shim_arm_atexit(hex_asr_exit_fn cb) {
 void hex_asr_shim_init_logging(uint64_t verbose) {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&g_log_inited, &expected, true) || verbose) return;
-    const char *env = getenv("NYX_VERBOSE");
+    const char *env = getenv("ORPHIC_VERBOSE");
     if (!env || env[0] == '\0' || env[0] == '0') transcribe_log_set(NULL, NULL);
 }
 
@@ -209,7 +209,7 @@ void hex_asr_shim_buf_geometry(int32_t *out, size_t cap) {
     out[1] = (int32_t)g_blood_buf_chunk_ms;
     out[2] = (int32_t)g_blood_buf_right_ms;
 #else
-    const char *names[3] = { "NYX_BUF_LEFT_MS", "NYX_BUF_CHUNK_MS", "NYX_BUF_RIGHT_MS" };
+    const char *names[3] = { "ORPHIC_BUF_LEFT_MS", "ORPHIC_BUF_CHUNK_MS", "ORPHIC_BUF_RIGHT_MS" };
     // Default chunk_ms to 640 ms on non-Apple/CPU (macOS keeps 1600/80/80 via hooks above).
     const int32_t defaults[3] = { -1, 640, -1 };
     for (int i = 0; i < 3; i++) {

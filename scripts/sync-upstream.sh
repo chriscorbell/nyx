@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Merge the latest anomalyco/hex `blood` into the current branch.
 #
-# The `upstream-nyx` branch holds upstream's tree with scripts/rebrand.py and scripts/drop_tests.py
+# The `upstream-orphic` branch holds upstream's tree with scripts/rebrand.py and scripts/drop_tests.py
 # applied and nothing else, so tests we dropped stay gone even when upstream edits them.
 # Each sync adds one commit to it, whose parents are the previous sync and the upstream commit, then
 # merges it here. Our own changes only conflict where upstream really touched the same lines.
@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 UPSTREAM_URL="https://github.com/anomalyco/hex"
-SYNC_BRANCH="upstream-nyx"
+SYNC_BRANCH="upstream-orphic"
 REF=""
 MERGE=1
 while [[ $# -gt 0 ]]; do
@@ -66,7 +66,7 @@ else
   PARENTS=()
   [[ -n "$PREV" ]] && PARENTS+=(-p "$PREV")
   PARENTS+=(-p "$UP")
-  NEW="$(printf 'Sync upstream %s, renamed to Nyx\n\n%s/commit/%s\n' "${UP:0:9}" "$UPSTREAM_URL" "$UP" | git commit-tree "$TREE" "${PARENTS[@]}")"
+  NEW="$(printf 'Sync upstream %s, renamed to Orphic\n\n%s/commit/%s\n' "${UP:0:9}" "$UPSTREAM_URL" "$UP" | git commit-tree "$TREE" "${PARENTS[@]}")"
 fi
 git update-ref "refs/heads/$SYNC_BRANCH" "$NEW"
 echo "sync-upstream.sh: $SYNC_BRANCH is at ${NEW:0:9}"

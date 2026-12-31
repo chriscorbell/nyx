@@ -1,4 +1,4 @@
-# Working on Nyx
+# Working on Orphic
 
 - [Before you write code](#before-you-write-code)
 - [Build it](#build-it)
@@ -11,27 +11,27 @@
 
 ## Before you write code
 
-- **Found a bug?** [Open an issue](https://github.com/chriscorbell/nyx/issues) with your system, the version of Nyx, what you did and what happened. Issues are public. Use made-up sentences instead of real dictations, and leave out recordings, transcripts and names.
-- **Want to add something?** Open an issue first. How much Nyx takes from outside isn't decided yet, and the [roadmap](docs/ROADMAP.md) lists what is planned and what isn't.
-- **Some things won't change.** Nyx has no cloud, no accounts and no telemetry. It's English only, and it never changes the meaning of what someone said to make it read better.
+- **Found a bug?** [Open an issue](https://github.com/chriscorbell/orphic/issues) with your system, the version of Orphic, what you did and what happened. Issues are public. Use made-up sentences instead of real dictations, and leave out recordings, transcripts and names.
+- **Want to add something?** Open an issue first. How much Orphic takes from outside isn't decided yet, and the [roadmap](docs/ROADMAP.md) lists what is planned and what isn't.
+- **Some things won't change.** Orphic has no cloud, no accounts and no telemetry. It's English only, and it never changes the meaning of what someone said to make it read better.
 
 ## Build it
 
-Nyx is written in [Blood](https://github.com/anomalyco/blood), with a little C and Objective-C where an operating system needs it. The scripts download the right compiler, so you don't install Blood yourself. Everything they fetch stays inside the checkout, about 2 GB with a build.
+Orphic is written in [Blood](https://github.com/anomalyco/blood), with a little C and Objective-C where an operating system needs it. The scripts download the right compiler, so you don't install Blood yourself. Everything they fetch stays inside the checkout, about 2 GB with a build.
 
 ### Mac
 
 You need a Mac with Apple silicon, macOS 15 or newer, and Xcode.
 
 ```sh
-git clone https://github.com/chriscorbell/nyx && cd nyx
+git clone https://github.com/chriscorbell/orphic && cd orphic
 bash scripts/install-toolchain.sh
 bash scripts/bootstrap.sh
 bash scripts/test.sh
 bash scripts/build.sh --dev
 ```
 
-**You need a signing certificate, even for yourself.** macOS ties the microphone and accessibility permissions to it. Without a lasting one, it asks for all of them again after every build. A free one is enough: in Keychain Access, choose Certificate Assistant → Create a Certificate, name it `Nyx Local Dev`, and set the type to Code Signing. The build finds a certificate with that name by itself. To use another one, put its name in `NYX_CODESIGN_ID`.
+**You need a signing certificate, even for yourself.** macOS ties the microphone and accessibility permissions to it. Without a lasting one, it asks for all of them again after every build. A free one is enough: in Keychain Access, choose Certificate Assistant → Create a Certificate, name it `Orphic Local Dev`, and set the type to Code Signing. The build finds a certificate with that name by itself. To use another one, put its name in `ORPHIC_CODESIGN_ID`.
 
 If your Mac isn't the computer you write code on, `scripts/mac-remote.sh` builds and tests on it over SSH.
 
@@ -42,7 +42,7 @@ You need Clang 19 or newer and a few libraries. On Debian and Ubuntu:
 ```sh
 sudo apt install clang-19 git cmake curl unzip libwayland-dev libxcb1-dev libxkbcommon-dev \
   libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers
-git clone https://github.com/chriscorbell/nyx && cd nyx
+git clone https://github.com/chriscorbell/orphic && cd orphic
 bash scripts/install-toolchain.sh
 bash scripts/bootstrap.sh
 bash scripts/build-transcribe.sh linux-x86_64 --install
@@ -64,12 +64,12 @@ bash scripts/ctl.sh state    # ask it what it's doing
 bash scripts/ctl.sh quit
 ```
 
-A development build is separate from an installed Nyx. It has its own data in `~/.nyx-dev` and its own shortcut, so you can keep dictating with the one you use. It never updates itself.
+A development build is separate from an installed Orphic. It has its own data in `~/.orphic-dev` and its own shortcut, so you can keep dictating with the one you use. It never updates itself.
 
 To see a page without opening a window, draw it into a picture with invented data:
 
 ```sh
-.build/nyx --headless-render page.png --settings-view    # also --history-view, --vocabulary-view, --meetings-view
+.build/orphic --headless-render page.png --settings-view    # also --history-view, --vocabulary-view, --meetings-view
 ```
 
 ## Test it
@@ -105,7 +105,7 @@ Changes to a prompt or a rule there need the numbers from before and after.
 | `tools/` | Benchmarks and helpers |
 | `packaging/` | Installers and packages |
 
-`hex` in a name means Nyx. The app started as a fork of [Hex](https://github.com/anomalyco/hex), and the old names stay in the code so that fixes from there still apply. Everything a user can read says Nyx.
+`hex` in a name means Orphic. The app started as a fork of [Hex](https://github.com/anomalyco/hex), and the old names stay in the code so that fixes from there still apply. Everything a user can read says Orphic.
 
 [AGENTS.md](AGENTS.md) describes each part and its limits in more detail. It's written for coding agents and just as useful to people.
 
@@ -143,7 +143,7 @@ The best reference is the code around the place you're changing. The compiler's 
 - **No raw colors.** Use the named ones, so light and dark both work.
 - **C code compiles without a single warning.**
 - **Nothing skips the meaning check.** Text from the writing model is pasted only after `polish_check`, and a meeting note is saved only after `summary_checked`.
-- **Never store or log what Nyx reads in someone's window.**
+- **Never store or log what Orphic reads in someone's window.**
 - **No personal data in the repository:** no real dictations, recordings, names or paths from your computer.
 
 ## Send a change
@@ -151,7 +151,7 @@ The best reference is the code around the place you're changing. The compiler's 
 1. Keep it to one thing.
 2. Add a test that fails without it.
 3. Run `bash scripts/test.sh`.
-4. Say in the pull request what was wrong, what changes for the person using Nyx, and what you tried it on. For something you can see, add a picture with invented data.
+4. Say in the pull request what was wrong, what changes for the person using Orphic, and what you tried it on. For something you can see, add a picture with invented data.
 
 GitHub then runs every test on Mac, Windows and Linux, which takes about six minutes.
 

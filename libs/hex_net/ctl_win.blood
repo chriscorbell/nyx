@@ -7,7 +7,7 @@
 /// 4-line endpoint file at `path`:
 ///
 /// ```text
-/// nyx-ctl 1
+/// orphic-ctl 1
 /// port=<1..65535>
 /// pid=<1..2147483647>
 /// token=<64 lowercase hex chars>
@@ -25,7 +25,7 @@
 namespace hex_net
 
 /// Exact first line of a Windows `Ctl` v1 endpoint file.
-priv const CTL_WIN_MAGIC: str = "nyx-ctl 1"
+priv const CTL_WIN_MAGIC: str = "orphic-ctl 1"
 
 /// Maximum byte size accepted when reading a Windows `Ctl` endpoint file.
 priv const CTL_WIN_ENDPOINT_MAX: u64 = 256
@@ -136,7 +136,7 @@ priv fn ctl_win_strip_prefix(line: [u8], prefix: str) -> Option<u64> {
     .Some(plen)
 }
 
-/// Strictly parses the 4-line `nyx-ctl 1` endpoint format from raw bytes without copying
+/// Strictly parses the 4-line `orphic-ctl 1` endpoint format from raw bytes without copying
 /// the token into an unwiped `str`. Rejects CR, extra lines, trailing bytes, and leading zeros.
 priv fn ctl_win_parse_endpoint(raw: [u8]) -> Option<CtlWinEndpoint> {
     if raw.len() == 0 || raw.len() > CTL_WIN_ENDPOINT_MAX || has_nul_bytes(raw) {
@@ -190,7 +190,7 @@ priv fn ctl_win_parse_endpoint(raw: [u8]) -> Option<CtlWinEndpoint> {
     })
 }
 
-/// Formats a `nyx-ctl 1` endpoint file payload into a caller-zeroized `Bytes` buffer.
+/// Formats an `orphic-ctl 1` endpoint file payload into a caller-zeroized `Bytes` buffer.
 priv fn ctl_win_format_endpoint(port: u16, pid: u32, tok_hex: [u8]) -> std.bytes.Bytes {
     let buf = std.bytes.Bytes.with_capacity(128)
     buf.push_str(CTL_WIN_MAGIC)
@@ -219,7 +219,7 @@ priv fn ctl_win_read_endpoint(path: str) -> Option<CtlWinEndpoint> needs { std.s
 }
 
 /// While the caller holds the exclusive sibling lock for `path`, verifies that `path` is either
-/// absent or a regular file containing a valid (therefore stale) `nyx-ctl 1` endpoint.
+/// absent or a regular file containing a valid (therefore stale) `orphic-ctl 1` endpoint.
 /// Refuses directories, symlinks/junctions, and unrelated regular files so they are never clobbered.
 priv fn ctl_win_endpoint_replaceable(path: str) -> bool needs { std.sys.Fs } {
     let st_res = try std.sys.Fs.lstat(path)
@@ -294,7 +294,7 @@ priv fn ctl_win_mint_and_publish(
 }
 
 /// Acquires the exclusive sibling lock, binds a non-blocking `127.0.0.1:0` TCP listener, and
-/// atomically publishes the `nyx-ctl 1` endpoint file at `path`.
+/// atomically publishes the `orphic-ctl 1` endpoint file at `path`.
 priv fn ctl_win_open(path: str) -> Option<CtlWinBound>
     needs { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Process }
 {

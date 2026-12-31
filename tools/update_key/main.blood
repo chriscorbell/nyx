@@ -20,11 +20,11 @@ priv fn say(line: str) needs { std.sys.Stdio } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// What a download is for, by its name: `linux-x64-deb` for `Nyx-0.2.0-linux-x64.deb`. The name has to
+/// What a download is for, by its name: `linux-x64-deb` for `Orphic-0.2.0-linux-x64.deb`. The name has to
 /// be the one `version` gets, so no file is signed as another version than it is.
 priv fn target_of(file: str, version: str) -> Option<str> {
     let name = std.path.file_name(file) ?? return .None
-    let start = "Nyx-${version}-"
+    let start = "Orphic-${version}-"
     if version.is_empty() || !name.starts_with(start) { return .None }
     let rest = name[start.len()..name.len()]
     let kinds: [(str, str); 5] = [
@@ -41,7 +41,7 @@ priv fn target_of(file: str, version: str) -> Option<str> {
 
 /// The same text as `update_signed_text` in the app. Both have a test with the same signature.
 priv fn signed_text(target: str, version: str, size: u64, sha256: str) -> str {
-    "nyx update 1\ntarget ${target}\nversion ${version}\nsize ${size}\nsha256 ${sha256}\n"
+    "orphic update 1\ntarget ${target}\nversion ${version}\nsize ${size}\nsha256 ${sha256}\n"
 }
 
 priv fn text_for(file: str, version: str) -> Result<str, str> needs { std.sys.Fs } {

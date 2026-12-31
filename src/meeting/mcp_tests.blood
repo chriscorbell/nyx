@@ -156,7 +156,7 @@ test "mmcpt: MCP protocol envelopes, errors and tool schemas" {
         let root = "/mem/meetings"
         let init = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", 1_000_000)
         assert init.contains("\"id\":1") && init.contains("\"protocolVersion\":\"2025-03-26\"")
-        assert init.contains("\"name\":\"nyx-meetings\"") && init.contains("\"tools\":{}") && init.contains("\"resources\":{}")
+        assert init.contains("\"name\":\"orphic-meetings\"") && init.contains("\"tools\":{}") && init.contains("\"resources\":{}")
         let init_default = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"initialize\"}", 1_000_000)
         assert init_default.contains("\"protocolVersion\":\"2024-11-05\"")
         let notif = meeting_mcp_handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", root, 1_000_000)
@@ -257,7 +257,7 @@ test "meeting mcp: non-string since fails and save_meeting_settings clears reten
         let bad = mmcpt_tool_call(root, 91, "search_transcripts", "{\"query\":\"hi\",\"since\":12345}", 1_000_000)
         assert bad.contains("\"isError\":true") && bad.contains("Expected a string")
         assert default_meetings_root_for_db("history.db") == "meetings"
-        assert default_meetings_export_for_db("history.db") == "Nyx Meetings"
+        assert default_meetings_export_for_db("history.db") == "Orphic Meetings"
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let s = MeetingSettings { retention: .Some(.Week), output_folder: "/tmp/custom-m" }
@@ -268,7 +268,7 @@ test "meeting mcp: non-string since fails and save_meeting_settings clears reten
         s.output_folder = "   "
         save_meeting_settings(mut db, s)
         let r2 = load_meeting_settings(mut db, "history.db")
-        assert r2.retention is .None && r2.output_folder == "Nyx Meetings"
+        assert r2.retention is .None && r2.output_folder == "Orphic Meetings"
     }
 }
 

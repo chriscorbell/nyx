@@ -1,7 +1,7 @@
-/// Updates on Windows and Linux: which download fits this copy of Nyx, and whether it's really ours.
+/// Updates on Windows and Linux: which download fits this copy of Orphic, and whether it's really ours.
 ///
 /// Neither system can tell on its own that two builds come from the same people, the way macOS can
-/// (`updater_feed.blood`). So every download is signed with Nyx's own key. The signature covers what the
+/// (`updater_feed.blood`). So every download is signed with Orphic's own key. The signature covers what the
 /// file is for, its version, its size and its SHA-256. The public key sits in the installed app's
 /// resources, which are as safe there as the program itself. The private one never leaves the computer
 /// that publishes, so whoever controls the feed can hide an update but can't make one.
@@ -23,11 +23,11 @@ priv enum UpdatePackage {
 priv const UPDATE_FEED_FILE: str = "update-feed"
 priv const UPDATE_KEY_FILE: str = "update-key"
 priv const UPDATE_PACKAGE_FILE: str = "package"
-/// Nyx is 40 MB. Anything far beyond that isn't Nyx.
+/// Orphic is 40 MB. Anything far beyond that isn't Orphic.
 priv const UPDATE_MAX_BYTES: u64 = 200 * 1024 * 1024
 /// Where the Linux packages put it.
-priv const UPDATE_SYSTEM_EXE: str = "/opt/nyx/bin/nyx"
-priv const UPDATE_SYSTEM_RESOURCES: str = "/opt/nyx/share/nyx"
+priv const UPDATE_SYSTEM_EXE: str = "/opt/orphic/bin/orphic"
+priv const UPDATE_SYSTEM_RESOURCES: str = "/opt/orphic/share/orphic"
 /// Time to find the password and for a slow package manager.
 priv const UPDATE_ADMIN_TIMEOUT_NS: u64 = 600_000_000_000
 
@@ -60,11 +60,11 @@ priv fn update_needs_admin(package: UpdatePackage) -> bool {
 /// The name to keep the download under. Installers go by the ending.
 priv fn update_file_name(package: UpdatePackage) -> str {
     match package {
-        .WindowsSetup => "nyx-setup.exe"
-        .Deb => "nyx.deb"
-        .Rpm => "nyx.rpm"
-        .Arch => "nyx.pkg.tar.zst"
-        .Tar => "nyx.tar.gz"
+        .WindowsSetup => "orphic-setup.exe"
+        .Deb => "orphic.deb"
+        .Rpm => "orphic.rpm"
+        .Arch => "orphic.pkg.tar.zst"
+        .Tar => "orphic.tar.gz"
     }
 }
 
@@ -81,7 +81,7 @@ priv struct UpdateOffer {
 
 /// What the key signs. `tools/update_key` writes the same text.
 priv fn update_signed_text(o: UpdateOffer) -> str {
-    "nyx update 1\ntarget ${o.target}\nversion ${o.version}\nsize ${o.size}\nsha256 ${o.sha256}\n"
+    "orphic update 1\ntarget ${o.target}\nversion ${o.version}\nsize ${o.size}\nsha256 ${o.sha256}\n"
 }
 
 /// Hexadecimal text as bytes, only when it fills `out` exactly.
@@ -89,7 +89,7 @@ priv fn update_unhex(text: str, mut out: [u8]) -> bool {
     text.len() == out.len() * 2 && (try std.enc.hex_decode(text, mut out)) is .Ok
 }
 
-/// Whether the holder of Nyx's private key said exactly this about the download.
+/// Whether the holder of Orphic's private key said exactly this about the download.
 priv fn update_is_signed(o: UpdateOffer, public_key: str) -> bool {
     let key: [u8; 32] = [0u8; 32]
     let signature: [u8; 64] = [0u8; 64]
@@ -142,7 +142,7 @@ priv fn update_find(source: str, base_path: str, install: release.Install, publi
             }
             if !updater_is_newer(offer.version, install.version) { return .Current }
             if !update_may_install(offer, public_key, install.version) {
-                return .Refused { reason: "The update isn't signed by Nyx" }
+                return .Refused { reason: "The update isn't signed by Orphic" }
             }
             .Offer(offer)
         }

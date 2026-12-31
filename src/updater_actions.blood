@@ -1,6 +1,6 @@
 /// Runtime auto-updater coordinator. The network, the checks and the installing happen in a helper
 /// process (`--internal-update-{check,stage}`), off the UI loop. It holds a finished download until the user
-/// restarts Nyx: `src/host/parity_mac.blood` on the Mac, `src/host/update_files.blood` elsewhere.
+/// restarts Orphic: `src/host/parity_mac.blood` on the Mac, `src/host/update_files.blood` elsewhere.
 namespace hex
 
 priv const UPD_CHILD_NONE: u8 = 0
@@ -11,7 +11,7 @@ priv struct UpdaterRuntime {
     enabled: bool = false
     /// What gets replaced: the app on the Mac, the resources folder that says how to elsewhere.
     bundle_path: str = ""
-    /// Read when Nyx starts, because the file is another one after an update.
+    /// Read when Orphic starts, because the file is another one after an update.
     exe_path: str = ""
     version: str = ""
     scratch_dir: str = ""
@@ -25,7 +25,7 @@ priv struct UpdaterRuntime {
     apply_start_ns: u64 = 0
     /// Installed, and waiting for a moment to restart.
     installed: bool = false
-    /// The Windows installer is running. It closes this Nyx and opens the new one.
+    /// The Windows installer is running. It closes this Orphic and opens the new one.
     handed_over: bool = false
     relaunch_on_exit: bool = false
     out_buf: str = ""
@@ -110,7 +110,7 @@ priv fn updater_abort_child(move child: Option<std.sys.IoChild>) needs { std.sys
 }
 
 priv fn updater_set_error(mut app: LiveRuntime, msg: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("[nyx] updater error: ${msg}")
+    std.sys.Stdio.eprintln("[orphic] updater error: ${msg}")
     app.updater.staged = false
     app.updater.applying = false
     app.settings.updater.pending_restart = false
@@ -132,17 +132,17 @@ priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std
             app.settings.updater.phase = .UpToDate
             app.settings.updater.available_version = ""
             app.settings.updater.error_msg = ""
-            if app.updater.manual_check { app.history.status_note = "Nyx is up to date" }
+            if app.updater.manual_check { app.history.status_note = "Orphic is up to date" }
         }
         UpdaterEvent.Available { version } => {
-            std.sys.Stdio.eprintln("[nyx] updater available version=${version}")
+            std.sys.Stdio.eprintln("[orphic] updater available version=${version}")
             app.settings.updater.phase = .Available
             app.settings.updater.available_version = version.clone()
             app.settings.updater.error_msg = ""
             if app.updater.manual_check { app.history.status_note = "Update ${version} available" }
         }
         UpdaterEvent.Staged { version } => {
-            std.sys.Stdio.eprintln("[nyx] updater staged version=${version}")
+            std.sys.Stdio.eprintln("[orphic] updater staged version=${version}")
             app.updater.staged = true
             app.settings.updater.phase = .ReadyToRestart
             app.settings.updater.available_version = version.clone()
@@ -150,7 +150,7 @@ priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std
             app.history.status_note = "Update ${version} ready to install"
         }
         UpdaterEvent.Applied { version } => {
-            std.sys.Stdio.eprintln("[nyx] updater applied version=${version}")
+            std.sys.Stdio.eprintln("[orphic] updater applied version=${version}")
             app.updater.staged = false
             app.updater.applying = false
             if !std.os.windows() {
@@ -163,7 +163,7 @@ priv fn updater_handle_event(mut app: LiveRuntime, ev: UpdaterEvent) needs { std
             }
         }
         UpdaterEvent.SwitchChannel { channel } => {
-            std.sys.Stdio.eprintln("[nyx] updater switch_channel=${channel}")
+            std.sys.Stdio.eprintln("[orphic] updater switch_channel=${channel}")
             app.settings.updater.phase = .UpToDate
             app.settings.updater.error_msg = ""
             if app.updater.manual_check { app.history.status_note = "Channel moved to ${channel}" }

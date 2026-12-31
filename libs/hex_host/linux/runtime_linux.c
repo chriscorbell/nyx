@@ -273,23 +273,23 @@ static void status_push(HexStatus *s, uint32_t cmd) {
 typedef struct { const char *name; const char *val; } HxSniStrProp;
 
 // Maps StatusHost.set_mode codes (src/host/mac.blood: 0=Hidden, 1=Listening, 2=Processing,
-// 3=Error, 4=MeetingRecording, 5=CallDetected) to icon names: the two Nyx marks
+// 3=Error, 4=MeetingRecording, 5=CallDetected) to icon names: the two Orphic marks
 // in `resources/icons/tray`, and the desktop's own icons for an error and a call.
 const char *hx_sni_mode_icon(uint64_t mode) {
     switch (mode) {
         case 1u:
-        case 4u: return "nyx-active-symbolic";
+        case 4u: return "orphic-active-symbolic";
         case 3u: return "dialog-error-symbolic";
         case 5u: return "call-start-symbolic";
-        default: return "nyx-symbolic";
+        default: return "orphic-symbolic";
     }
 }
 
-// Where the tray finds the Nyx marks: next to the program, or where the packages install them.
+// Where the tray finds the Orphic marks: next to the program, or where the packages install them.
 static char g_sni_icon_dir[PATH_MAX];
 
 static void sni_find_icon_dir(void) {
-    static const char *const rel[] = { "resources", "../resources", "../share/nyx" };
+    static const char *const rel[] = { "resources", "../resources", "../share/orphic" };
     char exe[PATH_MAX], probe[PATH_MAX + 64];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (n <= 0) return;
@@ -306,12 +306,12 @@ static void sni_find_icon_dir(void) {
 
 const char *hx_sni_mode_title(uint64_t mode) {
     switch (mode) {
-        case 1u: return "Nyx (Listening)";
-        case 2u: return "Nyx (Processing)";
-        case 3u: return "Nyx (Error)";
-        case 4u: return "Nyx (Recording)";
-        case 5u: return "Nyx (Call Detected)";
-        default: return "Nyx";
+        case 1u: return "Orphic (Listening)";
+        case 2u: return "Orphic (Processing)";
+        case 3u: return "Orphic (Error)";
+        case 4u: return "Orphic (Recording)";
+        case 5u: return "Orphic (Call Detected)";
+        default: return "Orphic";
     }
 }
 
@@ -319,7 +319,7 @@ const char *hx_sni_mode_title(uint64_t mode) {
 
 static void sni_fill_str_props(uint64_t mode, HxSniStrProp out[HX_SNI_STR_PROP_COUNT]) {
     out[0] = (HxSniStrProp){ "Category", "ApplicationStatus" };
-    out[1] = (HxSniStrProp){ "Id",       "nyx" };
+    out[1] = (HxSniStrProp){ "Id",       "orphic" };
     out[2] = (HxSniStrProp){ "Title",    hx_sni_mode_title(mode) };
     out[3] = (HxSniStrProp){ "Status",   "Active" };
     out[4] = (HxSniStrProp){ "IconName", hx_sni_mode_icon(mode) };
@@ -680,7 +680,7 @@ uint64_t hex_mac_status_open(void) {
     pthread_mutex_init(&s->mu, NULL);
     atomic_init(&s->r, 0); atomic_init(&s->w, 0);
     atomic_init(&s->mode, 0); atomic_init(&s->stop, false);
-    hx_strlcpy(s->title, "Nyx", sizeof(s->title));
+    hx_strlcpy(s->title, "Orphic", sizeof(s->title));
     hx_strlcpy(s->icon, "audio-input-microphone", sizeof(s->icon));
     if (getenv("DBUS_SESSION_BUS_ADDRESS") &&
         pthread_create(&s->dbus_th, NULL, sni_thread, s) == 0) {

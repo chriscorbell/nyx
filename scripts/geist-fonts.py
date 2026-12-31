@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuts the faces Nyx needs beyond Geist's own Regular, Medium and SemiBold, and measures all of them.
+"""Cuts the faces Orphic needs beyond Geist's own Regular, Medium and SemiBold, and measures all of them.
 
     uvx --with fonttools --with uharfbuzz python3 scripts/geist-fonts.py path/to/Geist[wght].ttf
 

@@ -1,5 +1,5 @@
 /// Names and tech words the speech model misspells. It writes what it knows: "keel and" for Kaelen, "fire crawl"
-/// for Firecrawl. This finds the places in a transcript that sound like a word Nyx knows, from the user's
+/// for Firecrawl. This finds the places in a transcript that sound like a word Orphic knows, from the user's
 /// vocabulary, the screen, or its own list of tech words. A spelling that means nothing in English is
 /// replaced. Ordinary words are only a doubt, which the writing model settles (`choose.blood`).
 namespace hex
@@ -27,7 +27,7 @@ priv struct KnownTerm {
     text: str
     key: str
     flat: str
-    /// From the user's vocabulary or screen, not Nyx's own list.
+    /// From the user's vocabulary or screen, not Orphic's own list.
     mine: bool
     /// Only on the screen, which says less than the user's vocabulary.
     seen: bool
@@ -139,7 +139,7 @@ priv fn known_is_spelling(rule: Replacement) -> bool {
 priv enum KnownFrom {
     User
     Screen
-    Nyx
+    Orphic
 }
 
 priv fn known_add(mut terms: Vec<KnownTerm>, text: str, said: str, source: KnownFrom) {
@@ -147,7 +147,7 @@ priv fn known_add(mut terms: Vec<KnownTerm>, text: str, said: str, source: Known
     if flat.len() < 2 { return }
     for t in terms { if t.flat == flat { return } }
     let alias = flat != sound_flat(text)
-    terms.push(KnownTerm { text: text.clone(), key: sound_key(said), flat, mine: source != .Nyx, seen: source == .Screen, alias })
+    terms.push(KnownTerm { text: text.clone(), key: sound_key(said), flat, mine: source != .Orphic, seen: source == .Screen, alias })
 }
 
 /// Every known word, the user's own first.
@@ -165,8 +165,8 @@ priv fn known_terms(rules: [Replacement], screen: [str]) -> Vec<KnownTerm> {
     }
     for line in TECH_WORDS.lines() {
         let halves = line.split(" = ")
-        known_add(mut terms, halves[0], halves[0], .Nyx)
-        if halves.len() > 1 { for said in halves[1].split(", ") { known_add(mut terms, halves[0], said, .Nyx) } }
+        known_add(mut terms, halves[0], halves[0], .Orphic)
+        if halves.len() > 1 { for said in halves[1].split(", ") { known_add(mut terms, halves[0], said, .Orphic) } }
     }
     terms
 }

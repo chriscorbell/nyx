@@ -114,7 +114,7 @@ static void test_clocks_and_anchor(void) {
 }
 
 static void test_keycodes(void) {
-    // The key that stops a lone Alt from opening menus must have no symbol and no meaning to Nyx.
+    // The key that stops a lone Alt from opening menus must have no symbol and no meaning to Orphic.
     unsigned long syms[2 * 12] = { 0 };
     assert(hx_spare_keycode(syms, 8 + KEY_F13, 12, 2) == 8 + KEY_F13 + 11);
     syms[2 * 11 + 1] = 0x41;
@@ -317,22 +317,22 @@ static void test_asr_hotkey_tray_and_headless_x11(void) {
     g_succeed_backend = -1;
     g_reported_backend = "";
 
-    unsetenv("NYX_BUF_LEFT_MS");
-    unsetenv("NYX_BUF_CHUNK_MS");
-    unsetenv("NYX_BUF_RIGHT_MS");
+    unsetenv("ORPHIC_BUF_LEFT_MS");
+    unsetenv("ORPHIC_BUF_CHUNK_MS");
+    unsetenv("ORPHIC_BUF_RIGHT_MS");
     int32_t geom[3] = { 0 };
     hex_asr_shim_buf_geometry(geom, 3);
     assert(geom[0] == -1 && geom[1] == 640 && geom[2] == -1);
-    setenv("NYX_BUF_LEFT_MS", "2400", 1);
+    setenv("ORPHIC_BUF_LEFT_MS", "2400", 1);
     hex_asr_shim_buf_geometry(geom, 3);
     assert(geom[0] == 2400 && geom[1] == 640 && geom[2] == -1);
-    setenv("NYX_BUF_CHUNK_MS", "160", 1);
-    setenv("NYX_BUF_RIGHT_MS", "240", 1);
+    setenv("ORPHIC_BUF_CHUNK_MS", "160", 1);
+    setenv("ORPHIC_BUF_RIGHT_MS", "240", 1);
     hex_asr_shim_buf_geometry(geom, 3);
     assert(geom[0] == 2400 && geom[1] == 160 && geom[2] == 240);
-    unsetenv("NYX_BUF_LEFT_MS");
-    unsetenv("NYX_BUF_CHUNK_MS");
-    unsetenv("NYX_BUF_RIGHT_MS");
+    unsetenv("ORPHIC_BUF_LEFT_MS");
+    unsetenv("ORPHIC_BUF_CHUNK_MS");
+    unsetenv("ORPHIC_BUF_RIGHT_MS");
 
     // evdev permission warning predicate: only when 0 devices opened and >=1 hit EACCES/EPERM.
     assert(!hx_evdev_should_warn_perm(0, 0, 0));
@@ -622,7 +622,7 @@ static void test_evdev_per_device_mods_and_hotplug(void) {
     assert(hex_mac_hotkey_stop(hk2) == 1);
 
     // 3. inotify watch opens with IN_NONBLOCK | IN_CLOEXEC and sees IN_CREATE + IN_ATTRIB.
-    assert(hx_evdev_watch_open("/nonexistent/nyx-evdev-dir") == -1);
+    assert(hx_evdev_watch_open("/nonexistent/orphic-evdev-dir") == -1);
     char tmpl[] = "/tmp/bh-ino-XXXXXX";
     char *dir = mkdtemp(tmpl);
     assert(dir != NULL);
@@ -671,7 +671,7 @@ static void test_wayland_output_index_headless(void) {
     const char *raw_xdg = getenv("XDG_RUNTIME_DIR");
     char *saved_xdg = raw_xdg ? strdup(raw_xdg) : NULL;
     assert(setenv("XDG_RUNTIME_DIR", "/tmp", 1) == 0);
-    assert(setenv("WAYLAND_DISPLAY", "nyx-missing-wayland-99999", 1) == 0);
+    assert(setenv("WAYLAND_DISPLAY", "orphic-missing-wayland-99999", 1) == 0);
     assert(hex_mac_linux_wayland_output_index(dp1, 4) == UINT32_MAX);
     assert(hex_mac_linux_wayland_output_index(NULL, 4) == UINT32_MAX);
     assert(hex_mac_linux_wayland_output_index(dp1, 0) == UINT32_MAX);
@@ -686,7 +686,7 @@ static void test_title_bar_without_x11(void) {
     uint8_t buf[64];
     assert(unsetenv("DISPLAY") == 0 && unsetenv("WAYLAND_DISPLAY") == 0);
     assert(hex_mac_linux_frame_offered() == 0 && hex_mac_linux_frame_offered() == 0);
-    assert(hex_mac_linux_frame_take((const uint8_t *)"Nyx", 3, 40.0f) == 0);
+    assert(hex_mac_linux_frame_take((const uint8_t *)"Orphic", 6, 40.0f) == 0);
     assert(hex_mac_linux_frame_state() == 0 && hex_mac_linux_frame_button(1) == 0);
     assert(hex_mac_linux_frame_zones(zones, 5) == 0 && hex_mac_linux_frame_zones(zones, 4) == 0);
     assert(hex_mac_linux_frame_settings(buf, sizeof(buf)) == 0);

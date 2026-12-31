@@ -126,7 +126,7 @@ static inline HgCom *hg_query(HgCom *o, const GUID *iid) {
 // Geist files.
 static inline HgCom *hg_geist_fonts(HgCom *dw) {
     static const wchar_t *const files[] = { L"icons\\geist\\Geist-Regular.ttf", L"icons\\geist\\Geist-Medium.ttf", L"icons\\geist\\Geist-SemiBold.ttf",
-                                            L"icons\\lucide\\Nyx-Icons.ttf" };
+                                            L"icons\\lucide\\Orphic-Icons.ttf" };
     HgCom *f3 = hg_query(dw, &k_hg_iid_dwrite3), *plain = NULL, *set = NULL, *all = NULL;
     if (f3) (void)HG_CALL(f3, 36, HRESULT, (HgCom *, HgCom **))(f3, &plain);
     HgCom *sb = hg_query(plain, &k_hg_iid_fontset1);
@@ -254,7 +254,7 @@ static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT
                                     float mw, float mh, int align, int valign, int flags, float line_h) {
     if (!s || !g->dw) return NULL;
     UINT32 len = (UINT32)wcslen(s);
-    const wchar_t *fam = !g->geist ? g->ui_font : (flags & HG_TF_ICON) ? L"Nyx Icons" : L"Geist";
+    const wchar_t *fam = !g->geist ? g->ui_font : (flags & HG_TF_ICON) ? L"Orphic Icons" : L"Geist";
     HgCom *tf = NULL, *tl = NULL, *sign = NULL;
     if (FAILED(HG_CALL(g->dw, 15, HRESULT, (HgCom *, const WCHAR *, HgCom *, UINT32, UINT32, UINT32, float, const WCHAR *, HgCom **))(
             g->dw, fam, g->geist, weight, 0u, 5u, size, L"en-us", &tf))) return NULL;

@@ -4,7 +4,7 @@
 #   scripts/windows-setup.sh STAGE_DIR VERSION OUT.exe
 #
 # It uses Inno Setup, pinned by version and SHA-256, and keeps it in .toolchain without installing it.
-# NYX_QUICK_PACK=1 makes a larger file in much less time, for tests.
+# ORPHIC_QUICK_PACK=1 makes a larger file in much less time, for tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INNO_VERSION="7.1.1"
@@ -14,7 +14,7 @@ INNO_SHA="8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
 STAGE="$1"
 VERSION="$2"
 OUT="$3"
-[ -f "$STAGE/nyx.exe" ] && [ -f "$STAGE/nyx.com" ] || { echo "windows-setup.sh: no Nyx in $STAGE; run scripts/build.sh --release first" >&2; exit 1; }
+[ -f "$STAGE/orphic.exe" ] && [ -f "$STAGE/orphic.com" ] || { echo "windows-setup.sh: no Orphic in $STAGE; run scripts/build.sh --release first" >&2; exit 1; }
 [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]] || { echo "windows-setup.sh: '$VERSION' is not a version like 0.2.0" >&2; exit 2; }
 FILE_VERSION="${BASH_REMATCH[1]}"
 
@@ -32,6 +32,6 @@ fi
 
 mkdir -p "$(dirname "$OUT")"
 name="$(basename "$OUT" .exe)"
-MSYS2_ARG_CONV_EXCL='*' "$INNO/ISCC.exe" /Qp ${NYX_QUICK_PACK:+/DQuick=1} "/DVersion=$VERSION" "/DFileVersion=$FILE_VERSION" "/DStage=$(cygpath -w "$(cd "$STAGE" && pwd)")" \
-  "/O$(cygpath -w "$(cd "$(dirname "$OUT")" && pwd)")" "/F$name" "$(cygpath -w "$ROOT/packaging/windows/nyx.iss")"
+MSYS2_ARG_CONV_EXCL='*' "$INNO/ISCC.exe" /Qp ${ORPHIC_QUICK_PACK:+/DQuick=1} "/DVersion=$VERSION" "/DFileVersion=$FILE_VERSION" "/DStage=$(cygpath -w "$(cd "$STAGE" && pwd)")" \
+  "/O$(cygpath -w "$(cd "$(dirname "$OUT")" && pwd)")" "/F$name" "$(cygpath -w "$ROOT/packaging/windows/orphic.iss")"
 echo "windows-setup.sh: $OUT ($(du -h "$OUT" | cut -f1))"

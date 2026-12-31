@@ -103,7 +103,7 @@ test "model_has_verified_receipt matches .gguf stem case-insensitively" {
     }
 }
 
-test "unified model scanner shares MB rounding, 1M-byte floor, path join and NYX_HOME" {
+test "unified model scanner shares MB rounding, 1M-byte floor, path join and ORPHIC_HOME" {
     assert model_size_mb(0) == 0
     assert model_size_mb(1_000_000) == 1
     assert model_size_mb(1_048_576) == 1
@@ -146,7 +146,7 @@ test "unified model scanner shares MB rounding, 1M-byte floor, path join and NYX
 
         let catalog = discover_catalog_models_with_home(home, bh_home, p_custom)
         assert catalog.len() == 3
-        assert catalog[0].path == p_bh && catalog[0].size_mb == 2 && catalog[0].source == .Nyx && catalog[0].verified
+        assert catalog[0].path == p_bh && catalog[0].size_mb == 2 && catalog[0].source == .Orphic && catalog[0].verified
         assert catalog[1].path == p_hex && catalog[1].size_mb == 1 && catalog[1].source == .Hex && !catalog[1].verified
         assert catalog[2].path == p_custom && catalog[2].size_mb == 2 && catalog[2].source == .Custom && catalog[2].active
 
@@ -161,7 +161,7 @@ test "unified model scanner shares MB rounding, 1M-byte floor, path join and NYX
         let mixed = discover_models_with_home(slash_hex, home, bh_home)
         assert mixed.len() == 2 && mixed[0].active && path_eq(mixed[0].path, p_hex)
 
-        // A model that is in both folders is listed once, from Nyx's own.
+        // A model that is in both folders is listed once, from Orphic's own.
         let p_both = path_join(bh_models, "parakeet-1m.gguf")
         mdt_write_sparse(p_both, 1_000_000)?
         let both = discover_models_with_home("", home, bh_home)
@@ -223,10 +223,10 @@ test "model download guards concurrent Start and finalizes terminal lifecycle cl
     assert rt.active_job_id == 0 && snap.state == DL_STATE_IDLE && snap.failed_slot == 0
 }
 
-test "resolve_nyx_home derives state dir from db_path when env is unset" {
-    assert resolve_nyx_home("", "/tmp/bh-test-state/history.sqlite") == "/tmp/bh-test-state"
-    assert resolve_nyx_home("/tmp/custom-home ", "/tmp/bh-test-state/history.sqlite") == "/tmp/custom-home "
-    assert resolve_nyx_home("", "") == ""
+test "resolve_orphic_home derives state dir from db_path when env is unset" {
+    assert resolve_orphic_home("", "/tmp/bh-test-state/history.sqlite") == "/tmp/bh-test-state"
+    assert resolve_orphic_home("/tmp/custom-home ", "/tmp/bh-test-state/history.sqlite") == "/tmp/custom-home "
+    assert resolve_orphic_home("", "") == ""
 
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("bh-mdh-")?
@@ -241,7 +241,7 @@ test "resolve_nyx_home derives state dir from db_path when env is unset" {
         std.sys.Fs.make_dir_all(state_models)?
 
         let db_path = path_join(state_dir, "history.sqlite")
-        let resolved = resolve_nyx_home("", db_path)
+        let resolved = resolve_orphic_home("", db_path)
         assert resolved == state_dir
 
         let p_active = path_join(active_dir, "cohere-active.gguf")

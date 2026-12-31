@@ -123,7 +123,7 @@ priv fn tagger_work_thread(move w: TaggerWork) needs { std.sys.Clock, std.tasks.
 priv fn tagger_open(folder: str) -> u64 needs { std.sys.Threads, std.sys.Fs, WakeHost } {
     let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Tagger> { stop: false, answer: .None })
     let load = TaggerLoad { folder: folder.clone(), mail: mail.share() }
-    let opts = std.sys.Thread.Options { name: .Some("nyx-cleanup-load") }
+    let opts = std.sys.Thread.Options { name: .Some("orphic-cleanup-load") }
     match std.sys.Thread.spawn(move load, opts, { move l => tagger_load_thread(move l) }) {
         .Ok(th) => tagger_box(TaggerSlot { model: .None, mail: move mail, thread: .Some(move th), failed: "" })
         .Err(e) => {
@@ -199,7 +199,7 @@ priv fn tagger_submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { 
     let .Some(model) = tagger_model(handle) else { return 0 }
     let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Scores> { stop: false, answer: .None })
     let work = TaggerWork { model: move model, ids: ids.to_vec(), deadline_ns, mail: mail.share() }
-    let opts = std.sys.Thread.Options { name: .Some("nyx-cleanup") }
+    let opts = std.sys.Thread.Options { name: .Some("orphic-cleanup") }
     match std.sys.Thread.spawn(move work, opts, { move w => tagger_work_thread(move w) }) {
         .Ok(th) => match std.hot.try_box_new_shared<TaggerJob>(TaggerJob { mail: move mail, thread: move th }) {
             .Ok(id) => id

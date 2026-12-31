@@ -1,4 +1,4 @@
-// Lets Nyx draw its own title bar, rounded corners and shadow on an X11 desktop.
+// Lets Orphic draw its own title bar, rounded corners and shadow on an X11 desktop.
 //
 // The desktop is asked to leave its title bar off, and told how wide the see-through margin with
 // the shadow is. Input-only windows lie over the title bar and along the edges. They take a press
@@ -242,7 +242,7 @@ static bool frame_connect(void) {
     if (g_frame.xcb) return xcb_connection_has_error(g_frame.xcb) == 0;
     if (g_frame.tried) return false;
     g_frame.tried = true;
-    // On X11 or where windows_linux.c sent Nyx's windows there, and an X server answered.
+    // On X11 or where windows_linux.c sent Orphic's windows there, and an X server answered.
     const char *wd = getenv("WAYLAND_DISPLAY");
     if ((wd && wd[0]) || !hx_is_x11()) return false;
     xcb_connection_t *c = xcb_connect(NULL, NULL);

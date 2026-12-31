@@ -1,62 +1,60 @@
 # The .deb, .rpm and Arch packages, all from this one file. scripts/linux-packages.sh runs nFPM on it.
 #
-# Nyx lives in /opt/nyx with its own copies of the libraries that no distribution has. Everything else it
+# Orphic lives in /opt/orphic with its own copies of the libraries that no distribution has. Everything else it
 # needs comes from the distribution. An .rpm asks for libraries by file name, because Fedora and openSUSE
 # call their packages differently.
-# Debian, Ubuntu, Fedora and Arch all ship another program as `nyx` (a Tor monitor, version 2.1). With the same
-# name, their next update would replace this one, so the package and its command are called `nyx-dictation`.
-name: nyx-dictation
-arch: ${NYX_ARCH}
+name: orphic
+arch: ${ORPHIC_ARCH}
 platform: linux
-version: ${NYX_VERSION}
+version: ${ORPHIC_VERSION}
 release: "1"
 section: utils
 priority: optional
-maintainer: Nyx contributors <chriscorbell@users.noreply.github.com>
-vendor: Nyx contributors
-homepage: https://github.com/chriscorbell/nyx
+maintainer: Orphic contributors <chriscorbell@users.noreply.github.com>
+vendor: Orphic contributors
+homepage: https://github.com/chriscorbell/orphic
 license: MIT
 description: |-
   Local voice dictation and meeting notes
-  Nyx types what you say into any app and takes notes on your calls.
+  Orphic types what you say into any app and takes notes on your calls.
   What you say never leaves your computer.
 
 contents:
-  - src: ${NYX_STAGE}/opt/nyx
-    dst: /opt/nyx
+  - src: ${ORPHIC_STAGE}/opt/orphic
+    dst: /opt/orphic
     type: tree
     expand: true
-  - src: ${NYX_STAGE}/usr/share
+  - src: ${ORPHIC_STAGE}/usr/share
     dst: /usr/share
     type: tree
     expand: true
-  - src: /opt/nyx/bin/nyx
-    dst: /usr/bin/nyx-dictation
+  - src: /opt/orphic/bin/orphic
+    dst: /usr/bin/orphic
     type: symlink
-  # What asks for the password when Nyx updates itself.
-  - src: packaging/linux/com.chriscorbell.nyx.policy
-    dst: /usr/share/polkit-1/actions/com.chriscorbell.nyx.policy
+  # What asks for the password when Orphic updates itself.
+  - src: packaging/linux/com.chriscorbell.orphic.policy
+    dst: /usr/share/polkit-1/actions/com.chriscorbell.orphic.policy
   # How it was installed, so an update comes the same way.
-  - src: ${NYX_KINDS}/deb
-    dst: /opt/nyx/share/nyx/package
+  - src: ${ORPHIC_KINDS}/deb
+    dst: /opt/orphic/share/orphic/package
     expand: true
     packager: deb
-  - src: ${NYX_KINDS}/rpm
-    dst: /opt/nyx/share/nyx/package
+  - src: ${ORPHIC_KINDS}/rpm
+    dst: /opt/orphic/share/orphic/package
     expand: true
     packager: rpm
-  - src: ${NYX_KINDS}/arch
-    dst: /opt/nyx/share/nyx/package
+  - src: ${ORPHIC_KINDS}/arch
+    dst: /opt/orphic/share/orphic/package
     expand: true
     packager: archlinux
   - src: LICENSE
-    dst: /usr/share/doc/nyx-dictation/copyright
+    dst: /usr/share/doc/orphic/copyright
     packager: deb
   - src: LICENSE
-    dst: /usr/share/licenses/nyx-dictation/LICENSE
+    dst: /usr/share/licenses/orphic/LICENSE
     packager: rpm
   - src: LICENSE
-    dst: /usr/share/licenses/nyx-dictation/LICENSE
+    dst: /usr/share/licenses/orphic/LICENSE
     packager: archlinux
 
 overrides:
@@ -147,11 +145,11 @@ overrides:
 deb:
   compression: xz
   fields:
-    Bugs: https://github.com/chriscorbell/nyx/issues
+    Bugs: https://github.com/chriscorbell/orphic/issues
 rpm:
   summary: Local voice dictation and meeting notes
   group: Applications/Productivity
   compression: xz
 archlinux:
-  pkgbase: nyx-dictation
-  packager: Nyx contributors <chriscorbell@users.noreply.github.com>
+  pkgbase: orphic
+  packager: Orphic contributors <chriscorbell@users.noreply.github.com>

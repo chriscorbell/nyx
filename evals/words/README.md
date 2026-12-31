@@ -1,14 +1,14 @@
 # Names and tech words
 
-Scores whether Nyx spells the names and tech words in a dictation exactly right, and whether it leaves
+Scores whether Orphic spells the names and tech words in a dictation exactly right, and whether it leaves
 ordinary words alone when they only sound like one. Every sentence, person, company and project is invented.
 
 ## How it works
 
-1. macOS `say` speaks each sentence in `cases.jsonl` into a file, without playing it. Nyx transcribes the
+1. macOS `say` speaks each sentence in `cases.jsonl` into a file, without playing it. Orphic transcribes the
    file as if the matching text in `screens.jsonl` were on the screen. The transcripts are saved in
    `heard.jsonl`, real recognition mistakes included.
-2. Nyx takes the transcript through the same steps as a live dictation (`nyx --hear`).
+2. Orphic takes the transcript through the same steps as a live dictation (`orphic --hear`).
 3. [`tools/word_bench`](../../tools/word_bench/main.blood) looks for the words in `want`, in that exact
    spelling, and for the ones in `avoid`, which must not be there.
 
@@ -19,14 +19,14 @@ ones. Once someone has, rename those to `tune` and write new ones.
 ## Run it
 
 You need a build that includes the writing engine (Macs with Apple silicon) and the Qwen3.5 4B file, which
-Nyx downloads in General.
+Orphic downloads in General.
 
 ```sh
 ROOT="$PWD"; source scripts/lib.sh
 "$BLOOD" --db .blood/store build word_bench.main -o .build/word-bench
-.build/word-bench --nyx .build/nyx --model "$MODEL"                      # from heard.jsonl
-.build/word-bench --nyx .build/nyx --model "$MODEL" --speech "$ASR"      # speak and listen again
-.build/word-bench --nyx .build/nyx --model "$MODEL" --show fresh         # every result, not only the wrong ones
+.build/word-bench --orphic .build/orphic --model "$MODEL"                      # from heard.jsonl
+.build/word-bench --orphic .build/orphic --model "$MODEL" --speech "$ASR"      # speak and listen again
+.build/word-bench --orphic .build/orphic --model "$MODEL" --show fresh         # every result, not only the wrong ones
 ```
 
 Run it after changing `src/words/`, and compare the totals. Then run the [writing
@@ -45,7 +45,7 @@ A rewrite takes 178 ms at the median. When a word could be meant either way, ask
 140 ms.
 
 What still goes wrong is mostly words heard as something that sounds different ("Gruffanouf" for Grafana, "V" for
-Vite). Teaching Nyx the word helps, because the speech model then listens for it. The model also picks the wrong
+Vite). Teaching Orphic the word helps, because the speech model then listens for it. The model also picks the wrong
 version now and then: "I need one drive to hold all of the photos" became OneDrive.
 
 ### Other speech models
@@ -60,7 +60,7 @@ The same sentences with other speech models, all as Q8_0 files:
 | Whisper large-v3-turbo | 0.9 GB | 131 of 142 | 86 of 97 |
 
 The maintainer also read 42 sentences full of their own names aloud, and those recordings stay private. With the
-names on the screen, this is what each model's text looked like after Nyx had fixed and rewritten it:
+names on the screen, this is what each model's text looked like after Orphic had fixed and rewritten it:
 
 | Speech model | Wrong words | Sentences without a mistake | Median time to transcribe |
 |---|---:|---:|---:|
@@ -91,7 +91,7 @@ sentences, before any fixing.
 | Q4_K_M | 477 MB | 4.3% | 5.3% | 114 of 116 | 42 ms | 455 ms |
 
 Q5_K_M also gets 133 of 142 words right in the benchmark above, the same as Q8_0. It is a quarter smaller, so a new
-user can dictate sooner. Nyx keeps using a Q8_0 file that is already there.
+user can dictate sooner. Orphic keeps using a Q8_0 file that is already there.
 
-Limits: the speech is synthetic and cleaner than a person talking, and the tech words are ones Nyx already lists
+Limits: the speech is synthetic and cleaner than a person talking, and the tech words are ones Orphic already lists
 in `src/words/tech.blood`.

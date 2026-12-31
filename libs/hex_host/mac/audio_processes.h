@@ -4,14 +4,14 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-// Single source of truth for Nyx's own bundle identifiers (desktop, Live, dev).
+// Single source of truth for Orphic's own bundle identifiers (desktop, Live, dev).
 static inline NSArray<NSString *> *hex_own_bundle_ids(void) {
     return @[
         @"anomaly.hex",
         @"anomaly.blood-hex",
         @"anomaly.blood-hex.live",
-        @"com.chriscorbell.nyx",
-        @"com.chriscorbell.nyx.dev",
+        @"com.chriscorbell.orphic",
+        @"com.chriscorbell.orphic.dev",
     ];
 }
 
@@ -22,7 +22,7 @@ static inline bool hex_recorder_bundle(NSString *bundle) {
     for (NSString *identifier in hex_own_bundle_ids()) {
         if ([bundle isEqualToString:identifier]) return true;
     }
-    return [bundle hasPrefix:@"com.chriscorbell.nyx"] || [bundle hasPrefix:@"anomaly.blood-hex."];
+    return [bundle hasPrefix:@"com.chriscorbell.orphic"] || [bundle hasPrefix:@"anomaly.blood-hex."];
 }
 
 static inline AudioObjectID hex_self_audio_process_object(void) {

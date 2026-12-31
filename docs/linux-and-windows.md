@@ -1,6 +1,6 @@
 # Intel Mac, Linux, and Windows
 
-Nyx is macOS-first, with a pure cross-platform Blood core (`src/`, `libs/hex_dsp/`, `libs/hex_asr/`, `libs/hex_tagger/`, `libs/hex_net/`, binary root `cmd/hex/`),
+Orphic is macOS-first, with a pure cross-platform Blood core (`src/`, `libs/hex_dsp/`, `libs/hex_asr/`, `libs/hex_tagger/`, `libs/hex_net/`, binary root `cmd/hex/`),
 upstream `pkg/ui` windowing, and thin per-OS host bridges under `libs/hex_host/` (pure-Blood `@target`-gated `@export` modules alongside small C/ObjC shims).
 All platforms share the same C ABI declared in `libs/hex_host/mac/hex_host.h` and bound in
 `libs/hex_host/host.blood` (the `hex_mac_*` and `hex_asr_*` symbol names are kept to avoid
@@ -14,11 +14,11 @@ churning `src/host/*.blood` while the ports stabilize).
 | macOS `x86_64` (Intel) | Host & build script ready | All 17 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
 | Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the [packages](#the-linux-packages) on Debian and Fedora. 16 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.25-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
-| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.25 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `nyx.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `nyx.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 9 stubs remain in `libs/hex_host/win_stubs.blood` (4 calendar, and 5 for things only Linux needs). |
+| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.25 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `orphic.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `orphic.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 9 stubs remain in `libs/hex_host/win_stubs.blood` (4 calendar, and 5 for things only Linux needs). |
 
 ## Model folders
 
-Nyx keeps its speech models in `models` inside its state folder (`~/.nyx`, or `~/.nyx-dev` for a development build) and
+Orphic keeps its speech models in `models` inside its state folder (`~/.orphic`, or `~/.orphic-dev` for a development build) and
 downloads new ones there. When it starts, it links in the models that Hex already downloaded, so they take no extra disk
 space and stay when Hex is removed (`src/model/folder.blood`). It never changes anything in Hex's folder. If the two
 folders are on different disks, it uses the models from Hex's folder.
@@ -38,9 +38,9 @@ build, checks its SHA-256 and keeps `llama-server` with its libraries in `.build
 | Platform | Engine | Notes |
 |---|---|---|
 | macOS `arm64` | Metal | Bundled in `Contents/Helpers/polish`. |
-| Linux `x86_64` | Vulkan or CPU | Installed in `lib/nyx/polish`. Needs OpenSSL 3 (`libssl3`). |
+| Linux `x86_64` | Vulkan or CPU | Installed in `lib/orphic/polish`. Needs OpenSSL 3 (`libssl3`). |
 | Linux `arm64` | Vulkan or CPU | Not yet run. |
-| Windows `x86_64` | Vulkan or CPU | In `polish\engine` beside `nyx.exe`, with its own copy of the Visual C++ runtime. |
+| Windows `x86_64` | Vulkan or CPU | In `polish\engine` beside `orphic.exe`, with its own copy of the Visual C++ runtime. |
 | macOS `x86_64` | None | Setup and Settings offer basic cleanup only. |
 
 On Windows and Linux the first start of a model times it on the processor and on the graphics card, which takes half a
@@ -48,20 +48,20 @@ minute to a minute and a half. The card is used when it is at least 1.5 times as
 aren't, and take longer to start. A fast card of its own is used without the comparison.
 The answer is kept in `speed.json` next to the models, until the engine or the cards change. To time a model again, delete that file.
 
-The `start` folder there holds what the engine made of Nyx's own instructions, so it doesn't read them again at every
+The `start` folder there holds what the engine made of Orphic's own instructions, so it doesn't read them again at every
 start. Nothing that was dictated is in it.
 
 ## Microphone on Windows
 
-Windows can take a second to set up a laptop's own microphone, and the first words would be lost. So Nyx sets the microphone
+Windows can take a second to set up a laptop's own microphone, and the first words would be lost. So Orphic sets the microphone
 up while nothing is being recorded, without listening (`src/audio_ready.blood`). Pressing the key then only has to start it, which
-took 8 to 17 ms on a laptop that needed 550 to 1,800 ms before. Windows shows its microphone icon only while Nyx listens,
+took 8 to 17 ms on a laptop that needed 550 to 1,800 ms before. Windows shows its microphone icon only while Orphic listens,
 and a microphone that is just set up uses no processor time. Bluetooth headsets are left alone, because setting up their
 microphone can switch the headphones to call quality.
 
 ## Linux desktops
 
-What an app may do differs a lot between Linux desktops, so Nyx goes about it differently on each.
+What an app may do differs a lot between Linux desktops, so Orphic goes about it differently on each.
 
 | | GNOME (Wayland) | KDE Plasma (Wayland) | X11 |
 |---|---|---|---|
@@ -72,46 +72,46 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 | Asks to press keys | Once | Once, and says so at every start | Never |
 | Shows the pill through | X11 (Xwayland), and not at all without it | Layer shell | X11 |
 | Tray icon | Needs the AppIndicator extension, which Ubuntu has | Yes | Yes |
-| Title bar | Nyx's own | KDE's | Nyx's own |
+| Title bar | Orphic's own | KDE's | Orphic's own |
 
-- **Shortcuts.** A Wayland app can't see keys pressed in other apps. The desktop's `GlobalShortcuts` portal watches Nyx's
+- **Shortcuts.** A Wayland app can't see keys pressed in other apps. The desktop's `GlobalShortcuts` portal watches Orphic's
   for it (`libs/hex_host/linux/shortcuts_linux.c`, `src/hotkey/desktop.blood`). The user can change the keys later in the
-  desktop's own settings, and Nyx follows. Without the portal, Nyx reads `/dev/input`, which needs the `input` group.
-- **Esc.** Watching a shortcut takes the key away from every other app, so Nyx holds Esc only while there is a dictation to
-  cancel (`libs/hex_host/linux/cancel_linux.c`). That needs a desktop entry of its own, `com.chriscorbell.nyx.cancel`:
+  desktop's own settings, and Orphic follows. Without the portal, Orphic reads `/dev/input`, which needs the `input` group.
+- **Esc.** Watching a shortcut takes the key away from every other app, so Orphic holds Esc only while there is a dictation to
+  cancel (`libs/hex_host/linux/cancel_linux.c`). That needs a desktop entry of its own, `com.chriscorbell.orphic.cancel`:
   GNOME keeps only the last list of shortcuts an app asked for, and would ask again for each new one.
 - **Esc while the shortcut is held.** The desktop sees Super+Esc then, which GNOME keeps for itself. KDE says the shortcut
   went up as soon as any other key goes down, so there Esc only works after letting go and hands-free. GNOME stops repeating
   "pressed" when another key goes down, and still says when the shortcut's own key goes up. It says nothing when a
   modifier goes up first. So a release that comes more than 100 ms after the last repeat, by GNOME's own time stamps,
   cancels the dictation if it hasn't been pasted yet. For one key that presses several, like the Copilot key, the repeats
-  stopping is enough, once Nyx has seen that key report a release and never miss one.
-- **A frozen desktop** stops repeating too. Before Nyx believes the silence, it asks GNOME Shell for a property, which
+  stopping is enough, once Orphic has seen that key report a release and never miss one.
+- **A frozen desktop** stops repeating too. Before Orphic believes the silence, it asks GNOME Shell for a property, which
   only comes back once the shell is running again.
-- **At login** Nyx can start before the portal does. It keeps looking for two minutes, and **Re-check** in the setup looks
+- **At login** Orphic can start before the portal does. It keeps looking for two minutes, and **Re-check** in the setup looks
   again at any time.
 - **A key by itself.** The portals only take a key with a modifier, so a lone Alt works on X11 only: GNOME never reports that
   the key went up, and KDE reports nothing until it does. On X11, letting go of Alt would open an app's menu and the text
-  would be lost, so Nyx taps a key without a meaning while Alt is held (`libs/hex_host/linux/keymap_linux.c`).
+  would be lost, so Orphic taps a key without a meaning while Alt is held (`libs/hex_host/linux/keymap_linux.c`).
 - **Pasting.** `libs/hex_host/linux_paste.blood` puts the text on the clipboard, presses the keys through the
   `RemoteDesktop` portal or `XTest`, and puts the old clipboard back. GNOME doesn't say which app has the keyboard, and
   Shift+Insert is the one shortcut that also works in terminals. They paste the *selected* text with it, so the text goes
   in both places. Setup asks for the permission, never the first dictation.
-- **Clipboard managers.** `wl-copy` 2.3 can ask them not to keep a text, and Nyx does. With an older one, KDE's clipboard
+- **Clipboard managers.** `wl-copy` 2.3 can ask them not to keep a text, and Orphic does. With an older one, KDE's clipboard
   history keeps every dictation.
 - **Windows and the pill.** GNOME has no layer shell, so a Wayland window can't stay on top or keep out of the way of the
-  keyboard there. Nyx's windows use X11 on GNOME (`libs/hex_host/linux/windows_linux.c`). `NYX_WAYLAND_DISPLAY` keeps the
-  name of the Wayland display for everything else. When X11 doesn't answer there, Nyx leaves the pill out: it would take
+  keyboard there. Orphic's windows use X11 on GNOME (`libs/hex_host/linux/windows_linux.c`). `ORPHIC_WAYLAND_DISPLAY` keeps the
+  name of the Wayland display for everything else. When X11 doesn't answer there, Orphic leaves the pill out: it would take
   the keyboard, and the text would be pasted into it.
 - **The title bar.** The page header is the title bar: it holds the window's buttons and moves the window
-  (`src/companion/chrome.blood`). On X11, which includes GNOME, Nyx tells the desktop to leave its own title bar off and
+  (`src/companion/chrome.blood`). On X11, which includes GNOME, Orphic tells the desktop to leave its own title bar off and
   draws the round corners and the shadow in a see-through margin around the window. Only the client that got a press may
   ask the desktop to move or resize the window, and `pkg/ui` has the window's presses. So
   `libs/hex_host/linux/frame_linux.c` lays invisible windows over the header and along the edges, with holes for the
   header's controls. The buttons' order comes from the desktop. A native Wayland window can't hand its frame over without a
   change in `pkg/ui`, so KDE's title bar stays, and so does that of an X11 desktop without `_NET_WM_MOVERESIZE`.
 - **Desktop entries.** The portals only listen to an app with a desktop entry. `scripts/install.sh` and the packages
-  install the ones in `packaging/linux`, and Nyx adds its own when it finds none.
+  install the ones in `packaging/linux`, and Orphic adds its own when it finds none.
 - **Media, tray and menu.** `playerctl` pauses players. The tray icon is a `StatusNotifierItem`, and its menu goes over
   `com.canonical.dbusmenu` (`menu_linux.c`). Trays draw no hints beside an item, so "hold Right Alt" goes in its label.
 
@@ -119,7 +119,7 @@ What an app may do differs a lot between Linux desktops, so Nyx goes about it di
 
 `pkg/ui` can already leave the title bar's buttons to the app. It moves the window, opens the snap layouts over the
 maximize button and acts on clicks, but only on buttons 32 points high. `libs/hex_host/windows/frame_win.c` makes them as
-high as the page header, tells Nyx which one the mouse is on, so it can draw them, and opens the window menu on a right
+high as the page header, tells Orphic which one the mouse is on, so it can draw them, and opens the window menu on a right
 click.
 
 ## Call sound on Windows
@@ -131,8 +131,8 @@ every app, also while the speakers are muted, as long as the app keeps playing. 
 speaker off when the computer is muted, and then there is nothing to record.
 
 - **Which output:** the one used by an app that is on the microphone, a known call app first. Without one, whichever is
-  playing. Nyx looks once a second, so a recording follows a call that moves from the speakers to a headset.
-- **Silence:** an output that plays nothing sends nothing. Nyx fills those gaps, so both tracks stay the same length.
+  playing. Orphic looks once a second, so a recording follows a call that moves from the speakers to a headset.
+- **Silence:** an output that plays nothing sends nothing. Orphic fills those gaps, so both tracks stay the same length.
 - **Other sound:** music or a video on the same output ends up in the recording too, as it does on Linux.
 
 ## Names in calls
@@ -156,7 +156,7 @@ times a second, on a thread of its own.
 ## Building `transcribe.cpp` static libs
 
 Static archives are never committed (`.build/` and `libs/hex_host/vendor/` are gitignored).
-When `NYX_TOOLCHAIN_URL` (or `NYX_TOOLCHAIN_REPO` + `NYX_TOOLCHAIN_TAG`) is set,
+When `ORPHIC_TOOLCHAIN_URL` (or `ORPHIC_TOOLCHAIN_REPO` + `ORPHIC_TOOLCHAIN_TAG`) is set,
 `scripts/install-toolchain.sh` downloads and SHA-256-verifies the pinned prebuilt bundles on
 macOS `arm64` (`7547c1c`, `--print-transcribe-pin`, carrying the Parakeet Mel/decoder hooks and pruned `.metallib`s)
 and Windows `x86_64` (`7e3eca5` Vulkan + CPU, `--print-transcribe-win-pin`). Without a prebuilt mirror,
@@ -219,31 +219,31 @@ toolchain and `transcribe.cpp` setup):
 
 `scripts/install-toolchain.sh` automatically downloads, SHA-256-verifies, and unpacks the pinned
 `gfx-rs/wgpu-native` `v29.0.1.1` release (`linux-x86_64` and `linux-arm64`) into
-`.toolchain/wgpu-native-v29.0.1.1/` (idempotent via `.sha256`; set `NYX_SKIP_WGPU=1` to skip).
+`.toolchain/wgpu-native-v29.0.1.1/` (idempotent via `.sha256`; set `ORPHIC_SKIP_WGPU=1` to skip).
 Because Blood clears `CPATH` and `C_INCLUDE_PATH` when compiling native packages, `scripts/build.sh`
 generates `.build/wgpu-cc` and exports `BLOOD_CC` (when `BLOOD_CC` is unset and
-`NYX_NO_WGPU` is not `1`), passing `-DUI_LINUX_HAS_WGPU=1 -I<prefix>/include` and (only when
+`ORPHIC_NO_WGPU` is not `1`), passing `-DUI_LINUX_HAS_WGPU=1 -I<prefix>/include` and (only when
 linking) `-L<prefix>/lib -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib` (omitting the build-tree `.toolchain` path from `RUNPATH`; upstream `pkg/ui/package.blood` also appends `/usr/local/lib`), copies
-`libwgpu_native.so` next to `.build/nyx`, and stages `.build/resources/{icons,sounds,shaders,LICENSE,THIRD_PARTY_NOTICES.md}`
+`libwgpu_native.so` next to `.build/orphic`, and stages `.build/resources/{icons,sounds,shaders,LICENSE,THIRD_PARTY_NOTICES.md}`
 (including `pkg/ui/linux/shaders.wgsl.inc` and `shaders/{hex_hud,app_icon}.wgsl`, plus
 `resources/icons/onboarding/guide.wgsl` under `icons/onboarding/`). When
 `libs/hex_host/vendor/transcribe/lib/libggml-vulkan.a` is present (from
 `./scripts/build-transcribe.sh linux-x86_64 --vulkan --install`), `.build/wgpu-cc` also injects
 `-lggml-vulkan -lvulkan` immediately after `-lggml` (before `-lggml-base` and `-lstdc++`) on link
-invocations only, leaving CPU-only builds and `-c` compiles untouched. Set `NYX_NO_WGPU=1` to
+invocations only, leaving CPU-only builds and `-c` compiles untouched. Set `ORPHIC_NO_WGPU=1` to
 omit `wgpu-native` flags for a headless-test-only build (the wrapper still handles `libggml-vulkan.a`
 if installed), or set `BLOOD_CC` to supply your own compiler wrapper.
 
 On non-Apple/CPU builds, Parakeet buffered streaming defaults `chunk_ms` to `640` ms (macOS stays at
-`1600/80/80`); override with `NYX_BUF_LEFT_MS`, `NYX_BUF_CHUNK_MS`, and
-`NYX_BUF_RIGHT_MS` (multiples of `80`).
+`1600/80/80`); override with `ORPHIC_BUF_LEFT_MS`, `ORPHIC_BUF_CHUNK_MS`, and
+`ORPHIC_BUF_RIGHT_MS` (multiples of `80`).
 
 ### Runtime dependencies (optional, probed at runtime)
 
 - **Audio:** `libpulse-simple.so.0` (PipeWire-Pulse or PulseAudio), `libasound.so.2` (ALSA), or `pw-record` / `parec`; `pactl` / `wpctl` for device listing, `.monitor` lookup, and volume; `pw-play` / `paplay` / `aplay` for fallback playback; `playerctl` for media play/pause; `ffmpeg` for audio-file decode to 16 kHz WAV.
 - **Shortcuts:** the `GlobalShortcuts` portal through `libdbus-1.so.3`; `libX11.so.6` with `libXtst.so.6` on X11 (`XRecord`, or `XQueryKeymap` without it); or `/dev/input/event*`, which needs the `input` group, follows each keyboard's modifiers separately and notices keyboards plugged in later.
-- **Clipboard and paste:** `xclip`, `xsel` or `wl-copy` for the text. For the keys, `XTest` on X11, or else `wtype`, the `RemoteDesktop` portal or `ydotool`, in that order. Nyx keeps the portal's token in `$NYX_HOME/remote-desktop-token`, `$XDG_STATE_HOME/nyx/remote-desktop-token` or `~/.local/state/nyx/remote-desktop-token` (mode `0600`). When a key press may or may not have arrived, the text stays on the clipboard so it is never pasted twice. `NYX_PASTE_SHIFT=0|1` picks between Ctrl+V and Ctrl+Shift+V.
-- **Desktop / tray:** `libdbus-1.so.3` (StatusNotifierItem with the Nyx marks from `resources/icons/tray`, live mode-mapped `IconName`/`Title`, and a `com.canonical.dbusmenu` menu), `hyprctl` / `swaymsg` (Wayland active-window JSON via `std.json.Cursor`; `activate_bundle` uses `hyprctl dispatch focuswindow` on Hyprland and never falls through to `wmctrl`/`xdotool` on Wayland), `xdg-open`, `gio` / `trash-put`, `curl` (HTTPS model downloads with `--speed-limit 1024 --speed-time 60` stall detection, exit-code error hints, and `std.crypto.Sha256` verification), `zenity` / `kdialog` (file dialogs with sanitized extension filters).
+- **Clipboard and paste:** `xclip`, `xsel` or `wl-copy` for the text. For the keys, `XTest` on X11, or else `wtype`, the `RemoteDesktop` portal or `ydotool`, in that order. Orphic keeps the portal's token in `$ORPHIC_HOME/remote-desktop-token`, `$XDG_STATE_HOME/orphic/remote-desktop-token` or `~/.local/state/orphic/remote-desktop-token` (mode `0600`). When a key press may or may not have arrived, the text stays on the clipboard so it is never pasted twice. `ORPHIC_PASTE_SHIFT=0|1` picks between Ctrl+V and Ctrl+Shift+V.
+- **Desktop / tray:** `libdbus-1.so.3` (StatusNotifierItem with the Orphic marks from `resources/icons/tray`, live mode-mapped `IconName`/`Title`, and a `com.canonical.dbusmenu` menu), `hyprctl` / `swaymsg` (Wayland active-window JSON via `std.json.Cursor`; `activate_bundle` uses `hyprctl dispatch focuswindow` on Hyprland and never falls through to `wmctrl`/`xdotool` on Wayland), `xdg-open`, `gio` / `trash-put`, `curl` (HTTPS model downloads with `--speed-limit 1024 --speed-time 60` stall detection, exit-code error hints, and `std.crypto.Sha256` verification), `zenity` / `kdialog` (file dialogs with sanitized extension filters).
 
 ### Compile-check and run the Linux host unit tests (ASan + UBSan)
 
@@ -259,7 +259,7 @@ clang -std=c11 -D_GNU_SOURCE -DHX_EVDEV_DIR='""' -O1 -g -fsanitize=address,undef
 ```
 
 With `dbus-run-session` installed, `scripts/test.sh` also runs the tray, the shortcuts and the paste permission against a
-mock desktop on a private bus (`NYX_TEST_SNI_DBUS=1` and `NYX_TEST_PORTAL_DBUS=1`).
+mock desktop on a private bus (`ORPHIC_TEST_SNI_DBUS=1` and `ORPHIC_TEST_PORTAL_DBUS=1`).
 
 Run the pure-Blood Linux host unit and export tests (also auto-scanned by `scripts/test.sh`):
 
@@ -282,16 +282,14 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/buil
 | `.deb` | Ubuntu 24.04 and Debian 13, or newer |
 | `.rpm` | Fedora and openSUSE |
 | `.pkg.tar.zst` | Arch Linux |
-| `.tar.gz` | Everything else. Its `install.sh` needs no root: it puts Nyx in `~/.local/lib/nyx` and says which libraries are missing. `install.sh --remove` takes it away again. |
+| `.tar.gz` | Everything else. Its `install.sh` needs no root: it puts Orphic in `~/.local/lib/orphic` and says which libraries are missing. `install.sh --remove` takes it away again. |
 
-- **The package and its command are called `nyx-dictation`.** Debian, Ubuntu, Fedora and Arch ship another program as
-  `nyx`, a Tor monitor at version 2.1, and their next update would replace a package with the same name.
-- **One definition for all three,** `packaging/linux/nfpm.yaml`. Nyx lives in `/opt/nyx`. It brings only the libraries
+- **One definition for all three,** `packaging/linux/nfpm.yaml`. Orphic lives in `/opt/orphic`. It brings only the libraries
   that distributions don't have, and OpenSSL 3 for `llama-server`, because Arch has moved on to OpenSSL 4.
 - **Build on Ubuntu 24.04.** A build needs at least the C library it was made with.
-- **An installed Nyx keeps its data in `~/.nyx`,** and a build started from this folder in `~/.nyx-dev`. Removing Nyx
+- **An installed Orphic keeps its data in `~/.orphic`,** and a build started from this folder in `~/.orphic-dev`. Removing Orphic
   leaves the data alone.
-- **`scripts/update-test.sh IMAGE...`** installs, starts, updates and removes Nyx in a container of each distribution. CI
+- **`scripts/update-test.sh IMAGE...`** installs, starts, updates and removes Orphic in a container of each distribution. CI
   runs it on Debian 13 and Fedora 43. Before a release, also run it on Ubuntu 24.04, openSUSE Leap 16 and Tumbleweed, and
   Arch. [How updates work](releasing.md#on-windows-and-linux) is described with the releases.
 
@@ -309,7 +307,7 @@ a 256-bit token endpoint file instead of `AF_UNIX`, which Blood 0.0.23 does not 
 Prerequisites: Git for Windows (Git Bash), LLVM Clang 16+ with `lld-link` (and `llvm-rc`, or Windows SDK
 `rc.exe`; put on `PATH` or set `BLOOD_CC`), Visual Studio 2022 Build Tools (`VC.Tools.x86.x64`) + Windows
 10/11 SDK, and either CMake (plus optional Ninja) and the Vulkan SDK (`VULKAN_SDK`) to build `transcribe.cpp`
-from source, or `NYX_TOOLCHAIN_URL` (or `NYX_TOOLCHAIN_REPO` + `NYX_TOOLCHAIN_TAG`) to
+from source, or `ORPHIC_TOOLCHAIN_URL` (or `ORPHIC_TOOLCHAIN_REPO` + `ORPHIC_TOOLCHAIN_TAG`) to
 fetch the pinned, SHA-256-verified Vulkan + CPU `transcribe.cpp` bundle.
 
 Run from Git Bash (or use the thin pin-free PowerShell wrappers `scripts/install-toolchain.ps1`,
@@ -319,15 +317,15 @@ Run from Git Bash (or use the thin pin-free PowerShell wrappers `scripts/install
 # One-command setup and release build
 bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && bash scripts/build.sh --release --fast
 
-# Dev build or release zip (stages .build/nyx[-dev]-windows-x86_64/)
+# Dev build or release zip (stages .build/orphic[-dev]-windows-x86_64/)
 bash scripts/build.sh --dev --fast
-bash scripts/build.sh --release --fast --zip .build/nyx-windows-x86_64.zip
+bash scripts/build.sh --release --fast --zip .build/orphic-windows-x86_64.zip
 
 # The installer, from a staged release (downloads a pinned Inno Setup into .toolchain/ the first time)
-bash scripts/windows-setup.sh .build/unsigned/nyx-windows-x86_64 0.2.0 .build/setup/nyx-setup.exe
-# Install, update and remove Nyx with it, on a PC that has no Nyx installed
-bash scripts/windows-setup-test.sh .build/setup/nyx-setup.exe 0.2.0
-# The same with two versions made for the test, where Nyx also updates itself
+bash scripts/windows-setup.sh .build/unsigned/orphic-windows-x86_64 0.2.0 .build/setup/orphic-setup.exe
+# Install, update and remove Orphic with it, on a PC that has no Orphic installed
+bash scripts/windows-setup-test.sh .build/setup/orphic-setup.exe 0.2.0
+# The same with two versions made for the test, where Orphic also updates itself
 bash scripts/update-test.sh
 
 # Optional: rebuild transcribe.cpp from source (kept by install-toolchain.sh unless --force is passed)
@@ -339,41 +337,41 @@ bash scripts/test.sh
 # Standalone hex_dsp.dll + ASan/UBSan C11 ABI torture + 128-seed sims + benchmark
 bash scripts/verify-dsp.sh
 
-# Launch isolated dev build (~/.nyx-dev, default hotkey custom:ctrl+shift)
+# Launch isolated dev build (~/.orphic-dev, default hotkey custom:ctrl+shift)
 bash scripts/run.sh
 bash scripts/ctl.sh state
 ```
 
 Notes on the Windows build:
-- **Single Vulkan + CPU binary:** `libs/hex_host/package.blood` links `ggml-vulkan`, `vulkan-1`, and `delayimp` (matching macOS always linking `ggml-metal`), so `build.sh` requires the Vulkan + CPU bundle (installed by `install-toolchain.sh`, or built locally with `--vulkan`). Because Blood 0.0.23 does not yet allowlist `-Wl,/DELAYLOAD:` in `package.blood` `ld_flags`, `build.sh` scopes `_LINK_=/DELAYLOAD:vulkan-1.dll` (`MSYS2_ENV_CONV_EXCL=_LINK_`) strictly to `nyx.exe` (and `test.sh` passes `_LINK_="/DELAYLOAD:vulkan-1.dll delayimp.lib"` so pure-Blood test binaries also satisfy `__delayLoadHelper2`). `asr_shim.c` probes for a Vulkan 1.2+ loader before calling `transcribe_init_backends_ex`, so machines without Vulkan (or with `GGML_DISABLE_VULKAN=1`) stay on CPU without loading `vulkan-1.dll`.
-- **GUI binary + console shim:** `cmd/hex/package.blood` sets `ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]` (kept out of `libs/hex_host` so `blood test` binaries stay console subsystem). `build.sh` compiles `tools/win/cli_shim.c` (`/MT`, `KERNEL32.dll` only) to `nyx.com` beside `nyx.exe` so terminal calls resolve `.COM` first via `PATHEXT`, and stamps `resources/windows/nyx.rc` (`IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`) post-link with `tools/win/stamp_res.c --verify`.
-- **Staged directory:** contains `nyx.exe`, `nyx.com`, `hex_dsp.dll`, `resources/{icons,sounds,windows/*.ico,shaders/*.hlsl,LICENSE,THIRD_PARTY_NOTICES.md}`, and on `--release` copies app-local `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` from `VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/` when present (matching Blood 0.0.23's `/MD` runtime).
+- **Single Vulkan + CPU binary:** `libs/hex_host/package.blood` links `ggml-vulkan`, `vulkan-1`, and `delayimp` (matching macOS always linking `ggml-metal`), so `build.sh` requires the Vulkan + CPU bundle (installed by `install-toolchain.sh`, or built locally with `--vulkan`). Because Blood 0.0.23 does not yet allowlist `-Wl,/DELAYLOAD:` in `package.blood` `ld_flags`, `build.sh` scopes `_LINK_=/DELAYLOAD:vulkan-1.dll` (`MSYS2_ENV_CONV_EXCL=_LINK_`) strictly to `orphic.exe` (and `test.sh` passes `_LINK_="/DELAYLOAD:vulkan-1.dll delayimp.lib"` so pure-Blood test binaries also satisfy `__delayLoadHelper2`). `asr_shim.c` probes for a Vulkan 1.2+ loader before calling `transcribe_init_backends_ex`, so machines without Vulkan (or with `GGML_DISABLE_VULKAN=1`) stay on CPU without loading `vulkan-1.dll`.
+- **GUI binary + console shim:** `cmd/hex/package.blood` sets `ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]` (kept out of `libs/hex_host` so `blood test` binaries stay console subsystem). `build.sh` compiles `tools/win/cli_shim.c` (`/MT`, `KERNEL32.dll` only) to `orphic.com` beside `orphic.exe` so terminal calls resolve `.COM` first via `PATHEXT`, and stamps `resources/windows/orphic.rc` (`IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`) post-link with `tools/win/stamp_res.c --verify`.
+- **Staged directory:** contains `orphic.exe`, `orphic.com`, `hex_dsp.dll`, `resources/{icons,sounds,windows/*.ico,shaders/*.hlsl,LICENSE,THIRD_PARTY_NOTICES.md}`, and on `--release` copies app-local `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` from `VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT/` when present (matching Blood 0.0.23's `/MD` runtime).
 - **Reproducible C-probe cache:** `build.sh`, `test.sh`, and `verify-dsp.sh` default `SOURCE_DATE_EPOCH=1700000000` on Windows to avoid Blood 0.0.23's `corecrt.h`/`wincrypt.h` C-probe cache poisoning.
 
 ### The installer
 
-`packaging/windows/nyx.iss` installs Nyx for one person in `%LOCALAPPDATA%\Programs\Nyx`, so it never asks for an
-administrator. It has one page with one button, and Nyx opens when it's done. A newer installer updates Nyx in place.
+`packaging/windows/orphic.iss` installs Orphic for one person in `%LOCALAPPDATA%\Programs\Orphic`, so it never asks for an
+administrator. It has one page with one button, and Orphic opens when it's done. A newer installer updates Orphic in place.
 
-- **A running Nyx is asked to quit** with `nyx.com --quit`, which lets a dictation finish first. It exits with 0 once Nyx
-  is gone, 3 while a meeting is being recorded, and 1 if Nyx is still there after a minute. The installer never ends Nyx
+- **A running Orphic is asked to quit** with `orphic.com --quit`, which lets a dictation finish first. It exits with 0 once Orphic
+  is gone, 3 while a meeting is being recorded, and 1 if Orphic is still there after a minute. The installer never ends Orphic
   by force, so it can't cut off a recording.
-- **Without a window:** `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /RELAUNCH=1` updates Nyx and opens it again. It changes
+- **Without a window:** `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /RELAUNCH=1` updates Orphic and opens it again. It changes
   nothing and exits with 8 during a meeting.
-- **Removing Nyx** also takes away its "Launch at Login" entry, then asks whether to keep the transcripts and recordings in
-  `~\.nyx`. With `/VERYSILENT` it keeps them.
+- **Removing Orphic** also takes away its "Launch at Login" entry, then asks whether to keep the transcripts and recordings in
+  `~\.orphic`. With `/VERYSILENT` it keeps them.
 
 ## The small cleanup model
 
 "Clean up speech" uses a small model (Cleanup v3, a 29 MB download) that every system runs the same way: on the processor,
 in pure Blood (`libs/hex_tagger/`). A sentence takes about 3 ms on an Apple silicon Mac and 8 ms on a Windows laptop. The
-download is a CoreML package, and Nyx reads only the weights inside it. `tools/tagger_bench` times the model and compares
+download is a CoreML package, and Orphic reads only the weights inside it. `tools/tagger_bench` times the model and compares
 its answers with saved ones.
 
 ## Remaining parity work
 
 ### Linux
-- **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All three custom shaders are ported to WGSL (`shaders/{hex_hud,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`). On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `nyx` builds and renders cleanly in fallback mode (without custom HUD optics or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all three WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
+- **Custom WGSL shaders & upstream `pkg/ui/linux` reload (`anomalyco/blood#7029`):** All three custom shaders are ported to WGSL (`shaders/{hex_hud,app_icon}.wgsl` and `resources/icons/onboarding/guide.wgsl`, spliced in memory by `src/hud/shaders_wgsl.blood` and staged by `scripts/build.sh`). On the currently pinned `win2` `pkg/` snapshot (`f3fc22cb0b`), `CAP_SHADER_RELOAD` is unset, so `orphic` builds and renders cleanly in fallback mode (without custom HUD optics or `guide.wgsl` burn/halo). With `anomalyco/blood#7029` (R3 `86383555`, async `BUSY` -> `OK`/`ERROR` reload on a worker thread) scratch-patched into `pkg/ui/linux/{wgpu_linux.c,shell_linux.c,ui_linux.h}`, all three WGSL shaders compile and render on Mesa Lavapipe (87–226 ms), and `--headless-daemon` `ctl.sh reload-shaders` + `shader-status` handles valid reloads, invalid-WGSL rollback, and subsequent recovery; bump the pinned `pkg/` snapshot once `#7029` merges. (Note: `src/live/app.blood` still logs `hex_hud.metal` on queue failure and `src/cli_cmd.blood` `--help` still prints `Metal`/`menu-bar` on Linux.)
 - **Remaining 16 stubs (`libs/hex_host/linux_stubs.blood`):** 5 Liquid Glass HUD, 4 calendar, and 3 meeting capsule and 4 paste picker, which Blood draws instead.
 - **Not tried yet:** Bluetooth headsets, Sway and Hyprland, and AMD or NVIDIA cards.
 - **Rough edges:** the live words sometimes stop early while the pasted text is complete. Settings calls KDE's Meta key Super.
@@ -385,6 +383,6 @@ its answers with saved ones.
 
 ### Windows (`libs/hex_host/windows/`)
 - **Upstream `pkg/ui/win` snapshot bump:** pinned `f3fc22cb0b` renders unmapped icons as `•` placeholders and leaves `CAP_SHADER_RELOAD` off (so staged `resources/shaders/*.hlsl` and `guide.hlsl` are not yet compiled at runtime). Bumping `pkg/` brings Fluent icons, HLSL shader reload, and DirectComposition fixes.
-- **Upstream Blood & `pkg/bsqlite` items:** allowlist `-Wl,/DELAYLOAD:<name>.dll` (and custom `.rc`/`.res` resources) in `windows: Link` so `_LINK_` and post-link `stamp_res.exe` can retire; raise or bypass the 16 MiB test verdict cache limit triggered by `ggml-vulkan.lib` (56 MB) and `transcribe.lib` (47 MB); support concurrent non-exclusive WAL readers on Windows (`pkg/bsqlite/storage/snapshot_guard.blood:544` currently returns `Error.Busy` while a writer holds `-shm`, so `nyx.com router` falls back to the default router dir while the live app holds `history.sqlite` open).
-- **Windows UI & feature parity:** the native Paste Picker is wired into `nyx.exe`, leaving the 9 stubs above. The Blood Paste Picker (`NYX_BLOOD_PASTE_PICKER=1`) opens on Windows but gets no keyboard focus yet. Remaining work: calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
+- **Upstream Blood & `pkg/bsqlite` items:** allowlist `-Wl,/DELAYLOAD:<name>.dll` (and custom `.rc`/`.res` resources) in `windows: Link` so `_LINK_` and post-link `stamp_res.exe` can retire; raise or bypass the 16 MiB test verdict cache limit triggered by `ggml-vulkan.lib` (56 MB) and `transcribe.lib` (47 MB); support concurrent non-exclusive WAL readers on Windows (`pkg/bsqlite/storage/snapshot_guard.blood:544` currently returns `Error.Busy` while a writer holds `-shm`, so `orphic.com router` falls back to the default router dir while the live app holds `history.sqlite` open).
+- **Windows UI & feature parity:** the native Paste Picker is wired into `orphic.exe`, leaving the 9 stubs above. The Blood Paste Picker (`ORPHIC_BLOOD_PASTE_PICKER=1`) opens on Windows but gets no keyboard focus yet. Remaining work: calendar integration, and Windows-native keycap labels/copy (`Alt`/`Ctrl`/`Win` instead of `⌥`/`⌘`, and `backend=` reporting in `src/cli_cmd.blood` which currently prints `metal` whenever GPU is requested).
 - **Signing:** the [installer](#the-installer) has no Authenticode signature, so Windows warns about it.

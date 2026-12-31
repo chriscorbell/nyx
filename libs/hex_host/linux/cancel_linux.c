@@ -1,6 +1,6 @@
 // The key that cancels a dictation on Wayland, which is Escape unless the user picks another.
 //
-// The desktop takes a shortcut away from every other app, and they all need Escape. So Nyx holds
+// The desktop takes a shortcut away from every other app, and they all need Escape. So Orphic holds
 // this one only while there is a dictation to cancel. That takes an app entry of its own
 // (HX_CANCEL_APP_ID): asked for with the other shortcuts, GNOME would bring its question up again
 // each time. The user is asked once, and after that a bind takes a few milliseconds.
@@ -98,7 +98,7 @@ static void cancel_ask(HxPortalSession *s, bool *named) {
     }
     if (st != HX_KEYS_BOUND) hx_keys_close(s);
     if (cancel_quits()) st = HX_KEYS_OFF;
-    else if (st != HX_KEYS_BOUND) fprintf(stderr, "nyx: shortcuts: cancel not bound state=%d\n", (int)st);
+    else if (st != HX_KEYS_BOUND) fprintf(stderr, "orphic: shortcuts: cancel not bound state=%d\n", (int)st);
     // Switched off while the question was open, it stays off.
     unsigned asking = HX_KEYS_ASKING;
     if (atomic_compare_exchange_strong(&g_state, &asking, (unsigned)st)) hex_mac_wake_ui();

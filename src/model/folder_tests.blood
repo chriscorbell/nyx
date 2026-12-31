@@ -19,10 +19,10 @@ priv fn fold_there(dir: str, name: str) -> bool needs { std.sys.Fs } { model_fil
 
 test "models from Hex keep working after Hex is removed" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("nyx-models-")?
+        let tmp = std.r#test.TempDir.with_prefix("orphic-models-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let hex_dir = path_join(tmp.path(), "hex-models")
-        let own_dir = own_models_dir(path_join(tmp.path(), "nyx"))
+        let own_dir = own_models_dir(path_join(tmp.path(), "orphic"))
         fold_make_hex(hex_dir)?
 
         assert adopt_models(hex_dir, own_dir) == 3
@@ -35,7 +35,7 @@ test "models from Hex keep working after Hex is removed" {
 
         std.sys.Fs.remove_tree(hex_dir)?
         assert adopt_models(hex_dir, own_dir) == 0
-        let found = discover_models_in("", hex_dir, path_join(tmp.path(), "nyx"))
+        let found = discover_models_in("", hex_dir, path_join(tmp.path(), "orphic"))
         assert found.len() == 2 && found[0].filename == "parakeet-1m.gguf" && found[1].filename == "cohere-2m.gguf"
         assert model_has_verified_receipt(found[0].path)
         let bundle = find_cleanup_dir([own_dir.clone(), hex_dir])
@@ -47,9 +47,9 @@ test "models from Hex keep working after Hex is removed" {
     }
 }
 
-test "linking models never replaces what Nyx already has" {
+test "linking models never replaces what Orphic already has" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("nyx-models-")?
+        let tmp = std.r#test.TempDir.with_prefix("orphic-models-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let hex_dir = path_join(tmp.path(), "hex-models")
         let own_dir = path_join(tmp.path(), "own")
@@ -73,9 +73,9 @@ test "linking models never replaces what Nyx already has" {
     }
 }
 
-test "a model saved from Hex's folder is used from Nyx's own" {
+test "a model saved from Hex's folder is used from Orphic's own" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("nyx-models-")?
+        let tmp = std.r#test.TempDir.with_prefix("orphic-models-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let hex_dir = path_join(tmp.path(), "hex-models")
         let own_dir = path_join(tmp.path(), "own")

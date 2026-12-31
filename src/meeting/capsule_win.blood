@@ -3,7 +3,7 @@
 /// Zero `hex_host` calls.
 namespace hex
 
-/// Pure gate: always on for Linux and Windows; opt-in via `NYX_BLOOD_CAPSULE=1` on macOS, which
+/// Pure gate: always on for Linux and Windows; opt-in via `ORPHIC_BLOOD_CAPSULE=1` on macOS, which
 /// draws its own.
 @budget(max_heap_allocs: 0)
 priv fn blood_capsule_enabled_for(on_mac: bool, env_val: str) -> bool {
@@ -217,11 +217,11 @@ priv fn mcap_open_surface(w: u32, h: u32, corner: CapsuleCorner, dark: bool) -> 
     let theme = if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let mode = ui.SurfaceMode.OverlayHud { start_hidden: true, ignores_mouse: false }
     let (sh, is_layer) = if std.os.linux() {
-        let w0 = ui.Window.open_layer(w.to_f32(), h.to_f32(), "Nyx Meeting", theme, mode, mcap_wayland_options(corner))
+        let w0 = ui.Window.open_layer(w.to_f32(), h.to_f32(), "Orphic Meeting", theme, mode, mcap_wayland_options(corner))
         let ls = w0.is_open() && w0.uses_layer_shell()
         (move w0, ls)
     } else {
-        (ui.Window.open(w.to_f32(), h.to_f32(), "Nyx Meeting", theme, mode), false)
+        (ui.Window.open(w.to_f32(), h.to_f32(), "Orphic Meeting", theme, mode), false)
     }
     if sh.is_open() {
         sh.core.sidebar_w = 0.0

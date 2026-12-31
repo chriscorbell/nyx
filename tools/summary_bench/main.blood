@@ -1,12 +1,12 @@
-/// Runs Nyx over the invented meetings and says what its summaries missed or got wrong.
+/// Runs Orphic over the invented meetings and says what its summaries missed or got wrong.
 ///
-///     summary-bench --nyx .build/nyx --model MODEL.gguf [--cases evals/meetings] [--show] [--trace] [NAME...]
+///     summary-bench --orphic .build/orphic --model MODEL.gguf [--cases evals/meetings] [--show] [--trace] [NAME...]
 ///
 /// The transcripts are what the speech model heard when the meetings were read aloud, mistakes included.
 namespace summary_bench
 
 priv struct Options {
-    priv nyx: str = ""
+    priv orphic: str = ""
     priv model: str = ""
     priv dir: str = "evals/meetings"
     priv show: bool = false
@@ -30,10 +30,10 @@ priv fn parse(args: [str]) -> Result<Options, str> {
             o.show = true
         } else if a == "--trace" {
             o.trace = true
-        } else if a == "--nyx" || a == "--model" || a == "--cases" {
+        } else if a == "--orphic" || a == "--model" || a == "--cases" {
             if i + 1 >= args.len() { return .Err("${a} needs a path") }
             i += 1
-            if a == "--nyx" { o.nyx = args[i].clone() }
+            if a == "--orphic" { o.orphic = args[i].clone() }
             if a == "--model" { o.model = args[i].clone() }
             if a == "--cases" { o.dir = args[i].clone() }
         } else if a.starts_with("-") {
@@ -43,7 +43,7 @@ priv fn parse(args: [str]) -> Result<Options, str> {
         }
         i += 1
     }
-    if o.nyx.len() == 0 || o.model.len() == 0 { return .Err("--nyx and --model are needed") }
+    if o.orphic.len() == 0 || o.model.len() == 0 { return .Err("--orphic and --model are needed") }
     .Ok(o)
 }
 
@@ -76,16 +76,16 @@ priv fn show(s: Summary) needs { std.sys.Stdio } {
 priv fn run(o: Options) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let names = case_names(o)
     if names.len() == 0 { return .Err("no meetings in ${o.dir}/cases") }
-    let cmd = std.sys.command(o.nyx)
+    let cmd = std.sys.command(o.orphic)
     cmd.args = ["--meetings", "summarize", "--files", "--writing-model", o.model.clone()]
     if o.trace { cmd.args.push("--trace") }
     for n in names { cmd.args.push("${o.dir}/cases/${n}.txt") }
-    let .Ok(ran) = try std.sys.run_bytes(cmd, 8_000_000) else { return .Err("could not start ${o.nyx}") }
+    let .Ok(ran) = try std.sys.run_bytes(cmd, 8_000_000) else { return .Err("could not start ${o.orphic}") }
     if o.trace { say((try ran.stderr.to_str()).ok() ?? "") }
     let said = (try ran.stdout.to_str()).ok() ?? ""
     let lines: Vec<str> = []
     for l in said.lines() { if l.trim().len() > 0 { lines.push(l.clone()) } }
-    if lines.len() != names.len() { return .Err("Nyx wrote ${lines.len()} of ${names.len()} summaries") }
+    if lines.len() != names.len() { return .Err("Orphic wrote ${lines.len()} of ${names.len()} summaries") }
 
     let wanted: u64 = 0
     let found: u64 = 0

@@ -1,8 +1,8 @@
-// Geist for the windows Nyx draws without Blood: the Mac's meeting capsule, and the Paste Last lists on the Mac and on
+// Geist for the windows Orphic draws without Blood: the Mac's meeting capsule, and the Paste Last lists on the Mac and on
 // Windows. The colors, sizes and corners are those of src/theme.blood and src/design_system.blood;
 // src/geist_tests.blood fails when they differ. The fonts are the files in resources/icons/geist and resources/icons/lucide.
-#ifndef NYX_GEIST_HOST_H
-#define NYX_GEIST_HOST_H
+#ifndef ORPHIC_GEIST_HOST_H
+#define ORPHIC_GEIST_HOST_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,7 +45,7 @@ static const uint32_t GEIST_RGB[GEIST_COLORS][2] = {
 #define GEIST_PT_SUB 13
 #define GEIST_PT_CAPTION 12
 
-// The icons these windows have: characters of Nyx-Icons.ttf, under the names of src/icon_table.blood.
+// The icons these windows have: characters of Orphic-Icons.ttf, under the names of src/icon_table.blood.
 #define GEIST_ICON_ARROW_OUT 0xE008 // arrow.up.right
 #define GEIST_ICON_OPEN 0xE009 // arrow.up.right.square
 #define GEIST_ICON_CHECK 0xE00E // checkmark
@@ -124,7 +124,7 @@ static inline void geist_draw_icon(CGContextRef ctx, UniChar icon, CGFloat side,
     dispatch_once(&once, ^{ fonts = [[NSCache alloc] init]; });
     NSFont *font = [fonts objectForKey:@(side)];
     if (!font) {
-        if (!(font = geist_file(@"lucide/Nyx-Icons", side))) return;
+        if (!(font = geist_file(@"lucide/Orphic-Icons", side))) return;
         [fonts setObject:font forKey:@(side)];
     }
     CGGlyph glyph = 0;

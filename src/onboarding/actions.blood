@@ -53,7 +53,7 @@ priv fn init_live_onboarding(mut app: LiveRuntime, policy: LaunchWindowPolicy, m
 priv fn begin_live_onboarding(mut app: LiveRuntime, step: OnboardingStep, again: bool, mut db: bsqlite.Database) needs { hex_host.AsrHost, hex_host.AudioHost, std.sys.Fs } {
     app.history.onboarding.stage.seed = host_now_ns()
     app.history.onboarding.stage.best = onboarding_load_best(mut db)
-    app.history.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.nyx_home)
+    app.history.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.orphic_home)
     app.history.onboarding.begin(step, onboarding_env(app), app.history.models.view_of(), app.settings.model_path, again)
     app.history.onboarding.writing = onb_writing_start(app.settings.polish)
     app.history.dirty = true
@@ -144,7 +144,7 @@ priv fn apply_onboarding_action(mut app: LiveRuntime, act: OnboardingAction, mut
         OnboardingEffect.UseWriting { slot } => apply_polish_act(mut app, .Pick { slot }, mut db)
         OnboardingEffect.PickModelFile => {
             if host_pick_open_file("Use a Model File", "gguf") is .Some(path) {
-                app.history.models = discover_models_in(path, live_hex_models_dir(app.settings), app.settings.nyx_home)
+                app.history.models = discover_models_in(path, live_hex_models_dir(app.settings), app.settings.orphic_home)
                 app.history.onboarding.use_file(path)
             }
         }

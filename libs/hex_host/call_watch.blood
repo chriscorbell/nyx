@@ -253,7 +253,7 @@ pub fn call_watch_start(teams: u64) -> u64 {
         let stop = std.sync.Shared.new(std.sync.WaitFlag.new())
         let waiting = std.sync.Shared.new_mutex(Vec.new<str>())
         let job = CallJob { teams: teams != 0, stop: stop.share(), waiting: waiting.share() }
-        match std.sys.Thread.spawn(move job, std.sys.Thread.Options { name: .Some("nyx-call") }, { move j => call_watch_thread(move j) }) {
+        match std.sys.Thread.spawn(move job, std.sys.Thread.Options { name: .Some("orphic-call") }, { move j => call_watch_thread(move j) }) {
             .Ok(th) => match std.hot.try_box_new_shared<CallWatch>(CallWatch { stop: move stop, waiting: move waiting, thread: move th }) {
                 .Ok(id) => id
                 .Err(lost) => {

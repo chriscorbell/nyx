@@ -1,18 +1,18 @@
 <img src="docs/preview/icon.png" width="92" alt="">
 
-# Nyx
+# Orphic
 
 Private voice dictation. Hold a key, talk, let go, and clean text lands in whatever app you're using.
 
-<img src="docs/preview/settings.png" width="700" alt="The settings window of Nyx, with the dictation shortcut, the speech model, the writing model and the microphone">
+<img src="docs/preview/settings.png" width="700" alt="The settings window of Orphic, with the dictation shortcut, the speech model, the writing model and the microphone">
 
 > **Status:** early development. There are no releases yet.
 
-[How to use Nyx](docs/guide.md) · [Meetings](docs/MEETINGS.md) · [Build it and help](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
+[How to use Orphic](docs/guide.md) · [Meetings](docs/MEETINGS.md) · [Build it and help](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Local only, permanently
 
-Speech recognition, cleanup and rewriting all run on your own computer. Nyx has no account, no
+Speech recognition, cleanup and rewriting all run on your own computer. Orphic has no account, no
 telemetry and no cloud option, and it won't get one. It uses the network only to download models
 when you ask for them and, in released builds, to look for a new version of itself every six hours.
 That request carries the app's version and nothing about you or what you dictate, and nothing is
@@ -28,7 +28,7 @@ downloaded until you click Update. A build you make yourself never checks.
 - **Say it better.** An optional language model on your computer turns the way you talk into clear writing:
   no rambling, no repeats, nothing you took back, and lists where you listed things. Setup suggests a model
   that suits your hardware. Every rewrite is checked against what you said. When a number, name or meaning
-  seems to have changed, the model tries once more, and if that fails too, Nyx pastes your own words with
+  seems to have changed, the model tries once more, and if that fails too, Orphic pastes your own words with
   basic cleanup. The check catches most changes, not all, so reread what matters.
   English only for now, and not on Intel Macs.
 - **Names and tech words.** Spells them the way your vocabulary does. On macOS it also reads the names in
@@ -49,12 +49,12 @@ What comes next is in the [roadmap](docs/ROADMAP.md).
 
 ## Build from source
 
-[Working on Nyx](CONTRIBUTING.md#build-it) has the steps for macOS, Linux and Windows. The scripts download the right
+[Working on Orphic](CONTRIBUTING.md#build-it) has the steps for macOS, Linux and Windows. The scripts download the right
 compiler, so there's nothing to set up for Blood itself.
 
 ## Credits
 
-Nyx is built on [Hex](https://github.com/anomalyco/hex) by Kit Langton and Anomaly, starting from its
+Orphic is built on [Hex](https://github.com/anomalyco/hex) by Kit Langton and Anomaly, starting from its
 `blood` branch, and is written in [Blood](https://github.com/anomalyco/blood). It isn't affiliated
 with or endorsed by them.
 

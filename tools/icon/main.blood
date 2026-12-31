@@ -3,7 +3,7 @@
 ///     blood run win_icons.main -- [--out-dir DIR] [--dib-max INT] [--root DIR]
 ///
 /// Reads `resources/icons/ruby.png` for the entries above 32 px and `tools/icon/small.png`, a bolder
-/// drawing of the same icon, for the rest. Writes them as `Nyx.ico`, the program's own icon, and
+/// drawing of the same icon, for the rest. Writes them as `Orphic.ico`, the program's own icon, and
 /// `ruby.ico`, which the running app loads.
 ///
 /// The masters are square and already fill their canvas. They are downsampled in premultiplied linear
@@ -20,7 +20,7 @@ namespace win_icons
 priv const SIZES: [u64; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 priv const DIB_MAX_SIZE: u64 = 64
 priv const SMALL_MAX_SIZE: u64 = 32
-priv const OUTPUTS: [str; 2] = ["Nyx.ico", "ruby.ico"]
+priv const OUTPUTS: [str; 2] = ["Orphic.ico", "ruby.ico"]
 /// The least alpha that the 1-bit mask counts as opaque.
 priv const OPAQUE_ALPHA: u8 = 128
 priv const LANCZOS_LOBES: u64 = 3
@@ -291,7 +291,7 @@ priv fn print_help() needs { std.sys.Stdio } {
     out_line("Generate Windows multi-size .ico files from the icon masters.")
     out_line("  --out-dir DIR   Output directory (default: <root>/resources/windows)")
     out_line("  --dib-max INT   Largest side encoded as 32bpp DIB instead of PNG (default: 64)")
-    out_line("  --root DIR      Repository root (default: NYX_ROOT or current directory)")
+    out_line("  --root DIR      Repository root (default: ORPHIC_ROOT or current directory)")
     out_line("  -h, --help      Show this help and exit")
 }
 
@@ -381,7 +381,7 @@ pub fn main() -> u8 {
             print_help()
             return 0
         }
-        let root = opts.root ?? (std.sys.Env.var_non_empty("NYX_ROOT") ?? ".")
+        let root = opts.root ?? (std.sys.Env.var_non_empty("ORPHIC_ROOT") ?? ".")
         let resources_dir = std.path.join(root, "resources")
         let out_dir = opts.out_dir ?? std.path.join(resources_dir, "windows")
         let ok = try {

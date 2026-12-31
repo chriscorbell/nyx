@@ -272,9 +272,9 @@ int main(int argc, char **argv) {
     assert(cjn == 8 && memcmp(tbuf, " Ship it", 8) == 0);
     int64_t rpn = hex_dsp_text_replace_literal((const uint8_t *)"use hex now", 11,
                                                (const uint8_t *)"HEX", 3,
-                                               (const uint8_t *)"Nyx", 3,
+                                               (const uint8_t *)"Orphic", 6,
                                                1u, tbuf, sizeof(tbuf));
-    assert(rpn == 11 && memcmp(tbuf, "use Nyx now", 11) == 0);
+    assert(rpn == 14 && memcmp(tbuf, "use Orphic now", 14) == 0);
 
     /* 8. Argmax throughput microbench (8,192-vocab Parakeet TDT joint head x 10,000 steps). */
     float *vbig = (float *)calloc(8192, sizeof(float));

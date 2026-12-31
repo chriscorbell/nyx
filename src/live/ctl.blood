@@ -2,7 +2,7 @@
 /// Command-group handlers live in `ctl_cmds.blood`.
 namespace hex
 
-/// Binds the control socket for this state directory. When another Nyx instance is
+/// Binds the control socket for this state directory. When another Orphic instance is
 /// already listening on the same socket, asks it to open Settings and returns `.Err(exit_code)`
 /// so the duplicate launch never flashes a window.
 priv fn acquire_live_ctl_socket(sock_path: Option<str>) -> Result<u64, u8> needs { hex_net.Ctl, std.sys.Fs, std.sys.Stdio } {
@@ -18,11 +18,11 @@ priv fn acquire_live_ctl_socket(sock_path: Option<str>) -> Result<u64, u8> needs
     if ch != 0 { return .Ok(ch) }
     let focused = host_ctl_focus_existing(sp, 500)
     if focused == 1 {
-        std.sys.Stdio.eprintln("Nyx is already running; opened Settings.")
+        std.sys.Stdio.eprintln("Orphic is already running; opened Settings.")
         return .Err(0u8)
     }
     if focused == 2 {
-        std.sys.Stdio.eprintln("Nyx is already running (did not respond to focus request).")
+        std.sys.Stdio.eprintln("Orphic is already running (did not respond to focus request).")
         return .Err(1u8)
     }
     std.sys.Stdio.eprintln("warning: failed to bind control socket ${sp}")

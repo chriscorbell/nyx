@@ -1,14 +1,14 @@
-/// What a Wayland desktop does for Nyx once the user said yes: watch its shortcuts
+/// What a Wayland desktop does for Orphic once the user said yes: watch its shortcuts
 /// (`linux/shortcuts_linux.c`) and press the paste keys (`linux/portal_linux.c`). It only listens
-/// to an app it has a desktop entry for, so one is added when Nyx wasn't installed from a package.
+/// to an app it has a desktop entry for, so one is added when Orphic wasn't installed from a package.
 namespace hex_host
 
-/// `com.chriscorbell.nyx` is `HX_PORTAL_APP_ID` in `linux/portal_linux.h`.
-priv const LINUX_ENTRY_FILE: str = "applications/com.chriscorbell.nyx.desktop"
-/// The app Nyx is while it asks for the key that cancels, `HX_CANCEL_APP_ID`.
-priv const LINUX_CANCEL_ENTRY_FILE: str = "applications/com.chriscorbell.nyx.cancel.desktop"
-/// KDE looks up a title bar's icon by the name the window goes by, which is `nyx`.
-priv const LINUX_WINDOW_ENTRY_FILE: str = "applications/nyx.desktop"
+/// `com.chriscorbell.orphic` is `HX_PORTAL_APP_ID` in `linux/portal_linux.h`.
+priv const LINUX_ENTRY_FILE: str = "applications/com.chriscorbell.orphic.desktop"
+/// The app Orphic is while it asks for the key that cancels, `HX_CANCEL_APP_ID`.
+priv const LINUX_CANCEL_ENTRY_FILE: str = "applications/com.chriscorbell.orphic.cancel.desktop"
+/// KDE looks up a title bar's icon by the name the window goes by, which is `orphic`.
+priv const LINUX_WINDOW_ENTRY_FILE: str = "applications/orphic.desktop"
 
 priv fn linux_on_gnome() -> bool needs { std.sys.Env } {
     linux_contains_ascii_ci(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "", "gnome")
@@ -23,12 +23,12 @@ priv fn linux_wtype_works() -> bool needs { std.sys.Env, std.sys.Fs } {
     !linux_on_gnome() && !linux_on_kde() && linux_has_cmd("wtype")
 }
 
-/// The body of Nyx's own entry, which also puts it in the app menu, or of a hidden one that only
+/// The body of Orphic's own entry, which also puts it in the app menu, or of a hidden one that only
 /// tells the desktop who a window or a question belongs to.
 priv fn linux_entry_text(exe: str, icon: str, in_menu: bool) -> str {
     let esc = linux_escape_desktop_exec(exe)
-    let tail = if in_menu { "Categories=Utility;Accessibility;\nStartupWMClass=nyx" } else { "NoDisplay=true" }
-    "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Nyx\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nIcon=${icon}\nTerminal=false\n${tail}\nX-Hex-Managed=true\n"
+    let tail = if in_menu { "Categories=Utility;Accessibility;\nStartupWMClass=orphic" } else { "NoDisplay=true" }
+    "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Orphic\nComment=Local voice dictation and transcription\nExec=\"${esc}\"\nIcon=${icon}\nTerminal=false\n${tail}\nX-Hex-Managed=true\n"
 }
 
 priv fn linux_entry_in_system() -> bool needs { std.sys.Env, std.sys.Fs } {
@@ -39,13 +39,13 @@ priv fn linux_entry_in_system() -> bool needs { std.sys.Env, std.sys.Fs } {
     false
 }
 
-/// Makes sure the desktop knows this Nyx.
+/// Makes sure the desktop knows this Orphic.
 priv fn linux_add_entry() -> bool
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc }
 {
     let .Some(data) = linux_xdg_data_home() else { return linux_entry_in_system() }
     if linux_entry_in_system() {
-        // One from an earlier copy would hide the package's, and may start a Nyx that is gone.
+        // One from an earlier copy would hide the package's, and may start an Orphic that is gone.
         for file in [LINUX_WINDOW_ENTRY_FILE, LINUX_CANCEL_ENTRY_FILE, LINUX_ENTRY_FILE] { linux_drop_entry("${data}/${file}") }
         return true
     }
@@ -53,7 +53,7 @@ priv fn linux_add_entry() -> bool
     if linux_has_control_byte(exe) { return false }
     let icon = match linux_find_resources_dir() {
         .Some(res) => "${res}/icons/ruby.png"
-        .None => "nyx"
+        .None => "orphic"
     }
     for file in [LINUX_WINDOW_ENTRY_FILE, LINUX_CANCEL_ENTRY_FILE] {
         let _ = linux_write_entry("${data}/${file}", linux_entry_text(exe, icon, false))
@@ -61,13 +61,13 @@ priv fn linux_add_entry() -> bool
     linux_write_entry("${data}/${LINUX_ENTRY_FILE}", linux_entry_text(exe, icon, true))
 }
 
-/// Removes an entry Nyx wrote. One that isn't its own is never touched.
+/// Removes an entry Orphic wrote. One that isn't its own is never touched.
 priv fn linux_drop_entry(path: str) needs { std.sys.Fs } {
     let (managed, _hidden) = linux_autostart_inspect(path)
     if managed && (try std.sys.Fs.remove(path)) is .Err(_) { return }
 }
 
-/// True when `path` holds an entry afterwards. One that isn't Nyx's own is never touched.
+/// True when `path` holds an entry afterwards. One that isn't Orphic's own is never touched.
 priv fn linux_write_entry(path: str, text: str) -> bool
     needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc }
 {
@@ -79,11 +79,11 @@ priv fn linux_write_entry(path: str, text: str) -> bool
     linux_mkdir_p(dir, 0o700u32) && linux_write_file_atomic_impl(path, text, LINUX_AUTOSTART_MAX, true)
 }
 
-/// Opens the page where the user can change Nyx's keys. GNOME (up to 50 at least) has one for each
+/// Opens the page where the user can change Orphic's keys. GNOME (up to 50 at least) has one for each
 /// app, but doesn't open it through the portal.
 priv fn linux_open_shortcut_settings() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim } {
     if linux_on_gnome() && linux_has_cmd("gnome-control-center") {
-        let args: [str; 2] = ["applications", "com.chriscorbell.nyx"]
+        let args: [str; 2] = ["applications", "com.chriscorbell.orphic"]
         if linux_spawn_detached("gnome-control-center", args) { return true }
     }
     LinuxShim.shortcuts_configure() != 0

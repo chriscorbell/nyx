@@ -1,6 +1,6 @@
 /// Notices when someone corrects a word after a paste: "keel and" to "Kaelen". It reads the text box about once
-/// a second for a while, waits until the new word stops changing, and hands it over so Nyx can ask whether to
-/// remember it. Nothing is learned here, and only what Nyx pasted is kept, until the watch ends.
+/// a second for a while, waits until the new word stops changing, and hands it over so Orphic can ask whether to
+/// remember it. Nothing is learned here, and only what Orphic pasted is kept, until the watch ends.
 namespace hex
 
 priv const FIX_FIRST_LOOK_NS: u64 = 1_500_000_000
@@ -73,7 +73,7 @@ priv fn fix_in(list: [WordFix], fix: WordFix) -> bool {
     false
 }
 
-/// Whether the vocabulary already has this fix, or the word Nyx wrote was the right one.
+/// Whether the vocabulary already has this fix, or the word Orphic wrote was the right one.
 priv fn fix_known(fix: WordFix, rules: [Replacement]) -> bool {
     for r in rules { if r.replace == fix.wrong || (std.text.eq_fold(r.find, fix.wrong) && r.replace == fix.right) { return true } }
     false
@@ -158,7 +158,7 @@ priv fn fix_add(old: str, new: str, mut out: Vec<WordFix>) {
     if fix_is_name(fix) { out.push(fix) }
 }
 
-/// Whether the new spelling is a name or a tech word that sounds like what Nyx wrote. A better word, a different
+/// Whether the new spelling is a name or a tech word that sounds like what Orphic wrote. A better word, a different
 /// ending or a capital at the start of a sentence is someone editing, not teaching.
 priv fn fix_is_name(fix: WordFix) -> bool {
     let (wrong, right) = (fix.wrong.clone(), fix.right.clone())

@@ -100,11 +100,11 @@ static void set_fake_audio_snap(const AudioDeviceID *ids, uint32_t count, bool o
 
 static void run_audio_route_tests(void) {
     // 1. Own aggregate UID prefixes (matching tap_mac.m and meeting_mac.m) vs external / invalid.
-    assert(hex_audio_uid_is_own_aggregate("com.chriscorbell.nyx.muffle.1111-2222"));
-    assert(hex_audio_uid_is_own_aggregate("com.chriscorbell.nyx.meeting-tap.AAAA-BBBB"));
-    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.nyx.muffle"));
-    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.nyx.meeting-tap"));
-    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.nyx.muffle-tap.1111"));
+    assert(hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.muffle.1111-2222"));
+    assert(hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.meeting-tap.AAAA-BBBB"));
+    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.muffle"));
+    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.meeting-tap"));
+    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.muffle-tap.1111"));
     assert(!hex_audio_uid_is_own_aggregate("AppleUSBAudioEngine:Shure:MV7:123"));
     assert(!hex_audio_uid_is_own_aggregate("BuiltInMicrophoneDevice"));
     assert(!hex_audio_uid_is_own_aggregate(""));
@@ -591,20 +591,20 @@ int main(void) {
             g_fake_dl_closes = 0;
             assert(!hex_dsp_load_from_candidates(fc_part, 2u, true, &ops, &tbl, &dl_out));
             assert(dl_out == NULL && tbl.mel_open_options == NULL && g_fake_dl_opens == 1 && g_fake_dl_closes == 1);
-            const char *prev = getenv("NYX_DSP_DYLIB");
+            const char *prev = getenv("ORPHIC_DSP_DYLIB");
             NSString *saved = prev ? [NSString stringWithUTF8String:prev] : nil;
-            setenv("NYX_DSP_DYLIB", "/nonexistent/hex_dsp.dylib", 1);
+            setenv("ORPHIC_DSP_DYLIB", "/nonexistent/hex_dsp.dylib", 1);
             assert(!load_hex_dsp_dylib());
-            setenv("NYX_DSP_DYLIB", "/usr/lib/libSystem.B.dylib", 1);
+            setenv("ORPHIC_DSP_DYLIB", "/usr/lib/libSystem.B.dylib", 1);
             assert(!load_hex_dsp_dylib());
             assert(g_dsp.mel_open_options == NULL);
             blood_parakeet_install_hooks();
             assert(!g_test_mel_hook_installed);
-            if (saved) setenv("NYX_DSP_DYLIB", saved.UTF8String, 1);
-            else unsetenv("NYX_DSP_DYLIB");
+            if (saved) setenv("ORPHIC_DSP_DYLIB", saved.UTF8String, 1);
+            else unsetenv("ORPHIC_DSP_DYLIB");
         }
 
-        // Keys Nyx presses itself (Cmd+V) must pass through on_cg_event without queueing or waking.
+        // Keys Orphic presses itself (Cmd+V) must pass through on_cg_event without queueing or waking.
         {
             HexHotkey sh;
             memset(&sh, 0, sizeof(sh));

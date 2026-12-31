@@ -75,14 +75,14 @@ from SCOWL 2020.12.07 (http://wordlist.aspell.net):
 
 ### Geist
 
-Nyx is set in Geist (https://github.com/vercel/geist-font): Regular, Medium and
+Orphic is set in Geist (https://github.com/vercel/geist-font): Regular, Medium and
 SemiBold as released (v1.10.0), and small faces cut from its variable font by
 `scripts/geist-fonts.py`. Copyright 2026 The Geist Project Authors, SIL Open Font
 License 1.1. The full license is bundled beside the faces as `Geist-LICENSE.txt`.
 
 ### Lucide
 
-Nyx's icons are Lucide's (https://github.com/lucide-icons/lucide), cut from the font
+Orphic's icons are Lucide's (https://github.com/lucide-icons/lucide), cut from the font
 in `lucide-static` 1.97.0 by `scripts/icon-font.py`, which also fills a few of them.
 Copyright 2026 Lucide Icons and Contributors, ISC License; some of the icons come from
 Feather, copyright 2013-present Cole Bemis, MIT License. Both licenses are bundled
@@ -168,7 +168,7 @@ The Linux packages bring `libssl` and `libcrypto` from OpenSSL 3
 
 Copyright (c) 1998-2025 The OpenSSL Project Authors. Copyright (c) 1995-1998
 Eric A. Young, Tim J. Hudson. Apache License 2.0. The text is included as
-`lib/nyx/polish/LICENSE-OpenSSL`.
+`lib/orphic/polish/LICENSE-OpenSSL`.
 
 ### ggml (via transcribe.cpp)
 
