@@ -55,7 +55,7 @@ It only uses your internet connection to:
 - **Says the signs**: "Slash compact" becomes `/compact`, "main dot py" becomes `main.py`, and "new line" starts one.
   "Slash the budget" stays as it is.
 - **Says it better**: An optional additional model on your computer turns the way you talk into clear writing. Every
-  rewrite is checked against what you said.
+  rewrite is checked against what you said. The check isn't perfect, so reread what matters.
 - **Modes**: Different styles and word replacements for each app or website.
 
 <table>
@@ -92,7 +92,7 @@ with decisions and tasks, each linked to the line in the transcript that it came
 
 ## What it can't do (yet)
 
-See [ROADMAP.md](docs/ROADMAP.md).
+English only, and no Intel Macs. See [ROADMAP.md](docs/ROADMAP.md).
 
 ## Where you can run it
 
@@ -113,4 +113,4 @@ with or endorsed by Anomaly.
 
 [MIT](LICENSE) license.
 
-3PNs in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
