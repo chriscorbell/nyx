@@ -110,7 +110,7 @@ test "Diff mode keeps row titles clean, badges edits, and lays out styled inline
     assert !hist_row_source_text(HistoryViewMode.Diff, e).contains("[-")
     assert hist_diff_badge(HistoryViewMode.Diff, e) == " · Edited" && hist_diff_badge(HistoryViewMode.Final, e) == ""
     let st = HistoryUiState.new()
-    st.hist_view_mode = .Diff
+    st.list.view_mode = .Diff
     assert hd_diff_active(st, e)
     let toks = hd_diff_layout(hd_diff_spans(st, e), 600.0, HD_BODY_FONT)
     assert hd_diff_line_count(toks) == 1
@@ -171,7 +171,7 @@ test "empty history surfaces Import from Hex 3 only when cached source exists an
     let st = HistoryUiState.new()
     st.tab = .History
     assert history_empty_import_rect(st) is .None
-    st.hex_import_available = true
+    st.general.hex_import_available = true
     let .Some(btn) = history_empty_import_rect(st) else {
         assert false
         return

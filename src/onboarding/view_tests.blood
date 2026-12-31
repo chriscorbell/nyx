@@ -147,7 +147,7 @@ test "guide: every page says what it is for" {
 
     // It goes by the app's name and the shortcut in use.
     let (st, snap) = onb_test_window("onboarding-ready", SETTLED)
-    st.app_name = "Hex"
+    st.env.app_name = "Hex"
     snap.hotkey = HotkeyBinding { mode: .DoubleTap, ..HotkeyBinding.cmd_shift() }
     assert st.lacks(snap, mut fb, "Hex is ready|Double-tap|${kp.cmd()}|${kp.shift()}|Start using Hex") == ""
 
@@ -188,7 +188,7 @@ test "guide: every moment draws, dark and light, with and without its shaders" {
         let (st, snap) = onb_test_window(moment, 0.0)
         for i in 0..=(until / every).to_u64() {
             st.theme_mode = if i % 2 == 0 { .Dark } else { .Light }
-            st.companion_shader_ready = i % 3 != 0
+            st.env.shader_ready = i % 3 != 0
             st.width = if i % 5 == 1 { 700.0 } else { ONB_WINDOW_W }
             let seen = onb_test_draw(mut fb, st, snap)
             onb_test_sound(fb, seen)
@@ -199,7 +199,7 @@ test "guide: every moment draws, dark and light, with and without its shaders" {
     for i in 0..110u64 {
         st.play_to(i.to_f32() * 0.21, true)
         st.theme_mode = if i % 2 == 0 { .Dark } else { .Light }
-        st.companion_shader_ready = i % 3 != 0
+        st.env.shader_ready = i % 3 != 0
         let seen = onb_test_draw(mut fb, st, snap)
         onb_test_sound(fb, seen)
     }
@@ -301,7 +301,7 @@ test "guide: every button does what it says" {
     demo.onboarding.stage.clock += 10.0
     assert demo.press(demo_snap, mut fb, "Skip", true) == .Onboarding { act: .Continue }
     assert demo.press(demo_snap, mut fb, "Back", false) == .None
-    demo.onboarding.listed = true
+    demo.onboarding.model_pick.listed = true
     assert demo.press(demo_snap, mut fb, "Back", false) == .Onboarding { act: .Back }
 
     // The score covers the practice's own buttons and hides the redundant top-right Skip.
@@ -357,18 +357,18 @@ test "guide: Return and Escape on every page" {
 
 test "guide: focus and blur events update window_active" {
     let (st, snap) = onb_test_window("onboarding-ax", SETTLED)
-    st.window_active = true
+    st.env.window_active = true
     let blur = ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a: 0, b: 0, t_ns: 0 }
     let focus = ui.engine.HostEvent { kind: ui.engine.EV_FOCUS, mods: 0, a: 0, b: 0, t_ns: 0 }
     assert onboarding_dispatch(mut st, snap, blur) == .None
-    assert !st.window_active
+    assert !st.env.window_active
     assert onboarding_dispatch(mut st, snap, focus) == .None
-    assert st.window_active
+    assert st.env.window_active
     provide { ui.WindowHost } {
         assert companion_dispatch(mut st, 0, snap, blur) == .None
-        assert !st.window_active
+        assert !st.env.window_active
         assert companion_dispatch(mut st, 0, snap, focus) == .None
-        assert st.window_active
+        assert st.env.window_active
     }
 }
 

@@ -79,13 +79,13 @@ test "companion UI parity: General SFX/Media, History ViewMode/Play/Undo" {
     let lay = general_layout(st.width, snap, general_open_target(st))
     // General: SoundEffects disclosure picker, plus MediaGuard (row 2); Processor is CLI-only now
     assert general_click(mut st, snap, lay.sfx_row.x + 40.0, lay.sfx_row.y + 18.0) == .RefreshDevices
-    assert st.picker == GeneralPicker.Sfx
+    assert st.general.picker == GeneralPicker.Sfx
     // The open list is taller than the window, so scroll it up to the header first.
     st.page_scroll = general_layout(st.width, snap, general_open_target(st)).sfx_row.y - DS_HEADER_H
     let lay_sfx = general_layout(st.width, snap, general_open_target(st))
     let r_soft = picker_row_rect(lay_sfx.sfx_list, sfx_preset_picker_index(.Soft))
     assert general_click(mut st, snap, r_soft.x + 40.0, r_soft.y + 14.0) == .SetSfxPreset { preset: .Soft }
-    st.picker = .Closed
+    st.general.picker = .Closed
     st.page_scroll = lay.rows_top - DS_HEADER_H
     let lay_prefs = general_layout(st.width, snap, general_open_target(st))
     let r_med = general_pref_row(lay_prefs, 2)
@@ -419,12 +419,12 @@ test "companion_ui_theme resolves Light, Dark, and System; Ctrl+Q quits off macO
 
 test "Microphone row clamps long device names so the 3-bar meter clears the label" {
     let st = HistoryUiState.new()
-    st.mics = [AudioDevice {
+    st.general.mics = [AudioDevice {
         uid: "intel-sst",
         name: "Microphone Array (Intel® Smart Sound Technology for Digital Microphones)",
         is_default: true,
     }]
-    st.mic_value_w = 560.0
+    st.metrics.mic_value_w = 560.0
     let snap = SettingsSnap.of(.HexPearl, HotkeyBinding.default())
     snap.mic_level = 0.25
     let lay = general_layout(st.width, snap, general_open_target(st))
@@ -436,7 +436,7 @@ test "Microphone row clamps long device names so the 3-bar meter clears the labe
     assert smax > 140.0 && smx == end - 140.0 - DS_SPACE_2 && svx > rm.x + MIC_ROW_LABEL_END
 
     // Long truncated label clamps the meter cleanly between the label and the value box.
-    let (lvx, lmax, lmx) = mic_row_value_layout(rm.x, end, st.mic_value_w * 1.04)
+    let (lvx, lmax, lmx) = mic_row_value_layout(rm.x, end, st.metrics.mic_value_w * 1.04)
     assert lmx - MIC_METER_W >= rm.x + MIC_ROW_LABEL_END
     assert lmx + DS_SPACE_2 <= lvx
     assert lvx + lmax == end
@@ -481,12 +481,10 @@ test "the waveform is the style until someone picks Live Words" {
 priv fn test_hk_settings(binding: HotkeyBinding) -> LiveSettings {
     LiveSettings {
         binding,
-        matcher: HotkeyMatcher.new(binding),
-        recorder: HotkeyRecorder.new(),
+        shortcuts: ShortcutRuntime { matcher: HotkeyMatcher.new(binding), recorder: HotkeyRecorder.new() },
         user_streaming: false,
         model_path: "",
         model_label: "",
-        home_dir: "",
     }
 }
 
@@ -499,13 +497,13 @@ priv fn test_hk_mods(mask: u32, t_ms: u64) -> PolledHotkeyEvent {
 }
 
 test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-free dictation" {
-    provide { hex_host.HotkeyHost, hex_host.PasteHost } {
+    provide { hex_host.AsrHost, hex_host.HotkeyHost, hex_host.PasteHost } {
         let opt_auto = HotkeyBinding { opt: .Any, mode: .HoldOrDoubleTap }
         let pg = PasteLastGesture {}
         let idle_m = DictationMachine.new(DictationConfig.default())
 
         let ls_rec_key = test_hk_settings(opt_auto)
-        ls_rec_key.recorder.begin(.HoldOrDoubleTap)
+        ls_rec_key.shortcuts.recorder.begin(.HoldOrDoubleTap)
         let tr_rk = HotkeyTriggers {}
         let evs_rk: Vec<Event> = []
         let rr = drain_hotkeys_with(0, [test_hk_esc(0, false, 510)], mut ls_rec_key, idle_m, 510 * NS_PER_MS, false, mut tr_rk, mut pg, mut evs_rk)
@@ -513,9 +511,9 @@ test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-fr
 
         let rec_m = DictationMachine.new(DictationConfig.default())
         let _ = rec_m.step(Event.StartRequested { is_tap_mode: true, app_bundle: "com.example.app", t_ns: 10 * NS_PER_MS })
-        assert rec_m.phase is .Recording
+        assert rec_m.phase() is .Recording
         let ls_rec = test_hk_settings(opt_auto)
-        ls_rec.matcher.lock_hands_free()
+        ls_rec.shortcuts.matcher.lock_hands_free()
         let tr = HotkeyTriggers {}
         let evs: Vec<Event> = []
         let _ = drain_hotkeys_with(0, [test_hk_esc(0, false, 600)], mut ls_rec, rec_m, 600 * NS_PER_MS, false, mut tr, mut pg, mut evs)
@@ -524,29 +522,29 @@ test "drain_hotkeys sends Esc to the shortcut recorder first, then to a hands-fr
 }
 
 test "the key a desktop lends Orphic cancels a hands-free dictation, once the user said yes to it" {
-    provide { hex_host.HotkeyHost, hex_host.PasteHost } {
+    provide { hex_host.AsrHost, hex_host.HotkeyHost, hex_host.PasteHost } {
         let m = DictationMachine.new(DictationConfig.default())
         let _ = m.step(Event.StartRequested { is_tap_mode: true, app_bundle: "org.example.app", t_ns: 10 * NS_PER_MS })
         let pg = PasteLastGesture {}
         for answer in [DesktopAnswer.Refused, DesktopAnswer.Allowed] {
             let ls = test_hk_settings(HotkeyBinding { cmd: .Any, key_code: .Some(7), mode: .HoldOrDoubleTap })
-            ls.desktop.grant = DesktopGrant { watches: true, keys: .Allowed, cancel: answer }
+            ls.shortcuts.desktop.grant = DesktopGrant { watches: true, keys: .Allowed, cancel: answer }
             sync_matcher_flags(mut ls)
-            ls.matcher.lock_hands_free()
+            ls.shortcuts.matcher.lock_hands_free()
             let tr = HotkeyTriggers {}
             let evs: Vec<Event> = []
             let said: Vec<PolledHotkeyEvent> = [.Desktop { which: .Cancel, said: DesktopSaid { pressed: true, t_ns: 600 * NS_PER_MS } }]
             let _ = drain_hotkeys_with(0, move said, mut ls, m, 600 * NS_PER_MS, false, mut tr, mut pg, mut evs)
             assert evs.len() == 1 && (evs[0] is Event.CancelRequested) == (answer is .Allowed)
             // It says nothing about the keys for dictating.
-            assert !ls.desktop.heard
+            assert !ls.shortcuts.desktop.heard
         }
     }
 }
 
 /// Holds a shortcut on GNOME, presses another key at 1 s and lets go at 2 s. Returns what the
 /// dictation was told, with times in ms.
-priv fn th_stray(mut ls: LiveSettings, from_ms: u64) -> str needs { hex_host.HotkeyHost, hex_host.PasteHost } {
+priv fn th_stray(mut ls: LiveSettings, from_ms: u64) -> str needs { hex_host.AsrHost, hex_host.HotkeyHost, hex_host.PasteHost } {
     let m = DictationMachine.new(DictationConfig.default())
     let pg = PasteLastGesture {}
     let tr = HotkeyTriggers {}
@@ -565,7 +563,7 @@ priv fn th_stray(mut ls: LiveSettings, from_ms: u64) -> str needs { hex_host.Hot
                 .StartRequested => out.push("start@${at} ")
                 .StopRequested => {
                     // The key going up after a cancel has nothing left to stop.
-                    if m.phase is .Recording { out.push("stop@${at} ") }
+                    if m.phase() is .Recording { out.push("stop@${at} ") }
                 }
                 .CancelRequested => out.push("cancel@${at} ")
                 _ => continue
@@ -577,7 +575,7 @@ priv fn th_stray(mut ls: LiveSettings, from_ms: u64) -> str needs { hex_host.Hot
 }
 
 test "another key pressed while GNOME holds the shortcut cancels, if Esc may" {
-    provide { hex_host.HotkeyHost, hex_host.PasteHost } {
+    provide { hex_host.AsrHost, hex_host.HotkeyHost, hex_host.PasteHost } {
         let cases: Vec<(DesktopHold, DesktopAnswer, str, str)> = [
             (.Chord, .Allowed, "start@0 stop@1230 cancel@2000", "start@0 stop@1230 cancel@2000"),
             (.Single, .Allowed, "start@0 stop@1230 cancel@2000", "start@0 cancel@1230"),
@@ -587,9 +585,9 @@ test "another key pressed while GNOME holds the shortcut cancels, if Esc may" {
         ]
         for (hold, cancel, first, second) in cases {
             let ls = test_hk_settings(HotkeyBinding { cmd: .Any, key_code: .Some(7), mode: .HoldOrDoubleTap })
-            ls.desktop.grant = DesktopGrant { watches: true, keys: .Allowed, cancel }
-            ls.desktop.rep = DesktopRepeat { delay_ns: 500 * NS_PER_MS, gap_ns: 30 * NS_PER_MS }
-            ls.desktop.hold = hold
+            ls.shortcuts.desktop.grant = DesktopGrant { watches: true, keys: .Allowed, cancel }
+            ls.shortcuts.desktop.rep = DesktopRepeat { delay_ns: 500 * NS_PER_MS, gap_ns: 30 * NS_PER_MS }
+            ls.shortcuts.desktop.hold = hold
             sync_matcher_flags(mut ls)
             assert th_stray(mut ls, 1000) == first
             // A canceled dictation leaves nothing behind that would get in the way of the next.

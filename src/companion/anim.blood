@@ -207,12 +207,12 @@ pub fn CompanionAnim.pulse(a: CompanionAnim) -> f32 {
     a.rec * (0.35 + 0.65 * wave)
 }
 
-/// Steps every companion animation toward `snap` / `st.tab` / `st.picker`. Marks the window
+/// Steps every companion animation toward `snap` / `st.tab` / `st.general.picker`. Marks the window
 /// dirty while anything moves (plus one settled frame) and returns `true` while motion continues.
 @budget(max_heap_allocs: 0)
 pub fn HistoryUiState.step_anim(mut st: HistoryUiState, dt_s: f32, snap: SettingsSnap) -> bool {
     let guide = st.onboarding.step_stage(dt_s, snap.download, snap.mic_level)
-    let goal = CompanionAnim.at_rest(snap, st.picker)
+    let goal = CompanionAnim.at_rest(snap, st.general.picker)
     goal.preview_state = Spring { x: st.appearance.state.to_f32(), v: 0.0 }
     goal.theme_mode = Spring { x: st.theme_mode.index().to_f32(), v: 0.0 }
     if !st.anim.seeded {

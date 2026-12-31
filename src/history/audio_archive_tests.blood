@@ -1,0 +1,68 @@
+/// Audio archiving over a single SQLite connection, which is all Windows allows, and the check that
+/// tests needing two connections use to stop early there.
+namespace hex
+
+/// `pkg/bsqlite` refuses a second connection on Windows while the first is open, so no other process
+/// can race the app's writes there. Returns true on Windows, after checking the refusal still holds.
+priv fn second_connection_refused(db_path: str) -> bool needs { std.sys.Fs } {
+    if !std.os.windows() { return false }
+    let opened: bool = (try {
+        let db = history_open(db_path)?
+        bsqlite.Database.close(move db)
+        true
+    }).ok() ?? false
+    assert !opened
+    true
+}
+
+test "archive on one connection: a held transaction queues retries, and deleted or cleared rows leave no WAV" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.Threads.Live, hex_host.AsrHost, hex_host.ArchiveLive } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-arch-one-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let rec_dir = "${tmp.path()}/recordings"
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open("${tmp.path()}/history.db")?
+        defer { bsqlite.Database.close(move db) }
+        let ids: Vec<i64> = []
+        for i in 0..4i64 {
+            ids.push(history_record(mut db, HistoryInsert { created_ms: 1_000 + i, raw_text: "a", final_text: "Alpha.", app_bundle: "com.test", model_name: "m", duration_ms: 400, asr_ms: 10 })?)
+        }
+        let coord = AudioArchiveCoordinator.new()
+        defer coord.close()
+        let pcm: Vec<f32> = [0.1f32, -0.1f32, 0.2f32, -0.2f32]
+
+        // An open transaction makes `BEGIN IMMEDIATE` fail, as another writer's lock would.
+        let _ = db.exec("BEGIN")?
+        for id in ids {
+            assert coord.submit(rec_dir, id, pcm.view_of(), 16_000, 5)
+        }
+        let t_ns: u64 = 1_000 * NS_PER_MS
+        for _ in 0..200u64 {
+            t_ns += 50 * NS_PER_MS
+            let _ = coord.poll_completions(rec_dir, t_ns, mut db)
+            if coord.retries.len() == 4 { break }
+            host_sleep_ms(5)
+        }
+        assert coord.retries.len() == 4
+        assert (std.sys.Fs.list(rec_dir)?).len() == 4
+        let _ = db.exec("ROLLBACK")?
+
+        // A deleted row the coordinator hears about loses its WAV at once, one it doesn't on the next poll.
+        assert history_remove_audio(mut db, ids[0], rec_dir)?
+        coord.note_row_deleted(ids[0])
+        assert (std.sys.Fs.list(rec_dir)?).len() == 3
+        assert history_remove_audio(mut db, ids[1], rec_dir)?
+        assert coord.poll_completions(rec_dir, t_ns + 100 * NS_PER_MS, mut db)
+        assert !coord.has_pending()
+        assert (std.sys.Fs.list(rec_dir)?).len() == 2
+        let rows = history_recent(mut db, 10i64)?
+        assert rows.len() == 2
+        for row in rows {
+            assert row.audio_path.ends_with("rec-${row.id}.wav")
+        }
+
+        let _ = history_clear_all_audio(mut db, rec_dir)?
+        coord.note_history_cleared()
+        assert (std.sys.Fs.list(rec_dir)?).len() == 0
+    }
+}

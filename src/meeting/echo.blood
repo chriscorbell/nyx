@@ -439,27 +439,109 @@ priv struct RemoteEchoItem {
     toks: Vec<str>
 }
 
-priv fn echo_token_overlap(spoken: [str], start_ms: u64, end_ms: u64, remote: [RemoteEchoItem]) -> f32 {
-    if spoken.len() == 0 || remote.len() == 0 { return 0.0 }
+/// Sorted index over remote (`System`) lines enabling O(log N) overlap window lookup
+/// via monotonic `prefix_max_end[i] = max(items[0..=i].end_ms)` — exact equivalence to linear scan.
+pub struct RemoteEchoIndex {
+    items: Vec<RemoteEchoItem> = []
+    prefix_max_end: Vec<u64> = []
+}
+
+pub fn RemoteEchoIndex.build(move raw: Vec<RemoteEchoItem>) -> RemoteEchoIndex {
+    raw.sort_by { a, b =>
+        if a.start_ms < b.start_ms { .Less }
+        else if a.start_ms > b.start_ms { .Greater }
+        else if a.end_ms < b.end_ms { .Less }
+        else if a.end_ms > b.end_ms { .Greater }
+        else { .Equal }
+    }
+    let pmax = Vec.with_capacity<u64>(raw.len())
+    let cur: u64 = 0
+    for item in raw {
+        if item.end_ms > cur { cur = item.end_ms }
+        pmax.push(cur)
+    }
+    RemoteEchoIndex { items: move raw, prefix_max_end: move pmax }
+}
+
+/// First index `i` where `prefix_max_end[i] > threshold` (strictly greater).
+@budget(max_heap_allocs: 0)
+priv fn RemoteEchoIndex.first_end_gt(idx: RemoteEchoIndex, threshold: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = idx.prefix_max_end.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if idx.prefix_max_end[mid] <= threshold { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// First index `i` where `prefix_max_end[i] >= threshold`.
+@budget(max_heap_allocs: 0)
+priv fn RemoteEchoIndex.first_end_ge(idx: RemoteEchoIndex, threshold: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = idx.prefix_max_end.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if idx.prefix_max_end[mid] < threshold { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// First index `i` where `items[i].start_ms >= limit`.
+@budget(max_heap_allocs: 0)
+priv fn RemoteEchoIndex.first_start_ge(idx: RemoteEchoIndex, limit: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = idx.items.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if idx.items[mid].start_ms < limit { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// First index `i` where `items[i].start_ms > limit`.
+@budget(max_heap_allocs: 0)
+priv fn RemoteEchoIndex.first_start_gt(idx: RemoteEchoIndex, limit: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = idx.items.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if idx.items[mid].start_ms <= limit { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Linear-time (`O(|window_tokens| + |spoken|)`) token overlap via a per-window hash set,
+/// preventing worst-case quadratic work even on continuous 3-hour microphone utterances.
+/// Also returns deterministic comparison work units (`ops`) for scaling tests.
+priv fn echo_token_overlap_with_ops(spoken: [str], start_ms: u64, end_ms: u64, remote: RemoteEchoIndex) -> (f32, u64) {
+    if spoken.len() == 0 || remote.items.len() == 0 { return (0.0, 0) }
     let w_start = if start_ms > ECHO_WINDOW_MS { start_ms - ECHO_WINDOW_MS } else { 0 }
     let w_end = end_ms + ECHO_WINDOW_MS
+    let lo = remote.first_end_gt(w_start)
+    let hi = remote.first_start_ge(w_end)
+    if lo >= hi { return (0.0, 0) }
+    let ops: u64 = 0
+    let remote_set: Map<str, bool> = Map.with_capacity((hi - lo) * 8)
+    for ri in lo..hi {
+        let item = remote.items[ri]
+        if w_start < item.end_ms {
+            for rt in item.toks {
+                ops += 1
+                let _ = Map.put(mut remote_set, rt.clone(), true)
+            }
+        }
+    }
     let matched: u64 = 0
     for tok in spoken {
-        let found = false
-        for item in remote {
-            if item.start_ms < w_end && w_start < item.end_ms {
-                for rt in item.toks {
-                    if rt == tok {
-                        found = true
-                        break
-                    }
-                }
-            }
-            if found { break }
-        }
-        if found { matched += 1 }
+        ops += 1
+        if Map.lookup_str(remote_set, tok) is .Some { matched += 1 }
     }
-    matched.to_f32() / spoken.len().to_f32()
+    (matched.to_f32() / spoken.len().to_f32(), ops)
+}
+
+priv fn echo_token_overlap(spoken: [str], start_ms: u64, end_ms: u64, remote: RemoteEchoIndex) -> f32 {
+    echo_token_overlap_with_ops(spoken, start_ms, end_ms, remote).0
 }
 
 /// True when `words` appear in `heard` in the same order with nothing between them.
@@ -476,16 +558,18 @@ priv fn words_run_in(words: [str], heard: [str]) -> bool {
     false
 }
 
-priv fn delayed_verbatim_echo(spoken: [str], start_ms: u64, end_ms: u64, remote: [RemoteEchoItem]) -> bool {
+priv fn delayed_verbatim_echo(spoken: [str], start_ms: u64, end_ms: u64, remote: RemoteEchoIndex) -> bool {
     if spoken.len() < 6 || echo_token_overlap(spoken, start_ms, end_ms, remote) < 0.95 {
         return false
     }
-    for item in remote {
-        if item.start_ms < start_ms {
-            let delay = start_ms - item.start_ms
-            if delay >= 300 && delay <= ECHO_WINDOW_MS && u64_abs_diff(end_ms, item.end_ms) <= ECHO_WINDOW_MS {
-                if words_run_in(spoken, item.toks.view_of()) { return true }
-            }
+    let min_start = if start_ms > ECHO_WINDOW_MS { start_ms - ECHO_WINDOW_MS } else { 0 }
+    let lo = remote.first_start_ge(min_start)
+    let hi = remote.first_start_ge(start_ms)
+    for ri in lo..hi {
+        let item = remote.items[ri]
+        let delay = start_ms - item.start_ms
+        if delay >= 300 && delay <= ECHO_WINDOW_MS && u64_abs_diff(end_ms, item.end_ms) <= ECHO_WINDOW_MS {
+            if words_run_in(spoken, item.toks.view_of()) { return true }
         }
     }
     false
@@ -497,7 +581,7 @@ priv fn judge_is_echo(
     start_ms: u64,
     end_ms: u64,
     judge_words: bool,
-    remote: [RemoteEchoItem],
+    remote: RemoteEchoIndex,
 ) -> bool {
     match env.assess(start_ms, end_ms) {
         .Some(.Bleed) => true
@@ -507,10 +591,14 @@ priv fn judge_is_echo(
 }
 
 /// Six or more words the call was playing at that moment, and nothing in the signal says the user said them.
-priv fn is_echoed_passage(env: EchoEnvelope, text: str, start_ms: u64, end_ms: u64, remote: [RemoteEchoItem]) -> bool {
+priv fn is_echoed_passage(env: EchoEnvelope, text: str, start_ms: u64, end_ms: u64, remote: RemoteEchoIndex) -> bool {
     let words = meeting_echo_tokens(text)
     if words.len() < ECHO_TRIM_MIN_WORDS { return false }
-    let played = for item in remote {
+    let min_end = if start_ms > ECHO_WINDOW_MS { start_ms - ECHO_WINDOW_MS } else { 0 }
+    let lo = remote.first_end_ge(min_end)
+    let hi = remote.first_start_gt(start_ms + ECHO_WINDOW_MS)
+    let played = for ri in lo..hi {
+        let item = remote.items[ri]
         // An echo never starts before the call plays it, so a reply that repeats the user doesn't count.
         let overlaps = item.start_ms <= start_ms + ECHO_WINDOW_MS && start_ms <= item.end_ms + ECHO_WINDOW_MS
         if overlaps && words_run_in(words.view_of(), item.toks.view_of()) { break true }
@@ -529,9 +617,12 @@ priv fn echo_cut_time(line: MeetingLine, cut: u64) -> u64 {
 
 /// Where the user's own words begin when a line opens with the last words of someone still talking, else 0.
 /// Starting before those words were finished is what tells an echo from the user repeating them.
-priv fn echoed_opening(line: MeetingLine, env: EchoEnvelope, remote: [RemoteEchoItem]) -> u64 {
+priv fn echoed_opening(line: MeetingLine, env: EchoEnvelope, remote: RemoteEchoIndex) -> u64 {
     let words = meeting_echo_tokens(line.text)
-    for item in remote {
+    let lo = remote.first_end_gt(line.start_ms)
+    let hi = remote.first_start_gt(line.start_ms + ECHO_WINDOW_MS)
+    for ri in lo..hi {
+        let item = remote.items[ri]
         let total = item.toks.len()
         if item.start_ms >= item.end_ms || line.start_ms >= item.end_ms { continue }
         for n in ECHO_OPENING_MIN_WORDS..words.len() {
@@ -549,7 +640,7 @@ priv fn echoed_opening(line: MeetingLine, env: EchoEnvelope, remote: [RemoteEcho
 }
 
 /// Cuts echoed words off either end of a microphone line that also holds the user's own.
-priv fn trim_echoed_ends(line: MeetingLine, env: EchoEnvelope, remote: [RemoteEchoItem]) -> Option<MeetingLine> {
+priv fn trim_echoed_ends(line: MeetingLine, env: EchoEnvelope, remote: RemoteEchoIndex) -> Option<MeetingLine> {
     let text = line.text
     let cuts: Vec<u64> = []
     for i in 1..text.len() {
@@ -576,12 +667,12 @@ priv fn trim_echoed_ends(line: MeetingLine, env: EchoEnvelope, remote: [RemoteEc
 
 /// Drops microphone utterances that echo the remote `System` track, keeping what the user said around them. Returns `(kept_lines, dropped_utterances)`.
 priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Vec<MeetingLine>, u64) {
-    let remote: Vec<RemoteEchoItem> = []
+    let raw_remote: Vec<RemoteEchoItem> = []
     let mic_indices: Vec<u64> = []
     for i in 0..lines.len() {
         let e = lines[i]
         match e.source {
-            MeetingSource.System => remote.push(RemoteEchoItem {
+            MeetingSource.System => raw_remote.push(RemoteEchoItem {
                 start_ms: e.start_ms,
                 end_ms: e.end_ms,
                 toks: meeting_echo_tokens(e.text),
@@ -594,6 +685,7 @@ priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Ve
         for i in 0..lines.len() { all.push(lines[i].clone()) }
         return (all, 0)
     }
+    let remote = RemoteEchoIndex.build(move raw_remote)
 
     let dropped: Vec<bool> = Vec.with_capacity(lines.len())
     for _ in 0..lines.len() { dropped.push(false) }
@@ -619,14 +711,14 @@ priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Ve
             for t in meeting_echo_tokens(entry.text) { utt_toks.push(t.clone()) }
         }
 
-        if judge_is_echo(env, utt_toks.view_of(), first_ms, max_end_ms, true, remote.view_of()) {
+        if judge_is_echo(env, utt_toks.view_of(), first_ms, max_end_ms, true, remote) {
             let any_dropped = false
             for k in u_start..u_end {
                 let idx = mic_indices[k]
                 let entry = lines[idx]
                 let w = meeting_echo_tokens(entry.text)
                 let local_survives = (env.assess(entry.start_ms, entry.end_ms) == .Some(.Local))
-                    && !delayed_verbatim_echo(w.view_of(), entry.start_ms, entry.end_ms, remote.view_of())
+                    && !delayed_verbatim_echo(w.view_of(), entry.start_ms, entry.end_ms, remote)
                 if !local_survives {
                     dropped[idx] = true
                     any_dropped = true
@@ -638,7 +730,7 @@ priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Ve
                 let idx = mic_indices[k]
                 let entry = lines[idx]
                 let w = meeting_echo_tokens(entry.text)
-                if judge_is_echo(env, w.view_of(), entry.start_ms, entry.end_ms, w.len() >= ECHO_SENTENCE_WORDS, remote.view_of()) {
+                if judge_is_echo(env, w.view_of(), entry.start_ms, entry.end_ms, w.len() >= ECHO_SENTENCE_WORDS, remote) {
                     dropped_utts += 1
                     dropped[idx] = true
                 }
@@ -649,9 +741,9 @@ priv fn suppress_microphone_echo(lines: [MeetingLine], env: EchoEnvelope) -> (Ve
 
     let kept: Vec<MeetingLine> = []
     for i in 0..lines.len() {
-        if (lines[i].source is .Microphone) && trim_echoed_ends(lines[i], env, remote.view_of()) is .Some(own) {
+        if (lines[i].source is .Microphone) && trim_echoed_ends(lines[i], env, remote) is .Some(own) {
             let words = meeting_echo_tokens(own.text)
-            if !dropped[i] || !judge_is_echo(env, words.view_of(), own.start_ms, own.end_ms, true, remote.view_of()) {
+            if !dropped[i] || !judge_is_echo(env, words.view_of(), own.start_ms, own.end_ms, true, remote) {
                 if !dropped[i] { dropped_utts += 1 }
                 kept.push(own)
                 continue

@@ -147,7 +147,7 @@ priv fn onb_model(onb: OnboardingState, download: ModelDownloadSnap, models: [In
         done: if here { total } else if on { std.num.min(download.bytes_done, total) } else { 0 }
         total
         here
-        failed: !here && !on && (found || download.failed_slot == slot + 1)
+        failed: !here && !on && (found || download.failed_slot == .Some(slot))
         multilingual: slot == MODEL_SLOT_COHERE
     }
 }
@@ -393,7 +393,7 @@ pub fn OnbModels.spots(lay: OnbModels, options: [OnboardingModelOption]) -> Vec<
 /// What a row says under the model's name: how the one that was picked is doing, or where the
 /// others are.
 priv fn OnboardingModelOption.whereabouts(o: OnboardingModelOption, onb: OnboardingState, m: OnbModel, brand: str) -> str {
-    if onb.picked && onboarding_option_selected(onb, o) {
+    if onb.model_pick.picked && onboarding_option_selected(onb, o) {
         if m.failed { return "Couldn't prepare this model" }
         if m.here { return if onb.model_state is .Ready { "Ready" } else { "Checking…" } }
         return "Downloading… ${m.percent()}"

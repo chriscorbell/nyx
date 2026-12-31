@@ -1,0 +1,509 @@
+/// Single owner of queued pastes, clipboard snapshot/restore (`PasteGate`), key-down pre-snapshots,
+/// picker focus-return verification, and typed `PasteOutcome` reporting.
+namespace hex
+
+priv const MAX_PENDING_PASTE_QUEUE: u64 = 8
+priv const PENDING_PASTE_GAP_NS: u64 = 16_000_000
+
+@derive(Copy, Eq, Show)
+pub enum PasteOrigin {
+    Dictation { take_id: u64, release_ns: u64 }
+    PasteLast
+    Picker
+}
+
+pub struct PasteRequest {
+    pub id: u64
+    pub origin: PasteOrigin
+    pub text: str
+    pub target: PasteTargetAuth
+    pub target_url: str
+    pub due_ns: u64
+    /// Non-zero for picker pastes that must wait for focus to return to a verified target.
+    pub focus_deadline_ns: u64 = 0
+}
+
+pub enum PasteOutcome {
+    Sent { id: u64, origin: PasteOrigin, final_text: str, target_bundle: str, target_pid: i64 = 0, pasted_ns: u64 }
+    Copied { id: u64, origin: PasteOrigin, final_text: str }
+    TargetChangedCopied { id: u64, origin: PasteOrigin, final_text: str, message: str }
+    Failed { id: u64, origin: PasteOrigin, message: str }
+}
+
+pub struct PasteContext {
+    pub app_modes_enabled: bool
+    pub paste_mode: PasteMode
+    pub target_app_name: str
+    pub paste_prepare_us: u64
+}
+
+pub struct PasteCoordinator {
+    priv next_id: u64 = 1
+    priv gate: PasteGate = PasteGate.new()
+    priv head: Option<PasteRequest> = Option<PasteRequest>.None
+    priv queue: Vec<PasteRequest> = []
+    priv pending_snap: u64 = 0
+    priv pre_snap: u64 = 0
+    priv pre_snap_cc: i64 = 0
+}
+
+pub fn PasteCoordinator.new() -> PasteCoordinator {
+    PasteCoordinator {}
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.has_pending_paste(pc: PasteCoordinator) -> bool {
+    pc.head is .Some || pc.queue.len() > 0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.has_pending_restore(pc: PasteCoordinator) -> bool {
+    pc.gate.has_pending_restore()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.has_pending_snap(pc: PasteCoordinator) -> bool {
+    pc.pending_snap != 0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.has_pre_snap(pc: PasteCoordinator) -> bool {
+    pc.pre_snap != 0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.queue_len(pc: PasteCoordinator) -> u64 {
+    pc.queue.len()
+}
+
+pub fn PasteCoordinator.head_dictation_target(pc: PasteCoordinator) -> Option<PasteTargetAuth> {
+    match pc.head {
+        .Some(req) => if req.origin is .Dictation { .Some(req.target.clone()) } else { .None }
+        .None => .None
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.can_paste_immediately(pc: PasteCoordinator, now_ns: u64) -> bool {
+    pc.head is .None && pc.gate.wait_ns(now_ns) == 0
+}
+
+/// Earliest deadline needed by any queued paste, picker focus check, or clipboard restore.
+@budget(max_heap_allocs: 0)
+pub fn PasteCoordinator.next_deadline_ns(pc: PasteCoordinator, now_ns: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    if pc.head is .Some(req) {
+        let dl = pending_paste_deadline_ns(req.due_ns, pc.gate.wait_ns(now_ns), now_ns)
+        best = .Some(dl)
+        if req.focus_deadline_ns > 0 && now_ns >= dl && now_ns < req.focus_deadline_ns {
+            let poll_dl = if now_ns > std.u64.MAX - 12_000_000 { std.u64.MAX } else { now_ns + 12_000_000 }
+            let cap_dl = if poll_dl < req.focus_deadline_ns { poll_dl } else { req.focus_deadline_ns }
+            best = .Some(cap_dl)
+        }
+    }
+    if pc.gate.next_restore_deadline_ns() is .Some(rdl) {
+        best = match best {
+            .Some(cur) => .Some(if rdl < cur { rdl } else { cur })
+            .None => .Some(rdl)
+        }
+    }
+    best
+}
+
+priv fn PasteCoordinator.alloc_id(mut pc: PasteCoordinator) -> u64 {
+    let id = pc.next_id
+    pc.next_id += 1
+    id
+}
+
+/// Queues `req`; if the bounded queue is full, evicts and returns the oldest queued request
+/// so callers never silently lose accepted text.
+priv fn PasteCoordinator.push_request(mut pc: PasteCoordinator, move req: PasteRequest) -> Option<PasteRequest> {
+    if pc.head is .None {
+        pc.head = .Some(move req)
+        return .None
+    }
+    let evicted: Option<PasteRequest> = if pc.queue.len() >= MAX_PENDING_PASTE_QUEUE {
+        try pc.queue.remove(0)
+    } else {
+        .None
+    }
+    pc.queue.push(move req)
+    evicted
+}
+
+priv fn PasteCoordinator.advance_queue(mut pc: PasteCoordinator, now_ns: u64) {
+    if pc.head is .Some || pc.queue.len() == 0 { return }
+    let next = pc.queue.remove(0) ?? return
+    let wait = pc.gate.wait_ns(now_ns)
+    let gap = if wait > PENDING_PASTE_GAP_NS { wait } else { PENDING_PASTE_GAP_NS }
+    let min_due = if now_ns > std.u64.MAX - gap { std.u64.MAX } else { now_ns + gap }
+    if next.due_ns < min_due { next.due_ns = min_due }
+    pc.head = .Some(move next)
+}
+
+pub fn PasteCoordinator.enqueue_dictation(
+    mut pc: PasteCoordinator,
+    take_id: u64,
+    text: str,
+    target: PasteTargetAuth,
+    target_url: str,
+    release_ns: u64,
+    now_ns: u64,
+) -> (u64, Option<PasteOutcome>) needs { std.sys.Stdio } {
+    let id = pc.alloc_id()
+    let due_ns = now_ns + pc.gate.wait_ns(now_ns)
+    let evicted = pc.push_request(PasteRequest {
+        id,
+        origin: .Dictation { take_id, release_ns },
+        text: text.clone(),
+        target: target.clone(),
+        target_url: target_url.clone(),
+        due_ns,
+        focus_deadline_ns: 0,
+    })
+    let ev_outcome: Option<PasteOutcome> = match evicted {
+        .Some(old) => {
+            std.sys.Stdio.eprintln("warning: paste queue full (${MAX_PENDING_PASTE_QUEUE}); dropped request id=${old.id}")
+            .Some(.Failed { id: old.id, origin: old.origin, message: "Paste queue full; older text dropped" })
+        }
+        .None => .None
+    }
+    (id, ev_outcome)
+}
+
+pub fn PasteCoordinator.enqueue_paste_last(mut pc: PasteCoordinator, text: str, target: PasteTargetAuth, now_ns: u64) -> (u64, Option<PasteOutcome>) needs { std.sys.Stdio } {
+    let id = pc.alloc_id()
+    let due_ns = now_ns + pc.gate.wait_ns(now_ns)
+    let evicted = pc.push_request(PasteRequest {
+        id,
+        origin: .PasteLast,
+        text: text.clone(),
+        target: target.clone(),
+        target_url: "",
+        due_ns,
+        focus_deadline_ns: 0,
+    })
+    let ev_outcome: Option<PasteOutcome> = match evicted {
+        .Some(old) => {
+            std.sys.Stdio.eprintln("warning: paste queue full (${MAX_PENDING_PASTE_QUEUE}); dropped request id=${old.id}")
+            .Some(.Failed { id: old.id, origin: old.origin, message: "Paste queue full; older text dropped" })
+        }
+        .None => .None
+    }
+    (id, ev_outcome)
+}
+
+pub fn PasteCoordinator.enqueue_picker(
+    mut pc: PasteCoordinator,
+    text: str,
+    target: PasteTargetAuth,
+    now_ns: u64,
+    settle_ns: u64,
+    focus_timeout_ns: u64,
+) -> (u64, Option<PasteOutcome>) needs { std.sys.Stdio } {
+    let id = pc.alloc_id()
+    let wait = pc.gate.wait_ns(now_ns)
+    let gap = if wait > settle_ns { wait } else { settle_ns }
+    let evicted = pc.push_request(PasteRequest {
+        id,
+        origin: .Picker,
+        text: text.clone(),
+        target: target.clone(),
+        target_url: "",
+        due_ns: now_ns + gap,
+        focus_deadline_ns: now_ns + focus_timeout_ns,
+    })
+    let ev_outcome: Option<PasteOutcome> = match evicted {
+        .Some(old) => {
+            std.sys.Stdio.eprintln("warning: paste queue full (${MAX_PENDING_PASTE_QUEUE}); dropped request id=${old.id}")
+            .Some(.Failed { id: old.id, origin: old.origin, message: "Paste queue full; older text dropped" })
+        }
+        .None => .None
+    }
+    (id, ev_outcome)
+}
+
+/// Cancels all queued pastes (dictation, paste-last, and picker) and drops any unused key-down pre-snapshot.
+pub fn PasteCoordinator.cancel_pending(mut pc: PasteCoordinator) needs { PasteIo } {
+    pc.head = .None
+    pc.queue.clear()
+    if pc.pre_snap != 0 {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+    }
+}
+
+/// Pre-snapshots the clipboard on key-down to keep NSPasteboard IPC off the key-release path.
+pub fn PasteCoordinator.capture_keydown_pre_snap(mut pc: PasteCoordinator) needs { PasteIo } {
+    let cur_cc = PasteIo.change_count()
+    if pc.pending_snap != 0 && pc.gate.should_keep_snapshot(cur_cc) {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+        return
+    }
+    if pc.pre_snap != 0 && pc.pre_snap_cc != cur_cc {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+    }
+    if pc.pre_snap == 0 {
+        pc.pre_snap = PasteIo.snapshot()
+        pc.pre_snap_cc = PasteIo.change_count()
+    }
+}
+
+pub fn PasteCoordinator.drop_unused_pre_snap(mut pc: PasteCoordinator, active: bool) needs { PasteIo } {
+    if !active && pc.head is .None && pc.pre_snap != 0 {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+    }
+}
+
+/// Releases all clipboard snapshots through the active `PasteIo` seam.
+pub fn PasteCoordinator.close_io(mut pc: PasteCoordinator) needs { PasteIo } {
+    if pc.pending_snap != 0 {
+        PasteIo.drop_snap(pc.pending_snap)
+        pc.pending_snap = 0
+    }
+    if pc.pre_snap != 0 {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+    }
+    pc.head = .None
+    pc.queue.clear()
+    pc.gate.cancel_restore()
+}
+
+/// Releases all native clipboard snapshots on app shutdown.
+pub fn PasteCoordinator.close(mut pc: PasteCoordinator) needs { hex_host.AsrHost, hex_host.PasteHost } {
+    provide { LivePasteIo } {
+        pc.close_io()
+    }
+}
+
+/// Strips transient process/window fallback IDs (`pid:<n>`, `xid:<n>`) before storing in
+/// SQLite History or matching app modes, while keeping them intact for paste target verification.
+priv fn public_app_bundle(id: str) -> str {
+    if id.starts_with("pid:") || id.starts_with("xid:") { "" } else { id.clone() }
+}
+
+priv fn PasteCoordinator.execute_request(
+    mut pc: PasteCoordinator,
+    req: PasteRequest,
+    picker: LivePastePickerRuntime,
+    ctx: PasteContext,
+    now_ns: u64,
+) -> PasteOutcome needs { PasteIo, std.sys.Stdio } {
+    let is_dictation = req.origin is .Dictation
+    let release_ns: u64 = match req.origin {
+        PasteOrigin.Dictation { release_ns: r, .. } => r
+        _ => 0
+    }
+    let paste_start = PasteIo.clock_ns(now_ns)
+    let pre_cc = PasteIo.change_count()
+    // Preserve original clipboard across back-to-back pastes, or adopt key-down pre_snap with zero IPC.
+    if pc.pending_snap != 0 && pc.gate.should_keep_snapshot(pre_cc) {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+    } else if pc.pre_snap != 0 && pre_cc == pc.pre_snap_cc {
+        PasteIo.drop_snap(pc.pending_snap)
+        pc.pending_snap = pc.pre_snap
+        pc.pre_snap = 0
+    } else {
+        PasteIo.drop_snap(pc.pre_snap)
+        pc.pre_snap = 0
+        PasteIo.drop_snap(pc.pending_snap)
+        pc.pending_snap = PasteIo.snapshot()
+    }
+    let raw_target_bundle = paste_target_bundle(req.target)
+    let page_url = if is_dictation && ctx.app_modes_enabled { req.target_url.clone() } else { "" }
+    let mode_target = if is_dictation {
+        DictationModeTarget { bundle: public_app_bundle(raw_target_bundle), name: public_app_bundle(ctx.target_app_name), url: page_url }
+    } else {
+        DictationModeTarget {}
+    }
+    let out_text = if is_dictation {
+        apply_live_dictation_mode(picker, req.text, mode_target, ctx.app_modes_enabled)
+    } else {
+        req.text.clone()
+    }
+    if is_dictation && ctx.paste_mode is .CopyOnly {
+        PasteIo.drop_snap(pc.pending_snap)
+        pc.pending_snap = 0
+        pc.gate.cancel_restore()
+        let ok = PasteIo.copy_user(out_text)
+        if !ok { return .Failed { id: req.id, origin: req.origin, message: "Copy failed" } }
+        return .Copied { id: req.id, origin: req.origin, final_text: out_text }
+    }
+    // Enforce explicit destination authorization (`Verified` / `Unverified` / `Unsupported`):
+    // - `Unverified` is permanently copy-only even if backend capability later drops.
+    // - `Verified { want, want_pid }` requires live frontmost == want (and matching PID when
+    //   `want_pid > 0`), and passes both `(want, want_pid)` into native send validation.
+    // - `Unsupported` permits identity-free paste only while the backend remains unsupported.
+    let front_supported = PasteIo.has_frontmost_identity()
+    let (authorized, expected_native, expected_pid, verified_pid): (bool, str, i64, i64) = match req.target {
+        PasteTargetAuth.Unverified => (false, "", 0i64, 0i64)
+        PasteTargetAuth.Verified { app_bundle: want, pid: want_pid } => {
+            let (front, front_pid) = PasteIo.frontmost_snapshot()
+            let pid_ok = want_pid <= 0 || (front_pid > 0 && front_pid == want_pid)
+            let ok = want.len() > 0 && front.len() > 0 && front == want && pid_ok
+            let eff_pid = if want_pid > 0 { want_pid } else if front_pid > 0 { front_pid } else { 0i64 }
+            (ok, want.clone(), want_pid, eff_pid)
+        }
+        PasteTargetAuth.Unsupported => (!front_supported, "", 0i64, 0i64)
+    }
+    if !authorized {
+        PasteIo.drop_snap(pc.pending_snap)
+        pc.pending_snap = 0
+        pc.gate.cancel_restore()
+        if PasteIo.copy_user(out_text) {
+            return .TargetChangedCopied {
+                id: req.id,
+                origin: req.origin,
+                final_text: out_text,
+                message: "Copied (window changed)",
+            }
+        }
+        return .Failed { id: req.id, origin: req.origin, message: "Window changed; copy failed" }
+    }
+    let (status, post_cc) = PasteIo.perform(out_text, expected_native, expected_pid)
+    let t_pasted = PasteIo.clock_ns(now_ns)
+    let paste_ms: u64 = if release_ns > 0 && t_pasted > release_ns { (t_pasted - release_ns) / 1_000_000 } else { 0 }
+    let clipboard_us = (t_pasted - paste_start) / 1000
+    let sent = status is .Sent
+    std.sys.Stdio.eprintln("[orphic] paste paste_after_release_ms=${paste_ms} sent=${sent} clipboard_us=${clipboard_us} prepare_us=${ctx.paste_prepare_us}")
+    if sent {
+        let _ = pc.gate.begin_paste(post_cc, t_pasted)
+        if is_dictation && ctx.paste_mode is .PasteAndCopy {
+            PasteIo.drop_snap(pc.pending_snap)
+            pc.pending_snap = 0
+            pc.gate.cancel_restore()
+            let _ = PasteIo.copy_user(out_text)
+        }
+        return .Sent { id: req.id, origin: req.origin, final_text: out_text, target_bundle: raw_target_bundle, target_pid: verified_pid, pasted_ns: t_pasted }
+    }
+    PasteIo.drop_snap(pc.pending_snap)
+    pc.pending_snap = 0
+    pc.gate.cancel_restore()
+    if status is .TargetChanged {
+        if PasteIo.copy_user(out_text) {
+            return .TargetChangedCopied {
+                id: req.id,
+                origin: req.origin,
+                final_text: out_text,
+                message: "Copied (window changed)",
+            }
+        }
+        return .Failed { id: req.id, origin: req.origin, message: "Window changed; copy failed" }
+    }
+    // Always perform an explicit, verified durable user copy rather than inferring success from `post_cc != pre_cc`.
+    let on_clip = PasteIo.copy_user(out_text)
+    let msg = if !on_clip {
+        "Paste and copy failed"
+    } else if status is .NoAccessibility {
+        if std.os.macos() {
+            "Copied (enable Accessibility)"
+        } else if std.os.windows() {
+            "Copied (paste blocked)"
+        } else {
+            "Copied to clipboard"
+        }
+    } else {
+        "Copied (paste failed)"
+    }
+    .Failed { id: req.id, origin: req.origin, message: msg }
+}
+
+/// Immediately executes a dictation paste when the clipboard settle window is clear, or queues it otherwise.
+pub fn PasteCoordinator.submit_dictation(
+    mut pc: PasteCoordinator,
+    take_id: u64,
+    text: str,
+    target: PasteTargetAuth,
+    target_url: str,
+    release_ns: u64,
+    picker: LivePastePickerRuntime,
+    ctx: PasteContext,
+    now_ns: u64,
+) -> Option<PasteOutcome> needs { PasteIo, std.sys.Stdio } {
+    if pc.can_paste_immediately(now_ns) {
+        let req = PasteRequest {
+            id: pc.alloc_id(),
+            origin: .Dictation { take_id, release_ns },
+            text: text.clone(),
+            target: target.clone(),
+            target_url: target_url.clone(),
+            due_ns: now_ns,
+            focus_deadline_ns: 0,
+        }
+        return .Some(pc.execute_request(req, picker, ctx, now_ns))
+    }
+    let (_, evicted) = pc.enqueue_dictation(take_id, text, target, target_url, release_ns, now_ns)
+    evicted
+}
+
+/// Advances queued pastes (including picker focus-return verification) by one tick.
+pub fn PasteCoordinator.step_pending(
+    mut pc: PasteCoordinator,
+    picker: LivePastePickerRuntime,
+    ctx: PasteContext,
+    now_ns: u64,
+) -> Option<PasteOutcome> needs { PasteIo, std.sys.Stdio } {
+    let .Some(head) = pc.head else { return .None }
+    if now_ns < head.due_ns || pc.gate.wait_ns(now_ns) > 0 { return .None }
+    // Picker requests with a verified target wait for focus to return to that app.
+    // On timeout, refuse to paste into the wrong foreground app; safely copy instead.
+    if head.focus_deadline_ns > 0 {
+        if head.target is .Verified { app_bundle: want, pid: want_pid } && want.len() > 0 {
+            let (front, front_pid) = PasteIo.frontmost_snapshot()
+            let pid_ok = want_pid <= 0 || (front_pid > 0 && front_pid == want_pid)
+            if front != want || !pid_ok {
+                if now_ns < head.focus_deadline_ns { return .None }
+                let timed_out = std.mem.replace(mut pc.head, .None)
+                pc.advance_queue(now_ns)
+                let .Some(req) = timed_out else { return .None }
+                PasteIo.drop_snap(pc.pending_snap)
+                pc.pending_snap = 0
+                pc.gate.cancel_restore()
+                if PasteIo.copy_user(req.text) {
+                    return .Some(.TargetChangedCopied {
+                        id: req.id,
+                        origin: req.origin,
+                        final_text: req.text,
+                        message: "Copied (window changed)",
+                    })
+                }
+                return .Some(.Failed {
+                    id: req.id,
+                    origin: req.origin,
+                    message: "Window changed; copy failed",
+                })
+            }
+        }
+    }
+    let taken = std.mem.replace(mut pc.head, .None)
+    let .Some(req) = taken else { return .None }
+    let outcome = pc.execute_request(req, picker, ctx, now_ns)
+    pc.advance_queue(now_ns)
+    .Some(outcome)
+}
+
+/// Steps clipboard restoration once the settle window elapses without user clipboard changes.
+pub fn PasteCoordinator.step_restore(mut pc: PasteCoordinator, active: bool, now_ns: u64) needs { PasteIo } {
+    if !pc.gate.has_pending_restore() { return }
+    match pc.gate.poll_restore(now_ns, PasteIo.change_count()) {
+        RestoreAction.Restore => {
+            PasteIo.restore(pc.pending_snap)
+            pc.pending_snap = 0
+            if active && pc.pre_snap == 0 {
+                pc.pre_snap = PasteIo.snapshot()
+                pc.pre_snap_cc = PasteIo.change_count()
+            }
+        }
+        RestoreAction.DropUserModified => {
+            PasteIo.drop_snap(pc.pending_snap)
+            pc.pending_snap = 0
+        }
+        RestoreAction.Wait => ()
+    }
+}

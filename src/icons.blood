@@ -28,19 +28,7 @@ priv fn icon_run(mut tb: Vec<u8>, rect: ui.Rect, clip: ui.Rect, name: str, side:
     tb.push(0x80u8 | (code & 0x3F).to_u8())
     // A run is cut to its own rect, and past 2.2 em the host sets a paragraph from the top.
     let box = ui.Rect.new(rect.x + rect.w * 0.5 - side, rect.y + rect.h * 0.5 - side, side * 2.0, side * 2.0)
-    .Some(ui.engine.text_run(
-        box,
-        clip,
-        off,
-        3,
-        side,
-        ICON_FACE,
-        TEXT_ALIGN_CENTER,
-        linear_to_srgb_u8(col.r),
-        linear_to_srgb_u8(col.g),
-        linear_to_srgb_u8(col.b),
-        alpha_to_u8(col.a),
-    ))
+    .Some(color_text_run(box, clip, off, 3, side, ICON_FACE, TEXT_ALIGN_CENTER, col))
 }
 
 /// Draws the icon `name` in the middle of `rect`, about as large as text of `size_pt` beside it needs.

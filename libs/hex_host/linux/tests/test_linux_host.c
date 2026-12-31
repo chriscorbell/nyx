@@ -13,7 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include "media_linux_tests.h"
 
@@ -347,6 +349,8 @@ static void test_asr_hotkey_tray_and_headless_x11(void) {
     uint8_t app[64] = { 0 }, title[64] = { 0 };
     int64_t meta[3] = { 7, 8, 9 };
     assert(hex_mac_linux_x11_active_window(app, sizeof(app), title, sizeof(title), meta, 3) == 0);
+    assert(hex_mac_linux_x11_active_window_supported() == 0);
+    assert(hex_mac_linux_kde_supported() == 0);
     assert(meta[0] == 0 && meta[1] == 0 && meta[2] == 0);
     assert(hex_mac_linux_xtest_chord(1, 0, 0x0076u) == 0);
 

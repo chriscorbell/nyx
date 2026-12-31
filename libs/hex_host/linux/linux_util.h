@@ -40,12 +40,18 @@ void     hex_mac_linux_anchor_unlock(void);
 uint64_t hex_mac_linux_anchor_get(void);
 void     hex_mac_linux_anchor_set(uint64_t id);
 bool     hx_linux_is_kde_desktop(const char *xdg_desktop, const char *kde_full);
+uint64_t hx_kde_next_mgr_state(uint64_t prev, bool definite, bool has_mgr);
 uint64_t hex_mac_linux_kde_active_window(uint8_t *app_out, uint64_t app_cap,
                                          uint8_t *title_out, uint64_t title_cap,
                                          int64_t *meta_out, uint64_t meta_cap);
+uint64_t hex_mac_linux_kde_active_window_fresh(uint8_t *app_out, uint64_t app_cap,
+                                               uint8_t *title_out, uint64_t title_cap,
+                                               int64_t *meta_out, uint64_t meta_cap);
+uint64_t hex_mac_linux_kde_supported(void);
 uint64_t hex_mac_linux_x11_active_window(uint8_t *app_out, uint64_t app_cap,
                                          uint8_t *title_out, uint64_t title_cap,
                                          int64_t *meta_out, uint64_t meta_cap);
+uint64_t hex_mac_linux_x11_active_window_supported(void);
 uint64_t hex_mac_linux_xtest_chord(uint64_t ctrl, uint64_t shift, uint64_t keysym);
 uint64_t hex_mac_linux_portal_paste_available(void);
 uint64_t hex_mac_linux_portal_paste_ask(void);
@@ -53,6 +59,10 @@ uint64_t hex_mac_linux_portal_paste_state(void);
 // Returns 0 = not sent (safe to fall back), 1 = sent, 2 = ambiguous (may have been sent).
 uint64_t hex_mac_linux_portal_chord(uint64_t ctrl, uint64_t shift, uint64_t evdev_code, uint64_t keysym,
                                     uint64_t settle_ms);
+// Two-phase guarded paste: `prepare` opens the session and waits out settlement (returns 1 ready, 0 failed);
+// `inject_ready` injects immediately ONLY on an already-open session (never reopens or sleeps).
+uint64_t hex_mac_linux_portal_prepare(uint64_t settle_ms);
+uint64_t hex_mac_linux_portal_inject_ready(uint64_t ctrl, uint64_t shift, uint64_t evdev_code, uint64_t keysym);
 uint64_t hex_mac_linux_shortcuts_offered(void);
 uint64_t hex_mac_linux_shortcuts_ask(const uint8_t *dictate, uint64_t dictate_len,
                                      const uint8_t *paste, uint64_t paste_len);

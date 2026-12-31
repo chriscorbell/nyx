@@ -359,9 +359,13 @@ static void uia_query_snapshot(IUIAutomation *u, HWND fg, bool req_sel, uint8_t 
                                uint64_t *pre_n, uint8_t *ctx_out, uint64_t ctx_cap, uint64_t *ctx_n) {
     if (pre_n) *pre_n = 0; if (ctx_n) *ctx_n = 0;
     IUIAutomationElement *el = NULL; BOOL is_pw = FALSE;
-    if (!u || uia_secure_guard() || FAILED(IUIAutomation_GetFocusedElement(u, &el)) || !el) return;
+    // Bind by captured foreground HWND (not element PID) so WebView2 (Teams/Outlook) and UWP
+    // hosted text boxes work while rejecting elements from any other window after focus changes.
+    if (!fg || !u || uia_secure_guard() || GetForegroundWindow() != fg) return;
+    if (FAILED(IUIAutomation_GetFocusedElement(u, &el)) || !el) return;
+    if (GetForegroundWindow() != fg) { uia_rel(el); return; }
     if (FAILED(IUIAutomationElement_get_CurrentIsPassword(el, &is_pw)) || is_pw) {
-        if (is_pw) uia_set_password(true, GetForegroundWindow());
+        if (is_pw) uia_set_password(true, fg);
         uia_rel(el); return; // Fail closed on password fields or unreadable IsPassword.
     }
     uia_set_password(false, NULL);
@@ -567,13 +571,23 @@ static uint64_t uia_read_buf(uint8_t *src, size_t src_cap, uint64_t *len, uint8_
     ReleaseSRWLockExclusive(&g_uia_mu); return n;
 }
 
-uint64_t hex_mac_ax_caret_prefetch(uint32_t mask) {
-    bool sec = uia_secure_guard(); HWND fg = GetForegroundWindow();
+static HWND uia_foreground_for_pid(int64_t expected_pid) {
+    if (expected_pid <= 0) return NULL;
+    HWND fg = GetForegroundWindow();
+    if (!fg) return NULL;
+    DWORD fg_pid = 0;
+    if (!GetWindowThreadProcessId(fg, &fg_pid) || (int64_t)fg_pid != expected_pid) return NULL;
+    return fg;
+}
+
+uint64_t hex_mac_ax_caret_prefetch_pid(uint32_t mask, int64_t expected_pid) {
+    bool sec = uia_secure_guard();
+    HWND fg = uia_foreground_for_pid(expected_pid);
     AcquireSRWLockExclusive(&g_uia_mu);
     uint64_t gen = atomic_fetch_add_explicit(&g_uia_ax_gen, 1u, memory_order_acq_rel) + 1u;
     g_uia_pre_len = g_uia_ctx_len = 0;
     SecureZeroMemory(g_uia_pre_buf, sizeof(g_uia_pre_buf)); SecureZeroMemory(g_uia_ctx_buf, sizeof(g_uia_ctx_buf));
-    bool ok = !sec && (mask & 3u) && uia_ensure_worker_locked();
+    bool ok = !sec && fg != NULL && (mask & 3u) && uia_ensure_worker_locked();
     if (ok) { g_uia_q_caret_gen = gen; g_uia_q_caret_mask = mask & 3u; g_uia_q_caret_hwnd = fg; }
     ReleaseSRWLockExclusive(&g_uia_mu); if (ok) WakeConditionVariable(&g_uia_cv); return ok ? 1u : 0u;
 }
@@ -584,9 +598,10 @@ uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap) {
     return uia_read_buf(g_uia_ctx_buf, sizeof(g_uia_ctx_buf), &g_uia_ctx_len, out, cap, false);
 }
 
-uint64_t hex_mac_ax_url_prefetch(void) {
+uint64_t hex_mac_ax_url_prefetch_pid(int64_t expected_pid) {
     if (uia_secure_guard()) return 0;
-    HWND fg = GetForegroundWindow();
+    HWND fg = uia_foreground_for_pid(expected_pid);
+    if (!fg) return 0;
     AcquireSRWLockExclusive(&g_uia_mu);
     if (!uia_ensure_worker_locked()) { ReleaseSRWLockExclusive(&g_uia_mu); return 0; }
     uint64_t tok = 0;
@@ -611,11 +626,12 @@ uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap) {
     ReleaseSRWLockShared(&g_uia_mu); return res;
 }
 
-uint64_t hex_mac_ax_correction_prefetch(void) {
-    bool avail = !uia_secure_guard(); HWND fg = GetForegroundWindow();
+uint64_t hex_mac_ax_correction_prefetch_pid(int64_t expected_pid) {
+    bool avail = !uia_secure_guard();
+    HWND fg = uia_foreground_for_pid(expected_pid);
     AcquireSRWLockExclusive(&g_uia_mu);
     uint64_t gen = atomic_fetch_add_explicit(&g_uia_corr_gen, 1u, memory_order_acq_rel) + 1u;
-    bool ok = avail && uia_ensure_worker_locked();
+    bool ok = avail && fg != NULL && uia_ensure_worker_locked();
     g_uia_corr_len = 0; g_uia_corr_ready = !ok;
     if (ok) { g_uia_q_corr_gen = gen; g_uia_q_corr_hwnd = fg; }
     ReleaseSRWLockExclusive(&g_uia_mu); if (ok) WakeConditionVariable(&g_uia_cv); return ok ? 1u : 0u;
@@ -632,6 +648,13 @@ int64_t hex_mac_ax_correction_poll(uint8_t *out, uint64_t cap) {
         res = (int64_t)n;
     }
     ReleaseSRWLockExclusive(&g_uia_mu); return res;
+}
+void hex_mac_ax_correction_cancel(void) {
+    AcquireSRWLockExclusive(&g_uia_mu);
+    (void)atomic_fetch_add_explicit(&g_uia_corr_gen, 1u, memory_order_acq_rel);
+    g_uia_q_corr_gen = 0; g_uia_corr_len = 0; g_uia_corr_ready = false;
+    SecureZeroMemory(g_uia_corr_buf, sizeof(g_uia_corr_buf));
+    ReleaseSRWLockExclusive(&g_uia_mu);
 }
 
 uint64_t hex_mac_ax_click_begin(void) {

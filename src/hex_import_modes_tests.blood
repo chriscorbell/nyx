@@ -280,15 +280,15 @@ test "hex import persists and applies modes and hotkeys live, idempotently, and 
         // Mode-scoped replacement applies in Slack, not in TextEdit or global rules.
         assert apply_live_dictation_mode(app.paste_picker, "okay sure", DictationModeTarget { bundle: "com.tinyspeck.slackmacgap", name: "Slack" }, true) == "ok sure"
         assert apply_live_dictation_mode(app.paste_picker, "okay sure", DictationModeTarget { bundle: "com.apple.TextEdit", name: "TextEdit" }, true) == "okay sure"
-        for r in app.history.rules { assert r.find != "okay" }
+        for r in app.history.vocab.rules { assert r.find != "okay" }
 
         // Left Control hotkey and disabled paste_last_hotkey applied live + persisted.
         assert history_get_setting(mut db, "hotkey")? == .Some("custom:lctrl")
         assert app.settings.binding == (HotkeyBinding.from_preset("custom:lctrl") ?? HotkeyBinding {})
-        assert app.settings.matcher.step(.ModifiersChanged { mask: MOD_R_CTRL, t_ns: 10 }, false) is .None
-        assert app.settings.matcher.step(.ModifiersChanged { mask: MOD_L_CTRL, t_ns: 20 }, false) is .Start { .. }
+        assert app.settings.shortcuts.matcher.step(.ModifiersChanged { mask: MOD_R_CTRL, t_ns: 10 }, false) is .None
+        assert app.settings.shortcuts.matcher.step(.ModifiersChanged { mask: MOD_L_CTRL, t_ns: 20 }, false) is .Start { .. }
         assert history_get_setting(mut db, "paste_last_hotkey")? == .Some("none")
-        assert app.settings.paste_last_binding is .None
+        assert app.settings.shortcuts.paste_last_binding is .None
 
         // Retention never-tighten invariant remains intact; note includes mode + skipped item.
         assert app.settings.retention is .Forever && history_get_setting(mut db, "history_retention")? is .None

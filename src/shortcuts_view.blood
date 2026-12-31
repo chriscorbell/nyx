@@ -217,10 +217,10 @@ priv fn shortcuts_sheet_dispatch(mut st: HistoryUiState, host: u64, snap: Settin
     let fact = modal_field_handle(mut st.shortcuts.field, host, ev)
     if fact is .Changed {
         st.shortcuts.scroll_y = 0.0
-        st.blink.wake()
+        st.env.blink.wake()
         st.dirty = true
     } else if !(fact is .Pass) {
-        st.blink.wake()
+        st.env.blink.wake()
         st.dirty = true
     }
     .None
@@ -248,7 +248,7 @@ priv fn draw_shortcuts_sheet(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     draw_modal_chrome(mut fb, full, card, pal)
 
     let q = st.shortcuts.field.value
-    draw_modal_header(mut fb, mut tb, card, "keyboard", st.shortcuts.field, st.blink.focus(st.window_active), "Filter keyboard shortcuts…", pal.label_secondary, pal)
+    draw_modal_header(mut fb, mut tb, card, "keyboard", st.shortcuts.field, st.env.blink.focus(st.env.window_active), "Filter keyboard shortcuts…", pal.label_secondary, pal)
 
     let entries = shortcuts_build_entries(snap, q)
     let list_clip = ui.Rect.new(card.x + 1.0, card.y + DS_MODAL_HEADER_H + 2.0, card.w - 2.0, hex_dsp.f32_max(card.h - DS_MODAL_HEADER_H - DS_MODAL_FOOTER_H - 6.0, 0.0))

@@ -202,13 +202,13 @@ test "Live Words: the flash and voice modulate light inside a fixed 38 pt orb" {
         let tb: Vec<u8> = []
         reserve_hud_buffers(mut fb, mut tb)
         let dt = 1.0 / 120.0
-        hud.wrap_orbs[1].launch()
+        hud.optics.wrap_orbs[1].launch()
         let peak = 0.0f32
         let low = 1.0f32
         for frame in 0..96u64 {
             let level: f32 = if frame >= 45 && frame < 65 { 1.0 } else { 0.0 }
             let _ = scope.step(dt, .Listening, level)
-            hud.wrap_orbs[1].step_words(dt, scope.input_level, false)
+            hud.optics.wrap_orbs[1].step_words(dt, scope.input_level, false)
             paint_warm_hud(mut fb, mut tb, hud, scope, scope.motion_pose(), cap)
             let rims = 0u64
             for q in fb.quads {
@@ -346,15 +346,15 @@ priv fn paint_hud_content(
     let show_words = !(hud.mode is .Error) && cap.words.len() > 0 && raw_cap_a > 0.01
     let cap_a = if show_words { ui.clamp01(raw_cap_a) } else { 0.0 }
     let cphase = if !want_cap { CaptionPhase.Finishing } else if scope.caption_alpha < 0.96 { CaptionPhase.Entering } else { CaptionPhase.Active }
-    let optic_v = hud.optic_v
-    let optic_p = hud.optic_pulse
+    let optic_v = hud.optics.v
+    let optic_p = hud.optics.pulse
 
     if hud.has_word_glass() {
         fb.clear()
         tb.clear()
         let base_full = unified_orb_capsule_rect(cap, w * 0.5, bottom_cy, w, HudMotionPose {})
         let glass_pose = unified_glass_pose(hud.mode, base_full.w, pose)
-        let wo = hud.wrap_orbs[1]
+        let wo = hud.optics.wrap_orbs[1]
         let base = unified_orb_capsule_rect(cap, w * 0.5, bottom_cy, w, glass_pose)
         let main = controls.reveal.x > 0.0
         let uni = if main { controls.glass } else { base }
@@ -405,9 +405,9 @@ priv fn paint_hud_content(
     let err_txt: str = if hud.mode is .Error { hud.shown_text } else { "" }
     build_single_pill_frame_ex(mut fb, mut tb, scope, hud.scope_style, w, h, hud.scale, surface, err_txt, native_words, extra)
     if hud.shader_ready && native_words {
-        fb.quads.push(glass_material_pulsed(pill, full, GLASS_OBSIDIAN_CLEAN, optic_v, optic_p, hud.pulse_phase, 1.0, pill_a, pal))
+        fb.quads.push(glass_material_pulsed(pill, full, GLASS_OBSIDIAN_CLEAN, optic_v, optic_p, hud.optics.pulse_phase, 1.0, pill_a, pal))
         if show_words {
-            fb.quads.push(glass_material_pulsed(words, full, GLASS_OBSIDIAN_CLEAN, optic_v, optic_p, hud.pulse_phase, 1.0, cap_a, pal))
+            fb.quads.push(glass_material_pulsed(words, full, GLASS_OBSIDIAN_CLEAN, optic_v, optic_p, hud.optics.pulse_phase, 1.0, cap_a, pal))
         }
     }
     if show_words {

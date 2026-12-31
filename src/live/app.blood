@@ -11,24 +11,52 @@ namespace hex
 priv const HUD_WIN_W: u32 = 588u32
 priv const HUD_WIN_H: u32 = 120u32
 
-priv struct PendingPaste {
-    text: str
-    due_ns: u64
-    target_bundle: str
-    target_url: str
-    release_ns: u64
+/// Live optical reactivity and orb animation state for the floating HUD pill.
+pub struct HudOptics {
+    priv pulse_phase: f32 = 0.0
+    priv v: f32 = 0.0
+    priv fast: f32 = 0.0
+    priv slow: f32 = 0.0
+    priv pulse: f32 = 0.0
+    priv orb_mom: OrbMomentum = OrbMomentum {}
+    priv wrap_orbs: [WrapOrbit; 6] = [WrapOrbit {}, WrapOrbit {}, WrapOrbit {}, WrapOrbit {}, WrapOrbit {}, WrapOrbit {}]
+}
+
+/// Wayland layer-shell surface placement and retry state (Linux only).
+pub struct HudWaylandLayer {
+    priv shell: bool = false
+    priv top: bool = false
+    priv output: Option<u32> = Option<u32>.None
+    priv conn: str = ""
+    priv retry_after_ns: u64 = 0
+    priv was_hidden: bool = false
+    priv is_kde: bool = false
+    priv shown: bool = false
+}
+
+/// Per-take latency, handoff, and target-URL telemetry recorded alongside the HUD.
+pub struct DictationTelemetry {
+    priv last_asr_ms: i64 = 0
+    priv last_cleanup_ms: i64 = 0
+    priv last_raw_asr: str = ""
+    priv trigger_ns: u64 = 0
+    priv release_ns: u64 = 0
+    priv tail_ms: u64 = 0
+    priv finish_ns: u64 = 0
+    priv finish_to_poll_us: u64 = 0
+    priv ready_to_poll_us: u64 = 0
+    priv handoff: ResultHandoff = ResultHandoff {}
+    priv paste_prepare_us: u64 = 0
+    priv target_url_tok: u64 = 0
+    priv target_url: str = ""
+    priv context_bound_app: str = ""
+    priv context_bound_pid: i64 = 0
 }
 
 pub struct LiveHudState {
     priv live_preview: bool = false
     priv live_words_available: bool = true
-    priv pulse_phase: f32 = 0.0
-    priv optic_v: f32 = 0.0
-    priv optic_fast: f32 = 0.0
-    priv optic_slow: f32 = 0.0
-    priv optic_pulse: f32 = 0.0
-    priv orb_mom: OrbMomentum = OrbMomentum {}
-    priv wrap_orbs: [WrapOrbit; 6] = [WrapOrbit {}, WrapOrbit {}, WrapOrbit {}, WrapOrbit {}, WrapOrbit {}, WrapOrbit {}]
+    priv optics: HudOptics = HudOptics {}
     priv shader_pending: bool = false
     priv shader_ready: bool = false
     priv preview_sync_pending: bool = false
@@ -48,38 +76,14 @@ pub struct LiveHudState {
     priv anchor_pref: Option<HudAnchor> = Option<HudAnchor>.None
     /// The pill can be clicked. Not on a Wayland layer, where the mouse goes right through it.
     priv clicks: bool = true
-    priv layer_shell: bool = false
-    priv layer_top: bool = false
-    priv layer_output: Option<u32> = Option<u32>.None
-    priv layer_conn: str = ""
-    priv layer_retry_after_ns: u64 = 0
-    priv layer_was_hidden: bool = false
-    priv layer_is_kde: bool = false
-    priv layer_shown: bool = false
+    priv layer: HudWaylandLayer = HudWaylandLayer {}
     priv haptics_enabled: bool = true
     priv preview_until_ns: u64 = 0
     priv preview_start_ns: u64 = 0
-    priv last_asr_ms: i64 = 0
-    priv last_cleanup_ms: i64 = 0
-    priv last_raw_asr: str = ""
     priv positioned_for_show: bool = false
     priv screen_follow: HudScreenFollow = HudScreenFollow {}
     priv pending_move: HudMove = HudMove.None
-    priv trigger_ns: u64 = 0
-    priv release_ns: u64 = 0
-    priv tail_ms: u64 = 0
-    priv finish_ns: u64 = 0
-    priv finish_to_poll_us: u64 = 0
-    priv ready_to_poll_us: u64 = 0
-    priv handoff: ResultHandoff = ResultHandoff {}
-    priv paste_prepare_us: u64 = 0
-    priv pre_snap: u64 = 0
-    priv pre_snap_cc: i64 = 0
-    priv last_pasted_text: str = ""
-    priv last_pasted_app: str = ""
-    priv last_pasted_ns: u64 = 0
-    priv target_url_tok: u64 = 0
-    priv target_url: str = ""
+    priv telemetry: DictationTelemetry = DictationTelemetry {}
 }
 
 priv struct LiveLaunchOptions {
@@ -99,23 +103,22 @@ priv struct LiveLaunchOptions {
 /// database stays in run_live_app; event batches and timestamps belong to a tick.
 priv struct LiveRuntime {
     machine: DictationMachine
+    asr_broker: AsrBroker = AsrBroker {}
+    vocab: VocabularyStore = VocabularyStore.new()
     settings: LiveSettings
     models: WarmModelPool
     cleanup: Option<CleanupRuntime>
     cleanup_loader: CleanupLoader = CleanupLoader {}
-    pending_cleanup: Option<PendingCleanup> = Option<PendingCleanup>.None
+    finishing: FinishingPipeline
     audio: AudioPipeline
-    chunks: ChunkDecodeQueue
     retranscribe: Option<HistoryDecode> = Option<HistoryDecode>.None
-    pauses: LivePauseCapture
     media: MediaGuard
     cues: CaptureCues = CaptureCues {}
     media_gate: MediaEngageGate = MediaEngageGate {}
     media_head: MediaHead = MediaHead {}
-    paste_gate: PasteGate
-    pending_paste: Option<PendingPaste> = Option<PendingPaste>.None
-    pending_paste_queue: Vec<PendingPaste> = []
-    pending_snap: u64 = 0
+    paste: PasteCoordinator = PasteCoordinator.new()
+    archive: AudioArchiveCoordinator = AudioArchiveCoordinator.new()
+    fixes: FixWatch = FixWatch.new()
 
     panel: ui.Window
     hud: LiveHudState
@@ -137,7 +140,7 @@ priv struct LiveRuntime {
 
 /// Runs the live menu-bar dictation application until `Quit`.
 priv fn run_live_app(launch: LiveLaunchOptions) -> u8
-    needs { ui.WindowHost, ui.WaylandHost, CompanionResizeSym, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_net.Ctl, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Random, std.os.Libc }
+    needs { ui.WindowHost, ui.WaylandHost, CompanionResizeSym, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, hex_net.Ctl, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Random, std.os.Libc }
 {
     let db_path = launch.db_path
     let sock_path = launch.sock_path
@@ -187,15 +190,15 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     )
     hs.clicks = clicks
     hs.geist.load(mut hud, resources)
-    hs.layer_shell = init_layer_shell
-    hs.layer_top = hud_wayland_is_top(init_anchor)
-    hs.layer_output = init_wl_out
-    hs.layer_conn = move init_wl_conn
-    hs.layer_is_kde = std.os.linux() && hud_wayland_is_kde(
+    hs.layer.shell = init_layer_shell
+    hs.layer.top = hud_wayland_is_top(init_anchor)
+    hs.layer.output = init_wl_out
+    hs.layer.conn = move init_wl_conn
+    hs.layer.is_kde = std.os.linux() && hud_wayland_is_kde(
         std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "",
         std.sys.Env.var("KDE_FULL_SESSION") ?? "",
     )
-    if init_layer_shell { hs.caption_above = !hs.layer_top }
+    if init_layer_shell { hs.caption_above = !hs.layer.top }
     let cleanup_loader = if no_model { CleanupLoader {} } else { cleanup_start(live_model_dirs(ls)) }
 
     desktop_resume(ls)
@@ -230,16 +233,23 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     }
 
     let cfg = DictationConfig.default()
-    cfg.streaming_enabled = false
+    cfg.stream_mode = StreamMode.Off
     let machine = DictationMachine.new(cfg)
-    machine.set_replacements(history_load_replacements(mut db))
-    sync_asr_vocabulary(asr, machine.replacements.view_of(), VocabularyUse {})
+    machine.set_accented_letters(ls.accented_letters)
+    let vocab = VocabularyStore.load(mut db)
+    if vocab.error_message() is .Some(ve) {
+        std.sys.Stdio.eprintln("warning: failed to load saved vocabulary: ${ve}")
+    }
+    machine.set_replacements(vocab.clone_rules())
+    provide { LivePasteIo } {
+        sync_asr_vocabulary(asr, machine.replacements_view(), VocabularyUse {})
+    }
+    cleanup_stale_archive_temps(ls.paths.recordings_dir)
 
     let model_swap = WarmModelPool.new(asr, ls.model_path, ls.compute_device, ls.model_lang)
     if ls.model_path.len() > 0 {
         let meta = read_gguf_model_meta(ls.model_path)
-        model_swap.active_family = model_family_from_meta(meta, ls.model_path)
-        model_swap.active_streams = model_streams_from_meta(meta, ls.model_path)
+        model_swap.set_active_meta(model_family_from_meta(meta, ls.model_path), model_streams_from_meta(meta, ls.model_path))
     }
 
     let audio = AudioPipeline.new()
@@ -248,22 +258,24 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     audio.keep_mic_open = ls.keep_mic_open
     if ls.keep_mic_open { let _ = audio_ensure_open(mut audio) }
 
-    ls.login_available = host_login_item_available()
-    ls.login_enabled = host_login_item_enabled()
-    ls.login_init_done = true
-    ls.dock_icon_available = dock_icon_supported(hud.caps)
-    ls.app_name = hex_bundle_display_name(host_bundle_id())
+    ls.login.available = host_login_item_available()
+    ls.login.enabled = host_login_item_enabled()
+    ls.login.init_done = true
+    ls.host.dock_icon_available = dock_icon_supported(hud.caps)
+    ls.host.app_name = hex_bundle_display_name(host_bundle_id())
     let app = LiveRuntime {
         machine: move machine,
+        vocab: move vocab,
         settings: move ls,
         models: move model_swap,
         cleanup: .None,
         cleanup_loader: move cleanup_loader,
+        finishing: FinishingPipeline.new(),
         audio: move audio,
-        chunks: ChunkDecodeQueue.new(),
-        pauses: LivePauseCapture.new(),
         media: MediaGuard.new(),
-        paste_gate: PasteGate.new(),
+        paste: PasteCoordinator.new(),
+        archive: AudioArchiveCoordinator.new(),
+        fixes: FixWatch.new(),
         panel: move hud,
         hud: move hs,
         companion: ui.Window.headless(ui.tokens.Theme.Dark),
@@ -274,10 +286,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         menu: LiveStatusState.new(),
     }
     init_blood_meeting_capsule(mut app.meetings, env_or("ORPHIC_BLOOD_CAPSULE", ""), resources)
-    app.word_ask.resources = resources.clone()
     app.paste_picker.resources = resources.clone()
-    app.word_ask.allow_window = !std.os.linux()
-    app.word_ask.declined = declined_read(load_text_setting(mut db, DECLINED_KEY) ?? "")
+    app.word_ask.configure(resources, !std.os.linux(), declined_read(load_text_setting(mut db, DECLINED_KEY) ?? ""))
     load_appearance(mut app.history, status, mut db)
     sync_live_status_visibility(mut app)
     app.menu.last_refresh_ns = 0
@@ -293,7 +303,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         close_word_ask(mut app.word_ask)
         host_meeting_capsule_close()
         close_live_paste_picker(mut app.paste_picker)
-        close_live_meetings(mut app.meetings, host_epoch_ms().to_u64())
+        close_live_meetings(mut app.meetings, host_epoch_ms().to_u64(), host_now_ns())
     }
     defer {
         cancel_pending_cleanup(mut app)
@@ -302,8 +312,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         host_asr_free(app.models.active_handle)
     }
     defer {
-        host_paste_drop(app.pending_snap)
-        host_paste_drop(app.hud.pre_snap)
+        app.paste.close()
+        app.archive.close()
     }
     defer {
         host_audio_close(app.audio.ready.handle)
@@ -314,7 +324,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     if asr != 0 && app.settings.live_preview && app.settings.hud_visible {
         sync_live_preview_mode(mut app)
     } else if asr == 0 {
-        app.settings.live_words_available = false
+        app.settings.host.live_words_available = false
     }
 
     let loop_st = LiveLoopState.new(mut app.panel)
@@ -322,7 +332,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let last_hk_active = false
     let _ = refresh_perms(mut app.settings, 1)
     let first_launch = is_first_launch(mut db)
-    let launch_policy = LaunchWindowPolicy { open_settings, first_launch, no_model, has_model: app.models.active_handle != 0, perms: app.settings.perms }
+    let launch_policy = LaunchWindowPolicy { open_settings, first_launch, no_model, has_model: app.models.active_handle != 0, perms: app.settings.host.perms }
     let onb_open = init_live_onboarding(mut app, launch_policy, mut db)
     if onb_open || should_open_companion_on_launch(launch_policy) {
         open_companion_window(mut app, .General, mut db)
@@ -336,250 +346,25 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
 
     while app.running {
         let pre_ns = host_now_ns()
-        let is_act = app.machine.is_active()
-        let hts = ensure_hotkey_running(HotkeyTapState { handle: hk, swallow_active: last_hk_active }, mut app.settings, pre_ns, is_act)
-        hk = hts.handle
-        last_hk_active = hts.swallow_active
-        if app.hud.preview_sync_pending && !is_act {
-            app.hud.preview_sync_pending = false
-            sync_live_preview_mode(mut app)
-        }
-        let hk_swallow_esc = escape_should_swallow(EscapeEnv { phase: app.machine.phase, paused: app.settings.pause.is_suspended(), recording_hotkey: app.settings.recorder.active, escape_cancels: live_escape_cancels(app.settings) })
-        if hk_swallow_esc != last_hk_active {
-            host_hotkey_set_active(hk, hk_swallow_esc)
-            last_hk_active = hk_swallow_esc
-        }
-
-        let events: Vec<Event> = []
-        let hud_action = HudPillAction.None
-        let hist_action = HistoryUiAction.None
-        let reopen_requested = false
-        let hud_vsync = false
-        let hud_tick_ns: u64 = 0
-        let comp_open = app.history_open && app.companion.is_open()
-        let snap = if comp_open { companion_snap(app.hud, app.settings, app.models.active_handle, pre_ns) } else { SettingsSnap {} }
-        provide { Arena } {
-            let hud_evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(32, zero_host_event())
-            let comp_evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(if comp_open { 32 } else { 0 }, zero_host_event())
-            let preview_hud = pre_ns < app.hud.preview_until_ns && app.hud.mode is .Hidden
-            let pre_eff_mode = effective_hud_mode(app.hud.mode, hud_may_show(app.settings.hud_visible, app.hud), preview_hud, app.history.appearance.state, app.settings.live_preview)
-            let reveal_now = !(pre_eff_mode is .Hidden) && !app.hud.visible && (!app.hud.layer_shell || hud_wayland_can_retry(pre_ns, app.hud.layer_retry_after_ns))
-            let settings_live = app.history_open && (appearance_scope_visible(app.history, app.settings.hud_visible, app.settings.live_preview) || loop_st.anim_live || app.settings.recorder.active)
-            let fast = app.hud.visible || preview_hud || settings_live || is_act || app.machine.is_showing_error() || app.pending_paste is .Some || app.paste_gate.has_pending_restore() || app.pending_cleanup is .Some || polish_is_pending(app) || app.paste_picker.gesture.held || app.paste_picker.pending_item is .Some || app.settings.matcher.chord_held
-            let tight_handoff = app.machine.phase is .Finalizing || app.pending_cleanup is .Some || polish_is_pending(app)
-            let comp_poll = comp_open && (
-                app.history.onboarding.active
-                || app.history.companion_shader_pending
-                || app.history.copied_id >= 0
-                || app.history.editing()
-                || (app.history.window_active && (app.history.find.open || app.history.shortcuts.open || (app.history.tab is .General && app.audio.handle != 0)))
-            )
-            let bg_poll = comp_poll || app.polish.state is .Loading
-                || app.hud.shader_pending
-                || app.updater.child_mode != UPD_CHILD_NONE
-                || app.cleanup_loader.is_active()
-                || app.history.playing_id >= 0
-                || app.settings.login_sync_pending
-                || app.settings.pending_click is .Some
-                || loop_st.fixes.looking
-            let wait_ms: u64 = live_base_wait_ms(LiveWaitFlags {
-                fast,
-                reveal_now,
-                tight_handoff,
-                ctl_busy: !fast && host_ctl_busy(ctl),
-                bg_poll,
-                mic_open: app.audio.handle != 0,
-                // pkg/ui/linux does not export blood_linux_wake_ui yet; keep Linux capped at 64 ms.
-                has_ui_wake: !std.os.linux(),
-            })
-            if app.audio.handle != 0 && app.audio.sample_rate > 192_000u32 && wait_ms > 250 { wait_ms = 250 }
-            if app.audio.handle == 0 && app.settings.keep_mic_open && app.audio.reopen_after_ns > pre_ns {
-                wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, .Some(app.audio.reopen_after_ns))
-            }
-            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.machine.next_deadline_ns())
-            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.media_head.next_deadline_ns())
-            if app.pending_paste is .Some(pp) {
-                let pp_due = pending_paste_deadline_ns(pp.due_ns, app.paste_gate.wait_ns(pre_ns), pre_ns)
-                wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, .Some(pp_due))
-            }
-            if app.paste_picker.win is .Some(w) && !w.headless && wait_ms > 4 { wait_ms = 4 }
-            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.paste_picker.gesture.next_deadline_ns())
-            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, app.settings.desktop.next_deadline_ns())
-            if (app.meetings.menu_state is .Recording) && wait_ms > 32 { wait_ms = 32 }
-            if app.history_open && companion_needs_tab_scan(app.history) { wait_ms = 0 }
-            let pause_dl = app.settings.pause.next_deadline_ns()
-            if pause_dl is .Some {
-                wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, pause_dl)
-            } else if app.settings.pause.state is .Resuming && wait_ms > 16 {
-                wait_ms = 16
-            }
-            let aux_dl = app.settings.aux.next_deadline_ns(app.settings.middle_mouse_dictation && !app.settings.pause.is_suspended() && !app.settings.recorder.active)
-            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, aux_dl)
-            wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, meeting_next_deadline_ns(app.meetings, app.history.meetings))
-            if loop_st.fixes.next_look_ns() > 0 { wait_ms = clamp_wait_deadline_ms(wait_ms, pre_ns, .Some(loop_st.fixes.next_look_ns())) }
-            wait_ms = word_ask_wait_ms(app.word_ask.now, wait_ms)
-            app.hud.handoff.poll_ns = host_now_ns()
-            let (n_ev, n_comp) = if comp_open {
-                poll_hud_and_companion_live(app.panel.host_handle(), wait_ms, mut hud_evs, mut comp_evs, mut app.companion, mut app.history, mut loop_st.hist_tb, mut loop_st.preview_scope, snap, app.settings.model_label, host_epoch_ms(), appearance_scope_visible(app.history, app.settings.hud_visible, app.settings.live_preview) || loop_st.anim_live)
-            } else {
-                (app.panel.poll(wait_ms, mut hud_evs), 0u64)
-            }
-            if app.hud.shader_pending {
-                let msg: [u8] = std.slice.new<u8>(1, 0)
-                let st = app.panel.shader_reload_status(mut msg)
-                if st.state != ui.SHADER_RELOAD_BUSY {
-                    app.hud.shader_pending = false
-                    if st.state == ui.SHADER_RELOAD_OK { app.hud.shader_ready = true }
-                    std.sys.Stdio.eprintln("[orphic] ${hud_shader_name}: ${host_shader_status_line(app.panel)}")
-                }
-            }
-            reopen_requested = has_reopen_event(hud_evs, n_ev) || has_reopen_event(comp_evs, n_comp)
-            for i in 0..n_ev {
-                if hud_evs[i].kind == ui.engine.EV_QUIT {
-                    let _ = request_live_quit(mut app, events.view_of())
-                }
-                if hud_evs[i].kind == ui.engine.EV_TICK {
-                    hud_vsync = true
-                    hud_tick_ns = hud_evs[i].t_ns
-                }
-                if hud_action is .None && app.machine.phase is .Recording {
-                    hud_action = loop_st.pill_ctrls.pointer(hud_evs[i], app.machine.gen)
-                }
-            }
-            loop_st.settings_pace.take_events(comp_evs, n_comp, pre_ns)
-            if n_comp > 0 && app.history_open && app.companion.is_open() {
-                hist_action = dispatch_companion_events(mut app.companion, mut app.history, snap, comp_evs, n_comp, mut db)
-            }
-        }
+        stage_sync_hotkey_tap(mut app, mut hk, mut last_hk_active, pre_ns)
+        let poll_out = stage_poll_windows(mut app, mut loop_st, ctl, hud_shader_name, pre_ns, mut db)
         let now_ns = host_now_ns()
         let dt_s = if now_ns > last_t_ns { (now_ns - last_t_ns).to_f32() / 1_000_000_000.0 } else { 0.008 }
         last_t_ns = now_ns
-        poll_model_swap(mut app, mut db)
-        let asr = app.models.active_handle
-
-        // Already captured speech must invalidate any speculative final BEFORE
-        // a key-up (or a menu/ctl stop) from the same UI poll can paste it.
-        let is_rec = app.machine.phase is .Recording || app.machine.phase is .ReleaseTail
-        let mtg_rec = app.meetings.menu_state is .Recording
-        let rec_mic_guard = live_mic_active(app)
-        let want_mic = app.settings.keep_mic_open || rec_mic_guard
-        let mic_auth = if want_mic {
-            audio_ensure_open_at(mut app.audio, rec_mic_guard, now_ns)
-        } else {
-            if app.audio.handle != 0 { audio_close_idle(mut app.audio) }
-            if std.os.windows() { audio_get_ready(mut app.audio, now_ns) }
-            // audio_start_error re-queries mic auth on demand when !keep_mic_open.
-            MicAuth.NotDetermined
-        }
-        app.settings.secure_input_active = host_hotkey_secure_input_active()
-        app.audio.tap_open = mtg_rec
-        let live_peak = audio_drain_tick(mut app.audio, is_rec, now_ns, mut events)
-        if mtg_rec { capture_meeting_audio(mut app, is_rec, now_ns) }
-        if app.history_open {
-            apply_history_action(mut app, hist_action, now_ns, mut db, mut events)
-        }
-        match companion_reopen_action(reopen_requested, app.running, app.history_open && app.companion.is_open()) {
-            .Open => open_companion_window(mut app, .General, mut db)
-            .Focus => {
-                set_live_dock_icon_visible(mut app, true)
-                app.companion.set_visible(true)
-                app.history.window_active = true
-                app.history.dirty = true
-            }
-            .None => {}
-        }
-        drain_status_menu_events(mut app, now_ns, mut db, mut events)
-        if ctl != 0 && app.running { handle_live_ctl(mut app, ctl, now_ns, mut db, mut events) }
-        if app.running { handle_hud_action(mut app, hud_action, now_ns, mut events) }
-        let triggers = HotkeyTriggers {}
-        if app.running {
-            if std.os.linux() { desktop_tick(mut app, now_ns, mut db) }
-            let rec = drain_hotkeys(hk, mut app.settings, app.machine, now_ns, app.paste_picker.open, mut triggers, mut app.paste_picker.gesture, mut events)
-            apply_recorder_result(mut app, rec, mut db)
-        }
-        if triggers.url_refresh { refresh_dictation_target_url(mut app) }
-        if triggers.pause_changed {
-            app.menu.last_refresh_ns = 0
-            app.history.dirty = true
-        }
-        if triggers.slow_resume { std.sys.Stdio.eprintln("[orphic] shortcut resume waiting for neutral keyboard") }
-        if triggers.caps_reset_failed {
-            std.sys.Stdio.eprintln("[orphic] warning: could not reset Caps Lock state via IOHIDSystem")
-            app.history.status_note = "Could not reset Caps Lock state"
-            app.history.dirty = true
-        }
-        if triggers.paste_close && app.paste_picker.open {
-            close_live_paste_picker(mut app.paste_picker)
-        } else if triggers.paste_open && !app.paste_picker.open {
-            let tgt = host_frontmost_bundle()
-            if open_live_paste_picker(mut app, mut db, host_epoch_ms()) {
-                app.paste_picker.target_bundle = tgt
-            }
-        }
-        drain_asr_events(mut app, now_ns, mut events, mut db)
-        poll_pending_cleanup(mut app, now_ns, mut events)
-        polish_child = step_polish(mut app, move polish_child, now_ns, mut events)
-        step_live_meeting_for_app(mut app, asr, now_ns, mut db)
-        summary_child = step_summary(mut app, move summary_child)
-        tick_blood_meeting_capsule(mut app.meetings, !companion_is_light(app.history), now_ns)
-        step_live_paste_picker(mut app, mut db, now_ns, host_epoch_ms())
-        step_model_downloads(mut app, mut db)
-        upd_child = step_updater(mut app, move upd_child, now_ns)
-        // Pre-decode pause-sealed spans when offline, using a separate draft, or restarting a single draft stream.
-        live_tick_pauses(mut app, asr, now_ns, mut events)
-        if !events.is_empty() || !(app.machine.phase is .Idle) || app.machine.error_until_ns > 0 {
-            if !want_mic && app.audio.keep_mic_open && !events.is_empty() {
-                mic_auth = host_mic_auth()
-            }
-            events.push(Event.Tick { t_ns: now_ns })
-            live_step_events(mut app, move events, mic_auth, now_ns, mut db)
-        }
-        live_step_post_paste(mut app, mut loop_st.fixes, now_ns, mut db)
-        step_word_ask(mut app, now_ns, mut db)
-        if std.os.linux() && app.hud.layer_shell {
-            let wl_preview = now_ns < app.hud.preview_until_ns && app.hud.mode is .Hidden
-            let wl_eff = effective_hud_mode(app.hud.mode, hud_may_show(app.settings.hud_visible, app.hud), wl_preview, app.history.appearance.state, app.settings.live_preview)
-            let wl_reveal = !(wl_eff is .Hidden) && !app.hud.visible
-            let wl_anchor_flip = !(wl_eff is .Hidden) && app.hud.visible && app.hud.layer_top != hud_wayland_is_top(app.hud.anchor_pref)
-            if wl_reveal || wl_anchor_flip {
-                sync_hud_wayland_layer(mut app, mut loop_st, resources, wl_reveal, now_ns)
-            }
-        }
-        live_step_hud_paint(mut app, mut loop_st, hud_action, hud_vsync, hud_tick_ns, live_peak, now_ns)
-
-        let engage = app.media_gate.take_trigger(now_ns)
-        flush_start_feedback(mut app, engage, now_ns)
-        live_step_media(mut app, engage, now_ns)
-
-        // Clipboard item reads can synchronously call another process. Do them
-        // after the first HUD frame, still on key-down and before the next poll.
-        if app.hud.trigger_ns != 0 {
-            app.hud.trigger_ns = 0
-            if app.machine.phase is .Recording { capture_keydown_pre_snap(mut app.hud, app.pending_snap, app.paste_gate) }
-        }
-
-        let gates = step_live_deferred_quit(mut app)
-
-        // Hidden mode starts before dismissal finishes; preview also uses Hidden.
-        // Keep device enumeration, login-item and display-only privacy queries
-        // off both animations and the deferred paste/return path.
-        sync_live_status_visibility(mut app)
-        let idle = !app.hud.visible && !gates.dictation_busy && !gates.pending_cleanup && !gates.pending_paste && !gates.paste_restore
-        if idle {
-            idle_tick(mut app, now_ns, mut db)
-            asr = app.models.active_handle
-        }
-
-        if app.history_open {
-            if app.history.onboarding.active { step_live_onboarding(mut app, now_ns, mut db) }
-            live_step_companion(mut app, mut loop_st, idle, live_peak, dt_s, now_ns)
-        }
+        let (mic_auth, live_peak, want_mic) = stage_step_audio_and_inputs(mut app, mut poll_out, hk, ctl, now_ns, mut db)
+        let (next_polish, next_summary, next_upd) = stage_step_background(mut app, move polish_child, move summary_child, move upd_child, now_ns, mut db, mut poll_out.events)
+        polish_child = move next_polish
+        summary_child = move next_summary
+        upd_child = move next_upd
+        stage_step_dictation(mut app, move poll_out.events, mic_auth, want_mic, now_ns, mut db)
+        stage_render_hud_and_media(mut app, mut loop_st, poll_out.hud_action, poll_out.hud_vsync, poll_out.hud_tick_ns, live_peak, resources, now_ns)
+        stage_deferred_quit_and_idle(mut app, mut loop_st, live_peak, dt_s, now_ns, mut db)
     }
     let dead_stg = app.models.clear_staging()
     if dead_stg != 0 { host_asr_free(dead_stg) }
     let dead_draft = app.models.take_draft_handle()
     if dead_draft != 0 { host_asr_free(dead_draft) }
-    media_guard_on_stop(mut app.media, app.settings.silent_gate, host_now_ns())
+    media_guard_on_stop(mut app.media, app.settings.host.silent_gate, host_now_ns())
     host_muffle_teardown()
     host_play_stop()
     host_hotkey_stop(hk)

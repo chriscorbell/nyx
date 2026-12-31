@@ -297,9 +297,9 @@ priv fn add_held(mut held: Vec<(ParticipantKey, u64)>, who: Option<ParticipantKe
 priv fn main_speaker(roster: SpeakerRoster, spans: [FloorSpan], iv: SpeakerInterval) -> Option<ParticipantKey> {
     let total = std.num.max(iv.end_ms - iv.start_ms, 1)
     let held: Vec<(ParticipantKey, u64)> = []
-    for i in 0..spans.len() {
+    let first_sp = first_floor_span_after(spans, iv.start_ms)
+    for i in first_sp..spans.len() {
         let sp = spans[i]
-        if sp.end_ms <= iv.start_ms { continue }
         if sp.start_ms >= iv.end_ms { break }
         if sp.state is .Handover {
             // It changed somewhere between two looks, so each of them gets half.

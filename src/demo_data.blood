@@ -135,27 +135,27 @@ priv fn sample_model(file: str, size_mb: u64, active_file: str) -> InstalledMode
 /// Fills an offscreen companion state with sample models, inputs, rules and transcripts plus the
 /// requested `demo` states.
 priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, demo: CompanionDemo, model_label: str, now_ms: i64) {
-    st.models = [
+    st.general.models = [
         sample_model("parakeet-unified-en-0.6b-Q5_K_M.gguf", 516, model_label),
         sample_model("Qwen3-ASR-1.7B-Q8_0.gguf", 2048, model_label),
         sample_model("cohere-transcribe-2.0-Q8_0.gguf", 2250, model_label),
     ]
-    st.mics = [
+    st.general.mics = [
         AudioDevice { uid: "builtin-mic", name: if std.os.macos() { "MacBook Pro Microphone" } else { "Studio Microphone" }, is_default: true },
         AudioDevice { uid: "display-mic", name: if std.os.macos() { "Studio Display Microphone" } else { "Desktop Microphone" }, is_default: false },
         AudioDevice { uid: "usb-mic", name: "USB Podcast Mic", is_default: false },
     ]
     if !demo.empty {
-        st.rules = parse_replacements_setting("next js=>Next.js\norphic=>Orphic\npara keet=>Parakeet\nhex dsp=>hex_dsp")
+        st.vocab.rules = parse_replacements_setting("next js=>Next.js\norphic=>Orphic\npara keet=>Parakeet\nhex dsp=>hex_dsp")
         if st.entries.len() == 0 {
             let rows = sample_history_entries(model_label, now_ms)
             st.set_entries(move rows, 3, 34)
         }
     }
     if demo.field {
-        st.vocab_spoken.set("café au lait")
-        st.vocab_spoken.select(0, 5)
-        st.vocab_replace.set("Café au lait ☕")
+        st.vocab.spoken.set("café au lait")
+        st.vocab.spoken.select(0, 5)
+        st.vocab.replace.set("Café au lait ☕")
         st.query.set("migration")
         st.query.select(3, 3)
         if st.tab is .History && !demo.empty {
@@ -166,7 +166,7 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
         st.search_focus = true
     }
     if demo.edit && st.tab is .Vocabulary { st.edit_vocab_row(1, .Replace) }
-    if demo.release { st.app_name = hex_bundle_display_name(UPDATER_BUNDLE_ID) }
+    if demo.release { st.env.app_name = hex_bundle_display_name(UPDATER_BUNDLE_ID) }
     st.theme_mode = if demo.light { .Light } else { .Dark }
     if !demo.empty && st.modes.modes.len() == 0 {
         st.modes.modes = [
@@ -174,9 +174,9 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
             DictationMode { id: "chat", name: "Chat", is_global: false, apps: ["Slack"], style: DictationStyle.Casual, cleanup_enabled: true },
         ]
     }
-    st.picker = demo.picker
+    st.general.picker = demo.picker
     st.pointer = demo.pointer
-    st.clear_confirm = demo.confirm && st.total_count > 0
+    st.list.clear_confirm = demo.confirm && st.stats.total_count > 0
     snap.login_available = true
     snap.dock_icon_available = std.os.macos()
     snap.menu_bar_icon_available = hide_menu_bar_icon_supported()
@@ -186,7 +186,7 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
     snap.hud_visible = !demo.hud_off
     snap.live_words_available = !demo.no_stream
     snap.hex_import_available = demo.hex_import
-    st.hex_import_available = demo.hex_import
+    st.general.hex_import_available = demo.hex_import
     snap.mic_level = 0.16
     if demo.banner { snap.perms = PermissionsSnap { mic_ok: true, ax_ok: false, input_ok: true } }
     if demo.loading { snap.model_state = .Loading }
@@ -202,7 +202,7 @@ priv fn apply_companion_demo(mut st: HistoryUiState, mut snap: SettingsSnap, dem
         st.find.open_reset()
         if demo.find == 2 { st.find.field.set("hotkey") }
     }
-    if demo.diff { st.hist_view_mode = .Diff }
+    if demo.diff { st.list.view_mode = .Diff }
     if demo.onboarding is .Some(shot) {
         stage_onboarding_shot(mut st, mut snap, shot)
         st.onboarding.stage.still = demo.still
@@ -284,7 +284,6 @@ priv fn apply_meetings_demo(mut st: HistoryUiState, demo: CompanionDemo, now_ms:
             started_at_ms: base,
             app: .Some("Slack huddles"),
             warning: .None,
-            stopping: false,
         }
     }
     if demo.edit && st.tab is .Meetings {

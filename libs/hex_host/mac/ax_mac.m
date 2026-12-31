@@ -275,8 +275,14 @@ static NSString *copy_focused_page_url(AXUIElementRef el, uint64_t deadline, siz
     return found;
 }
 
-static uint64_t query_focused_url_until(uint64_t deadline, uint8_t *out, uint64_t cap) {
-    if (!out || cap == 0 || secure_input() || !AXIsProcessTrusted()) return 0;
+static bool ax_element_matches_pid(AXUIElementRef el, pid_t expected_pid) {
+    if (!el || expected_pid <= 0) return false;
+    pid_t el_pid = 0;
+    return AXUIElementGetPid(el, &el_pid) == kAXErrorSuccess && el_pid == expected_pid;
+}
+
+static uint64_t query_focused_url_until(pid_t expected_pid, uint64_t deadline, uint8_t *out, uint64_t cap) {
+    if (expected_pid <= 0 || !out || cap == 0 || secure_input() || !AXIsProcessTrusted()) return 0;
     if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) return 0;
     @autoreleasepool {
         AXUIElementRef sys = AXUIElementCreateSystemWide();
@@ -288,7 +294,7 @@ static uint64_t query_focused_url_until(uint64_t deadline, uint8_t *out, uint64_
         if (err != kAXErrorSuccess || !focused_cf) return 0;
         if (CFGetTypeID(focused_cf) != AXUIElementGetTypeID()) { CFRelease(focused_cf); return 0; }
         AXUIElementRef el = (AXUIElementRef)focused_cf;
-        if (!ax_apply_deadline(el, deadline) || element_is_secure(el) || secure_input()) {
+        if (!ax_element_matches_pid(el, expected_pid) || !ax_apply_deadline(el, deadline) || element_is_secure(el) || secure_input()) {
             CFRelease(el);
             return 0;
         }
@@ -340,13 +346,14 @@ static uint64_t copy_tail_utf8(NSString *s, uint8_t *out, uint64_t cap) {
 }
 
 static void query_ax_snapshot_sync(
+    pid_t expected_pid,
     bool require_selection,
     uint8_t *prefix_out, uint64_t prefix_cap, uint64_t *prefix_len_out,
     uint8_t *ctx_out, uint64_t ctx_cap, uint64_t *ctx_len_out
 ) {
     if (prefix_len_out) *prefix_len_out = 0;
     if (ctx_len_out) *ctx_len_out = 0;
-    if ((!prefix_out || !prefix_len_out) && (!ctx_out || !ctx_len_out)) return;
+    if (expected_pid <= 0 || ((!prefix_out || !prefix_len_out) && (!ctx_out || !ctx_len_out))) return;
     if (secure_input() || !AXIsProcessTrusted()) return;
     @autoreleasepool {
         AXUIElementRef sys = AXUIElementCreateSystemWide();
@@ -361,7 +368,7 @@ static void query_ax_snapshot_sync(
         AXUIElementRef el = (AXUIElementRef)focused_cf;
         AXUIElementSetMessagingTimeout(el, 0.012f);
 
-        if (element_is_secure(el) || secure_input()) {
+        if (!ax_element_matches_pid(el, expected_pid) || element_is_secure(el) || secure_input()) {
             CFRelease(el);
             return;
         }
@@ -448,12 +455,12 @@ static void query_ax_snapshot_sync(
 }
 
 // The rest of the window takes longer than the text around the cursor, so it is read and published on its own.
-static void ax_read_window(uint64_t gen) {
+static void ax_read_window(uint64_t gen, pid_t expected_pid) {
     const uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + HEX_AX_WINDOW_NS;
     HexPageCurrent current = ^bool {
         return atomic_load_explicit(&g_ax_gen, memory_order_acquire) == gen && !secure_input();
     };
-    if (!current()) return;
+    if (expected_pid <= 0 || !current()) return;
     @autoreleasepool {
         AXUIElementRef sys = AXUIElementCreateSystemWide();
         if (!sys) return;
@@ -464,7 +471,9 @@ static void ax_read_window(uint64_t gen) {
         CFRelease(sys);
         if (!focused) return;
         NSString *text = nil;
-        if (CFGetTypeID(focused) == AXUIElementGetTypeID() && !element_is_secure((AXUIElementRef)focused)) {
+        if (CFGetTypeID(focused) == AXUIElementGetTypeID()
+            && ax_element_matches_pid((AXUIElementRef)focused, expected_pid)
+            && !element_is_secure((AXUIElementRef)focused)) {
             text = copy_window_text((AXUIElementRef)focused, deadline, current);
         }
         CFRelease(focused);
@@ -478,15 +487,15 @@ static void ax_read_window(uint64_t gen) {
     }
 }
 
-// Kicks off an off-thread AX lookup for only the requested fields (bit 0 = prefix, bit 1 = context).
-uint64_t hex_mac_ax_caret_prefetch(uint32_t mask) {
+// Kicks off an off-thread AX lookup bound to `expected_pid` (bit 0 = prefix, bit 1 = context).
+static uint64_t ax_caret_prefetch_impl(uint32_t mask, pid_t expected_pid) {
     bool want_pre = (mask & 1u) != 0;
     bool want_ctx = (mask & 2u) != 0;
     pthread_mutex_lock(&g_ax_mu);
     uint64_t my_gen = atomic_fetch_add_explicit(&g_ax_gen, 1u, memory_order_acq_rel) + 1u;
     ax_forget_text_locked();
     pthread_mutex_unlock(&g_ax_mu);
-    if ((!want_pre && !want_ctx) || secure_input() || !AXIsProcessTrusted()) return 0;
+    if ((!want_pre && !want_ctx) || expected_pid <= 0 || secure_input() || !AXIsProcessTrusted()) return 0;
     dispatch_async(ax_queue(), ^{
         if (atomic_load_explicit(&g_ax_gen, memory_order_acquire) != my_gen) return;
         uint8_t pre_tmp[sizeof(g_ax_buf)];
@@ -494,6 +503,7 @@ uint64_t hex_mac_ax_caret_prefetch(uint32_t mask) {
         uint8_t ctx_tmp[sizeof(g_ax_ctx_buf)];
         uint64_t ctx_n = 0;
         query_ax_snapshot_sync(
+            expected_pid,
             false,
             want_pre ? pre_tmp : NULL, want_pre ? sizeof(pre_tmp) : 0, want_pre ? &pre_n : NULL,
             want_ctx ? ctx_tmp : NULL, want_ctx ? sizeof(ctx_tmp) : 0, want_ctx ? &ctx_n : NULL
@@ -509,8 +519,12 @@ uint64_t hex_mac_ax_caret_prefetch(uint32_t mask) {
         g_ax_ctx_len = want_ctx ? ctx_n : 0;
         pthread_mutex_unlock(&g_ax_mu);
     });
-    if (want_ctx) dispatch_async(ax_window_queue(), ^{ ax_read_window(my_gen); });
+    if (want_ctx) dispatch_async(ax_window_queue(), ^{ ax_read_window(my_gen, expected_pid); });
     return 1u;
+}
+
+uint64_t hex_mac_ax_caret_prefetch_pid(uint32_t mask, int64_t expected_pid) {
+    return ax_caret_prefetch_impl(mask, expected_pid > 0 ? (pid_t)expected_pid : 0);
 }
 
 uint64_t hex_mac_ax_caret_prefix(uint8_t *out, uint64_t cap) {
@@ -541,10 +555,10 @@ uint64_t hex_mac_ax_screen_context(uint8_t *out, uint64_t cap) {
     return n;
 }
 
-// Starts an isolated, token-scoped off-thread page URL snapshot (returns 0 if unavailable).
+// Starts an isolated, token-scoped off-thread page URL snapshot bound to `expected_pid`.
 // Runs on its own serial queue so the traversal never delays caret prefix or screen context.
-uint64_t hex_mac_ax_url_prefetch(void) {
-    if (secure_input() || !AXIsProcessTrusted()) return 0;
+static uint64_t ax_url_prefetch_impl(pid_t expected_pid) {
+    if (expected_pid <= 0 || secure_input() || !AXIsProcessTrusted()) return 0;
     pthread_mutex_lock(&g_ax_url_mu);
     uint64_t sec_gen = atomic_load_explicit(&g_ax_url_sec_gen, memory_order_acquire);
     uint64_t tok = atomic_fetch_add_explicit(&g_ax_url_seq, 1u, memory_order_acq_rel) + 1u;
@@ -564,7 +578,7 @@ uint64_t hex_mac_ax_url_prefetch(void) {
         pthread_mutex_unlock(&g_ax_url_mu);
         if (!active) return;
         uint8_t tmp[1024];
-        uint64_t n = query_focused_url_until(deadline, tmp, sizeof(tmp));
+        uint64_t n = query_focused_url_until(expected_pid, deadline, tmp, sizeof(tmp));
         bool sec_now = false;
         pthread_mutex_lock(&g_ax_url_mu);
         HexAxUrlSlot *s = &g_ax_url_slots[tok & (HEX_AX_URL_SLOTS - 1u)];
@@ -586,6 +600,10 @@ uint64_t hex_mac_ax_url_prefetch(void) {
     return tok;
 }
 
+uint64_t hex_mac_ax_url_prefetch_pid(int64_t expected_pid) {
+    return ax_url_prefetch_impl(expected_pid > 0 ? (pid_t)expected_pid : 0);
+}
+
 // Reads a token-scoped URL snapshot: UINT64_MAX = still pending, 0 = empty/evicted/oversized, else byte length.
 uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap) {
     if (token == 0 || !out || cap == 0 || secure_input()) return 0;
@@ -604,9 +622,10 @@ uint64_t hex_mac_ax_url_read(uint64_t token, uint8_t *out, uint64_t cap) {
     return res;
 }
 
-// Reads the text around the cursor off the main thread, to see whether the user fixed a word after a paste.
-uint64_t hex_mac_ax_correction_prefetch(void) {
-    bool available = !secure_input() && AXIsProcessTrusted();
+// Reads the text around the cursor off the main thread, bound to `expected_pid`,
+// to see whether the user fixed a word after a paste (zero sync AX IPC on UI thread).
+static uint64_t ax_correction_prefetch_impl(pid_t expected_pid) {
+    bool available = expected_pid > 0 && !secure_input() && AXIsProcessTrusted();
     pthread_mutex_lock(&g_corr_mu);
     uint64_t my_gen = atomic_fetch_add_explicit(&g_corr_gen, 1u, memory_order_acq_rel) + 1u;
     g_corr_len = 0;
@@ -617,7 +636,7 @@ uint64_t hex_mac_ax_correction_prefetch(void) {
         if (atomic_load_explicit(&g_corr_gen, memory_order_acquire) != my_gen) return;
         uint8_t tmp[sizeof(g_corr_buf)];
         uint64_t n = 0;
-        query_ax_snapshot_sync(true, NULL, 0, NULL, tmp, sizeof(tmp), &n);
+        query_ax_snapshot_sync(expected_pid, true, NULL, 0, NULL, tmp, sizeof(tmp), &n);
         pthread_mutex_lock(&g_corr_mu);
         if (atomic_load_explicit(&g_corr_gen, memory_order_acquire) != my_gen) {
             pthread_mutex_unlock(&g_corr_mu);
@@ -631,6 +650,10 @@ uint64_t hex_mac_ax_correction_prefetch(void) {
     return 1u;
 }
 
+uint64_t hex_mac_ax_correction_prefetch_pid(int64_t expected_pid) {
+    return ax_correction_prefetch_impl(expected_pid > 0 ? (pid_t)expected_pid : 0);
+}
+
 // Returns >= 0 bytes copied when ready (clearing the buffer), or -1 while still in flight.
 int64_t hex_mac_ax_correction_poll(uint8_t *out, uint64_t cap) {
     if (!out || cap == 0) return -1;
@@ -640,12 +663,23 @@ int64_t hex_mac_ax_correction_poll(uint8_t *out, uint64_t cap) {
     if (g_corr_ready) {
         uint64_t n = hex_utf8_safe_prefix((const char *)g_corr_buf, g_corr_len, cap);
         if (n > 0) memcpy(out, g_corr_buf, (size_t)n);
+        memset(g_corr_buf, 0, sizeof(g_corr_buf));
         g_corr_len = 0;
         g_corr_ready = false;
         res = (int64_t)n;
     }
     pthread_mutex_unlock(&g_corr_mu);
     return res;
+}
+
+// Synchronously invalidates any in-flight correction read and zeroes the native buffer on revocation.
+void hex_mac_ax_correction_cancel(void) {
+    pthread_mutex_lock(&g_corr_mu);
+    (void)atomic_fetch_add_explicit(&g_corr_gen, 1u, memory_order_acq_rel);
+    memset(g_corr_buf, 0, sizeof(g_corr_buf));
+    g_corr_len = 0;
+    g_corr_ready = false;
+    pthread_mutex_unlock(&g_corr_mu);
 }
 
 // Each message can take the entire timeout. Never run this sequence on the event loop.

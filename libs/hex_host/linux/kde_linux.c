@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -476,13 +477,25 @@ static const HxKdeRegListener k_hx_kde_reg_listener = {
 };
 
 // ---- Desktop gate & TTL cache ----
+typedef enum {
+    HX_KDE_MGR_UNKNOWN     = 0,
+    HX_KDE_MGR_UNAVAILABLE = 1,
+    HX_KDE_MGR_AVAILABLE   = 2,
+} HxKdeMgrState;
+
+uint64_t hx_kde_next_mgr_state(uint64_t prev, bool definite, bool has_mgr) {
+    if (!definite) return prev;
+    return has_mgr ? (uint64_t)HX_KDE_MGR_AVAILABLE : (uint64_t)HX_KDE_MGR_UNAVAILABLE;
+}
+
 typedef struct {
-    bool     valid;
-    bool     has_active;
-    uint64_t expires_ns;
-    char     app[HX_KDE_APP_CAP];
-    char     title[HX_KDE_TITLE_CAP];
-    int64_t  pid;
+    bool          valid;
+    uint64_t      mgr_state;
+    bool          has_active;
+    uint64_t      expires_ns;
+    char          app[HX_KDE_APP_CAP];
+    char          title[HX_KDE_TITLE_CAP];
+    int64_t       pid;
 } HxKdeCache;
 
 static pthread_mutex_t  g_kde_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -533,6 +546,7 @@ static void hx_kde_probe_locked(uint64_t now_ns) {
 
     void *lib = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_LOCAL);
     if (!lib) {
+        g_kde_cache.mgr_state = hx_kde_next_mgr_state(g_kde_cache.mgr_state, true, false);
         atomic_store_explicit(&g_kde_unavail_until_ns, now_ns + HX_KDE_UNAVAIL_TTL_NS,
                               memory_order_relaxed);
         return;
@@ -540,6 +554,7 @@ static void hx_kde_probe_locked(uint64_t now_ns) {
     HxKdeWlApi api;
     if (!hx_kde_wl_load(lib, &api)) {
         dlclose(lib);
+        g_kde_cache.mgr_state = hx_kde_next_mgr_state(g_kde_cache.mgr_state, true, false);
         atomic_store_explicit(&g_kde_unavail_until_ns, now_ns + HX_KDE_UNAVAIL_TTL_NS,
                               memory_order_relaxed);
         return;
@@ -547,6 +562,7 @@ static void hx_kde_probe_locked(uint64_t now_ns) {
     void *dpy = api.connect(NULL);
     if (!dpy) {
         dlclose(lib);
+        // Transient connection failure: retain previous mgr_state and retry after short cache TTL.
         return;
     }
     HxKdeScan *scan = (HxKdeScan *)calloc(1u, sizeof(*scan));
@@ -565,21 +581,25 @@ static void hx_kde_probe_locked(uint64_t now_ns) {
         if (hx_kde_roundtrip_until(&api, dpy, deadline_ns)) {
             if (!scan->mgr) {
                 healthy = true;
+                g_kde_cache.mgr_state = hx_kde_next_mgr_state(g_kde_cache.mgr_state, true, false);
                 atomic_store_explicit(&g_kde_unavail_until_ns,
                                       hx_kde_mono_ns() + HX_KDE_UNAVAIL_TTL_NS,
                                       memory_order_relaxed);
-            } else if (hx_kde_roundtrip_until(&api, dpy, deadline_ns)) {
-                healthy = scan->n == 0 || hx_kde_roundtrip_until(&api, dpy, deadline_ns);
-                if (healthy && scan->n > 0) {
-                    bool all_init = true;
-                    for (size_t i = 0; i < scan->n; i++) {
-                        if (!scan->wins[i].gone && !scan->wins[i].initial_done) {
-                            all_init = false;
-                            break;
+            } else {
+                g_kde_cache.mgr_state = hx_kde_next_mgr_state(g_kde_cache.mgr_state, true, true);
+                if (hx_kde_roundtrip_until(&api, dpy, deadline_ns)) {
+                    healthy = scan->n == 0 || hx_kde_roundtrip_until(&api, dpy, deadline_ns);
+                    if (healthy && scan->n > 0) {
+                        bool all_init = true;
+                        for (size_t i = 0; i < scan->n; i++) {
+                            if (!scan->wins[i].gone && !scan->wins[i].initial_done) {
+                                all_init = false;
+                                break;
+                            }
                         }
-                    }
-                    if (!all_init) {
-                        healthy = hx_kde_roundtrip_until(&api, dpy, deadline_ns);
+                        if (!all_init) {
+                            healthy = hx_kde_roundtrip_until(&api, dpy, deadline_ns);
+                        }
                     }
                 }
             }
@@ -590,10 +610,14 @@ static void hx_kde_probe_locked(uint64_t now_ns) {
         for (size_t i = 0; i < scan->n; i++) {
             const HxKdeWin *w = &scan->wins[i];
             if (!w->gone && (w->state & HX_KDE_STATE_ACTIVE) != 0u) {
-                hx_kde_copy_utf8(g_kde_cache.app, sizeof(g_kde_cache.app), w->app);
+                if (w->app[0] != '\0') {
+                    hx_kde_copy_utf8(g_kde_cache.app, sizeof(g_kde_cache.app), w->app);
+                } else if (w->pid > 0u) {
+                    snprintf(g_kde_cache.app, sizeof(g_kde_cache.app), "pid:%u", w->pid);
+                }
                 hx_kde_copy_utf8(g_kde_cache.title, sizeof(g_kde_cache.title), w->title);
                 g_kde_cache.pid = (int64_t)w->pid;
-                g_kde_cache.has_active = true;
+                g_kde_cache.has_active = g_kde_cache.app[0] != '\0';
                 break;
             }
         }
@@ -617,9 +641,10 @@ static void hx_kde_probe_locked(uint64_t now_ns) {
     dlclose(lib);
 }
 
-uint64_t hex_mac_linux_kde_active_window(uint8_t *app_out, uint64_t app_cap,
-                                         uint8_t *title_out, uint64_t title_cap,
-                                         int64_t *meta_out, uint64_t meta_cap) {
+static uint64_t hx_kde_active_window_impl(uint8_t *app_out, uint64_t app_cap,
+                                          uint8_t *title_out, uint64_t title_cap,
+                                          int64_t *meta_out, uint64_t meta_cap,
+                                          bool bypass_cache) {
     if (meta_out && meta_cap >= 3) {
         meta_out[0] = 0;
         meta_out[1] = 0;
@@ -642,11 +667,53 @@ uint64_t hex_mac_linux_kde_active_window(uint8_t *app_out, uint64_t app_cap,
     unavail_until = atomic_load_explicit(&g_kde_unavail_until_ns, memory_order_relaxed);
     uint64_t ok = 0;
     if (unavail_until == 0 || now_ns >= unavail_until) {
-        if (!g_kde_cache.valid || now_ns >= g_kde_cache.expires_ns) {
+        if (bypass_cache || !g_kde_cache.valid || now_ns >= g_kde_cache.expires_ns) {
             hx_kde_probe_locked(now_ns);
         }
         ok = hx_kde_emit_cache(&g_kde_cache, app_out, app_cap, title_out, title_cap,
                                meta_out, meta_cap);
+    }
+    pthread_mutex_unlock(&g_kde_mu);
+    return ok;
+}
+
+uint64_t hex_mac_linux_kde_active_window(uint8_t *app_out, uint64_t app_cap,
+                                         uint8_t *title_out, uint64_t title_cap,
+                                         int64_t *meta_out, uint64_t meta_cap) {
+    return hx_kde_active_window_impl(app_out, app_cap, title_out, title_cap, meta_out, meta_cap, false);
+}
+
+uint64_t hex_mac_linux_kde_active_window_fresh(uint8_t *app_out, uint64_t app_cap,
+                                               uint8_t *title_out, uint64_t title_cap,
+                                               int64_t *meta_out, uint64_t meta_cap) {
+    return hx_kde_active_window_impl(app_out, app_cap, title_out, title_cap, meta_out, meta_cap, true);
+}
+
+uint64_t hex_mac_linux_kde_supported(void) {
+    if (!hx_is_wayland()) return 0;
+    const char *wd = getenv("WAYLAND_DISPLAY");
+    if (!wd || wd[0] == '\0') return 0;
+    if (!hx_linux_is_kde_desktop(getenv("XDG_CURRENT_DESKTOP"), getenv("KDE_FULL_SESSION"))) {
+        return 0;
+    }
+    uint64_t now_ns = hx_kde_mono_ns();
+    uint64_t unavail_until = atomic_load_explicit(&g_kde_unavail_until_ns, memory_order_relaxed);
+    if (unavail_until != 0 && now_ns < unavail_until) return 0;
+    pthread_mutex_lock(&g_kde_mu);
+    now_ns = hx_kde_mono_ns();
+    unavail_until = atomic_load_explicit(&g_kde_unavail_until_ns, memory_order_relaxed);
+    uint64_t ok = 0;
+    if (unavail_until == 0 || now_ns >= unavail_until) {
+        if (g_kde_cache.mgr_state == HX_KDE_MGR_AVAILABLE) {
+            ok = 1u;
+        } else {
+            if (!g_kde_cache.valid || now_ns >= g_kde_cache.expires_ns) {
+                hx_kde_probe_locked(now_ns);
+            }
+            // Fail closed (supported=1) while manager presence is UNKNOWN after a transient
+            // stall; only definite UNAVAILABLE (missing library or registry without manager) returns 0.
+            ok = (g_kde_cache.mgr_state != HX_KDE_MGR_UNAVAILABLE) ? 1u : 0u;
+        }
     }
     pthread_mutex_unlock(&g_kde_mu);
     return ok;

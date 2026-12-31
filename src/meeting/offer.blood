@@ -330,8 +330,8 @@ priv const MEETING_LINK_WINDOW_NS: u64 = 60_000_000_000
 /// Ties a recording started by hand to the call on the microphone, so it takes the call's name and
 /// ends with it, as one started from an offer does. A web page only counts when it is a known call site.
 priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveMicApp], now_ns: u64) needs { std.sys.Fs } {
-    if rt.detector.rec_watch_key.len() > 0 || now_ns > meeting_sat_add_u64(rt.started_ns, MEETING_LINK_WINDOW_NS) { return }
-    let MeetingMenuState.Recording { id, title, started_at_ms, warning, stopping, .. } = rt.menu_state.clone() else { return }
+    if rt.detector.rec_watch_key.len() > 0 || now_ns > meeting_sat_add_u64(rt.capture.started_ns, MEETING_LINK_WINDOW_NS) { return }
+    let MeetingMenuState.Recording { id, title, started_at_ms, warning, .. } = rt.menu_state.clone() else { return }
     let .Some(call) = first_known_call(apps) else { return }
     rt.detector.begin_recording_watch(call.canonical_key, call.display_name)
     let app: Option<str> = .Some(call.display_name.clone())
@@ -344,7 +344,7 @@ priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveM
             let _ = write_meeting_manifest(rt.active_dir, saved)
         }
     }
-    rt.menu_state = MeetingMenuState.Recording { id, title, started_at_ms, app, warning, stopping }
+    rt.menu_state = MeetingMenuState.Recording { id, title, started_at_ms, app, warning }
 }
 
 priv fn first_known_call(apps: [ActiveMicApp]) -> Option<ActiveMicApp> {
@@ -379,17 +379,17 @@ priv fn meeting_offer_capsule_payload(rt: LiveMeetingRuntime, c: MeetingCandidat
 
 /// Pauses offer timeout while the user inspects the `More` (`···`) rule page.
 priv fn meeting_offer_open_more(mut rt: LiveMeetingRuntime) {
-    if rt.active_offer is .Some {
-        rt.offer_more_open = true
+    if rt.offer.active is .Some {
+        rt.offer.more_open = true
     }
 }
 
 /// Resumes offer timeout when closing `More`, re-arming a fresh 20 s window if it elapsed.
 priv fn meeting_offer_close_more(mut rt: LiveMeetingRuntime, now_ns: u64) {
-    if !rt.offer_more_open { return }
-    rt.offer_more_open = false
-    if rt.active_offer is .Some && (rt.offer_expires_ns == 0 || now_ns >= rt.offer_expires_ns) {
-        rt.offer_expires_ns = meeting_sat_add_u64(now_ns, MEETING_OFFER_TIMEOUT_NS)
+    if !rt.offer.more_open { return }
+    rt.offer.more_open = false
+    if rt.offer.active is .Some && (rt.offer.expires_ns == 0 || now_ns >= rt.offer.expires_ns) {
+        rt.offer.expires_ns = meeting_sat_add_u64(now_ns, MEETING_OFFER_TIMEOUT_NS)
     }
 }
 
@@ -439,9 +439,9 @@ test "meeting_offer: url host, known call sites, page selection & offer payload"
     meeting_offer_open_more(mut rt)
     assert meeting_next_deadline_ns(rt, MeetingUiState {}) is .None
     assert !meeting_expire_offer(mut rt, 50_000, 1_000 + MEETING_OFFER_TIMEOUT_NS + 5)
-    assert rt.active_offer is .Some
+    assert rt.offer.active is .Some
     meeting_offer_close_more(mut rt, 1_000 + MEETING_OFFER_TIMEOUT_NS + 5)
-    assert rt.offer_expires_ns == 1_000 + 2 * MEETING_OFFER_TIMEOUT_NS + 5
+    assert rt.offer.expires_ns == 1_000 + 2 * MEETING_OFFER_TIMEOUT_NS + 5
 }
 
 test "meeting_detect & offer: Windows .exe call apps, browsers, and self-exclusion" {
@@ -481,9 +481,9 @@ test "meeting_offer: a recording started by hand joins the call on the microphon
             let rt = LiveMeetingRuntime {}
             rt.settings.enabled = true
             rt.settings.stop_when_call_ends = true
-            rt.started_ns = 1_000_000_000
+            rt.capture.started_ns = 1_000_000_000
             rt.active_manifest = .Some(MeetingManifest { id: "m1", title: title.clone(), created_at_ms: 60_000, title_source: .Some(source) })
-            rt.menu_state = MeetingMenuState.Recording { id: "m1", title: title.clone(), started_at_ms: 60_000, app: .None, warning: .None, stopping: false }
+            rt.menu_state = MeetingMenuState.Recording { id: "m1", title: title.clone(), started_at_ms: 60_000, app: .None, warning: .None }
             rt
         }
 
@@ -503,18 +503,17 @@ test "meeting_offer: a recording started by hand joins the call on the microphon
         assert saved.app == .Some("Microsoft Teams") && saved.title == "Microsoft Teams call — 12:01 AM"
         assert rt.active_manifest is .Some(live) && live.title == saved.title
         assert rt.menu_state == MeetingMenuState.Recording {
-            id: "m1", title: saved.title, started_at_ms: 60_000, app: .Some("Microsoft Teams"), warning: .None, stopping: false,
+            id: "m1", title: saved.title, started_at_ms: 60_000, app: .Some("Microsoft Teams"), warning: .None,
         }
 
         // Hanging up starts the countdown an accepted offer gets, and it stops the recording.
         assert rt.detector.observe(teams.view_of(), rt.settings, true, 100_000) is .None
         assert rt.detector.observe(quiet.view_of(), rt.settings, true, 101_000) is .None
-        assert rt.detector.observe(quiet.view_of(), rt.settings, true, 104_100) is MeetingDetectEvent.CallEnded
-        let stopped = false
-        for sec in 105..136u64 {
-            if rt.detector.observe(quiet.view_of(), rt.settings, true, sec * 1_000) is .AutoStopDue { stopped = true }
-        }
-        assert stopped
+        let ended = rt.detector.observe(quiet.view_of(), rt.settings, true, 104_100)
+        assert ended == MeetingDetectEvent.CallEnded { app_label: "Microsoft Teams" }
+        meeting_on_call_ended(mut rt, "Microsoft Teams", 104_100 * NS_PER_MS)
+        assert !meeting_call_ended_due(mut rt, 104_100 * NS_PER_MS + MEETING_AUTO_STOP_GRACE_NS - 1)
+        assert meeting_call_ended_due(mut rt, 104_100 * NS_PER_MS + MEETING_AUTO_STOP_GRACE_NS)
 
         // A typed title stays, and a call that starts long after an in-person recording never claims it.
         let named = by_hand("Budget review", .User)

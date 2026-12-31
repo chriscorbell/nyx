@@ -445,8 +445,9 @@ static bool pb_target_ok(HWND fg, DWORD *out_tid, DWORD *out_pid) {
     return true;
 }
 
-uint64_t hex_mac_win_send_paste(uint64_t shift) {
+uint64_t hex_mac_win_send_paste_hwnd(uint64_t shift, int64_t expected_hwnd) {
     HWND fg0 = GetForegroundWindow();
+    if (expected_hwnd != 0 && fg0 != (HWND)(intptr_t)expected_hwnd) return 2u;
     DWORD fg_tid = 0u, pid0 = 0u;
     if (!pb_target_ok(fg0, &fg_tid, &pid0)) return 0u;
     DWORD seq0 = GetClipboardSequenceNumber();
@@ -465,7 +466,9 @@ uint64_t hex_mac_win_send_paste(uint64_t shift) {
     if (slept) {
         HWND fg1 = GetForegroundWindow();
         DWORD pid1 = 0u;
-        if (fg1 != fg0 || !pb_target_ok(fg1, &fg_tid, &pid1) || pid1 != pid0) return 0u;
+        if (fg1 != fg0 || !pb_target_ok(fg1, &fg_tid, &pid1) || pid1 != pid0) {
+            return expected_hwnd != 0 ? 2u : 0u;
+        }
         if (GetClipboardSequenceNumber() != seq0) return 0u;
     }
 

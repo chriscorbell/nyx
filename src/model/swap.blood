@@ -1,6 +1,6 @@
 /// Zero-downtime background model swapper with automatic Metal -> CPU fallback.
-/// While a new 2 GB GGUF loads asynchronously in `staging_handle`, `active_handle` stays warm
-/// and continues serving live dictations without interruption. Promotion waits until `idle`.
+/// Staging and streaming-draft lifecycles are modeled as explicit typed enums (`StagingSlot`,
+/// `DraftSlot`) so handle/readiness/failure states can never drift out of sync.
 namespace hex
 
 @derive(Copy, Eq, Show)
@@ -15,6 +15,26 @@ priv enum SwapOutcome {
     Failed
 }
 
+priv enum StagingSlot {
+    Empty
+    Active {
+        handle: u64
+        path: str
+        family: ModelFamily
+        streams: bool
+        device: ComputeDevice
+        ready: bool
+        retried_cpu: bool
+    }
+}
+
+priv enum DraftSlot {
+    Empty
+    Loading { handle: u64, path: str }
+    Ready { handle: u64, path: str }
+    Failed
+}
+
 pub struct WarmModelPool {
     priv active_handle: u64 = 0
     priv active_path: str = ""
@@ -23,21 +43,12 @@ pub struct WarmModelPool {
     priv active_device: ComputeDevice = ComputeDevice.Auto
     priv active_lang: str = "auto"
 
-    priv staging_handle: u64 = 0
-    priv staging_path: str = ""
-    priv staging_family: ModelFamily = ModelFamily.Parakeet
-    priv staging_streams: bool = false
-    priv staging_device: ComputeDevice = ComputeDevice.Auto
-    priv staging_ready: bool = false
-    priv staging_retried_cpu: bool = false
+    priv staging: StagingSlot = StagingSlot.Empty
     priv last_error: str = ""
 
     /// Optional background Parakeet streaming draft handle used when `live_preview` is ON
     /// alongside a non-streaming authority model (e.g. Cohere Transcribe 2.0 or Qwen3-ASR).
-    priv draft_handle: u64 = 0
-    priv draft_path: str = ""
-    priv draft_ready: bool = false
-    priv draft_failed: bool = false
+    priv draft: DraftSlot = DraftSlot.Empty
     priv unloaded_idle: bool = false
 }
 
@@ -52,8 +63,112 @@ pub fn WarmModelPool.new(handle: u64, path: str, device: ComputeDevice, lang: st
     }
 }
 
+@budget(max_heap_allocs: 0)
 pub fn WarmModelPool.is_warming(m: WarmModelPool) -> bool {
-    m.staging_handle != 0
+    match m.staging {
+        StagingSlot.Active { handle, .. } => handle != 0
+        StagingSlot.Empty => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.staging_handle(m: WarmModelPool) -> u64 {
+    match m.staging {
+        StagingSlot.Active { handle, .. } => handle
+        StagingSlot.Empty => 0
+    }
+}
+
+pub fn WarmModelPool.staging_path(m: WarmModelPool) -> str {
+    match m.staging {
+        StagingSlot.Active { path, .. } => path.clone()
+        StagingSlot.Empty => ""
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.staging_device(m: WarmModelPool) -> ComputeDevice {
+    match m.staging {
+        StagingSlot.Active { device, .. } => device
+        StagingSlot.Empty => ComputeDevice.Auto
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.staging_ready(m: WarmModelPool) -> bool {
+    match m.staging {
+        StagingSlot.Active { ready, .. } => ready
+        StagingSlot.Empty => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.draft_handle(m: WarmModelPool) -> u64 {
+    match m.draft {
+        DraftSlot.Loading { handle, .. } => handle
+        DraftSlot.Ready { handle, .. } => handle
+        DraftSlot.Empty | DraftSlot.Failed => 0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.draft_ready(m: WarmModelPool) -> bool {
+    m.draft is .Ready
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.draft_failed(m: WarmModelPool) -> bool {
+    m.draft is .Failed
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.set_active_meta(mut m: WarmModelPool, family: ModelFamily, streams: bool) {
+    m.active_family = family
+    m.active_streams = streams
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.set_active_streams(mut m: WarmModelPool, streams: bool) {
+    m.active_streams = streams
+}
+
+pub fn WarmModelPool.set_staging_meta(mut m: WarmModelPool, family: ModelFamily, streams: bool) {
+    if m.staging is .Active {
+        let prev = std.mem.replace(mut m.staging, StagingSlot.Empty)
+        if prev is StagingSlot.Active { handle, path, device, ready, retried_cpu, .. } {
+            m.staging = StagingSlot.Active { handle, path, family, streams, device, ready, retried_cpu }
+        }
+    }
+}
+
+/// Unloads the active and draft handles for low-memory idle rest, returning `(dead_active, dead_draft)`.
+@budget(max_heap_allocs: 0)
+pub fn WarmModelPool.rest_idle(mut m: WarmModelPool) -> (u64, u64) {
+    let dead_active = m.active_handle
+    let dead_draft = m.draft_handle()
+    m.active_handle = 0
+    m.unloaded_idle = true
+    m.draft = .Empty
+    (dead_active, dead_draft)
+}
+
+pub fn WarmModelPool.begin_draft_load(mut m: WarmModelPool, handle: u64, path: str) {
+    m.draft = if handle != 0 { DraftSlot.Loading { handle, path: path.clone() } } else { DraftSlot.Empty }
+}
+
+pub fn WarmModelPool.mark_draft_ready(mut m: WarmModelPool) {
+    let prev = std.mem.replace(mut m.draft, DraftSlot.Empty)
+    match move prev {
+        DraftSlot.Loading { handle, path } => { m.draft = .Ready { handle, path } }
+        DraftSlot.Ready { handle, path } => { m.draft = .Ready { handle, path } }
+        other => { m.draft = move other }
+    }
+}
+
+pub fn WarmModelPool.fail_draft(mut m: WarmModelPool) -> u64 {
+    let bad = m.take_draft_handle()
+    m.draft = .Failed
+    bad
 }
 
 /// Begins staging a new model handle (returns any superseded staging handle for caller to free).
@@ -63,26 +178,45 @@ pub fn WarmModelPool.begin_stage(
     new_path: str,
     device: ComputeDevice,
 ) -> u64 {
-    let superseded = m.staging_handle
-    m.staging_handle = new_handle
-    m.staging_path = new_path.clone()
-    m.staging_family = model_family_from_name(new_path)
-    m.staging_streams = model_name_streams(new_path)
-    m.staging_device = device
-    m.staging_ready = false
-    m.staging_retried_cpu = false
+    let superseded = m.staging_handle()
+    m.staging = if new_handle != 0 {
+        StagingSlot.Active {
+            handle: new_handle,
+            path: new_path.clone(),
+            family: model_family_from_name(new_path),
+            streams: model_name_streams(new_path),
+            device,
+            ready: false,
+            retried_cpu: false,
+        }
+    } else {
+        StagingSlot.Empty
+    }
     m.last_error = ""
-    m.draft_failed = false
+    if m.draft is .Failed { m.draft = .Empty }
     superseded
 }
 
 /// Replaces staging handle for an automatic CPU fallback retry (returns failed Metal handle to free).
 pub fn WarmModelPool.begin_cpu_retry(mut m: WarmModelPool, cpu_handle: u64) -> u64 {
-    let failed_gpu = m.staging_handle
-    m.staging_handle = cpu_handle
-    m.staging_ready = false
-    m.staging_retried_cpu = true
-    failed_gpu
+    let prev = std.mem.replace(mut m.staging, StagingSlot.Empty)
+    match move prev {
+        StagingSlot.Active { handle: failed_gpu, path, family, streams, device, .. } => {
+            if cpu_handle != 0 {
+                m.staging = StagingSlot.Active {
+                    handle: cpu_handle,
+                    path,
+                    family,
+                    streams,
+                    device,
+                    ready: false,
+                    retried_cpu: true,
+                }
+            }
+            failed_gpu
+        }
+        StagingSlot.Empty => 0
+    }
 }
 
 /// Processes a staging poll state (`Ready` / `Failed` / `Loading`) and promotes only when `dictation_idle`.
@@ -92,49 +226,47 @@ pub fn WarmModelPool.poll_stage(
     err_msg: str,
     dictation_idle: bool,
 ) -> SwapOutcome {
-    if m.staging_handle == 0 { return .Idle }
+    if !m.is_warming() { return .Idle }
     match stage_state {
         AsrReadyState.Loading => .Idle
         AsrReadyState.Ready => {
-            m.staging_ready = true
+            let prev = std.mem.replace(mut m.staging, StagingSlot.Empty)
+            let StagingSlot.Active { handle, path, family, streams, device, retried_cpu, .. } = move prev else {
+                return .Idle
+            }
             if !dictation_idle {
+                m.staging = StagingSlot.Active { handle, path, family, streams, device, ready: true, retried_cpu }
                 return .Idle
             }
             let old = m.active_handle
-            m.active_handle = m.staging_handle
-            m.active_path = m.staging_path.clone()
-            m.active_family = m.staging_family
-            m.active_streams = m.staging_streams
-            m.active_device = if m.staging_retried_cpu { ComputeDevice.Cpu } else { m.staging_device }
-            m.staging_handle = 0
-            m.staging_path = ""
-            m.staging_streams = false
-            m.staging_ready = false
-            m.staging_retried_cpu = false
+            m.active_handle = handle
+            m.active_path = path
+            m.active_family = family
+            m.active_streams = streams
+            m.active_device = if retried_cpu { ComputeDevice.Cpu } else { device }
+            m.unloaded_idle = false
             m.last_error = ""
-            m.draft_failed = false
+            if m.draft is .Failed { m.draft = .Empty }
             .Promoted { old_handle: old }
         }
         AsrReadyState.Failed => {
-            if m.staging_device is .Auto && !m.staging_retried_cpu {
-                m.last_error = err_msg.clone()
-                return .RetryCpu
-            }
             m.last_error = err_msg.clone()
-            .Failed
+            let can_retry = match m.staging {
+                StagingSlot.Active { device: ComputeDevice.Auto, retried_cpu: false, .. } => true
+                _ => false
+            }
+            if can_retry { .RetryCpu } else { .Failed }
         }
     }
 }
 
 /// Clears failed staging handle and returns it for caller to free while keeping `active_handle` live.
 pub fn WarmModelPool.clear_staging(mut m: WarmModelPool) -> u64 {
-    let h = m.staging_handle
-    m.staging_handle = 0
-    m.staging_path = ""
-    m.staging_streams = false
-    m.staging_ready = false
-    m.staging_retried_cpu = false
-    h
+    let prev = std.mem.replace(mut m.staging, StagingSlot.Empty)
+    match move prev {
+        StagingSlot.Active { handle, .. } => handle
+        StagingSlot.Empty => 0
+    }
 }
 
 /// The worker queues load before begin/feed and coalesces pending audio in order.
@@ -142,7 +274,7 @@ pub fn WarmModelPool.clear_staging(mut m: WarmModelPool) -> u64 {
 @budget(max_heap_allocs: 0)
 pub fn WarmModelPool.stream_handle(m: WarmModelPool) -> u64 {
     if m.active_streams { return m.active_handle }
-    m.draft_handle
+    m.draft_handle()
 }
 
 @budget(max_heap_allocs: 0)
@@ -154,22 +286,22 @@ pub fn WarmModelPool.live_words_mode(m: WarmModelPool) -> StreamMode {
 /// offline pause-chunk pre-decoding while the user speaks.
 @budget(max_heap_allocs: 0)
 pub fn WarmModelPool.uses_separate_draft(m: WarmModelPool) -> bool {
-    !m.active_streams && m.draft_handle != 0
+    !m.active_streams && m.draft_handle() != 0
 }
 
 pub fn WarmModelPool.take_draft_handle(mut m: WarmModelPool) -> u64 {
-    let h = m.draft_handle
-    m.draft_handle = 0
-    m.draft_path = ""
-    m.draft_ready = false
-    m.draft_failed = false
-    h
+    let prev = std.mem.replace(mut m.draft, DraftSlot.Empty)
+    match move prev {
+        DraftSlot.Loading { handle, .. } => handle
+        DraftSlot.Ready { handle, .. } => handle
+        DraftSlot.Empty | DraftSlot.Failed => 0
+    }
 }
 
 /// Clears a prior draft-load failure so the next preview sync can retry.
 @budget(max_heap_allocs: 0)
 pub fn WarmModelPool.reset_draft_failure(mut m: WarmModelPool) {
-    m.draft_failed = false
+    if m.draft is .Failed { m.draft = .Empty }
 }
 
 /// Installs a newly reloaded active handle after idle unload and re-arms draft loading.
@@ -177,7 +309,7 @@ pub fn WarmModelPool.reset_draft_failure(mut m: WarmModelPool) {
 pub fn WarmModelPool.finish_idle_reload(mut m: WarmModelPool, handle: u64) {
     m.active_handle = handle
     m.unloaded_idle = false
-    m.draft_failed = false
+    if m.draft is .Failed { m.draft = .Empty }
 }
 
 /// Returns the first installed streaming-capable Parakeet model path for live-preview draft mode

@@ -8,16 +8,16 @@ priv fn live_finish_text(mut app: LiveRuntime, raw: str, cleaned: str, gen: u64,
     let english = cleanup_is_english(app.settings.model_lang, app.settings.model_label)
     let tidy = english && app.settings.cleanup_enabled && app.polish.allowed && !(app.polish.style is .Verbatim)
     let plain = if tidy { without_fillers(cleaned) } else { cleaned.clone() }
-    let simpler = if english { known_words(plain, app.machine.replacements.view_of(), app.polish.screen.view_of()).text } else { plain }
+    let rules = app.machine.replacements_view()
+    let simpler = if english { known_words(plain, rules, app.polish.screen.view_of()).text } else { plain }
     let wanted = polish_on(app) && english
-        && gen == app.machine.gen && !events_has_cancel(events.view_of())
+        && gen == app.machine.take_id() && !events_has_cancel(events.view_of())
     if !wanted || !polish_wants(raw, app.polish.pace_ms) {
-        app.machine.formatted = false
-        emit_cleanup_finished(is_stream, gen, simpler, now_ns, mut events)
+        emit_cleanup_finished(is_stream, gen, simpler, false, [], now_ns, mut events)
         return
     }
     // The model lays the text out around the line breaks that were said.
-    app.polish.ask(gen, is_stream, known_words(format_spoken_text(raw), app.machine.replacements.view_of(), app.polish.screen.view_of()), simpler, now_ns)
+    app.polish.ask(gen, is_stream, known_words(format_spoken_text(raw), rules, app.polish.screen.view_of()), simpler, now_ns)
 }
 
 /// Whether dictations go through the writing model.
@@ -30,8 +30,12 @@ priv fn live_vocabulary_use(app: LiveRuntime) -> VocabularyUse {
 }
 
 /// Remembers which names are on the screen, for the text that is about to come.
-priv fn polish_note_screen(mut app: LiveRuntime) needs { hex_host.PasteHost } {
-    app.polish.screen = screen_terms(app.settings.screen_vocab_enabled)
+priv fn polish_note_screen(mut app: LiveRuntime) needs { PasteIo } {
+    app.polish.screen = if app.settings.screen_vocab_enabled && PasteIo.ax_screen_context() is .Some(sc) && sc.len() > 0 {
+        extract_screen_terms(sc)
+    } else {
+        []
+    }
 }
 
 /// True while a dictation waits for its rewrite.
@@ -54,9 +58,9 @@ priv fn polish_launch(mut app: LiveRuntime) needs { hex_host.StatusHost, std.os.
 /// Points the engine at the chosen model, if its file is here. Called whenever either could have changed.
 priv fn polish_sync_model(mut app: LiveRuntime) needs { std.sys.Fs } {
     app.settings.polish.available = app.polish.server_path.len() > 0
-    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.paths.orphic_home)
     let path = match app.settings.polish.chosen {
-        .Some(slot) => if app.settings.polish.has(slot) { polish_model_path(app.settings.orphic_home, slot) } else { "" }
+        .Some(slot) => if app.settings.polish.has(slot) { polish_model_path(app.settings.paths.orphic_home, slot) } else { "" }
         .None => ""
     }
     app.polish.use_model(path)
@@ -82,7 +86,7 @@ priv fn polish_scan_models(orphic_home: str) -> u64 needs { std.sys.Fs } {
 /// Does what was asked for and remembers it. A model that isn't here yet is fetched, and what is in use
 /// stays in use until it lands.
 priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
-    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.paths.orphic_home)
     app.settings.polish.stopped = false
     app.settings.polish.asked = true
     match act {
@@ -104,7 +108,7 @@ priv fn apply_polish_act(mut app: LiveRuntime, act: PolishAct, mut db: bsqlite.D
 
 /// Fetches a model for meeting summaries only, or gives up on it. What dictations go through stays the same.
 priv fn polish_fetch_for_summaries(mut app: LiveRuntime, slot: u64, go: bool, mut db: bsqlite.Database) needs { hex_host.StatusHost, std.sys.Fs } {
-    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
+    app.settings.polish.on_disk = polish_scan_models(app.settings.paths.orphic_home)
     app.settings.polish.summaries_stopped = false
     app.settings.polish.for_summaries = if go && !app.settings.polish.has(slot) { .Some(slot) } else { .None }
     if !go && app.settings.polish.wanted == .Some(slot) { app.settings.polish.wanted = .None }
@@ -129,24 +133,24 @@ priv fn polish_save(app: LiveRuntime, mut db: bsqlite.Database) needs { std.sys.
 /// there is nothing to polish.
 priv fn polish_fetches(app: LiveRuntime) -> Option<u64> {
     let p = app.settings.polish
-    if !p.available || (app.models.active_handle == 0 && app.history.models.len() == 0) { return .None }
+    if !p.available || (app.models.active_handle == 0 && app.history.general.models.len() == 0) { return .None }
     if p.wanted is .Some(slot) && !p.has(slot) && !p.stopped { return .Some(slot) }
     if p.for_summaries is .Some(slot) && !p.has(slot) && !p.summaries_stopped { .Some(slot) } else { .None }
 }
 
 /// The download of a Polish model ended. The model that was being waited for goes into use.
-priv fn polish_download_ended(mut app: LiveRuntime, slot: u64, state: u64, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    app.settings.polish.on_disk = polish_scan_models(app.settings.orphic_home)
+priv fn polish_download_ended(mut app: LiveRuntime, slot: u64, outcome: DownloadOutcome, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    app.settings.polish.on_disk = polish_scan_models(app.settings.paths.orphic_home)
     if app.settings.polish.for_summaries == .Some(slot) {
-        let landed = state == DL_STATE_DONE && app.settings.polish.has(slot)
-        if landed || state == DL_STATE_CANCELLED { app.settings.polish.for_summaries = .None } else { app.settings.polish.summaries_stopped = true }
+        let landed = (outcome is .Done) && app.settings.polish.has(slot)
+        if landed || (outcome is .Cancelled) { app.settings.polish.for_summaries = .None } else { app.settings.polish.summaries_stopped = true }
         polish_save(app, mut db)
     }
     if app.settings.polish.wanted != .Some(slot) { return }
-    if state == DL_STATE_DONE && app.settings.polish.has(slot) {
+    if (outcome is .Done) && app.settings.polish.has(slot) {
         app.settings.polish.chosen = .Some(slot)
         app.settings.polish.wanted = .None
-    } else if state == DL_STATE_CANCELLED {
+    } else if outcome is .Cancelled {
         app.settings.polish.wanted = .None
     } else {
         app.settings.polish.stopped = true
@@ -157,9 +161,19 @@ priv fn polish_download_ended(mut app: LiveRuntime, slot: u64, state: u64, mut d
 
 /// Runs the engine and finishes waiting dictations. Never blocks: it reads what is there.
 priv fn step_polish(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>, now_ns: u64, mut events: Vec<Event>) -> Option<std.sys.IoChild>
-    needs { std.sys.Process, std.sys.Stdio }
+    needs { hex_host.AsrHost, std.sys.Process, std.sys.Stdio }
+{
+    provide { LivePolishClock } {
+        step_polish_with_clock(mut app, move child_in, now_ns, mut events)
+    }
+}
+
+priv fn step_polish_with_clock(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>, now_ns: u64, mut events: Vec<Event>) -> Option<std.sys.IoChild>
+    needs { PolishClock, std.sys.Process, std.sys.Stdio }
 {
     polish_drop_stale(mut app, events.view_of())
+    // Enforce deadline against live clock before pumping stdout so a late rewrite never beats its timeout.
+    polish_expire(mut app, PolishClock.now_ns(now_ns), mut events)
     let restart = app.polish.restart
     app.polish.restart = false
     let running: Option<std.sys.IoChild> = if move child_in is .Some(old) {
@@ -178,14 +192,14 @@ priv fn step_polish(mut app: LiveRuntime, move child_in: Option<std.sys.IoChild>
             .Some(ch)
         } else {
             ch.abort()
-            app.polish.ended(now_ns)
+            app.polish.ended(PolishClock.now_ns(now_ns))
             std.sys.Stdio.eprintln("[orphic] polish engine ended (${app.polish.failures} of ${POLISH_MAX_FAILURES})")
             .None
         }
     } else {
         .None
     }
-    polish_expire(mut app, now_ns, mut events)
+    polish_expire(mut app, PolishClock.now_ns(now_ns), mut events)
     polish_publish(mut app)
     kept
 }
@@ -209,24 +223,26 @@ priv fn polish_publish(mut app: LiveRuntime) {
 }
 
 /// Moves bytes both ways. False once the helper is gone.
-priv fn polish_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild, now_ns: u64, mut events: Vec<Event>) -> bool needs { std.sys.Stdio } {
-    if app.polish.outbox.len() > 0 && app.polish.state is .Ready {
-        let sent = try {
-            ch.write_all(std.bytes.of_str(app.polish.outbox).view_of())?
-            true
-        } catch { std.sys.IoError { .. } => false }
-        app.polish.outbox = ""
-        if !sent { return false }
+priv fn polish_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild, now_ns: u64, mut events: Vec<Event>) -> bool needs { PolishClock, std.sys.Stdio } {
+    if app.polish.state is .Ready {
+        let payload = app.polish.take_outbox()
+        if payload.len() > 0 {
+            let sent = try {
+                ch.write_all(std.bytes.of_str(payload).view_of())?
+                true
+            } catch { std.sys.IoError { .. } => false }
+            if !sent { return false }
+        }
     }
-    let chunk = std.bytes.Bytes.new()
-    let _ = try { ch.read_stdout_within(mut chunk, 0u64)? } catch { std.sys.IoError { .. } => 0u64 }
-    if chunk.len() > 0 {
+    let got = helper_pump_stdout(mut ch, mut app.polish.inbox)
+    if got > 0 {
         let was = app.polish.state
-        if (try chunk.to_str()).ok() is .Some(s) && app.polish.receive(s) is .Some(said) {
-            polish_answer(mut app, said, now_ns, mut events)
+        if app.polish.drain_inbox() is .Some(said) {
+            let accept_ns = PolishClock.now_ns(now_ns)
+            polish_answer(mut app, said, accept_ns, mut events)
         }
         if app.polish.state is .Ready && !(was is .Ready) {
-            app.polish.last_used_ns = now_ns
+            app.polish.last_used_ns = PolishClock.now_ns(now_ns)
             std.sys.Stdio.eprintln("[orphic] polish ready model=${path_basename(app.polish.model_path)}")
         }
         return true
@@ -237,24 +253,31 @@ priv fn polish_pump(mut app: LiveRuntime, mut ch: std.sys.IoChild, now_ns: u64, 
 
 priv fn polish_answer(mut app: LiveRuntime, said: PolishSaid, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
     let .Some(job) = Option.take(mut app.polish.job) else { return }
-    polish_finish(mut app, job, polish_settle(job, said), now_ns, mut events)
+    // Single terminal completion transition: enforce identity, deadline, and meaning check together.
+    let outcome = if said.id != job.id {
+        app.polish.job = .Some(job)
+        return
+    } else if now_ns >= job.deadline_ns {
+        PolishOutcome.Simpler { text: job.simpler.clone(), why: "out of time" }
+    } else {
+        polish_settle(job, said)
+    }
+    app.polish.clear_job()
+    polish_finish(mut app, job, outcome, now_ns, mut events)
 }
 
 priv fn polish_finish(mut app: LiveRuntime, job: PolishJob, outcome: PolishOutcome, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
     let waited = if now_ns > job.asked_ns { (now_ns - job.asked_ns) / NS_PER_MS } else { 0 }
     let words = polish_word_count(job.heard.text)
-    app.hud.last_cleanup_ms = waited.to_i64()
+    app.hud.telemetry.last_cleanup_ms = waited.to_i64()
     match outcome {
         .Pasted { text, ms, declined } => {
             std.sys.Stdio.eprintln("[orphic] polish pasted words=${words} doubts=${job.heard.doubts.len()} ms=${ms} waited_ms=${waited}")
-            app.machine.formatted = true
-            app.machine.declined = declined.clone()
-            emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
+            emit_cleanup_finished(job.is_stream, job.gen, text, true, declined.clone(), now_ns, mut events)
         }
         .Simpler { text, why } => {
             std.sys.Stdio.eprintln("[orphic] polish kept the simpler text words=${words} waited_ms=${waited} (${why})")
-            app.machine.formatted = false
-            emit_cleanup_finished(job.is_stream, job.gen, text, now_ns, mut events)
+            emit_cleanup_finished(job.is_stream, job.gen, text, false, [], now_ns, mut events)
         }
     }
 }
@@ -264,23 +287,27 @@ priv fn polish_finish(mut app: LiveRuntime, job: PolishJob, outcome: PolishOutco
 priv fn polish_expire(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>) needs { std.sys.Stdio } {
     let .Some(job) = Option.take(mut app.polish.job) else { return }
     if now_ns >= job.deadline_ns || !(app.polish.state is .Ready) {
+        app.polish.clear_job()
         let why = if app.polish.state is .Ready { "out of time" } else { "the engine ended" }
         polish_finish(mut app, job, .Simpler { text: job.simpler.clone(), why }, now_ns, mut events)
         return
     }
     let until = job.deadline_ns + 250 * NS_PER_MS
-    if app.machine.phase is .Finalizing && app.machine.finalize_deadline_ns != 0 && app.machine.finalize_deadline_ns < until {
-        app.machine.finalize_deadline_ns = until
+    let cur_dl = app.machine.finalize_deadline_ns()
+    if app.machine.phase() is .Finalizing && cur_dl != 0 && cur_dl < until {
+        events.push(Event.ExtendFinalizeDeadline { gen: job.gen, until_ns: until })
     }
     app.polish.job = .Some(job)
 }
 
-/// Forgets a dictation that was cancelled, or whose speaker went on talking after a pause.
+/// Forgets a dictation that was cancelled or is no longer finalizing.
 priv fn polish_drop_stale(mut app: LiveRuntime, events: [Event]) {
     let stale = match app.polish.job {
-        .Some(job) => job.gen != app.machine.gen || !app.machine.is_active() || events_has_cancel(events)
-            || (app.machine.phase is .Recording && !app.machine.speculative_in_flight)
+        .Some(job) => job.gen != app.machine.take_id() || !app.machine.is_active() || events_has_cancel(events)
+            || (app.machine.phase() is .Recording)
         .None => false
     }
-    if stale { app.polish.job = .None }
+    if stale {
+        app.polish.clear_job()
+    }
 }

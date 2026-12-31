@@ -101,100 +101,123 @@ static void *hx_x11_open_lib(void) {
     return lib;
 }
 
+typedef void *(*HxXOpenFn)(const char *);
+typedef int (*HxXCloseFn)(void *);
+typedef unsigned long (*HxXRootFn)(void *);
+typedef unsigned long (*HxXInternFn)(void *, const char *, int);
+typedef int (*HxXGetPropFn)(void *, unsigned long, unsigned long, long, long, int, unsigned long,
+                            unsigned long *, int *, unsigned long *, unsigned long *, unsigned char **);
+typedef int (*HxXFreeFn)(void *);
+typedef int (*HxXSyncFn)(void *, int);
+typedef struct { HxXOpenFn open; HxXCloseFn close; HxXRootFn root; HxXInternFn intern; HxXGetPropFn get_prop; HxXFreeFn free_prop; HxXSetErrFn set_err; HxXSyncFn sync; } HxX11Api;
+
+static bool hx_x11_load_api(void *lib, HxX11Api *a) {
+    a->open = (HxXOpenFn)dlsym(lib, "XOpenDisplay"); a->close = (HxXCloseFn)dlsym(lib, "XCloseDisplay");
+    a->root = (HxXRootFn)dlsym(lib, "XDefaultRootWindow"); a->intern = (HxXInternFn)dlsym(lib, "XInternAtom");
+    a->get_prop = (HxXGetPropFn)dlsym(lib, "XGetWindowProperty"); a->free_prop = (HxXFreeFn)dlsym(lib, "XFree");
+    a->set_err = (HxXSetErrFn)dlsym(lib, "XSetErrorHandler"); a->sync = (HxXSyncFn)dlsym(lib, "XSync");
+    return a->open && a->close && a->root && a->intern && a->get_prop && a->free_prop;
+}
+
 uint64_t hex_mac_linux_x11_active_window(uint8_t *app_out, uint64_t app_cap,
                                          uint8_t *title_out, uint64_t title_cap,
                                          int64_t *meta_out, uint64_t meta_cap) {
-    if (meta_out && meta_cap >= 3) {
-        meta_out[0] = 0;
-        meta_out[1] = 0;
-        meta_out[2] = 0;
-    }
+    if (meta_out && meta_cap >= 3) { meta_out[0] = 0; meta_out[1] = 0; meta_out[2] = 0; }
     if (!hx_is_x11()) return 0;
     void *lib = hx_x11_open_lib();
-    if (!lib) return 0;
-    typedef void *(*OpenFn)(const char *);
-    typedef int (*CloseFn)(void *);
-    typedef unsigned long (*RootFn)(void *);
-    typedef unsigned long (*InternFn)(void *, const char *, int);
-    typedef int (*GetPropFn)(void *, unsigned long, unsigned long, long, long, int, unsigned long,
-                             unsigned long *, int *, unsigned long *, unsigned long *, unsigned char **);
-    typedef int (*FreeFn)(void *);
-    typedef int (*SyncFn)(void *, int);
-    OpenFn xopen = (OpenFn)dlsym(lib, "XOpenDisplay");
-    CloseFn xclose = (CloseFn)dlsym(lib, "XCloseDisplay");
-    RootFn xroot = (RootFn)dlsym(lib, "XDefaultRootWindow");
-    InternFn xintern = (InternFn)dlsym(lib, "XInternAtom");
-    GetPropFn xget = (GetPropFn)dlsym(lib, "XGetWindowProperty");
-    FreeFn xfree = (FreeFn)dlsym(lib, "XFree");
-    HxXSetErrFn xseterr = (HxXSetErrFn)dlsym(lib, "XSetErrorHandler");
-    SyncFn xsync = (SyncFn)dlsym(lib, "XSync");
-    if (!xopen || !xclose || !xroot || !xintern || !xget || !xfree) { dlclose(lib); return 0; }
-
-    void *dpy = xopen(NULL);
+    HxX11Api x;
+    if (!lib || !hx_x11_load_api(lib, &x)) { if (lib) dlclose(lib); return 0; }
+    void *dpy = x.open(NULL);
     if (!dpy) { dlclose(lib); return 0; }
     // Guard XGetWindowProperty against BadWindow when the focused window closes mid-query.
-    // XSetErrorHandler is process-wide; g_x11_mu only serializes calls in runtime_linux.c,
-    // not unrelated libX11 callers in other threads or libraries.
     pthread_mutex_lock(&g_x11_mu);
-    HxXErrFn prev_err = xseterr ? xseterr(hx_x11_ignore_error) : NULL;
-    unsigned long root = xroot(dpy);
-    unsigned long a_active = xintern(dpy, "_NET_ACTIVE_WINDOW", 1);
-    unsigned long type = 0, nitems = 0, after = 0;
+    HxXErrFn prev_err = x.set_err ? x.set_err(hx_x11_ignore_error) : NULL;
+    unsigned long root = x.root(dpy), a_active = x.intern(dpy, "_NET_ACTIVE_WINDOW", 1);
+    unsigned long type = 0, nitems = 0, after = 0, win = 0;
     int fmt = 0;
     unsigned char *prop = NULL;
-    unsigned long win = 0;
-    if (a_active && xget(dpy, root, a_active, 0, 1, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
+    if (a_active && x.get_prop(dpy, root, a_active, 0, 1, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
         if (nitems >= 1 && fmt == 32) memcpy(&win, prop, sizeof(win));
-        xfree(prop);
+        x.free_prop(prop);
     }
     uint64_t ok = 0;
     if (win) {
-        unsigned long a_cls = xintern(dpy, "WM_CLASS", 1);
+        unsigned long a_cls = x.intern(dpy, "WM_CLASS", 1);
         prop = NULL;
-        if (a_cls && xget(dpy, win, a_cls, 0, 64, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
+        if (a_cls && x.get_prop(dpy, win, a_cls, 0, 64, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
             if (nitems > 0 && app_out && app_cap > 0) {
                 const char *inst = (const char *)prop;
                 size_t ilen = strnlen(inst, nitems);
                 const char *cls = (ilen + 1 < nitems && prop[ilen + 1]) ? (inst + ilen + 1) : inst;
-                size_t rem = (size_t)(nitems - (size_t)(cls - inst));
-                size_t clen = strnlen(cls, rem);
-                uint64_t copy = hex_utf8_safe_prefix(cls, (uint64_t)clen, app_cap);
-                if (copy > 0) memcpy(app_out, cls, (size_t)copy);
+                uint64_t copy = hex_utf8_safe_prefix(cls, (uint64_t)strnlen(cls, (size_t)(nitems - (size_t)(cls - inst))), app_cap);
+                if (copy > 0) { memcpy(app_out, cls, (size_t)copy); ok = 1u; }
                 if (meta_out && meta_cap >= 3) meta_out[0] = (int64_t)copy;
-                ok = 1u;
             }
-            xfree(prop);
+            x.free_prop(prop);
         }
         if (title_out && title_cap > 0) {
-            unsigned long a_name = xintern(dpy, "_NET_WM_NAME", 1);
+            unsigned long a_name = x.intern(dpy, "_NET_WM_NAME", 1);
             prop = NULL;
-            if (a_name && xget(dpy, win, a_name, 0, 256, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
-                size_t tlen = strnlen((const char *)prop, nitems);
-                uint64_t copy = hex_utf8_safe_prefix((const char *)prop, (uint64_t)tlen, title_cap);
+            if (a_name && x.get_prop(dpy, win, a_name, 0, 256, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
+                uint64_t copy = hex_utf8_safe_prefix((const char *)prop, (uint64_t)strnlen((const char *)prop, nitems), title_cap);
                 if (copy > 0) memcpy(title_out, prop, (size_t)copy);
                 if (meta_out && meta_cap >= 3) meta_out[1] = (int64_t)copy;
-                xfree(prop);
+                x.free_prop(prop);
             }
         }
         if (meta_out && meta_cap >= 3) {
-            unsigned long a_pid = xintern(dpy, "_NET_WM_PID", 1);
+            unsigned long a_pid = x.intern(dpy, "_NET_WM_PID", 1);
             prop = NULL;
-            if (a_pid && xget(dpy, win, a_pid, 0, 1, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
-                if (nitems >= 1 && fmt == 32) {
-                    unsigned long pid_val = 0;
-                    memcpy(&pid_val, prop, sizeof(pid_val));
-                    meta_out[2] = (int64_t)pid_val;
-                }
-                xfree(prop);
+            if (a_pid && x.get_prop(dpy, win, a_pid, 0, 1, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
+                if (nitems >= 1 && fmt == 32) { unsigned long pv = 0; memcpy(&pv, prop, sizeof(pv)); meta_out[2] = (int64_t)pv; }
+                x.free_prop(prop);
+            }
+        }
+        // Fallback identity for valid X11 windows that publish no WM_CLASS.
+        if (!ok && app_out && app_cap > 0) {
+            char fb[48];
+            int64_t pid_v = (meta_out && meta_cap >= 3) ? meta_out[2] : 0;
+            int n = (pid_v > 0) ? snprintf(fb, sizeof(fb), "pid:%lld", (long long)pid_v) : snprintf(fb, sizeof(fb), "xid:%lu", win);
+            if (n > 0) {
+                uint64_t copy = hex_utf8_safe_prefix(fb, (uint64_t)n, app_cap);
+                if (copy > 0) { memcpy(app_out, fb, (size_t)copy); if (meta_out && meta_cap >= 3) meta_out[0] = (int64_t)copy; ok = 1u; }
             }
         }
     }
-    if (xsync) (void)xsync(dpy, 0);
-    if (xseterr) (void)xseterr(prev_err);
+    if (x.sync) (void)x.sync(dpy, 0);
+    if (x.set_err) (void)x.set_err(prev_err);
     pthread_mutex_unlock(&g_x11_mu);
-    xclose(dpy);
-    dlclose(lib);
+    x.close(dpy); dlclose(lib);
     return ok;
+}
+
+uint64_t hex_mac_linux_x11_active_window_supported(void) {
+    if (!hx_is_x11()) return 0;
+    void *lib = hx_x11_open_lib();
+    HxX11Api x;
+    if (!lib || !hx_x11_load_api(lib, &x)) { if (lib) dlclose(lib); return 0; }
+    void *dpy = x.open(NULL);
+    if (!dpy) { dlclose(lib); return 0; }
+    pthread_mutex_lock(&g_x11_mu);
+    unsigned long root = x.root(dpy), a_active = x.intern(dpy, "_NET_ACTIVE_WINDOW", 1), a_sup = x.intern(dpy, "_NET_SUPPORTED", 1);
+    unsigned long type = 0, nitems = 0, after = 0;
+    int fmt = 0;
+    unsigned char *prop = NULL;
+    uint64_t supported = 0;
+    if (a_active && a_sup && x.get_prop(dpy, root, a_sup, 0, 512, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
+        if (fmt == 32) {
+            const unsigned long *atoms = (const unsigned long *)prop;
+            for (unsigned long i = 0; i < nitems; i++) { if (atoms[i] == a_active) { supported = 1u; break; } }
+        }
+        x.free_prop(prop);
+    }
+    if (!supported && a_active && x.get_prop(dpy, root, a_active, 0, 1, 0, 0, &type, &fmt, &nitems, &after, &prop) == 0 && prop) {
+        if (type != 0 && fmt == 32 && nitems >= 1) supported = 1u;
+        x.free_prop(prop);
+    }
+    pthread_mutex_unlock(&g_x11_mu);
+    x.close(dpy); dlclose(lib);
+    return supported;
 }
 
 uint64_t hex_mac_linux_xtest_chord(uint64_t ctrl, uint64_t shift, uint64_t keysym) {

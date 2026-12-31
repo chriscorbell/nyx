@@ -214,9 +214,9 @@ priv fn draw_sidebar(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Histor
     let fx = DS_NAV_INSET + DS_NAV_TILE_X
     let fw = DS_SIDEBAR_W - fx * 2.0
     let cy = h_pt - DS_FOOTER_CY
-    let brand = if st.app_name.len() > 0 { st.app_name } else { "Orphic" }
-    push_text(mut fb, mut tb, text_line(fx, cy, fw, DS_FONT_MICRO), full, "${brand}  ${format_sidebar_version(st.app_version)}", DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
-    if st.opaque_sidebar { draw_traffic_light_standins(mut fb, full, pal) }
+    let brand = if st.env.app_name.len() > 0 { st.env.app_name } else { "Orphic" }
+    push_text(mut fb, mut tb, text_line(fx, cy, fw, DS_FONT_MICRO), full, "${brand}  ${format_sidebar_version(st.env.app_version)}", DS_FONT_MICRO, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
+    if st.env.opaque_sidebar { draw_traffic_light_standins(mut fb, full, pal) }
 }
 
 /// Page title width from `title_x` that stops `DS_SPACE_2` short of `right_limit` (the leftmost
@@ -297,14 +297,14 @@ priv fn build_companion_page(
     // On live Windows 11 22H2+ DirectComposition surfaces with Mica active, keep the outer
     // backdrop clear so DWM DWMSBT_MAINWINDOW shows through the sidebar while the inset content
     // sheet stays 100% opaque for ClearType. Windows 10 / pre-22621 (plus transparency-off and
-    // high-contrast), headless renders (st.opaque_sidebar), and non-Windows hosts paint the opaque
+    // high-contrast), headless renders (st.env.opaque_sidebar), and non-Windows hosts paint the opaque
     // stand-in.
     let pal = companion_palette(st)
-    if !std.os.windows() || st.opaque_sidebar { draw_chrome_backdrop(mut fb, st, full, pal) }
-    let anim = if st.anim.seeded { st.anim } else { CompanionAnim.at_rest(snap, st.picker) }
+    if !std.os.windows() || st.env.opaque_sidebar { draw_chrome_backdrop(mut fb, st, full, pal) }
+    let anim = if st.anim.seeded { st.anim } else { CompanionAnim.at_rest(snap, st.general.picker) }
     if st.onboarding.active {
         draw_onboarding_pane(mut fb, mut tb, st, snap, full)
-        if st.opaque_sidebar { draw_traffic_light_standins(mut fb, full, pal) }
+        if st.env.opaque_sidebar { draw_traffic_light_standins(mut fb, full, pal) }
         return
     }
     let page = page_body_rect(st.width, st.height)
@@ -315,7 +315,7 @@ priv fn build_companion_page(
         WindowTab.Vocabulary => draw_vocab_pane(mut fb, mut tb, st, full, pal)
         WindowTab.History => draw_history_pane(mut fb, mut tb, st, snap, now_ms, full, pal)
         WindowTab.Meetings => draw_meetings_pane(mut fb, mut tb, st, snap, now_ms, full, pal)
-        WindowTab.Modes => draw_modes_pane(mut fb, mut tb, st.width, st.height, st.page_scroll, st.window_active, st.blink, st.pointer, st.status_note, st.modes, full, pal)
+        WindowTab.Modes => draw_modes_pane(mut fb, mut tb, st.width, st.height, st.page_scroll, st.env.window_active, st.env.blink, st.pointer, st.status_note, st.modes, full, pal)
     }
     // One border between the sidebar and the page.
     fill_rect(mut fb, ui.Rect.new(page.x, page.y, 1.0, page.h), full, 0.0, pal.split_divider)

@@ -94,9 +94,10 @@ test "detail meta drops whole facts to fit instead of clipping mid-phrase" {
     assert !meeting_detail_meta_fit(m, now, 0, 220.0).ends_with(" min")
 }
 
-priv fn meeting_is_stopping(state: MeetingMenuState, meeting_id: str) -> bool {
+priv fn meeting_is_finalizing(state: MeetingMenuState, meeting_id: str) -> bool {
     match state {
-        MeetingMenuState.Recording { id, stopping, .. } => stopping && id == meeting_id
+        MeetingMenuState.Transcribing { id } => id == .Some(meeting_id.clone())
+        MeetingMenuState.Publishing { id, .. } => id == meeting_id
         _ => false
     }
 }
@@ -154,9 +155,9 @@ priv fn meeting_header_record_visible(st: HistoryUiState) -> bool { (st.meetings
 priv fn meeting_header_record_label(state: MeetingMenuState, room: f32) -> str {
     let long = "Stop & transcribe"
     match state {
-        MeetingMenuState.Recording { stopping, .. } => if stopping { "" } else if room < push_button_w("", long) + 64.0 { "Stop" } else { long }
+        MeetingMenuState.Recording => if room < push_button_w("", long) + 64.0 { "Stop" } else { long }
         MeetingMenuState.Idle => "Record"
-        _ => ""
+        MeetingMenuState.Transcribing | MeetingMenuState.Publishing => ""
     }
 }
 
@@ -410,19 +411,15 @@ priv fn draw_meetings_search(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
     let r = meeting_search_rect(st.width)
     let vp = meeting_search_viewport(st.width)
     let clear = meeting_search_clear_rect(st.width)
-    let focused = st.window_active && st.meetings.search_focus && !st.meetings.renaming
-    draw_search_field(mut fb, mut tb, r, vp, clear, slop(r, 3.0), st.meetings.search, "Search meetings", st.blink.focus(focused), st.pointer.on(r), pal)
+    let focused = st.env.window_active && st.meetings.search_focus && !st.meetings.renaming
+    draw_search_field(mut fb, mut tb, r, vp, clear, slop(r, 3.0), st.meetings.search, "Search meetings", st.env.blink.focus(focused), st.pointer.on(r), pal)
 }
 
 priv fn draw_meetings_header_action(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, now_ms: i64, left_limit: f32, full: ui.Rect, pal: Palette) {
     let rec_r = meeting_header_record_rect(st, now_ms)
     let right = rec_r.x + rec_r.w
     match st.meetings.menu_state {
-        MeetingMenuState.Recording { started_at_ms, stopping, .. } => {
-            if stopping {
-                push_text(mut fb, mut tb, text_line(right - 120.0, MEETING_HDR_CY, 120.0, DS_FONT_SUB), full, "Finalizing…", DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, pal.label_secondary)
-                return
-            }
+        MeetingMenuState.Recording { started_at_ms, .. } => {
             let now_u = if now_ms > 0 { now_ms.to_u64() } else { 0u64 }
             let dur = if now_u > started_at_ms { now_u - started_at_ms } else { 0u64 }
             let timer_s = format_meeting_duration(dur)
@@ -437,8 +434,12 @@ priv fn draw_meetings_header_action(mut fb: ui.engine.FrameBuffers, mut tb: Vec<
             let lbl = if st.width < 760.0 { "Stop" } else { "Stop & transcribe" }
             draw_push_button(mut fb, mut tb, rec_r, full, "", lbl, ButtonTone.Plain, st.pointer.on(rec_r), pal)
         }
-        MeetingMenuState.Starting => push_text(mut fb, mut tb, text_line(right - 120.0, MEETING_HDR_CY, 120.0, DS_FONT_SUB), full, "Starting…", DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, pal.label_secondary)
         MeetingMenuState.Transcribing => push_text(mut fb, mut tb, text_line(right - 120.0, MEETING_HDR_CY, 120.0, DS_FONT_SUB), full, "Finalizing…", DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, pal.label_secondary)
+        MeetingMenuState.Publishing { error, .. } => {
+            let msg = if error is .Some { "Retrying save…" } else { "Saving…" }
+            let col = if error is .Some { pal.danger } else { pal.label_secondary }
+            push_text(mut fb, mut tb, text_line(right - 140.0, MEETING_HDR_CY, 140.0, DS_FONT_SUB), full, msg, DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, col)
+        }
         MeetingMenuState.Idle => draw_push_button(mut fb, mut tb, rec_r, full, "", "Record", ButtonTone.Plain, st.pointer.on(rec_r), pal)
     }
 }
@@ -489,7 +490,7 @@ priv fn meeting_first_line_reason(raw: str) -> str {
 }
 
 priv fn meeting_row_subtitle(st: HistoryUiState, m: LoadedMeeting, now_u: u64, pal: Palette) -> (str, ui.Color) {
-    let stopping = meeting_is_stopping(st.meetings.menu_state, m.manifest.id)
+    let stopping = meeting_is_finalizing(st.meetings.menu_state, m.manifest.id)
     let len_s = meeting_format_length(meeting_elapsed(m, now_u))
     let app_s = if m.manifest.app is .Some(a) { a.trim().clone() } else { "" }
     if stopping || (m.manifest.status is .Transcribing) {

@@ -200,20 +200,20 @@ priv fn hist_clamp_both(mut st: HistoryUiState) {
 }
 
 priv fn hist_sync_diff_cache(mut st: HistoryUiState) {
-    if !(st.hist_view_mode is .Diff) || st.entries.len() == 0 || st.selected_idx >= st.entries.len() { return }
+    if !(st.list.view_mode is .Diff) || st.entries.len() == 0 || st.selected_idx >= st.entries.len() { return }
     let sel_e = st.entries[st.selected_idx]
-    if !sel_e.detail_loaded || st.cached_diff_id == sel_e.id { return }
-    st.cached_diff_id = sel_e.id
-    st.cached_diff_text = hd_format_diff(sel_e.raw_text, sel_e.final_text)
-    st.cached_diff_spans = compute_word_diff(sel_e.raw_text, sel_e.final_text)
+    if !sel_e.detail_loaded || st.diff_cache.id == .Some(sel_e.id) { return }
+    st.diff_cache.id = .Some(sel_e.id)
+    st.diff_cache.text = hd_format_diff(sel_e.raw_text, sel_e.final_text)
+    st.diff_cache.spans = compute_word_diff(sel_e.raw_text, sel_e.final_text)
 }
 
 priv fn hist_cycle_view_mode(mut st: HistoryUiState) {
-    st.hist_view_mode = st.hist_view_mode.next()
-    st.row_titles = []
-    st.row_titles_w = 0.0
-    st.cached_diff_id = -1
-    st.cached_diff_text = ""
+    st.list.view_mode = st.list.view_mode.next()
+    st.metrics.row_titles = []
+    st.metrics.row_titles_w = 0.0
+    st.diff_cache.id = .None
+    st.diff_cache.text = ""
     st.detail_scroll_y = 0.0
     clamp_history_detail_scroll(mut st)
     st.dirty = true
@@ -221,12 +221,12 @@ priv fn hist_cycle_view_mode(mut st: HistoryUiState) {
 
 priv fn hd_primary_text(st: HistoryUiState, entry: TranscriptEntry) -> str {
     if !entry.detail_loaded { return entry.final_text.clone() }
-    match st.hist_view_mode {
+    match st.list.view_mode {
         HistoryViewMode.Final => entry.final_text.clone()
         HistoryViewMode.Raw => if entry.raw_text.len() > 0 { entry.raw_text.clone() } else { entry.final_text.clone() }
         HistoryViewMode.Diff => {
-            if st.cached_diff_id == entry.id && st.cached_diff_text.len() > 0 {
-                st.cached_diff_text.clone()
+            if st.diff_cache.id == .Some(entry.id) && st.diff_cache.text.len() > 0 {
+                st.diff_cache.text.clone()
             } else {
                 hd_format_diff(entry.raw_text, entry.final_text)
             }
@@ -248,11 +248,11 @@ priv const HD_DIFF_PAD: f32 = 3.0
 
 /// Whether the inspector draws the styled inline diff (Diff mode on a loaded entry).
 priv fn hd_diff_active(st: HistoryUiState, entry: TranscriptEntry) -> bool {
-    (st.hist_view_mode is .Diff) && entry.detail_loaded
+    (st.list.view_mode is .Diff) && entry.detail_loaded
 }
 
 priv fn hd_diff_spans(st: HistoryUiState, entry: TranscriptEntry) -> Vec<DiffSpan> {
-    if st.cached_diff_id == entry.id && st.cached_diff_spans.len() > 0 { return st.cached_diff_spans.clone() }
+    if st.diff_cache.id == .Some(entry.id) && st.diff_cache.spans.len() > 0 { return st.diff_cache.spans.clone() }
     compute_word_diff(entry.raw_text, entry.final_text)
 }
 
@@ -385,7 +385,7 @@ priv fn hd_content_height(st: HistoryUiState, entry: TranscriptEntry, dw: f32) -
     }
     let pc = if pn > 0 { pn } else { 1u64 }
     h += pc.to_f32() * HD_BODY_LH
-    if hd_has_raw_diff(entry) && !(st.hist_view_mode is .Raw) {
+    if hd_has_raw_diff(entry) && !(st.list.view_mode is .Raw) {
         h += DS_SPACE_5 + 16.0 + DS_SPACE_1
         let rlines = hist_wrap_lines(entry.raw_text, dw, HD_RAW_FONT)
         h += rlines.len().to_f32() * HD_RAW_LH
@@ -460,7 +460,7 @@ priv fn draw_history_detail_pane(
 
     let hdr_clip = rect_intersect(ui.Rect.new(dr.x, dr.y - 0.5, dr.w + 5.0, HD_HEADER_H + 0.5), page_clip(st.width, st.height))
     let hptr = if st.pointer.pointer_inside && rect_contains(hdr_clip, st.pointer.hover_x, st.pointer.hover_y) { st.pointer } else { Pointer {} }
-    let just_copied = st.copied_id == entry.id && now_ms < st.copied_until_ms
+    let just_copied = st.list.copied_id == .Some(entry.id) && now_ms < st.list.copied_until_ms
     if hist_detail_action_rect(dr, entry, 0) is .Some(r) {
         draw_icon_action(mut fb, mut tb, r, hdr_clip, "trash", hptr.on(r), pal.label_secondary, pal)
     }
@@ -468,7 +468,7 @@ priv fn draw_history_detail_pane(
         draw_icon_action(mut fb, mut tb, r, hdr_clip, if just_copied { "checkmark" } else { "doc.on.doc" }, hptr.on(r), if just_copied { pal.status_ok } else { pal.label_secondary }, pal)
     }
     if hist_detail_action_rect(dr, entry, 2) is .Some(r) {
-        let playing = st.playing_id == entry.id
+        let playing = st.list.playing_id == .Some(entry.id)
         draw_icon_action(mut fb, mut tb, r, hdr_clip, if playing { "stop.fill" } else { "play.fill" }, hptr.on(r), if playing { pal.accent } else { pal.label_secondary }, pal)
     }
     if hist_detail_action_rect(dr, entry, 3) is .Some(r) {
@@ -495,7 +495,7 @@ priv fn draw_history_detail_pane(
         }
     }
 
-    if hd_has_raw_diff(entry) && !(st.hist_view_mode is .Raw) {
+    if hd_has_raw_diff(entry) && !(st.list.view_mode is .Raw) {
         y += DS_SPACE_5
         push_text(mut fb, mut tb, ui.Rect.new(dr.x, y, dr.w, 16.0), body_clip, "Raw transcript", DS_FONT_CAPTION, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
         y += 16.0 + DS_SPACE_1
@@ -548,7 +548,7 @@ priv fn history_empty_cy(clip: ui.Rect, show_import: bool) -> f32 {
 /// is cached as present and no search query is active).
 @budget(max_heap_allocs: 0)
 priv fn history_empty_import_rect(st: HistoryUiState) -> Option<ui.Rect> {
-    if st.entries.len() > 0 || st.query.value.len() > 0 || !st.hex_import_available { return .None }
+    if st.entries.len() > 0 || st.query.value.len() > 0 || !st.general.hex_import_available { return .None }
     let clip = history_empty_clip(st, hist_is_split(st.width), history_show_controls(st))
     let cy = history_empty_cy(clip, true)
     let bw = push_button_w("", "Import from Hex 3") + DS_SPACE_3

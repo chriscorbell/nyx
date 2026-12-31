@@ -139,8 +139,8 @@ priv fn host_hud_pointer(hit: ui.Rect, end_width: f32, mode: HudMouse) -> HudHov
     }
 }
 
-priv fn host_ax_caret_prefetch(mask: u32) needs { hex_host.PasteHost } {
-    let _ = hex_host.PasteHost.ax_caret_prefetch(mask)
+priv fn host_ax_caret_prefetch_pid(mask: u32, expected_pid: i64) needs { hex_host.PasteHost } {
+    let _ = hex_host.PasteHost.ax_caret_prefetch_pid(mask, expected_pid)
 }
 
 priv fn host_ax_caret_prefix() -> Option<str> needs { hex_host.PasteHost } {
@@ -162,8 +162,8 @@ priv fn host_ax_screen_context() -> Option<str> needs { hex_host.PasteHost } {
     }
 }
 
-priv fn host_ax_url_prefetch() -> u64 needs { hex_host.PasteHost } {
-    hex_host.PasteHost.ax_url_prefetch()
+priv fn host_ax_url_prefetch_pid(expected_pid: i64) -> u64 needs { hex_host.PasteHost } {
+    hex_host.PasteHost.ax_url_prefetch_pid(expected_pid)
 }
 
 /// Returns `.None` while the token's async lookup is still running, or `.Some(url)` once settled.
@@ -211,8 +211,12 @@ priv fn host_app_version() -> str needs { hex_host.PasteHost } {
 /// As much of the text box as the host reads around the cursor (`g_corr_buf` in ax_mac.m).
 priv const FIX_TEXT_CAP: u64 = 8192
 
-priv fn host_ax_correction_prefetch() needs { hex_host.PasteHost } {
-    let _ = hex_host.PasteHost.ax_correction_prefetch()
+priv fn host_ax_correction_prefetch_pid(expected_pid: i64) needs { hex_host.PasteHost } {
+    let _ = hex_host.PasteHost.ax_correction_prefetch_pid(expected_pid)
+}
+
+priv fn host_ax_correction_cancel() needs { hex_host.PasteHost } {
+    hex_host.PasteHost.ax_correction_cancel()
 }
 
 /// Returns `.Some(text)` once the off-thread post-paste AX snapshot completes, or `.None` while pending.
@@ -262,8 +266,8 @@ priv fn host_asr_set_vocabulary(handle: u64, tsv: str) -> bool needs { hex_host.
 }
 
 /// The names and identifiers on the screen, if Orphic may read it.
-priv fn screen_terms(enabled: bool) -> Vec<str> needs { hex_host.PasteHost } {
-    if enabled && host_ax_screen_context() is .Some(sc) && sc.len() > 0 { extract_screen_terms(sc) } else { [] }
+priv fn screen_terms(enabled: bool) -> Vec<str> needs { PasteIo } {
+    if enabled && PasteIo.ax_screen_context() is .Some(sc) && sc.len() > 0 { extract_screen_terms(sc) } else { [] }
 }
 
 /// Where the speech model's vocabulary comes from.
@@ -277,51 +281,41 @@ priv struct VocabularyUse {
 }
 
 /// The words the speech model should lean toward.
-priv fn asr_vocabulary(rules: [Replacement], how: VocabularyUse) -> str needs { hex_host.PasteHost } {
+priv fn asr_vocabulary(rules: [Replacement], how: VocabularyUse) -> str needs { PasteIo } {
     let terms = screen_terms(how.screen)
     if how.choosy { return build_asr_vocab_tsv(known_clear_rules(rules).view_of(), known_clear_terms(terms.view_of()).view_of()) }
     build_asr_vocab_tsv(rules, terms.view_of())
 }
 
-priv fn sync_asr_vocabulary(asr: u64, rules: [Replacement], how: VocabularyUse) needs { hex_host.AsrHost, hex_host.PasteHost } {
+priv fn sync_asr_vocabulary(asr: u64, rules: [Replacement], how: VocabularyUse) needs { hex_host.AsrHost, PasteIo } {
     if asr == 0 { return }
     let _ = host_asr_set_vocabulary(asr, asr_vocabulary(rules, how))
 }
 
-/// Pre-snapshots the user's clipboard on key-down so `execute_paste_now` avoids NSPasteboard
-/// item-read IPC on the critical key-release -> paste path.
-priv fn capture_keydown_pre_snap(mut hs: LiveHudState, pending_snap: u64, paste_gate: PasteGate)
-    needs { hex_host.PasteHost }
-{
-    let cur_cc = host_paste_change_count()
-    if pending_snap != 0 && paste_gate.should_keep_snapshot(cur_cc) {
-        host_paste_drop(hs.pre_snap)
-        hs.pre_snap = 0
-        return
-    }
-    if hs.pre_snap != 0 && hs.pre_snap_cc != cur_cc {
-        host_paste_drop(hs.pre_snap)
-        hs.pre_snap = 0
-    }
-    if hs.pre_snap == 0 {
-        hs.pre_snap = host_paste_snapshot()
-        hs.pre_snap_cc = host_paste_change_count()
-    }
+priv fn host_archive_open() -> u64 needs { hex_host.ArchiveHost } {
+    hex_host.ArchiveHost.open()
 }
 
-/// Encodes mono PCM16 WAV in memory and dispatches the atomic disk write off the UI thread
-/// after verifying `is_safe_recording_path`.
-priv fn archive_dictation_wav_async(
+priv fn host_archive_submit(
+    worker: u64,
+    archive_id: u64,
+    row_id: i64,
     recordings_dir: str,
-    id: i64,
-    pcm: [f32], sample_rate: u32,
-) -> Option<(str, i64)> needs { hex_host.PasteHost } {
-    if recordings_dir.len() == 0 || id <= 0 || pcm.len() == 0 { return .None }
-    let path = "${recordings_dir}/rec-${id}.wav"
-    if !is_safe_recording_path(recordings_dir, path) { return .None }
-    let wav = wav_encode_pcm16(pcm, sample_rate)
-    let n_bytes = wav.len().to_i64()
-    if host_write_file_async(path, wav.view_of()) { .Some((path, n_bytes)) } else { .None }
+    temp_path: str,
+    final_path: str,
+    cleanup_ms: i64,
+    sample_rate: u32,
+    pcm: [f32],
+) -> bool needs { hex_host.ArchiveHost } {
+    hex_host.ArchiveHost.submit(worker, archive_id, row_id, recordings_dir, temp_path, final_path, cleanup_ms, sample_rate, pcm)
+}
+
+priv fn host_archive_poll(worker: u64) -> Option<hex_host.ArchiveDone> needs { hex_host.ArchiveHost } {
+    hex_host.ArchiveHost.poll(worker)
+}
+
+priv fn host_archive_close(worker: u64) needs { hex_host.ArchiveHost } {
+    hex_host.ArchiveHost.close(worker)
 }
 
 priv fn host_sys_audio_auth_bits() -> u64 needs { hex_host.AudioHost } {

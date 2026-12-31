@@ -43,8 +43,8 @@ priv fn MeetingRecorderTrack.feed(mut track: MeetingRecorderTrack, dir: str, sou
 }
 
 priv fn save_progress(mut rt: LiveMeetingRuntime, us: u64) needs { std.sys.Fs } {
-    if rt.last_save_us > 0 && us < rt.last_save_us + 2_000_000 { return }
-    rt.last_save_us = us
+    if rt.capture.last_save_us > 0 && us < rt.capture.last_save_us + 2_000_000 { return }
+    rt.capture.last_save_us = us
     let .Ok(m) = read_meeting_manifest(rt.active_dir) else { return }
     m.system = rt.system.wav.manifest.clone()
     m.microphone = rt.microphone.wav.manifest.clone()
@@ -61,43 +61,43 @@ priv fn capture_live_tracks(mut rt: LiveMeetingRuntime, mic: [f32], now_ns: u64)
     needs { std.sys.Fs, hex_host.AudioHost }
 {
     if !(rt.menu_state is .Recording) { return }
-    let us = if now_ns > rt.started_ns { (now_ns - rt.started_ns) / 1_000 } else { 0 }
+    let us = if now_ns > rt.capture.started_ns { (now_ns - rt.capture.started_ns) / 1_000 } else { 0 }
     let before = rt.system.wav.committed + rt.microphone.wav.committed
-    if rt.sys_tap_handle != 0 {
-        let rate = host_sys_audio_sample_rate(rt.sys_tap_handle)
-        if host_sys_audio_dropped(rt.sys_tap_handle) > 0 {
+    if rt.capture.sys_tap_handle != 0 {
+        let rate = host_sys_audio_sample_rate(rt.capture.sys_tap_handle)
+        if host_sys_audio_dropped(rt.capture.sys_tap_handle) > 0 {
             rt.capture_warning = .Some("System audio dropped frames")
         }
         // A delayed tick can hold several full packets. Their common
         // arrival time applies to the whole backlog, not just packet one.
-        rt.system_pcm.clear()
+        rt.capture.system_pcm.clear()
         provide { Arena } {
             let tmp: [f32] = std.slice.new<f32>(4096, 0.0)
             for _ in 0..128u64 {
-                let n = host_sys_audio_drain(rt.sys_tap_handle, mut tmp)
+                let n = host_sys_audio_drain(rt.capture.sys_tap_handle, mut tmp)
                 if n == 0 { break }
-                let pcm = rt.sys_resampler.push(tmp[0..n], rate)
-                for sample in pcm { rt.system_pcm.push(sample) }
+                let pcm = rt.capture.sys_resampler.push(tmp[0..n], rate)
+                for sample in pcm { rt.capture.system_pcm.push(sample) }
                 if n < tmp.len() { break }
             }
         }
-        if rt.system_pcm.len() > 0 {
-            if meeting_track_silences(.System, MeetingMute { paused: rt.paused, mic_muted: rt.mic_muted }) {
-                for sample in mut rt.system_pcm { sample = 0.0f32 }
+        if rt.capture.system_pcm.len() > 0 {
+            if meeting_track_silences(.System, MeetingMute { paused: rt.capture.paused, mic_muted: rt.capture.mic_muted }) {
+                for sample in mut rt.capture.system_pcm { sample = 0.0f32 }
             }
-            let chunks = rt.system.feed(rt.active_dir, .System, us, rt.system_pcm.view_of(), mut rt.echo_env)
+            let chunks = rt.system.feed(rt.active_dir, .System, us, rt.capture.system_pcm.view_of(), mut rt.capture.echo_env)
             for ch in chunks { queue_live_chunk(mut rt, .System, ch) }
         }
     }
-    let peak = hex_dsp.measure_chunk(rt.system_pcm.view_of()).peak
-    if rt.paused || peak >= CALL_SOUND_PEAK { rt.speakers.silent.heard(us / 1_000) }
-    rt.speakers.outline.heard(us / 1_000, if rt.paused { .None } else { .Some(peak) })
+    let peak = hex_dsp.measure_chunk(rt.capture.system_pcm.view_of()).peak
+    if rt.capture.paused || peak >= CALL_SOUND_PEAK { rt.speakers.silent.heard(us / 1_000) }
+    rt.speakers.outline.heard(us / 1_000, if rt.capture.paused { .None } else { .Some(peak) })
     if mic.len() > 0 {
-        let chunks = if meeting_track_silences(.Microphone, MeetingMute { paused: rt.paused, mic_muted: rt.mic_muted }) {
+        let chunks = if meeting_track_silences(.Microphone, MeetingMute { paused: rt.capture.paused, mic_muted: rt.capture.mic_muted }) {
             let silence: Vec<f32> = Vec.filled(mic.len(), 0.0f32)
-            rt.microphone.feed(rt.active_dir, .Microphone, us, silence.view_of(), mut rt.echo_env)
+            rt.microphone.feed(rt.active_dir, .Microphone, us, silence.view_of(), mut rt.capture.echo_env)
         } else {
-            rt.microphone.feed(rt.active_dir, .Microphone, us, mic, mut rt.echo_env)
+            rt.microphone.feed(rt.active_dir, .Microphone, us, mic, mut rt.capture.echo_env)
         }
         for ch in chunks { queue_live_chunk(mut rt, .Microphone, ch) }
     }

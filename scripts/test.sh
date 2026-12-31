@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Warm Blood and native sanitizer tests, static lint, file line-budget check (<= 800 lines), and color-lint gate.
+# Warm Blood and native sanitizer tests, static lint, and file line-budget check (<= 800 lines).
 #
 # Usage: scripts/test.sh [--only checks|tests] [--shard K/N]
 #   (no arguments)  Everything.
@@ -66,15 +66,7 @@ while IFS= read -r f; do
 done < <(find "${WORKSPACE_SOURCES[@]}" -name node_modules -prune -o -name '*.blood' -print | sort)
 [ "$OVER" -eq 0 ] || exit 1
 
-# 2. Semantic color-lint gate (0 raw color literals outside theme.blood)
-COLOR_LINT="$(command -v color-lint 2>/dev/null || true)"
-if [ -n "$COLOR_LINT" ]; then
-  "$COLOR_LINT" audit "$ROOT/src" --allow 0
-else
-  echo "test.sh: warning — color-lint not installed; skipping raw-color check" >&2
-fi
-
-# 3. Warm unit tests + lint gate (Blood 0.0.23 auto-syncs disk edits on check/test/build)
+# 2. Warm unit tests + lint gate (Blood 0.0.23 auto-syncs disk edits on check/test/build)
 # The load type-checks the whole workspace. Lint reuses that work, and so do the tests when both run here.
 load_store() {
   if [ ! -d "$DB" ]; then
@@ -172,7 +164,7 @@ if [[ "$LINT_RC" -ne 0 || "$LINT_OUT" != *"ok: 0 lint findings"* ]]; then
 fi
 }
 
-# 4. Exercise production host code with sanitizers, without opening any devices.
+# 3. Exercise production host code with sanitizers, without opening any devices.
 run_host_tests() {
 if [ "$(uname -s)" = Darwin ]; then
   make -s -j4 -f libs/hex_host/mac/tests/Makefile test

@@ -18,63 +18,84 @@ priv const MEDIA_SILENT_HOLD_FALLBACK_NS: u64 = 1_200_000_000u64
 /// Safety window covering an in-flight 120 ms downward volume ramp so quick releases always restore & cancel it.
 priv const MEDIA_RAMP_SETTLE_NS: u64 = 220_000_000u64
 
+@derive(Copy)
+priv enum EngageState {
+    Idle
+    ArmedTap
+    ArmedHold { started_ns: u64, baseline_rms: f32, speech_samples: u64 }
+    Triggered
+}
+
 /// Voice-gated trigger for Hold-mode media suppression:
 /// - Tap mode: engages immediately (0 ms).
 /// - Hold mode: stays dormant during silent shortcut chords & hesitations; fires as soon as real speech
 ///   rises above 1.8x pre-keydown ambient RMS (after a 60 ms chord guard), or after 1.2 s of silent hold.
 @derive(Copy)
 pub struct MediaEngageGate {
-    priv pending: bool = false
-    priv triggered: bool = false
-    priv is_tap_mode: bool = false
-    priv started_ns: u64 = 0
-    priv baseline_rms: f32 = 0.0f32
-    priv speech_samples: u64 = 0
+    priv state: EngageState = EngageState.Idle
 }
 
 @budget(max_heap_allocs: 0)
 pub fn MediaEngageGate.arm(mut g: MediaEngageGate, is_tap_mode: bool, started_ns: u64, baseline_rms: f32) {
-    g.pending = true
-    g.triggered = is_tap_mode
-    g.is_tap_mode = is_tap_mode
-    g.started_ns = started_ns
-    g.baseline_rms = baseline_rms
-    g.speech_samples = 0
+    g.state = if is_tap_mode {
+        EngageState.ArmedTap
+    } else {
+        EngageState.ArmedHold { started_ns, baseline_rms, speech_samples: 0 }
+    }
 }
 
 @budget(max_heap_allocs: 0)
 pub fn MediaEngageGate.disarm(mut g: MediaEngageGate) {
-    g.pending = false
-    g.triggered = false
-    g.speech_samples = 0
+    g.state = EngageState.Idle
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaEngageGate.next_deadline_ns(g: MediaEngageGate) -> Option<u64> {
+    match g.state {
+        EngageState.ArmedHold { started_ns, .. } => .Some(started_ns + MEDIA_SILENT_HOLD_FALLBACK_NS)
+        _ => .None
+    }
 }
 
 @budget(max_heap_allocs: 0)
 pub fn MediaEngageGate.on_audio(mut g: MediaEngageGate, rms: f32, speech: bool, sample_count: u64, now_ns: u64) -> bool {
-    if !g.pending || g.triggered { return g.triggered }
-    if now_ns < g.started_ns + MEDIA_VOICE_CHORD_GUARD_NS { return false }
-    if speech && rms > g.baseline_rms * 1.8f32 {
-        g.speech_samples += sample_count
-        if g.speech_samples >= MEDIA_VOICE_ONSET_SAMPLES {
-            g.triggered = true
-            return true
+    match g.state {
+        EngageState.Idle => false
+        EngageState.ArmedTap | EngageState.Triggered => true
+        EngageState.ArmedHold { started_ns, baseline_rms, speech_samples } => {
+            if now_ns < started_ns + MEDIA_VOICE_CHORD_GUARD_NS { return false }
+            if speech && rms > baseline_rms * 1.8f32 {
+                let next = speech_samples + sample_count
+                if next >= MEDIA_VOICE_ONSET_SAMPLES {
+                    g.state = .Triggered
+                    return true
+                }
+                g.state = .ArmedHold { started_ns, baseline_rms, speech_samples: next }
+            } else {
+                g.state = .ArmedHold { started_ns, baseline_rms, speech_samples: 0 }
+            }
+            false
         }
-    } else {
-        g.speech_samples = 0
     }
-    false
 }
 
 @budget(max_heap_allocs: 0)
 pub fn MediaEngageGate.take_trigger(mut g: MediaEngageGate, now_ns: u64) -> bool {
-    if !g.pending { return false }
-    if g.triggered || g.is_tap_mode || now_ns >= g.started_ns + MEDIA_SILENT_HOLD_FALLBACK_NS {
-        g.pending = false
-        g.triggered = false
-        g.speech_samples = 0
-        return true
+    match g.state {
+        EngageState.Idle => false
+        EngageState.ArmedTap | EngageState.Triggered => {
+            g.state = .Idle
+            true
+        }
+        EngageState.ArmedHold { started_ns, .. } => {
+            if now_ns >= started_ns + MEDIA_SILENT_HOLD_FALLBACK_NS {
+                g.state = .Idle
+                true
+            } else {
+                false
+            }
+        }
     }
-    false
 }
 
 @derive(Copy, Eq, Show)
@@ -96,7 +117,6 @@ pub fn MediaPolicy.slug(p: MediaPolicy) -> str {
     }
 }
 
-
 pub fn MediaPolicy.from_slug(s: str) -> Option<MediaPolicy> {
     let t = std.text.lower(s.trim())
     if t == "nothing" || t == "none" || t == "off" { .Some(.DoNothing) }
@@ -117,17 +137,20 @@ priv enum MediaAction {
     StopMuffle
 }
 
+/// Exactly one active media suppression hold at a time (eliminating `-1.0f32` sentinels and flag subsets).
+@derive(Copy)
+priv enum MediaHold {
+    None
+    Volume { saved: f32, applied: f32, ramp_done_ns: u64 }
+    Muted { saved: bool }
+    Muffled
+    Paused
+}
+
 /// Pure state machine tracking what `MediaGuard` changed on dictation start so stop reverses only that.
 @derive(Copy)
 pub struct MediaGuard {
-    priv active_policy: MediaPolicy = MediaPolicy.DoNothing
-    priv saved_volume: f32 = -1.0f32
-    priv applied_volume: f32 = -1.0f32
-    priv saved_muted: bool = false
-    priv did_mute: bool = false
-    priv did_pause: bool = false
-    priv did_muffle: bool = false
-    priv ramp_done_ns: u64 = 0
+    priv hold: MediaHold = MediaHold.None
 }
 
 @budget(max_heap_allocs: 0)
@@ -137,20 +160,35 @@ pub fn MediaGuard.new() -> MediaGuard {
 
 @budget(max_heap_allocs: 0)
 pub fn MediaGuard.is_engaged(mg: MediaGuard) -> bool {
-    mg.applied_volume >= 0.0f32 || mg.did_mute || mg.did_pause || mg.did_muffle
+    !(mg.hold is .None)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn MediaGuard.is_volume_hold(mg: MediaGuard) -> bool {
+    mg.hold is .Volume
+}
+
+@budget(max_heap_allocs: 0)
+priv fn MediaGuard.is_muted_hold(mg: MediaGuard) -> bool {
+    mg.hold is .Muted
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaGuard.is_paused_hold(mg: MediaGuard) -> bool {
+    mg.hold is .Paused
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MediaGuard.set_ramp_done_ns(mut mg: MediaGuard, ramp_done_ns: u64) {
+    if mg.hold is MediaHold.Volume { saved, applied, .. } {
+        mg.hold = .Volume { saved, applied, ramp_done_ns }
+    }
 }
 
 /// Clears tracked engagement when a start-time host action fails so stop never restores phantom state.
 @budget(max_heap_allocs: 0)
 priv fn MediaGuard.rollback(mut mg: MediaGuard) {
-    mg.active_policy = MediaPolicy.DoNothing
-    mg.saved_volume = -1.0f32
-    mg.applied_volume = -1.0f32
-    mg.saved_muted = false
-    mg.did_mute = false
-    mg.did_pause = false
-    mg.did_muffle = false
-    mg.ramp_done_ns = 0
+    mg.hold = MediaHold.None
 }
 
 /// Computes the action to apply when dictation starts and records restoration state.
@@ -164,22 +202,13 @@ pub fn MediaGuard.begin(
 ) -> MediaAction {
     // Idempotent if already engaged (e.g. re-entered before stop).
     if mg.is_engaged() { return .None }
-    mg.active_policy = policy
-    mg.saved_volume = -1.0f32
-    mg.applied_volume = -1.0f32
-    mg.saved_muted = false
-    mg.did_mute = false
-    mg.did_pause = false
-    mg.did_muffle = false
-
     match policy {
         MediaPolicy.DoNothing => .None
         MediaPolicy.DuckOutput => match cur_volume {
             .Some(v) => {
                 if !is_running_somewhere || v <= 0.03f32 { return .None }
                 let target = v * MEDIA_DUCK_RATIO
-                mg.saved_volume = v
-                mg.applied_volume = target
+                mg.hold = .Volume { saved: v, applied: target, ramp_done_ns: 0 }
                 .SetVolume(target)
             }
             .None => .None
@@ -187,16 +216,14 @@ pub fn MediaGuard.begin(
         MediaPolicy.MuteOutput => match cur_muted {
             .Some(already_muted) => {
                 if already_muted { return .None }
-                mg.saved_muted = false
-                mg.did_mute = true
+                mg.hold = .Muted { saved: false }
                 .SetMuted(true)
             }
             // Devices without a hardware mute switch (some USB/BT/display outputs) mute via VirtualMainVolume = 0.
             .None => match cur_volume {
                 .Some(v) => {
                     if v <= 0.005f32 { return .None }
-                    mg.saved_volume = v
-                    mg.applied_volume = 0.0f32
+                    mg.hold = .Volume { saved: v, applied: 0.0f32, ramp_done_ns: 0 }
                     .SetVolume(0.0f32)
                 }
                 .None => .None
@@ -204,12 +231,12 @@ pub fn MediaGuard.begin(
         }
         MediaPolicy.MuffleOutput => {
             if !is_running_somewhere { return .None }
-            mg.did_muffle = true
+            mg.hold = .Muffled
             .StartMuffle
         }
         MediaPolicy.PauseMedia => {
             if !is_running_somewhere { return .None }
-            mg.did_pause = true
+            mg.hold = .Paused
             .SendPlayPause
         }
     }
@@ -225,42 +252,32 @@ pub fn MediaGuard.end_at(
     cur_muted: Option<bool>,
     now_ns: u64,
 ) -> MediaAction {
-    if !mg.is_engaged() { return .None }
-    let act: MediaAction = if mg.applied_volume >= 0.0f32 {
-        if mg.ramp_done_ns > 0 && now_ns < mg.ramp_done_ns {
-            .SetVolume(mg.saved_volume)
-        } else {
-            match cur_volume {
-                .Some(now_v) => {
-                    let d = now_v - mg.applied_volume
-                    let ad = if d < 0.0f32 { 0.0f32 - d } else { d }
-                    if ad <= MEDIA_VOL_EPS { .SetVolume(mg.saved_volume) } else { .None }
+    let prev = mg.hold
+    mg.hold = MediaHold.None
+    match prev {
+        MediaHold.None => .None
+        MediaHold.Volume { saved, applied, ramp_done_ns } => {
+            if ramp_done_ns > 0 && now_ns < ramp_done_ns {
+                .SetVolume(saved)
+            } else {
+                match cur_volume {
+                    .Some(now_v) => {
+                        let d = now_v - applied
+                        let ad = if d < 0.0f32 { 0.0f32 - d } else { d }
+                        if ad <= MEDIA_VOL_EPS { .SetVolume(saved) } else { .None }
+                    }
+                    // A failed read isn't evidence of a manual adjustment.
+                    .None => .SetVolume(saved)
                 }
-                // A failed read isn't evidence of a manual adjustment.
-                .None => .SetVolume(mg.saved_volume)
             }
         }
-    } else if mg.did_mute {
-        match cur_muted {
-            .Some(still_muted) => if still_muted { .SetMuted(mg.saved_muted) } else { .None }
-            .None => .SetMuted(mg.saved_muted)
+        MediaHold.Muted { saved } => match cur_muted {
+            .Some(still_muted) => if still_muted { .SetMuted(saved) } else { .None }
+            .None => .SetMuted(saved)
         }
-    } else if mg.did_muffle {
-        .StopMuffle
-    } else if mg.did_pause {
-        .SendPlayPause
-    } else {
-        .None
+        MediaHold.Muffled => .StopMuffle
+        MediaHold.Paused => .SendPlayPause
     }
-    mg.active_policy = MediaPolicy.DoNothing
-    mg.saved_volume = -1.0f32
-    mg.applied_volume = -1.0f32
-    mg.saved_muted = false
-    mg.did_mute = false
-    mg.did_pause = false
-    mg.did_muffle = false
-    mg.ramp_done_ns = 0
-    act
 }
 
 /// Applies a `MediaAction` through the thin host shim unless `silent_gate` is true.
@@ -285,7 +302,7 @@ priv fn media_guard_on_start(mut mg: MediaGuard, policy: MediaPolicy, silent_gat
     let muted: Option<bool> = if policy is .MuteOutput { host_output_get_muted() } else { .None }
     let running = (policy is .DuckOutput || policy is .MuffleOutput || policy is .PauseMedia) && host_output_is_running_somewhere()
     let act = mg.begin(policy, vol, muted, running)
-    if act is .SetVolume(_) { mg.ramp_done_ns = now_ns + MEDIA_RAMP_SETTLE_NS }
+    if act is .SetVolume(_) { mg.set_ramp_done_ns(now_ns + MEDIA_RAMP_SETTLE_NS) }
     let ok = media_guard_apply_host(act, 120u64, false, true)
     if !ok {
         match act {
@@ -293,7 +310,7 @@ priv fn media_guard_on_start(mut mg: MediaGuard, policy: MediaPolicy, silent_gat
             MediaAction.StartMuffle => {
                 mg.rollback()
                 let fb = mg.begin(.DuckOutput, host_output_get_volume(), muted, running)
-                if fb is .SetVolume(_) { mg.ramp_done_ns = now_ns + MEDIA_RAMP_SETTLE_NS }
+                if fb is .SetVolume(_) { mg.set_ramp_done_ns(now_ns + MEDIA_RAMP_SETTLE_NS) }
                 match fb {
                     MediaAction.None => ()
                     _ => { if !media_guard_apply_host(fb, 120u64, false, true) { mg.rollback() } }
@@ -306,9 +323,9 @@ priv fn media_guard_on_start(mut mg: MediaGuard, policy: MediaPolicy, silent_gat
 
 priv fn media_guard_on_stop(mut mg: MediaGuard, silent_gate: bool, now_ns: u64) needs { hex_host.AudioHost } {
     if !mg.is_engaged() { return }
-    let vol: Option<f32> = if mg.applied_volume >= 0.0f32 { host_output_get_volume() } else { .None }
-    let muted: Option<bool> = if mg.did_mute { host_output_get_muted() } else { .None }
+    let vol: Option<f32> = if mg.is_volume_hold() { host_output_get_volume() } else { .None }
+    let muted: Option<bool> = if mg.is_muted_hold() { host_output_get_muted() } else { .None }
     let act = mg.end_at(vol, muted, now_ns)
-    // Each host's media_resume resumes only what Hex paused (toggle hosts guard on active output).
+    // Each host's media_resume resumes only what Orphic paused (toggle hosts guard on active output).
     let _ = media_guard_apply_host(act, 180u64, silent_gate, false)
 }

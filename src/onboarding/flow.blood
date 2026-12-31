@@ -18,20 +18,21 @@ priv const STALE_BESIDE_NS: u64 = 6_000_000_000
 /// Opens the guide at `step`, passing over what is already done. A run `again` keeps the model in
 /// use; a first one offers the models it found if the recommended one isn't among them.
 pub fn OnboardingState.begin(mut s: OnboardingState, step: OnboardingStep, env: OnboardingEnv, models: [InstalledModel], active_path: str, again: bool) {
+    let next_id = s.guide_id + 1
     let stage = OnbStage { art: s.stage.art, still: s.stage.still, seed: s.stage.seed, best: s.stage.best }
-    s = OnboardingState { active: true, no_model: env.no_model, stage, home_w: s.home_w, home_h: s.home_h }
+    s = OnboardingState { active: true, guide_id: next_id, no_model: env.no_model, stage, home_w: s.home_w, home_h: s.home_h }
     s.sync_default_model(models, active_path)
-    s.had_model = env.no_model || onboarding_chosen_installed_path(s, models) is .Some
+    s.model_pick.had_model = env.no_model || onboarding_chosen_installed_path(s, models) is .Some
     if step is .Welcome && !again && !env.no_model && models.len() > 0 && !recommended_here(models) {
         s.offer_models()
     } else {
-        s.picked = true
+        s.model_pick.picked = true
     }
-    let now = OnboardingEnv { model_installed: s.had_model, ..env }
+    let now = OnboardingEnv { model_installed: s.model_pick.had_model, ..env }
     // Resuming past the page means it was answered.
     s.wrote = !(step is .Welcome || step is .Demo || step is .Writing)
     s.step = match step {
-        .Welcome => if s.had_model { OnboardingStep.Demo } else { OnboardingStep.Welcome }
+        .Welcome => if s.model_pick.had_model { OnboardingStep.Demo } else { OnboardingStep.Welcome }
         .Demo | .Ready => step
         _ => s.needs(now)
     }
@@ -41,8 +42,8 @@ pub fn OnboardingState.begin(mut s: OnboardingState, step: OnboardingStep, env: 
 
 /// Puts the list of models up, the recommended one selected.
 priv fn OnboardingState.offer_models(mut s: OnboardingState) {
-    s.choosing = true
-    s.had_model = false
+    s.model_pick.choosing = true
+    s.model_pick.had_model = false
     s.selected_slot = MODEL_SLOT_PARAKEET
     s.selected_path = ""
 }
@@ -59,7 +60,7 @@ priv fn recommended_here(models: [InstalledModel]) -> bool {
 @budget(max_heap_allocs: 0)
 pub fn OnboardingState.page(s: OnboardingState) -> OnbPage {
     match s.step {
-        .Welcome => if s.choosing { .Models } else { .Setup }
+        .Welcome => if s.model_pick.choosing { .Models } else { .Setup }
         .Demo => .Demo
         .Writing => .Writing
         .Microphone => .Microphone
@@ -79,7 +80,7 @@ pub fn OnboardingState.captures_practice(s: OnboardingState) -> bool {
 /// Whether Accessibility (or Linux shortcuts and paste) is granted, or skipped on Linux.
 @budget(max_heap_allocs: 0)
 pub fn OnboardingState.ax_satisfied(s: OnboardingState, env: OnboardingEnv) -> bool {
-    if std.os.linux() { s.ax_skipped || (env.perms.ax_ok && env.perms.input_ok) } else { env.perms.ax_ok }
+    if std.os.linux() { s.ax.skipped || (env.perms.ax_ok && env.perms.input_ok) } else { env.perms.ax_ok }
 }
 
 /// Whether every required permission is granted, or skipped on Linux.
@@ -101,8 +102,8 @@ priv fn OnboardingState.needs(s: OnboardingState, env: OnboardingEnv) -> Onboard
 /// Whether the chosen model should be fetched now.
 @budget(max_heap_allocs: 0)
 pub fn OnboardingState.fetches(s: OnboardingState, env: OnboardingEnv) -> bool {
-    s.active && s.picked && !s.no_model && s.selected_path.len() == 0 && !env.model_installed
-        && !env.download.is_active() && env.download.failed_slot != s.selected_slot + 1
+    s.active && s.model_pick.picked && !s.no_model && s.selected_path.len() == 0 && !env.model_installed
+        && !env.download.is_active() && env.download.failed_slot != .Some(s.selected_slot)
 }
 
 /// Whether the small cleanup model should be fetched now. It comes right after the speech model and goes
@@ -110,7 +111,7 @@ pub fn OnboardingState.fetches(s: OnboardingState, env: OnboardingEnv) -> bool {
 /// Settings offers it too.
 @budget(max_heap_allocs: 0)
 pub fn OnboardingState.fetches_cleanup(s: OnboardingState, env: OnboardingEnv) -> bool {
-    s.active && s.picked && !s.no_model && !s.cleanup_asked && env.cleans && env.model_installed
+    s.active && s.model_pick.picked && !s.no_model && !s.cleanup_asked && env.cleans && env.model_installed
         && (!env.download.is_active() || slot_is_polish(env.download.slot))
 }
 
@@ -149,7 +150,7 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
         }
         .FixGrant => {
             s.ask_accessibility()
-            s.ax_reset = true
+            s.ax.reset = true
             .None
         }
         .RetryDownload => {
@@ -184,8 +185,8 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
             .ToggleLogin
         }
         .Back => {
-            if s.listed {
-                s.choosing = true
+            if s.model_pick.listed {
+                s.model_pick.choosing = true
                 s.enter(.Welcome)
             }
             .None
@@ -195,7 +196,7 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
                 let next = s.needs(env)
                 s.enter(if next is .TryIt { .Ready } else { next })
             } else if std.os.linux() && s.step is .Accessibility {
-                s.ax_skipped = true
+                s.ax.skipped = true
                 s.enter(if s.practised && env.perms.mic_ok { .Ready } else { s.needs(env) })
             }
             .None
@@ -203,11 +204,11 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
         .Continue => {
             match s.step {
                 .Welcome => {
-                    if !s.choosing { return .None }
-                    s.choosing = false
-                    s.listed = true
-                    s.picked = true
-                    s.had_model = env.model_installed
+                    if !s.model_pick.choosing { return .None }
+                    s.model_pick.choosing = false
+                    s.model_pick.listed = true
+                    s.model_pick.picked = true
+                    s.model_pick.had_model = env.model_installed
                     s.enter(.Demo)
                 }
                 .Demo => s.enter(s.needs(env))
@@ -237,25 +238,25 @@ priv fn OnboardingState.press(mut s: OnboardingState, act: OnboardingAction, env
 pub fn OnboardingState.use_file(mut s: OnboardingState, path: str) {
     s.selected_path = path.clone()
     s.staged_path = ""
-    s.picked = true
+    s.model_pick.picked = true
 }
 
 /// Chooses the selected catalog model, or the file at `path`; a download of another one stops.
 priv fn OnboardingState.pick(mut s: OnboardingState, path: str, env: OnboardingEnv) -> OnboardingEffect {
     s.selected_path = path.clone()
     s.staged_path = ""
-    s.picked = true
-    s.pace.clear()
-    s.stalled = false
+    s.model_pick.picked = true
+    s.dl.samples.clear()
+    s.dl.stalled = false
     if env.download.is_speech_active() && (path.len() > 0 || env.download.slot != s.selected_slot) { .CancelDownload } else { .None }
 }
 
 priv fn OnboardingState.ask_accessibility(mut s: OnboardingState) {
-    s.ax_asked = true
-    s.ax_stale = false
-    s.ax_asked_ns = 0
-    s.ax_left = false
-    s.ax_back_ns = 0
+    s.ax.asked = true
+    s.ax.stale = false
+    s.ax.asked_ns = 0
+    s.ax.left = false
+    s.ax.back_ns = 0
 }
 
 /// Takes in what changed since the last look and moves on when a step is done. Returns whether
@@ -273,7 +274,7 @@ pub fn OnboardingState.poll(mut s: OnboardingState, env: OnboardingEnv, now_ns: 
     s.stage.note_model(here)
     if s.failed(env) { s.stage.sketch = .None } else { s.stage.direct(here) }
     match s.step {
-        .Welcome => { if !s.choosing && s.stage.now() >= SETUP_HOLD { s.enter(.Demo) } }
+        .Welcome => { if !s.model_pick.choosing && s.stage.now() >= SETUP_HOLD { s.enter(.Demo) } }
         .Demo => { if s.stage.page is .Demo && s.stage.played() { s.enter(s.needs(env)) } }
         .Writing => ()
         .Microphone => { if s.stage.floated_off(env.perms.mic_ok) { s.enter(s.needs(env)) } }
@@ -306,38 +307,38 @@ pub fn OnboardingState.step_stage(mut s: OnboardingState, dt: f32, download: Mod
 pub fn OnboardingState.failed(s: OnboardingState, env: OnboardingEnv) -> bool {
     if s.no_model { return false }
     if env.model_installed { return env.model_state is .Failed }
-    s.selected_path.len() == 0 && !env.download.is_active_slot(s.selected_slot) && env.download.failed_slot == s.selected_slot + 1
+    s.selected_path.len() == 0 && !env.download.is_active_slot(s.selected_slot) && env.download.failed_slot == .Some(s.selected_slot)
 }
 
 /// Keeps the download's pace over the last few seconds and notices when it stands still.
 priv fn OnboardingState.follow_download(mut s: OnboardingState, download: ModelDownloadSnap, now_ns: u64) -> bool {
     if !download.is_active_slot(s.selected_slot) {
-        let was = s.stalled
-        s.stalled = false
-        s.pace.clear()
+        let was = s.dl.stalled
+        s.dl.stalled = false
+        s.dl.samples.clear()
         return was
     }
-    let n = s.pace.len()
-    if n == 0 || s.pace[n - 1].1 != download.bytes_done { s.pace.push((now_ns, download.bytes_done)) }
-    if s.pace.len() > 2 && now_ns - s.pace[0].0 > PACE_WINDOW_NS { let _ = s.pace.remove(0) ?? s.pace[0] }
-    let stalled = now_ns - s.pace[s.pace.len() - 1].0 >= STALLED_NS
-    let changed = stalled != s.stalled
-    s.stalled = stalled
+    let n = s.dl.samples.len()
+    if n == 0 || s.dl.samples[n - 1].1 != download.bytes_done { s.dl.samples.push((now_ns, download.bytes_done)) }
+    if s.dl.samples.len() > 2 && now_ns - s.dl.samples[0].0 > PACE_WINDOW_NS { let _ = s.dl.samples.remove(0) ?? s.dl.samples[0] }
+    let stalled = now_ns - s.dl.samples[s.dl.samples.len() - 1].0 >= STALLED_NS
+    let changed = stalled != s.dl.stalled
+    s.dl.stalled = stalled
     changed
 }
 
 /// Suspects an older entry once Accessibility was asked for and still isn't on.
 priv fn OnboardingState.follow_accessibility(mut s: OnboardingState, env: OnboardingEnv, now_ns: u64) -> bool {
-    if !s.ax_asked || env.perms.ax_ok || s.ax_stale { return false }
-    if s.ax_asked_ns == 0 { s.ax_asked_ns = now_ns }
+    if !s.ax.asked || env.perms.ax_ok || s.ax.stale { return false }
+    if s.ax.asked_ns == 0 { s.ax.asked_ns = now_ns }
     if !env.front {
-        s.ax_left = true
-        s.ax_back_ns = 0
+        s.ax.left = true
+        s.ax.back_ns = 0
         return false
     }
-    if s.ax_left && s.ax_back_ns == 0 { s.ax_back_ns = now_ns }
-    s.ax_stale = if s.ax_left { now_ns - s.ax_back_ns >= STALE_BACK_NS } else { now_ns - s.ax_asked_ns >= STALE_BESIDE_NS }
-    s.ax_stale
+    if s.ax.left && s.ax.back_ns == 0 { s.ax.back_ns = now_ns }
+    s.ax.stale = if s.ax.left { now_ns - s.ax.back_ns >= STALE_BACK_NS } else { now_ns - s.ax.asked_ns >= STALE_BESIDE_NS }
+    s.ax.stale
 }
 
 /// Feeds a dictation lifecycle observation into the practice. Returns `true` when state changed;

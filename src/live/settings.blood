@@ -4,87 +4,112 @@ namespace hex
 priv const DEFAULT_TYPING_WPM: u32 = 45
 priv const MAX_TYPING_WPM: u64 = 10_000
 
-/// Tells `ls.matcher` whether Escape cancels.
+/// Tells `ls.shortcuts.matcher` whether Escape cancels.
 @budget(max_heap_allocs: 0)
 priv fn sync_matcher_flags(mut ls: LiveSettings) {
-    ls.matcher.escape_cancels = live_escape_cancels(ls)
+    ls.shortcuts.matcher.escape_cancels = live_escape_cancels(ls)
 }
 
-/// Mutable live settings the companion window edits (persisted in SQLite).
+/// Resolved filesystem paths for models, SQLite history, sounds, and archived recordings.
+pub struct RuntimePaths {
+    priv home_dir: str = ""
+    priv hex_data_dir: str = ""
+    priv hex_models_dir: str = ""
+    priv temp_dir: str = ""
+    priv orphic_home: str = ""
+    priv db_path: str = ""
+    priv sounds_dir: str = ""
+    priv recordings_dir: str = ""
+}
+
+/// Launch-at-login OS reconciliation state.
+@derive(Copy, Eq, Show)
+pub struct LoginItemStatus {
+    priv available: bool = false
+    priv enabled: bool = false
+    priv sync_pending: bool = false
+    priv init_done: bool = false
+    priv checked_ns: u64 = 0
+}
+
+/// Runtime OS capabilities, permission snapshots, input meter, and transient host flags
+/// (never persisted in SQLite).
+pub struct HostRuntimeStatus {
+    priv app_name: str = "Orphic"
+    priv live_words_available: bool = true
+    priv hud_hovering_pill: bool = false
+    priv cleanup_available: bool = false
+    priv dock_icon_available: bool = false
+    priv dock_icon_applied: Option<bool> = .None
+    priv perms: PermissionsSnap = PermissionsSnap {}
+    priv perms_checked_ns: u64 = 0
+    priv next_hotkey_retry_ns: u64 = 0
+    /// Smoothed input peak for the Microphone row meter, and the bar count last drawn.
+    priv mic_level: f32 = 0.0
+    priv mic_bars_drawn: u64 = 0
+    priv last_model_state: AsrReadyState = AsrReadyState.Loading
+    priv right_alt_types: bool = false
+    priv silent_gate: bool = false
+    priv secure_input_active: bool = false
+    priv asr_max_audio_ms: u64 = 0
+    /// Shows upstream's "Import from Hex" buttons. Orphic never sets it: the import is a command,
+    /// `orphic --import-hex`.
+    priv hex_import_available: bool = false
+    priv last_activity_ns: u64 = 0
+    priv hud_hidden_since_ns: u64 = 0
+}
+
+/// Active global shortcut bindings, chord matcher, recorder, pause machine, and Wayland portal bridge.
+pub struct ShortcutRuntime {
+    priv matcher: HotkeyMatcher
+    priv pending_click: Option<PendingClick> = .None
+    priv recorder: HotkeyRecorder
+    priv recording_slot: ShortcutSlot = ShortcutSlot.Primary
+    priv mod_mask: u32 = 0
+    priv shortcut_key_down: bool = false
+    priv paste_last_binding: Option<HotkeyBinding> = .Some(HotkeyBinding.paste_last_default())
+    priv cancel_binding: Option<HotkeyBinding> = .None
+    priv cancel_uses_escape: bool = true
+    priv pause: ShortcutPauseMachine = ShortcutPauseMachine.new()
+    priv held_keys: HeldKeyTracker = HeldKeyTracker.new()
+    priv aux: AuxTriggerState = AuxTriggerState {}
+    priv hk_wake: HotkeyWakeFilter = HotkeyWakeFilter {}
+    priv hk_swallow: HotkeySwallowChords = HotkeySwallowChords {}
+    priv desktop: LiveDesktop = LiveDesktop {}
+}
+
+/// Mutable live settings the companion window edits (persisted in SQLite) alongside cohesive
+/// `paths`, `login`, `host`, and `shortcuts` sub-structs.
 priv struct LiveSettings {
     binding: HotkeyBinding
-    matcher: HotkeyMatcher
-    pending_click: Option<PendingClick> = .None
-    recorder: HotkeyRecorder
-    recording_slot: ShortcutSlot = ShortcutSlot.Primary
-    mod_mask: u32 = 0
-    shortcut_key_down: bool = false
+    shortcuts: ShortcutRuntime
+    paths: RuntimePaths = RuntimePaths {}
+    login: LoginItemStatus = LoginItemStatus {}
+    host: HostRuntimeStatus = HostRuntimeStatus {}
     user_streaming: bool
     live_preview: bool = false
     hud_visible: bool = true
-    live_words_available: bool = true
-    hud_hovering_pill: bool = false
     model_path: str
     model_label: str
-    home_dir: str
-    hex_data_dir: str = ""
-    hex_models_dir: str = ""
-    temp_dir: str = ""
-    orphic_home: str = ""
-    db_path: str = ""
-    app_name: str = "Orphic"
     retention: HistoryRetention = HistoryRetention.Forever
-    cleanup_available: bool = false
     download: ModelDownloadSnap = ModelDownloadSnap {}
     polish: PolishSnap = PolishSnap {}
     updater: UpdaterSnap = UpdaterSnap {}
     cleanup_enabled: bool = true
-    login_available: bool = false
-    login_enabled: bool = false
-    login_sync_pending: bool = false
-    login_init_done: bool = false
-    login_checked_ns: u64 = 0
-    dock_icon_available: bool = false
     show_dock_icon: bool = true
     show_menu_bar_icon: bool = true
-    dock_icon_applied: Option<bool> = .None
-    perms: PermissionsSnap = PermissionsSnap {}
-    perms_checked_ns: u64 = 0
-    next_hotkey_retry_ns: u64 = 0
-    desktop: LiveDesktop = LiveDesktop {}
-    /// Smoothed input peak for the Microphone row meter, and the bar count last drawn.
-    mic_level: f32 = 0.0
-    mic_bars_drawn: u64 = 0
-    last_model_state: AsrReadyState = AsrReadyState.Loading
-    paste_last_binding: Option<HotkeyBinding> = .Some(HotkeyBinding.paste_last_default())
-    cancel_binding: Option<HotkeyBinding> = .None
-    cancel_uses_escape: bool = true
-    right_alt_types: bool = false
     sfx: SfxSet = SfxSet { preset: SfxPreset.Off }
     sfx_volume: f32 = 0.65f32
-    sounds_dir: str = ""
     media_policy: MediaPolicy = MediaPolicy.DoNothing
-    silent_gate: bool = false
-    secure_input_active: bool = false
     model_lang: str = "auto"
     compute_device: ComputeDevice = ComputeDevice.Auto
-    asr_max_audio_ms: u64 = 0
-    pause: ShortcutPauseMachine = ShortcutPauseMachine.new()
-    held_keys: HeldKeyTracker = HeldKeyTracker.new()
     caps_lock_dictation: bool = false
     middle_mouse_dictation: bool = false
-    aux: AuxTriggerState = AuxTriggerState {}
-    hk_wake: HotkeyWakeFilter = HotkeyWakeFilter {}
-    hk_swallow: HotkeySwallowChords = HotkeySwallowChords {}
     ax_continuation_enabled: bool = true
-    recordings_dir: str = ""
     save_audio_enabled: bool = false
     avoid_bt_hfp: bool = true
     /// Off, the microphone opens when dictation starts and its light stays off in between.
     keep_mic_open: bool = false
-    /// Shows upstream's "Import from Hex" buttons. Orphic never sets it: the import is a command,
-    /// `orphic --import-hex`.
-    hex_import_available: bool = false
     screen_vocab_enabled: bool = true
     ask_words_enabled: bool = true
     /// Whether "café" is typed with its accent. The user's own words always keep theirs.
@@ -92,8 +117,6 @@ priv struct LiveSettings {
     app_modes_enabled: bool = true
     typing_wpm: u32 = DEFAULT_TYPING_WPM
     paste_mode: PasteMode = PasteMode.Paste
-    last_activity_ns: u64 = 0
-    hud_hidden_since_ns: u64 = 0
 }
 
 priv fn load_bool_setting(mut db: bsqlite.Database, key: str, default_val: bool) -> bool needs { std.sys.Fs } {
@@ -173,16 +196,16 @@ priv fn load_retention(mut db: bsqlite.Database, recordings_dir: str) -> History
 
 /// Returns the resolved shared Hex data directory (honoring env overrides captured at launch).
 priv fn live_hex_data_dir(ls: LiveSettings) -> str {
-    if ls.hex_data_dir.len() > 0 { ls.hex_data_dir.clone() } else { shared_hex_data_dir(ls.home_dir) }
+    if ls.paths.hex_data_dir.len() > 0 { ls.paths.hex_data_dir.clone() } else { shared_hex_data_dir(ls.paths.home_dir) }
 }
 
 /// Returns the resolved shared Hex models directory (honoring env overrides captured at launch).
 priv fn live_hex_models_dir(ls: LiveSettings) -> str {
-    if ls.hex_models_dir.len() > 0 { ls.hex_models_dir.clone() } else { shared_models_dir(ls.home_dir) }
+    if ls.paths.hex_models_dir.len() > 0 { ls.paths.hex_models_dir.clone() } else { shared_models_dir(ls.paths.home_dir) }
 }
 
 /// The folders the live app looks for models in: its own, then Hex's.
-priv fn live_model_dirs(ls: LiveSettings) -> Vec<str> { [own_models_dir(ls.orphic_home), live_hex_models_dir(ls)] }
+priv fn live_model_dirs(ls: LiveSettings) -> Vec<str> { [own_models_dir(ls.paths.orphic_home), live_hex_models_dir(ls)] }
 
 @derive(Copy)
 priv struct LiveStartupFlags {
@@ -260,67 +283,73 @@ priv fn load_live_startup_settings(
     let (cancel_binding, cancel_uses_escape) = parse_cancel_hotkey_setting(load_text_setting(mut db, "cancel_hotkey"))
     let ls = LiveSettings {
         binding,
-        matcher: HotkeyMatcher.new(binding),
-        recorder: HotkeyRecorder.new(),
-        user_streaming: load_bool_setting(mut db, "streaming", false),
-        live_preview: load_bool_setting(mut db, "live_preview", false),
-        hud_visible: load_bool_setting(mut db, "hud_visible", true),
+        shortcuts: ShortcutRuntime {
+            matcher: HotkeyMatcher.new(binding),
+            recorder: HotkeyRecorder.new(),
+            paste_last_binding: match load_text_setting(mut db, "paste_last_hotkey") { .Some(v) => parse_paste_last_setting(v), .None => .Some(HotkeyBinding.paste_last_default()) },
+            cancel_binding,
+            cancel_uses_escape,
+            desktop: LiveDesktop {
+                on: load_bool_setting(mut db, DESKTOP_SETTING, false)
+                cancel_on: match load_text_setting(mut db, DESKTOP_CANCEL_SETTING) { .Some(v) => .Some(v == "1"), .None => .None }
+            },
+        },
+        paths: RuntimePaths {
+            home_dir: home_dir.clone(),
+            hex_data_dir,
+            hex_models_dir,
+            temp_dir,
+            orphic_home,
+            db_path: db_path.clone(),
+            sounds_dir: sfx_resolve_sounds_dir(resources),
+            recordings_dir: recordings_dir.clone(),
+        },
+        host: HostRuntimeStatus {
+            cleanup_available,
+            right_alt_types,
+            silent_gate: env_or("ORPHIC_SILENT", "") == "1",
+        },
+        user_streaming: load_registered_bool(mut db, .Streaming),
+        live_preview: load_registered_bool(mut db, .LivePreview),
+        hud_visible: load_registered_bool(mut db, .HudVisible),
         model_path: model_path.clone(),
         model_label: path_basename(model_path),
-        home_dir: home_dir.clone(),
-        hex_data_dir,
-        hex_models_dir,
-        temp_dir,
-        orphic_home,
-        db_path: db_path.clone(),
         retention: load_retention(mut db, recordings_dir),
-        cleanup_available,
-        cleanup_enabled: load_bool_setting(mut db, "cleanup_enabled", true),
+        cleanup_enabled: load_registered_bool(mut db, .CleanupEnabled),
         polish: PolishSnap {
             asked: load_text_setting(mut db, "polish_model") is .Some
             chosen: polish_slot_from_id(load_text_setting(mut db, "polish_model") ?? "")
             wanted: polish_slot_from_id(load_text_setting(mut db, "polish_wanted") ?? "")
             for_summaries: polish_slot_from_id(load_text_setting(mut db, "summary_model_wanted") ?? "")
         },
-        paste_last_binding: match load_text_setting(mut db, "paste_last_hotkey") { .Some(v) => parse_paste_last_setting(v), .None => .Some(HotkeyBinding.paste_last_default()) },
-        cancel_binding,
-        cancel_uses_escape,
-        right_alt_types,
         sfx_volume: 0.65f32,
-        sounds_dir: sfx_resolve_sounds_dir(resources),
         media_policy: match load_text_setting(mut db, "while_dictating_media") {
             .Some(v) => MediaPolicy.from_slug(v) ?? MediaPolicy.DoNothing
             .None => MediaPolicy.DoNothing
         },
-        silent_gate: env_or("ORPHIC_SILENT", "") == "1",
         model_lang: load_text_setting(mut db, "model_lang") ?? "auto",
         compute_device: match load_text_setting(mut db, "compute_device") {
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto
             .None => ComputeDevice.Auto
         },
-        desktop: LiveDesktop {
-            on: load_bool_setting(mut db, DESKTOP_SETTING, false)
-            cancel_on: match load_text_setting(mut db, DESKTOP_CANCEL_SETTING) { .Some(v) => .Some(v == "1"), .None => .None }
-        },
-        caps_lock_dictation: load_bool_setting(mut db, "caps_lock_dictation", false),
-        middle_mouse_dictation: load_bool_setting(mut db, "middle_mouse_dictation", false),
-        ax_continuation_enabled: load_bool_setting(mut db, "ax_continuation_enabled", true),
-        recordings_dir: recordings_dir.clone(),
-        save_audio_enabled: load_bool_setting(mut db, "save_audio", false),
-        avoid_bt_hfp: load_bool_setting(mut db, "avoid_bt_hfp", true),
-        keep_mic_open: load_bool_setting(mut db, "keep_mic_open", false),
-        show_dock_icon: load_bool_setting(mut db, "show_dock_icon", true),
-        show_menu_bar_icon: load_bool_setting(mut db, "show_menu_bar_icon", true),
+        caps_lock_dictation: load_registered_bool(mut db, .CapsLockDictation),
+        middle_mouse_dictation: load_registered_bool(mut db, .MiddleMouseDictation),
+        ax_continuation_enabled: load_registered_bool(mut db, .AxContinuationEnabled),
+        save_audio_enabled: load_registered_bool(mut db, .SaveAudio),
+        avoid_bt_hfp: load_registered_bool(mut db, .AvoidBtHfp),
+        keep_mic_open: load_registered_bool(mut db, .KeepMicOpen),
+        show_dock_icon: load_registered_bool(mut db, .ShowDockIcon),
+        show_menu_bar_icon: load_registered_bool(mut db, .ShowMenuBarIcon),
         paste_mode: PasteMode.from_slug(load_text_setting(mut db, PASTE_MODE_KEY) ?? "") ?? PasteMode.Paste,
-        screen_vocab_enabled: load_bool_setting(mut db, "screen_vocab_enabled", true),
-        ask_words_enabled: load_bool_setting(mut db, "ask_words_enabled", true),
-        accented_letters: load_bool_setting(mut db, "accented_letters", false),
-        app_modes_enabled: load_bool_setting(mut db, "app_modes_enabled", true),
+        screen_vocab_enabled: load_registered_bool(mut db, .ScreenVocabEnabled),
+        ask_words_enabled: load_registered_bool(mut db, .AskWordsEnabled),
+        accented_letters: load_registered_bool(mut db, .AccentedLetters),
+        app_modes_enabled: load_registered_bool(mut db, .AppModesEnabled),
         typing_wpm: load_typing_wpm(mut db),
     }
     sync_matcher_flags(mut ls)
     let preset = SfxPreset.from_slug(load_text_setting(mut db, "sfx_preset") ?? "off") ?? SfxPreset.Off
-    ls.sfx = SfxSet.load(ls.sounds_dir, preset, ls.sfx_volume, ls.silent_gate)
+    ls.sfx = SfxSet.load(ls.paths.sounds_dir, preset, ls.sfx_volume, ls.host.silent_gate)
     let hs = LiveHudState {
         shader_pending,
         scope_style: load_scope_style(mut db, cli_scope),
@@ -360,60 +389,187 @@ priv fn bool_setting_val(val: bool) -> str {
     if val { "1" } else { "0" }
 }
 
-/// Persists a boolean setting as `"1"` or `"0"`, ignoring database errors.
-priv fn save_bool_setting(mut db: bsqlite.Database, key: str, val: bool) needs { std.sys.Fs } {
-    save_setting_quiet(mut db, key, bool_setting_val(val))
+/// Persists a boolean setting as `"1"` or `"0"`, returning any SQLite error instead of swallowing it.
+priv fn save_bool_setting(mut db: bsqlite.Database, key: str, val: bool) -> Result<(), str> needs { std.sys.Fs } {
+    let err = try {
+        history_set_setting(mut db, key, bool_setting_val(val))?
+        ""
+    } catch { e => bsqlite.error_text(e) }
+    if err.len() > 0 { return .Err(err) }
+    .Ok(())
 }
 
-/// Reads a core boolean `LiveSettings` flag by its persisted setting key.
-priv fn get_live_bool_setting(ls: LiveSettings, key: str) -> Option<bool> {
-    if key == "live_preview" { .Some(ls.live_preview) }
-    else if key == "hud_visible" { .Some(ls.hud_visible) }
-    else if key == "cleanup_enabled" { .Some(ls.cleanup_enabled) }
-    else if key == "caps_lock_dictation" { .Some(ls.caps_lock_dictation) }
-    else if key == "middle_mouse_dictation" { .Some(ls.middle_mouse_dictation) }
-    else if key == "ax_continuation_enabled" { .Some(ls.ax_continuation_enabled) }
-    else if key == "save_audio" { .Some(ls.save_audio_enabled) }
-    else if key == "avoid_bt_hfp" { .Some(ls.avoid_bt_hfp) }
-    else if key == "keep_mic_open" { .Some(ls.keep_mic_open) }
-    else if key == "show_dock_icon" { .Some(ls.show_dock_icon) }
-    else if key == "show_menu_bar_icon" { .Some(ls.show_menu_bar_icon) }
-    else if key == "screen_vocab_enabled" { .Some(ls.screen_vocab_enabled) }
-    else if key == "ask_words_enabled" { .Some(ls.ask_words_enabled) }
-    else if key == "accented_letters" { .Some(ls.accented_letters) }
-    else if key == "app_modes_enabled" { .Some(ls.app_modes_enabled) }
-    else { .None }
+/// Loads one persisted boolean setting using its single declarative key and default from `src/settings/registry.blood`.
+priv fn load_registered_bool(mut db: bsqlite.Database, id: BoolSettingKey) -> bool needs { std.sys.Fs } {
+    load_bool_setting(mut db, bool_setting_key_str(id), bool_setting_default(id))
 }
 
-/// Applies an in-memory core boolean `LiveSettings` flag (and resets paired transient state).
-/// Returns `true` when `key` matched a pure flag; `live_preview` and `avoid_bt_hfp` have host effects.
+/// Exhaustively reads every registered boolean setting from authoritative runtime state
+/// (`LiveSettings` + `MeetingSettings`), with zero catchall arms so new keys fail compilation until wired.
+priv fn get_registered_bool(ls: LiveSettings, ms: MeetingSettings, id: BoolSettingKey) -> bool {
+    match id {
+        .Streaming => ls.user_streaming
+        .LivePreview => ls.live_preview
+        .HudVisible => ls.hud_visible
+        .CleanupEnabled => ls.cleanup_enabled
+        .CapsLockDictation => ls.caps_lock_dictation
+        .MiddleMouseDictation => ls.middle_mouse_dictation
+        .AxContinuationEnabled => ls.ax_continuation_enabled
+        .SaveAudio => ls.save_audio_enabled
+        .AvoidBtHfp => ls.avoid_bt_hfp
+        .KeepMicOpen => ls.keep_mic_open
+        .ShowDockIcon => ls.show_dock_icon
+        .ShowMenuBarIcon => ls.show_menu_bar_icon
+        .ScreenVocabEnabled => ls.screen_vocab_enabled
+        .AskWordsEnabled => ls.ask_words_enabled
+        .AccentedLetters => ls.accented_letters
+        .AppModesEnabled => ls.app_modes_enabled
+        .MeetingsEnabled => ms.enabled
+        .MeetingsIndicator => ms.show_recording_indicator
+        .MeetingsMenuBarTimer => ms.menu_bar_timer
+        .MeetingsStopOnEnd => ms.stop_when_call_ends
+        .MeetingsSpeakerNames => ms.speaker_names
+        .MeetingsDescriptiveFilenames => ms.descriptive_filenames
+        .MeetingsWriteNotes => ms.write_notes
+    }
+}
+
+/// Reads any registered boolean setting by key string from authoritative runtime state.
+priv fn get_live_bool_setting(ls: LiveSettings, ms: MeetingSettings, key: str) -> Option<bool> {
+    let id = lookup_bool_setting_key(key)?
+    .Some(get_registered_bool(ls, ms, id))
+}
+
+/// Applies an in-memory pure boolean `LiveSettings` flag (exhaustive over `BoolSettingKey`).
+/// Returns `true` for pure flags and `false` for host-effect or meeting keys handled by
+/// `apply_registered_bool_setting`.
 priv fn apply_live_bool_setting(mut ls: LiveSettings, key: str, enabled: bool) -> bool {
-    if key == "cleanup_enabled" { ls.cleanup_enabled = enabled }
-    else if key == "caps_lock_dictation" { ls.caps_lock_dictation = enabled }
-    else if key == "middle_mouse_dictation" {
-        ls.middle_mouse_dictation = enabled
-        if !enabled { ls.aux.reset_transient() }
-    } else if key == "ax_continuation_enabled" { ls.ax_continuation_enabled = enabled }
-    else if key == "save_audio" { ls.save_audio_enabled = enabled }
-    else if key == "screen_vocab_enabled" { ls.screen_vocab_enabled = enabled }
-    else if key == "ask_words_enabled" { ls.ask_words_enabled = enabled }
-    else if key == "accented_letters" { ls.accented_letters = enabled }
-    else if key == "app_modes_enabled" { ls.app_modes_enabled = enabled }
-    else { return false }
+    let .Some(id) = lookup_bool_setting_key(key) else { return false }
+    match id {
+        .CleanupEnabled => { ls.cleanup_enabled = enabled }
+        .CapsLockDictation => { ls.caps_lock_dictation = enabled }
+        .MiddleMouseDictation => {
+            ls.middle_mouse_dictation = enabled
+            if !enabled { ls.shortcuts.aux.reset_transient() }
+        }
+        .AxContinuationEnabled => { ls.ax_continuation_enabled = enabled }
+        .SaveAudio => { ls.save_audio_enabled = enabled }
+        .ScreenVocabEnabled => { ls.screen_vocab_enabled = enabled }
+        .AskWordsEnabled => { ls.ask_words_enabled = enabled }
+        .AccentedLetters => { ls.accented_letters = enabled }
+        .AppModesEnabled => { ls.app_modes_enabled = enabled }
+        .Streaming
+        | .LivePreview
+        | .HudVisible
+        | .AvoidBtHfp
+        | .KeepMicOpen
+        | .ShowDockIcon
+        | .ShowMenuBarIcon
+        | .MeetingsEnabled
+        | .MeetingsIndicator
+        | .MeetingsMenuBarTimer
+        | .MeetingsStopOnEnd
+        | .MeetingsSpeakerNames
+        | .MeetingsDescriptiveFilenames
+        | .MeetingsWriteNotes => return false
+    }
     true
 }
 
-/// Applies a pure boolean setting, persists it quietly, and marks affected UI surfaces dirty.
-priv fn set_live_bool_setting(mut app: LiveRuntime, key: str, enabled: bool, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    if !apply_live_bool_setting(mut app.settings, key, enabled) { return }
-    save_bool_setting(mut db, key, enabled)
+/// Exhaustively applies EVERY registered `BoolSettingKey` (pure flags, host side effects, and
+/// authoritative meeting booleans) in one shared runtime transition.
+priv fn apply_registered_bool_setting(mut app: LiveRuntime, id: BoolSettingKey, enabled: bool)
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs }
+{
+    match id {
+        .Streaming => {
+            app.settings.user_streaming = enabled
+            sync_live_preview_mode(mut app)
+        }
+        .LivePreview => {
+            app.settings.live_preview = enabled
+            sync_live_preview_mode(mut app)
+        }
+        .HudVisible => {
+            app.settings.hud_visible = enabled
+            sync_live_preview_mode(mut app)
+        }
+        .CleanupEnabled => { app.settings.cleanup_enabled = enabled }
+        .CapsLockDictation => { app.settings.caps_lock_dictation = enabled }
+        .MiddleMouseDictation => {
+            app.settings.middle_mouse_dictation = enabled
+            if !enabled { app.settings.shortcuts.aux.reset_transient() }
+        }
+        .AxContinuationEnabled => { app.settings.ax_continuation_enabled = enabled }
+        .SaveAudio => { app.settings.save_audio_enabled = enabled }
+        .AvoidBtHfp => apply_live_avoid_bt_hfp(mut app, enabled)
+        .KeepMicOpen => apply_live_keep_mic_open(mut app, enabled)
+        .ShowDockIcon => apply_live_show_dock_icon(mut app, enabled)
+        .ShowMenuBarIcon => apply_live_show_menu_bar_icon(mut app, enabled)
+        .ScreenVocabEnabled => { app.settings.screen_vocab_enabled = enabled }
+        .AskWordsEnabled => {
+            app.settings.ask_words_enabled = enabled
+            if !enabled { revoke_word_learning(mut app) }
+        }
+        .AccentedLetters => {
+            app.settings.accented_letters = enabled
+            app.machine.set_accented_letters(enabled)
+        }
+        .AppModesEnabled => { app.settings.app_modes_enabled = enabled }
+        .MeetingsEnabled => {
+            app.meetings.settings.enabled = enabled
+            publish_meeting_settings(mut app)
+            app.history.meetings.needs_refresh = true
+        }
+        .MeetingsIndicator => {
+            app.meetings.settings.show_recording_indicator = enabled
+            publish_meeting_settings(mut app)
+        }
+        .MeetingsMenuBarTimer => {
+            app.meetings.settings.menu_bar_timer = enabled
+            publish_meeting_settings(mut app)
+        }
+        .MeetingsStopOnEnd => {
+            app.meetings.settings.stop_when_call_ends = enabled
+            if !enabled { app.meetings.call_ended.cancel_auto_stop() }
+            publish_meeting_settings(mut app)
+        }
+        .MeetingsSpeakerNames => {
+            app.meetings.settings.speaker_names = enabled
+            publish_meeting_settings(mut app)
+            app.history.meetings.needs_refresh = true
+        }
+        .MeetingsDescriptiveFilenames => {
+            app.meetings.settings.descriptive_filenames = enabled
+            publish_meeting_settings(mut app)
+        }
+        .MeetingsWriteNotes => {
+            app.meetings.settings.write_notes = enabled
+            publish_meeting_settings(mut app)
+        }
+    }
     app.history.dirty = true
+}
+
+/// Applies a registered boolean setting from UI, persists it, and logs/surfaces any persistence error.
+priv fn set_live_bool_setting(mut app: LiveRuntime, key: str, enabled: bool, mut db: bsqlite.Database)
+    needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio }
+{
+    let .Some(id) = lookup_bool_setting_key(key) else { return }
+    if save_bool_setting(mut db, key, enabled) is .Err(err) {
+        std.sys.Stdio.eprintln("warning: failed to persist setting ${key}: ${err}")
+        app.history.status_note = "Could not save setting"
+        app.history.dirty = true
+        return
+    }
+    apply_registered_bool_setting(mut app, id, enabled)
 }
 
 /// True while any feature actively needs the microphone input stream open.
 @budget(max_heap_allocs: 0)
 priv fn live_mic_active(app: LiveRuntime) -> bool {
-    let is_rec = app.machine.phase is .Recording || app.machine.phase is .ReleaseTail
+    let p = app.machine.phase()
+    let is_rec = p is .Recording || p is .ReleaseTail
     let mtg_rec = app.meetings.menu_state is .Recording
     is_rec || mtg_rec
 }
@@ -452,10 +608,10 @@ priv fn dock_icon_visible(show_dock_icon: bool, window_open: bool, status_item_a
 
 /// Applies `visible` to the host Dock icon policy only when it differs from the last applied value.
 priv fn set_live_dock_icon_visible(mut app: LiveRuntime, visible: bool) needs { ui.WindowHost } {
-    if !app.settings.dock_icon_available { return }
-    if app.settings.dock_icon_applied == .Some(visible) { return }
+    if !app.settings.host.dock_icon_available { return }
+    if app.settings.host.dock_icon_applied == .Some(visible) { return }
     if app.panel.set_dock_icon_visible(visible) {
-        app.settings.dock_icon_applied = .Some(visible)
+        app.settings.host.dock_icon_applied = .Some(visible)
     }
 }
 
@@ -476,10 +632,10 @@ priv fn apply_live_show_dock_icon(mut app: LiveRuntime, enabled: bool) needs { u
 
 /// Toggles Launch at Login, queueing the OS update and marking the companion dirty.
 priv fn toggle_live_login_item(mut app: LiveRuntime) needs { hex_host.PasteHost } {
-    let next = !app.settings.login_enabled
+    let next = !app.settings.login.enabled
     let _ = host_login_item_set(next)
-    app.settings.login_enabled = next
-    app.settings.login_sync_pending = true
+    app.settings.login.enabled = next
+    app.settings.login.sync_pending = true
     app.history.dirty = true
 }
 
@@ -498,7 +654,7 @@ priv fn apply_live_sfx_preset(
 ) needs { hex_host.AudioHost, std.sys.Fs } {
     let persist = options.persist
     let preview_cue = options.preview_cue
-    app.settings.sfx = SfxSet.load(app.settings.sounds_dir, preset, app.settings.sfx_volume, app.settings.silent_gate)
+    app.settings.sfx = SfxSet.load(app.settings.paths.sounds_dir, preset, app.settings.sfx_volume, app.settings.host.silent_gate)
     if persist { save_setting_quiet(mut db, "sfx_preset", preset.slug()) }
     if preview_cue && !(preset is .Off) { let _ = app.settings.sfx.play(.Start) }
     app.history.dirty = true
@@ -509,7 +665,7 @@ priv fn select_live_mic(mut app: LiveRuntime, uid: str, mut db: bsqlite.Database
     if app.machine.is_active() || live_mic_active(app) { return }
     save_setting_quiet(mut db, "mic_uid", uid)
     let _ = audio_select_device(mut app.audio, uid)
-    app.history.mic_uid = app.audio.device_uid.clone()
+    app.history.general.mic_uid = app.audio.device_uid.clone()
     app.menu.last_refresh_ns = 0
     app.history.dirty = true
 }

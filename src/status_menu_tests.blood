@@ -62,12 +62,10 @@ test "the menu's first rows say what's going on" {
 }
 
 test "a meeting's state decides what the menu offers for it" {
-    let rec = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None, stopping: false }
+    let rec = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None }
     assert menu_meeting(.Idle, false) == .Idle && menu_meeting(.Idle, true) == .Offer
     assert menu_meeting(rec, true) == .Recording
-    let stopping = MeetingMenuState.Recording { id: "m1", title: "Sync", started_at_ms: 10, app: .None, warning: .None, stopping: true }
-    assert menu_meeting(stopping, false) == .Busy
-    assert menu_meeting(.Starting { stopping: false }, true) == .Busy
+    assert menu_meeting(.Publishing { id: "m1", error: .None }, false) == .Busy
     assert menu_meeting(.Transcribing { id: .None }, true) == .Busy
 }
 

@@ -292,7 +292,7 @@ priv fn meeting_detail_turns_end_y(start_y: f32, doc_w: f32, turns: [MeetingTurn
         let ln = if lines.len() > 0 { lines.len() } else { 1 }
         y += MEETING_TURN_HDR_H + ln.to_f32() * MEETING_TURN_LH + MEETING_TURN_GAP
     }
-    let live = (m.in_progress || (m.manifest.status is .Recording)) && !meeting_is_stopping(st.meetings.menu_state, m.manifest.id)
+    let live = (m.in_progress || (m.manifest.status is .Recording)) && !meeting_is_finalizing(st.meetings.menu_state, m.manifest.id)
     if live { y += 24.0 }
     y
 }
@@ -387,7 +387,7 @@ priv fn meeting_detail_click(st: HistoryUiState, x: f32, y: f32) -> Option<Histo
 // --- Paint -------------------------------------------------------------------------------------
 
 priv fn meeting_pill_kind(st: HistoryUiState, m: LoadedMeeting) -> MeetingPillKind {
-    let stopping = meeting_is_stopping(st.meetings.menu_state, m.manifest.id)
+    let stopping = meeting_is_finalizing(st.meetings.menu_state, m.manifest.id)
     match m.manifest.status {
         MeetingStatus.Recording => if stopping { .Transcribing } else { .Recording }
         MeetingStatus.Starting => .Recording
@@ -491,7 +491,7 @@ priv fn draw_meeting_trash_confirm(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u
 }
 
 priv fn meeting_transcript_heading(st: HistoryUiState, m: LoadedMeeting) -> str {
-    let stopping = meeting_is_stopping(st.meetings.menu_state, m.manifest.id)
+    let stopping = meeting_is_finalizing(st.meetings.menu_state, m.manifest.id)
     match m.manifest.status {
         MeetingStatus.Starting => "Live transcript"
         MeetingStatus.Recording => if stopping { "Draft transcript" } else { "Live transcript" }
@@ -518,7 +518,7 @@ priv fn draw_meetings_document(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     let bptr = if st.pointer.pointer_inside && rect_contains(clip, st.pointer.hover_x, st.pointer.hover_y) { st.pointer } else { Pointer {} }
     if st.meetings.renaming {
         let fr = meeting_rename_field_rect(st)
-        draw_text_field(mut fb, mut tb, fr, clip, st.meetings.title_field, "Meeting title", st.blink.focus(st.window_active), bptr.on(fr), pal)
+        draw_text_field(mut fb, mut tb, fr, clip, st.meetings.title_field, "Meeting title", st.env.blink.focus(st.env.window_active), bptr.on(fr), pal)
         let sav_r = meeting_rename_action_rect(st, true)
         let can_r = meeting_rename_action_rect(st, false)
         draw_push_button(mut fb, mut tb, sav_r, clip, "", "Save", ButtonTone.OnCard, bptr.on(sav_r), pal)
@@ -599,7 +599,7 @@ priv fn draw_meetings_detail_turns(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u
         }
         cur_y += th + MEETING_TURN_GAP
     }
-    let live = (m.in_progress || (m.manifest.status is .Recording)) && !meeting_is_stopping(st.meetings.menu_state, m.manifest.id)
+    let live = (m.in_progress || (m.manifest.status is .Recording)) && !meeting_is_finalizing(st.meetings.menu_state, m.manifest.id)
     if live && cur_y + 16.0 >= clip.y && cur_y <= clip.y + clip.h {
         push_text(mut fb, mut tb, ui.Rect.new(doc_x, cur_y, doc_w, 16.0), clip, "Listening…", DS_FONT_SUB, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_tertiary)
     }

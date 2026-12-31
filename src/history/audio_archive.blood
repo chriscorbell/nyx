@@ -1,0 +1,306 @@
+/// Acknowledged audio archive lifecycle coordinator.
+/// Encodes and writes `.tmp-*` files off the UI thread via `ArchiveHost`, verifies row survival
+/// against deletes/clears/prunes on completion, atomically renames to `rec-<id>.wav`, and attaches
+/// SQLite audio metadata ONLY after the final file is durably in place.
+namespace hex
+
+priv const ARCHIVE_TX_RETRY_WINDOW_NS: u64 = 30_000 * NS_PER_MS
+
+priv struct PendingArchiveWrite {
+    archive_id: u64
+    row_id: i64
+    temp_path: str
+    final_path: str
+    cleanup_ms: i64
+    clear_gen: u64
+    cancelled: bool = false
+}
+
+priv struct RetryArchiveAttach {
+    row_id: i64
+    temp_path: str
+    final_path: str
+    bytes: i64
+    cleanup_ms: i64
+    clear_gen: u64
+    deadline_ns: u64
+}
+
+pub struct AudioArchiveCoordinator {
+    priv worker: u64 = 0
+    priv next_id: u64 = 1
+    priv clear_gen: u64 = 0
+    priv pending: Vec<PendingArchiveWrite> = []
+    priv retries: Vec<RetryArchiveAttach> = []
+}
+
+pub fn AudioArchiveCoordinator.new() -> AudioArchiveCoordinator {
+    AudioArchiveCoordinator {}
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AudioArchiveCoordinator.has_pending(c: AudioArchiveCoordinator) -> bool {
+    c.pending.len() > 0 || c.retries.len() > 0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AudioArchiveCoordinator.pending_count(c: AudioArchiveCoordinator) -> u64 {
+    c.pending.len() + c.retries.len()
+}
+
+priv fn is_archive_temp_name(name: str) -> bool {
+    name.starts_with(".tmp-") && name.ends_with(".wav") && name.contains("-rec-")
+}
+
+priv fn remove_archive_file_quiet(path: str) needs { std.sys.Fs } {
+    let _rm: bool = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Removes any leftover `.tmp-*-rec-*.wav` staging files left by a prior crash.
+pub fn cleanup_stale_archive_temps(recordings_dir: str) needs { std.sys.Fs } {
+    if recordings_dir.len() == 0 { return }
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(recordings_dir)? } catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if !is_archive_temp_name(e.name) { continue }
+        let full = "${recordings_dir}/${e.name}"
+        remove_archive_file_quiet(full)
+    }
+}
+
+pub fn AudioArchiveCoordinator.submit(
+    mut c: AudioArchiveCoordinator,
+    recordings_dir: str,
+    row_id: i64,
+    pcm: [f32],
+    sample_rate: u32,
+    cleanup_ms: i64,
+) -> bool needs { hex_host.ArchiveHost } {
+    if recordings_dir.len() == 0 || row_id <= 0 || pcm.len() == 0 { return false }
+    let final_path = "${recordings_dir}/rec-${row_id}.wav"
+    if !is_safe_recording_path(recordings_dir, final_path) { return false }
+    if c.worker == 0 {
+        c.worker = host_archive_open()
+        if c.worker == 0 { return false }
+    }
+    let archive_id = c.next_id
+    c.next_id += 1
+    let temp_path = "${recordings_dir}/.tmp-${archive_id}-rec-${row_id}.wav"
+    if !host_archive_submit(c.worker, archive_id, row_id, recordings_dir, temp_path, final_path, cleanup_ms, sample_rate, pcm) {
+        return false
+    }
+    c.pending.push(PendingArchiveWrite {
+        archive_id,
+        row_id,
+        temp_path,
+        final_path,
+        cleanup_ms,
+        clear_gen: c.clear_gen,
+        cancelled: false,
+    })
+    true
+}
+
+/// Marks any in-flight archive write for `row_id` cancelled and synchronously unlinks any queued
+/// retry temp file for that row so deleted recordings never linger on disk.
+pub fn AudioArchiveCoordinator.note_row_deleted(mut c: AudioArchiveCoordinator, row_id: i64) needs { std.sys.Fs } {
+    for i in 0..c.pending.len() {
+        if c.pending[i].row_id == row_id { c.pending[i].cancelled = true }
+    }
+    let kept: Vec<RetryArchiveAttach> = []
+    for r in c.retries {
+        if r.row_id == row_id {
+            remove_archive_file_quiet(r.temp_path)
+        } else {
+            kept.push(r.clone())
+        }
+    }
+    c.retries = move kept
+}
+
+/// Invalidates all in-flight archive writes and synchronously unlinks all queued retry temp files
+/// across a full history clear.
+pub fn AudioArchiveCoordinator.note_history_cleared(mut c: AudioArchiveCoordinator) needs { std.sys.Fs } {
+    c.clear_gen += 1
+    for i in 0..c.pending.len() { c.pending[i].cancelled = true }
+    for r in c.retries { remove_archive_file_quiet(r.temp_path) }
+    c.retries.clear()
+}
+
+/// Marks any in-flight archive write whose row no longer exists in SQLite as cancelled, and
+/// synchronously unlinks any queued retry temp files for pruned rows.
+pub fn AudioArchiveCoordinator.note_history_pruned(mut c: AudioArchiveCoordinator, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    for i in 0..c.pending.len() {
+        if !c.pending[i].cancelled && !((try history_row_exists(mut db, c.pending[i].row_id)).ok() ?? true) {
+            c.pending[i].cancelled = true
+        }
+    }
+    let kept: Vec<RetryArchiveAttach> = []
+    for r in c.retries {
+        if (try history_row_exists(mut db, r.row_id)).ok() ?? true {
+            kept.push(r.clone())
+        } else {
+            remove_archive_file_quiet(r.temp_path)
+        }
+    }
+    c.retries = move kept
+}
+
+priv fn AudioArchiveCoordinator.take_pending(mut c: AudioArchiveCoordinator, archive_id: u64) -> Option<PendingArchiveWrite> {
+    for i in 0..c.pending.len() {
+        if c.pending[i].archive_id == archive_id {
+            return try c.pending.remove(i)
+        }
+    }
+    .None
+}
+
+/// Drains finished background archive writes, atomically promotes valid files under a SQLite
+/// `BEGIN IMMEDIATE` write lock so independent SQLite writers cannot delete the row mid-attach,
+/// retries transient `BEGIN IMMEDIATE` contention with a 50 ms busy timeout for up to 30 s
+/// (`ARCHIVE_TX_RETRY_WINDOW_NS`), and unlinks cancelled/orphaned temp files.
+pub fn AudioArchiveCoordinator.poll_completions(
+    mut c: AudioArchiveCoordinator,
+    recordings_dir: str,
+    now_ns: u64,
+    mut db: bsqlite.Database,
+) -> bool needs { hex_host.ArchiveHost, std.sys.Fs, std.sys.Stdio } {
+    if c.worker == 0 && c.retries.len() == 0 { return false }
+    let batch: Vec<RetryArchiveAttach> = std.mem.take(mut c.retries)
+    if c.worker != 0 {
+        while host_archive_poll(c.worker) is .Some(done) {
+            let entry = c.take_pending(done.archive_id)
+            let eligible = match entry {
+                .Some(p) => done.ok && !p.cancelled && p.clear_gen == c.clear_gen
+                    && is_safe_recording_path(recordings_dir, done.final_path)
+                .None => false
+            }
+            if !eligible {
+                remove_archive_file_quiet(done.temp_path)
+                continue
+            }
+            batch.push(RetryArchiveAttach {
+                row_id: done.row_id,
+                temp_path: done.temp_path,
+                final_path: done.final_path,
+                bytes: done.bytes,
+                cleanup_ms: done.cleanup_ms,
+                clear_gen: c.clear_gen,
+                deadline_ns: now_ns + ARCHIVE_TX_RETRY_WINDOW_NS,
+            })
+        }
+    }
+    let updated = false
+    if batch.len() > 0 {
+        // Bound per-tick SQLite lock wait to ONE 50 ms probe max: on contention, immediately
+        // re-queue remaining items rather than paying 50 ms per recording in the same tick.
+        db.set_busy_timeout(std.time.millis(50))
+        defer db.set_busy_timeout(std.time.millis(5_000))
+        let lock_busy = false
+        for item in batch {
+            if item.clear_gen != c.clear_gen || !is_safe_recording_path(recordings_dir, item.final_path) {
+                remove_archive_file_quiet(item.temp_path)
+                continue
+            }
+            if lock_busy {
+                if now_ns < item.deadline_ns {
+                    c.retries.push(item.clone())
+                } else {
+                    remove_archive_file_quiet(item.temp_path)
+                }
+                continue
+            }
+            // Serialize row-existence check, atomic rename, and metadata attach against external SQLite
+            // writers (e.g. standalone CLI delete/clear) with `BEGIN IMMEDIATE`.
+            let begun: bool = try {
+                let _ = db.exec("BEGIN IMMEDIATE")?
+                true
+            } catch {
+                err => {
+                    lock_busy = true
+                    if now_ns < item.deadline_ns {
+                        c.retries.push(item.clone())
+                    } else {
+                        std.sys.Stdio.eprintln("warning: failed to begin archive tx #${item.row_id} within 30s retry window: ${bsqlite.error_text(err)}")
+                        remove_archive_file_quiet(item.temp_path)
+                    }
+                    false
+                }
+            }
+            if !begun { continue }
+            let row_alive: bool = try {
+                history_row_exists(mut db, item.row_id)?
+            } catch {
+                err => {
+                    std.sys.Stdio.eprintln("warning: failed checking archive row #${item.row_id}: ${bsqlite.error_text(err)}")
+                    false
+                }
+            }
+            if !row_alive {
+                history_rollback_quiet(mut db)
+                remove_archive_file_quiet(item.temp_path)
+                continue
+            }
+            let renamed: bool = try {
+                std.sys.Fs.rename(item.temp_path, item.final_path)?
+                true
+            } catch {
+                std.sys.IoError { .. } => {
+                    history_rollback_quiet(mut db)
+                    remove_archive_file_quiet(item.temp_path)
+                    false
+                }
+            }
+            if !renamed { continue }
+            let attached: bool = try {
+                let ok = history_set_audio(mut db, item.row_id, item.final_path, item.bytes, item.cleanup_ms)?
+                if ok {
+                    let _ = db.exec("COMMIT")?
+                    true
+                } else {
+                    history_rollback_quiet(mut db)
+                    remove_archive_file_quiet(item.final_path)
+                    false
+                }
+            } catch {
+                err => {
+                    std.sys.Stdio.eprintln("warning: failed to attach archived audio #${item.row_id}: ${bsqlite.error_text(err)}")
+                    history_rollback_quiet(mut db)
+                    remove_archive_file_quiet(item.final_path)
+                    false
+                }
+            }
+            if !attached { continue }
+            updated = true
+            // Disk-cap eviction is completely separate from attachment: eviction errors never unlink
+            // the freshly committed recording.
+            if (item.row_id % 16) == 0 {
+                let evicted = prune_recordings_cap(recordings_dir, RECORDINGS_MAX_BYTES)
+                if evicted.len() > 0 {
+                    let _ev_ok: bool = try {
+                        history_clear_audio_metadata(mut db, evicted.view_of())?
+                        true
+                    } catch {
+                        err => {
+                            std.sys.Stdio.eprintln("warning: failed to clear evicted audio metadata: ${bsqlite.error_text(err)}")
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+    updated
+}
+
+/// Closes the archive worker cleanly on app exit.
+pub fn AudioArchiveCoordinator.close(mut c: AudioArchiveCoordinator) needs { hex_host.ArchiveHost } {
+    if c.worker != 0 {
+        host_archive_close(c.worker)
+        c.worker = 0
+    }
+    c.pending.clear()
+    c.retries.clear()
+}

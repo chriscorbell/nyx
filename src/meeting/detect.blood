@@ -1,6 +1,6 @@
 /// Pure-Blood call provider catalog, `MeetingSettings` policy model, monotonic `MeetingDetector`
 /// state machine (2 s call stability, 20 s unknown browser stability, 2 s dropout grace,
-/// 10 s sleep gap reset, 60 s snooze reset, 3 s call-end + 30 s auto-stop countdown),
+/// 10 s sleep gap reset, 60 s snooze reset, 3 s call-end detection),
 /// and idempotent `plan_meeting_control` (`Hex/src/control/meetings.rs` parity).
 /// Zero `hex_host` imports.
 namespace hex
@@ -11,7 +11,6 @@ priv const DETECT_DROPOUT_GRACE_MS: u64 = 2_000
 priv const DETECT_MAX_OBS_GAP_MS: u64 = 10_000
 priv const DETECT_ABSENT_RESET_MS: u64 = 60_000
 priv const DETECT_CALL_ENDED_MS: u64 = 3_000
-priv const DETECT_AUTO_STOP_GRACE_MS: u64 = 30_000
 /// Stands for every call in a browser, among the settings for each app.
 priv const MEETING_BROWSER_KEY: str = "browser"
 
@@ -377,9 +376,8 @@ priv enum MeetingDetectEvent {
     Offer { offer_id: u64, candidate: MeetingCandidate }
     AutoRecord { candidate: MeetingCandidate }
     OfferWithdrawn { offer_id: u64 }
-    CallEnded { app_label: str, auto_stop_at_ms: Option<u64> }
+    CallEnded { app_label: str }
     CallReturned
-    AutoStopDue
 }
 
 pub struct MeetingDetector {
@@ -398,7 +396,6 @@ pub struct MeetingDetector {
     priv rec_seen_on_mic: bool = false
     priv rec_absent_since_ms: u64 = 0
     priv rec_call_ended_emitted: bool = false
-    priv rec_auto_stop_due_ms: u64 = 0
     priv rec_keep_recording: bool = false
 }
 
@@ -414,7 +411,6 @@ pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, provider_ke
     d.rec_seen_on_mic = false
     d.rec_absent_since_ms = 0
     d.rec_call_ended_emitted = false
-    d.rec_auto_stop_due_ms = 0
     d.rec_keep_recording = false
 }
 
@@ -428,7 +424,6 @@ pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_m
     d.rec_seen_on_mic = false
     d.rec_absent_since_ms = 0
     d.rec_call_ended_emitted = false
-    d.rec_auto_stop_due_ms = 0
     d.rec_keep_recording = false
 }
 
@@ -443,7 +438,6 @@ pub fn MeetingDetector.dismiss_offer(mut d: MeetingDetector, now_ms: u64) {
 
 pub fn MeetingDetector.keep_recording(mut d: MeetingDetector) {
     d.rec_keep_recording = true
-    d.rec_auto_stop_due_ms = 0
     d.rec_call_ended_emitted = false
 }
 
@@ -472,7 +466,6 @@ pub fn MeetingDetector.observe(
             d.rec_absent_since_ms = 0
             let was_ended = d.rec_call_ended_emitted
             d.rec_call_ended_emitted = false
-            d.rec_auto_stop_due_ms = 0
             d.rec_keep_recording = false
             return if was_ended { .CallReturned } else { .None }
         }
@@ -481,20 +474,9 @@ pub fn MeetingDetector.observe(
             d.rec_absent_since_ms = now_ms
             return .None
         }
-        if d.rec_auto_stop_due_ms > 0 && now_ms >= d.rec_auto_stop_due_ms && !d.rec_keep_recording {
-            d.rec_auto_stop_due_ms = 0
-            return .AutoStopDue
-        }
         if !d.rec_call_ended_emitted && !d.rec_keep_recording && now_ms >= d.rec_absent_since_ms + DETECT_CALL_ENDED_MS {
             d.rec_call_ended_emitted = true
-            let stop_at: Option<u64> = if settings.stop_when_call_ends {
-                let due = now_ms + DETECT_AUTO_STOP_GRACE_MS
-                d.rec_auto_stop_due_ms = due
-                .Some(due)
-            } else {
-                .None
-            }
-            return .CallEnded { app_label: d.rec_watch_label.clone(), auto_stop_at_ms: stop_at }
+            return .CallEnded { app_label: d.rec_watch_label.clone() }
         }
         return .None
     }
@@ -594,24 +576,24 @@ pub fn MeetingDetector.observe(
 @derive(Eq, Show)
 pub enum MeetingMenuState {
     Idle
-    Starting { stopping: bool }
     Recording {
         id: str
         title: str
         started_at_ms: u64
         app: Option<str>
         warning: Option<TrackWarning>
-        stopping: bool
     }
     Transcribing { id: Option<str> }
+    /// Final publication failed transiently; in-memory lines and writer lock remain retained for retry.
+    Publishing { id: str, error: Option<str> }
 }
 
 pub fn MeetingMenuState.state_slug(st: MeetingMenuState) -> str {
     match st {
         MeetingMenuState.Idle => "idle"
-        MeetingMenuState.Starting { stopping } => if stopping { "stopping" } else { "starting" }
-        MeetingMenuState.Recording { stopping, .. } => if stopping { "stopping" } else { "recording" }
+        MeetingMenuState.Recording => "recording"
         MeetingMenuState.Transcribing => "transcribing"
+        MeetingMenuState.Publishing => "publishing"
     }
 }
 
@@ -619,7 +601,8 @@ pub fn MeetingMenuState.meeting_id(st: MeetingMenuState) -> Option<str> {
     match st {
         MeetingMenuState.Recording { id, .. } => .Some(id.clone())
         MeetingMenuState.Transcribing { id } => id.clone()
-        _ => .None
+        MeetingMenuState.Publishing { id, .. } => .Some(id.clone())
+        MeetingMenuState.Idle => .None
     }
 }
 
@@ -643,61 +626,30 @@ priv fn plan_meeting_control(
     if stop {
         if expected_id is .Some(exp) && exp.trim().len() > 0 {
             let e = exp.trim()
-            match state {
-                MeetingMenuState.Recording { id, .. } => {
-                    if id != e {
-                        return .MeetingMismatch { message: "the meeting recording is ${id}, not ${e}" }
-                    }
-                }
-                MeetingMenuState.Starting => {
-                    return .MeetingMismatch { message: "a meeting is still starting and has no id yet, so it isn't ${e}" }
-                }
-                _ => ()
+            if state is MeetingMenuState.Recording { id, .. } && id != e {
+                return .MeetingMismatch { message: "the meeting recording is ${id}, not ${e}" }
             }
         }
         return match state {
             MeetingMenuState.Idle => .Unchanged { message: "No meeting is recording" }
             MeetingMenuState.Transcribing => .Unchanged { message: "The meeting is already transcribing" }
-            MeetingMenuState.Starting { stopping } => {
-                if stopping {
-                    .Unchanged { message: "The meeting is already stopping" }
-                } else {
-                    match expected_id {
-                        .Some(id) => if id.trim().len() > 0 { .StopMeeting { id: id.trim().clone() } } else { .Stop }
-                        .None => .Stop
-                    }
-                }
-            }
-            MeetingMenuState.Recording { stopping, .. } => {
-                if stopping {
-                    .Unchanged { message: "The meeting is already stopping" }
-                } else {
-                    match expected_id {
-                        .Some(id) => if id.trim().len() > 0 { .StopMeeting { id: id.trim().clone() } } else { .Stop }
-                        .None => .Stop
-                    }
-                }
+            MeetingMenuState.Publishing => .Unchanged { message: "The meeting is already finishing" }
+            MeetingMenuState.Recording => match expected_id {
+                .Some(id) => if id.trim().len() > 0 { .StopMeeting { id: id.trim().clone() } } else { .Stop }
+                .None => .Stop
             }
         }
     }
 
     match state {
-        MeetingMenuState.Starting { stopping } => {
-            if stopping {
-                .Busy { message: "the last meeting is stopping; a new recording can start once it finishes transcribing" }
-            } else {
-                .Unchanged { message: "A meeting recording is already starting" }
-            }
-        }
-        MeetingMenuState.Recording { title: rec_title, stopping, .. } => {
-            if stopping {
-                .Busy { message: "the last meeting is stopping; a new recording can start once it finishes transcribing" }
-            } else {
-                .Unchanged { message: "Already recording \"${rec_title}\"" }
-            }
+        MeetingMenuState.Recording { title: rec_title, .. } => {
+            .Unchanged { message: "Already recording \"${rec_title}\"" }
         }
         MeetingMenuState.Transcribing => {
             .Busy { message: "the last meeting is still transcribing; try again when it finishes" }
+        }
+        MeetingMenuState.Publishing => {
+            .Busy { message: "the last meeting is still saving; try again when it finishes" }
         }
         MeetingMenuState.Idle => {
             let clean_title: Option<str> = match title {
@@ -712,7 +664,7 @@ priv fn plan_meeting_control(
 priv fn format_meeting_status_json(state: MeetingMenuState, now_ms: u64) -> str {
     let s = "{\"state\":\"${state.state_slug()}\""
     match state {
-        MeetingMenuState.Recording { id, title, started_at_ms, app, warning, .. } => {
+        MeetingMenuState.Recording { id, title, started_at_ms, app, warning } => {
             let elapsed = if now_ms > started_at_ms { (now_ms - started_at_ms) / 1_000 } else { 0 }
             s.push(",\"id\":\"${json_escape_str(id)}\"")
             s.push(",\"title\":\"${json_escape_str(title)}\"")
@@ -724,7 +676,11 @@ priv fn format_meeting_status_json(state: MeetingMenuState, now_ms: u64) -> str 
         MeetingMenuState.Transcribing { id } => {
             if id is .Some(mid) { s.push(",\"id\":\"${json_escape_str(mid)}\"") }
         }
-        _ => ()
+        MeetingMenuState.Publishing { id, error } => {
+            s.push(",\"id\":\"${json_escape_str(id)}\"")
+            if error is .Some(err) { s.push(",\"error\":\"${json_escape_str(err)}\"") }
+        }
+        MeetingMenuState.Idle => ()
     }
     s.push("}")
     s

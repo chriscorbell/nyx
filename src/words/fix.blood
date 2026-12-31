@@ -17,13 +17,19 @@ pub struct WordFix {
     priv right: str
 }
 
+@derive(Copy, Eq, Show)
+priv enum FixWatchPhase {
+    Idle
+    Armed { look_ns: u64 }
+    Polling
+}
+
 pub struct FixWatch {
+    priv phase: FixWatchPhase = FixWatchPhase.Idle
     priv pasted: str = ""
     priv app: str = ""
-    /// 0 when there is nothing to watch.
+    priv app_pid: i64 = 0
     priv until_ns: u64 = 0
-    priv look_ns: u64 = 0
-    priv looking: bool = false
     /// Seen once. Someone may still be typing it.
     priv seen: Option<WordFix> = Option<WordFix>.None
     /// Tells whether the text box changed since the last look, without keeping its text.
@@ -35,21 +41,62 @@ pub fn FixWatch.new() -> FixWatch { FixWatch {} }
 
 pub fn FixWatch.stop(mut w: FixWatch) { w = FixWatch {} }
 
-pub fn FixWatch.start(mut w: FixWatch, pasted: str, app: str, now_ns: u64) {
+@budget(max_heap_allocs: 0)
+pub fn FixWatch.is_active(w: FixWatch) -> bool { !(w.phase is .Idle) }
+
+@budget(max_heap_allocs: 0)
+pub fn FixWatch.is_polling(w: FixWatch) -> bool { w.phase is .Polling }
+
+pub fn FixWatch.start(mut w: FixWatch, pasted: str, app: str, now_ns: u64, app_pid: i64 = 0) {
     w.stop()
     let text = pasted.trim()
     if text.len() < 3 || text.len() > FIX_MAX_PASTED { return }
-    w = FixWatch { pasted: text.clone(), app: app.clone(), until_ns: now_ns + FIX_WATCH_NS, look_ns: now_ns + FIX_FIRST_LOOK_NS }
+    w = FixWatch {
+        phase: .Armed { look_ns: now_ns + FIX_FIRST_LOOK_NS },
+        pasted: text.clone(),
+        app: app.clone(),
+        app_pid: if app_pid > 0 { app_pid } else { 0 },
+        until_ns: now_ns + FIX_WATCH_NS,
+    }
 }
 
-/// When to look next, or 0.
+/// Next polling deadline when active and not suspended (e.g. while `WordAsk` is visible or feature disabled).
+/// Returns `.None` when idle, already polling, or suspended so the event loop never busy-spins on an overdue timestamp.
 @budget(max_heap_allocs: 0)
-pub fn FixWatch.next_look_ns(w: FixWatch) -> u64 { if w.until_ns == 0 || w.looking { 0 } else { w.look_ns } }
+pub fn FixWatch.next_look_ns(w: FixWatch, suspended: bool) -> Option<u64> {
+    if suspended { return .None }
+    match w.phase {
+        FixWatchPhase.Armed { look_ns } => .Some(look_ns)
+        _ => .None
+    }
+}
+
+/// Advances an armed watch when due; returns `Some((target_app, target_pid))` if the caller
+/// should verify foreground identity and prefetch corrections.
+pub fn FixWatch.take_due_target(mut w: FixWatch, now_ns: u64) -> Option<(str, i64)> {
+    match w.phase {
+        FixWatchPhase.Armed { look_ns } if now_ns >= look_ns => {
+            w.phase = .Armed { look_ns: now_ns + FIX_LOOK_EVERY_NS }
+            .Some((w.app.clone(), w.app_pid))
+        }
+        _ => .None
+    }
+}
+
+/// True iff the live foreground snapshot belongs to the watched destination app and (when known)
+/// exact destination process ID, preventing same-named sibling processes from being polled.
+@budget(max_heap_allocs: 0)
+pub fn fix_watch_target_matches(target_app: str, target_pid: i64, front_app: str, front_pid: i64) -> bool {
+    target_app.len() > 0 && front_app == target_app && front_pid > 0 && (target_pid <= 0 || front_pid == target_pid)
+}
+
+pub fn FixWatch.begin_polling(mut w: FixWatch) {
+    if !(w.phase is .Idle) { w.phase = .Polling }
+}
 
 /// Takes the text box as it is now. Returns a fix once it has been there twice, so half a word doesn't count.
 pub fn FixWatch.look(mut w: FixWatch, text: str, rules: [Replacement], declined: [WordFix], now_ns: u64) -> Option<WordFix> {
-    w.looking = false
-    w.look_ns = now_ns + FIX_LOOK_EVERY_NS
+    w.phase = .Armed { look_ns: now_ns + FIX_LOOK_EVERY_NS }
     let mark = fnv1a_update_bytes(FNV1A_OFFSET, std.bytes.of_str(text).view_of())
     let same = mark == w.mark
     w.mark = mark

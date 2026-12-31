@@ -505,12 +505,38 @@ static void test_portal_mock_live_dbus(void) {
     hx_portal_test_shutdown();
     assert(hex_mac_linux_portal_paste_state() == HX_PASTE_ALLOWED);
 
+    // 9. Two-phase guarded paste: prepare waits out session open + settlement with zero keys;
+    //    inject_ready refuses closed sessions without reopening, and injects immediately once warm.
+    assert(setenv("XDG_CURRENT_DESKTOP", "KDE", 1) == 0);
+    mock_reset_cfg(&mp);
+    // inject_ready before any prepared session fails closed with zero keys and zero session opens.
+    assert(hex_mac_linux_portal_inject_ready(1, 0, 47, 0x0076) == HX_PORTAL_CHORD_NOT_SENT);
+    assert(mp.create_calls == 0 && mp.nkeys == 0);
+    // prepare opens session and waits out full settlement duration with zero keys sent.
+    mp.start_delay_ms = 20;
+    uint64_t prep_t0 = test_mono_ms();
+    assert(hex_mac_linux_portal_prepare(40) == 1u);
+    assert(test_mono_ms() - prep_t0 >= 35uLL);
+    assert(mp.create_calls == 1 && mp.nkeys == 0);
+    // If session closes after prepare (before Blood finishes revalidation), inject_ready MUST NOT reopen!
+    atomic_store(&mp.emit_closed, true);
+    mock_sleep_ms(40);
+    assert(hex_mac_linux_portal_inject_ready(1, 0, 47, 0x0076) == HX_PORTAL_CHORD_NOT_SENT);
+    assert(mp.create_calls == 1 && mp.nkeys == 0);
+    // Fresh prepare -> matching target -> inject_ready delivers keys immediately on warm session.
+    mp.start_delay_ms = 0;
+    assert(hex_mac_linux_portal_prepare(15) == 1u);
+    assert(mp.create_calls == 2 && mp.nkeys == 0);
+    assert(hex_mac_linux_portal_inject_ready(1, 0, 47, 0x0076) == HX_PORTAL_CHORD_SENT);
+    assert(mp.create_calls == 2 && mp.nkeys == 4);
+    hx_portal_test_shutdown();
+
     atomic_store(&mp.stop, true);
     assert(pthread_join(th, NULL) == 0);
     pthread_mutex_destroy(&mp.mu);
     (void)unlink(tok_path);
     assert(rmdir(home) == 0);
-    printf("ok: live dbus-daemon mock RemoteDesktop portal suite passed (8 scenarios)\n");
+    printf("ok: live dbus-daemon mock RemoteDesktop portal suite passed (9 scenarios)\n");
 }
 
 #endif

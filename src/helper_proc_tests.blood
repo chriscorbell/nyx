@@ -1,0 +1,163 @@
+/// Regression tests for shared UTF-8-safe helper framing (`LineByteFramer`), Polish/Summary/Updater/Download
+/// state machines, MediaEngageGate deadlines, and same-batch hotkey Stop transitions.
+namespace hex
+
+test "LineByteFramer preserves 2/3/4-byte UTF-8 sequences split 1 byte at a time and bounds overflow" {
+    let f = LineByteFramer.new()
+    let payload = "Café — “hello”\r\nsecond line 🎙 ok\nfinal-no-nl"
+    let raw = std.bytes.of_str(payload)
+    let got: Vec<str> = []
+    for i in 0..raw.len() {
+        f.push_bytes(raw.view_of()[i..(i + 1)])
+        for line in f.drain_lines() { got.push(line.clone()) }
+    }
+    assert got.len() == 2
+    assert got[0] == "Café — “hello”"
+    assert got[1] == "second line 🎙 ok"
+    assert f.flush_eof() == .Some("final-no-nl")
+    assert f.buffered_len() == 0 && !f.has_overflowed()
+
+    // PolishRuntime byte-by-byte UTF-8 split never drops a rewrite line.
+    let p = PolishRuntime {}
+    p.state = .Ready
+    p.ask(1, false, KnownText { text: "cafe", doubts: [], used: [] }, "Cafe.", 100)
+    let reply = "{\"id\":1,\"text\":\"Café — ready!\",\"ms\":12}\n"
+    let rbytes = std.bytes.of_str(reply)
+    let saw: Option<PolishSaid> = .None
+    for i in 0..rbytes.len() {
+        if p.receive_bytes(rbytes.view_of()[i..(i + 1)]) is .Some(s) { saw = .Some(s) }
+    }
+    assert saw is .Some(s) && s.text == "Café — ready!"
+
+    // Oversized unterminated line discards cleanly through `\n` across chunk splits without
+    // letting a rejected tail masquerade as a new frame or losing subsequent valid lines.
+    let capped = LineByteFramer.with_max_bytes(16)
+    capped.push_str("ok\n")
+    capped.push_str("0123456789abcdef0123456789")
+    assert capped.has_overflowed() && capped.is_discarding()
+    let lines = capped.drain_lines()
+    assert lines.len() == 1 && lines[0] == "ok" && capped.buffered_len() == 0
+
+    // Exact split-overflow protocol boundary (4-byte cap): "1234" + "5" + "OK\n" is ONE oversized
+    // line and MUST NOT emit "OK"; following "HI\n" and single-chunk "12345\nOK\n" parse cleanly.
+    let strict = LineByteFramer.with_max_bytes(4)
+    strict.push_str("1234")
+    strict.push_str("5")
+    assert strict.has_overflowed() && strict.is_discarding()
+    strict.push_str("OK\n")
+    assert !strict.is_discarding() && strict.drain_lines().len() == 0
+    strict.push_str("HI\n")
+    let after_split = strict.drain_lines()
+    assert after_split.len() == 1 && after_split[0] == "HI"
+    strict.push_str("12345\nOK\n")
+    let after_same = strict.drain_lines()
+    assert after_same.len() == 1 && after_same[0] == "OK"
+    strict.push_str("999999")
+    assert strict.flush_eof() is .None
+}
+
+test "SummaryRuntime preserves queued meeting when model is missing and aborts finish on unreadable transcript" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Process = CalmSystem, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-sum-reg-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = guide_app(mut db)
+        app.settings.paths.orphic_home = tmp.path()
+        app.summary.add("${tmp.path()}/m1")
+        // Missing summary model must NOT pop m1 out of the queue.
+        let ch = summary_start(mut app, false)
+        let started_none = match move ch {
+            .None => true
+            .Some(c) => {
+                c.abort()
+                false
+            }
+        }
+        assert started_none && app.summary.queue.len() == 1 && !app.summary.is_running()
+
+        // Unreadable transcript dir during summary_finish must NOT write notes blindly.
+        let missing_dir = "${tmp.path()}/deleted-meeting"
+        std.sys.Fs.make_dir_all(missing_dir)?
+        let m = MeetingManifest { id: "m-del", title: "Gone", created_at_ms: 1000, status: .Complete }
+        assert write_meeting_manifest(missing_dir, m) is .Ok
+        app.summary.phase = .Running { dir: missing_dir.clone(), server: 0, paused: false, done: 1, total: 1 }
+        summary_finish(mut app, SummarySaid { finished: true, title: "Should Not Save", overview: "No", read: "123" })
+        let .Ok(after) = read_meeting_manifest(missing_dir) else {
+            assert false
+            return
+        }
+        assert after.notes is .None && after.title == "Gone"
+    }
+}
+
+test "polish_mark_start_failed stops summary-only fetch so it never spins every tick" {
+    let p = PolishSnap {
+        available: true,
+        for_summaries: .Some(MODEL_SLOT_POLISH_4B),
+    }
+    polish_mark_start_failed(mut p, MODEL_SLOT_POLISH_4B)
+    assert p.summaries_stopped && !p.stopped
+}
+
+test "UpdaterRuntime derives UpdaterSnap and active child state from a single enum" {
+    let u = UpdaterRuntime { version: "1.0.0" }
+    assert !u.is_enabled() && !u.has_active_child() && !u.to_snap().enabled
+
+    u.state = .Idle
+    assert u.is_enabled() && !u.has_active_child() && u.to_snap().phase is .Idle
+    u.state = .Checking { manual: true }
+    assert u.has_active_child() && u.to_snap().phase is .Checking
+    u.state = .Staged { version: "1.1.0", pending_restart: true }
+    let s_staged = u.to_snap()
+    assert u.has_active_child() && s_staged.phase is .ReadyToRestart && s_staged.pending_restart && s_staged.available_version == "1.1.0"
+    u.state = .Applying { version: "1.1.0", start_ns: 100, pending_restart: true, applied_ready: false }
+    assert u.has_active_child() && u.is_applying() && u.next_deadline_ns(true) is .Some && u.to_snap().phase is .Applying
+    u.state = .Applying { version: "1.1.0", start_ns: 100, pending_restart: true, applied_ready: true }
+    assert u.has_active_child() && u.is_applying() && u.next_deadline_ns(true) is .Some
+    u.state = .Installed { version: "1.1.0", pending_restart: true }
+    assert !u.has_active_child() && u.to_snap().phase is .Applying
+    u.state = .Error { message: "boom" }
+    let s_err = u.to_snap()
+    assert !u.has_active_child() && s_err.phase is .Error && s_err.error_msg == "boom"
+}
+
+test "MediaEngageGate exposes deadline only while ArmedHold" {
+    let g = MediaEngageGate {}
+    assert g.next_deadline_ns() is .None
+    g.arm(true, 1_000, 0.01f32)
+    assert g.next_deadline_ns() is .None
+    assert g.take_trigger(1_000) && g.next_deadline_ns() is .None
+
+    g.arm(false, 2_000, 0.01f32)
+    assert g.next_deadline_ns() == .Some(2_000 + MEDIA_SILENT_HOLD_FALLBACK_NS)
+    assert !g.take_trigger(2_000 + MEDIA_SILENT_HOLD_FALLBACK_NS - 1)
+    assert g.take_trigger(2_000 + MEDIA_SILENT_HOLD_FALLBACK_NS)
+    assert g.next_deadline_ns() is .None
+}
+
+test "same-batch PointerClick after HotkeyAction.Stop does not treat capturing as true" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, hex_host.AsrHost, hex_host.HotkeyHost, hex_host.PasteHost } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = guide_app(mut db)
+        let binding = HotkeyBinding { ctrl: .Any, key_code: .Some(49u16), mode: .Hold }
+        app.settings.binding = binding
+        app.settings.shortcuts.matcher = HotkeyMatcher.new(binding)
+        app.settings.app_modes_enabled = true
+        let m = DictationMachine.new(DictationConfig.default())
+        let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 10 })
+        // Put matcher into held state matching active recording.
+        let _ = app.settings.shortcuts.matcher.step(.KeyDown { code: 49u16, mask: MOD_L_CTRL, is_repeat: false, t_ns: 10 }, false)
+        let injected: Vec<PolledHotkeyEvent> = [
+            PolledHotkeyEvent.Key { ev: .KeyUp { code: 49u16, mask: MOD_L_CTRL, t_ns: 100 } },
+            PolledHotkeyEvent.Key { ev: .PointerClick { t_ns: 105, preserve_dictation: false } },
+        ]
+        let triggers = HotkeyTriggers {}
+        let pg = PasteLastGesture {}
+        let evs: Vec<Event> = []
+        let _ = drain_hotkeys_with(0, move injected, mut app.settings, m, 110, false, mut triggers, mut pg, mut evs)
+        assert evs.len() == 1 && evs[0] is Event.StopRequested
+        assert app.settings.shortcuts.pending_click is .None && !triggers.context_refresh
+    }
+}

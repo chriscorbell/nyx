@@ -240,16 +240,16 @@ test "Cmd Shift starts capture immediately but completing a shortcut suppresses 
         if cmd is Command.PlayCue { kind: .Start } { cues = CaptureCues.start(hm, false, t) }
     }
     assert seen_capture && seen_hud && cues.due_ns is .Some
-    assert !cues.take_start(m.phase, false, t + w1_ms(40))
-    assert !cues.take_start(m.phase, false, t + w1_ms(250))
+    assert !cues.take_start(m.phase(), false, t + w1_ms(40))
+    assert !cues.take_start(m.phase(), false, t + w1_ms(250))
     let key = RawKeyEvent.KeyDown { code: 35, mask: chord, is_repeat: false, t_ns: t + w1_ms(260) }
     assert hm.step(key, true) is HotkeyAction.Cancel { swallow: false }
     let cancel = m.step(.CancelRequested { t_ns: t + w1_ms(260) })
     for cmd in cancel {
         if cmd is Command.PlayCue { kind } { assert !cues.allows(kind) }
     }
-    assert m.phase is .Idle
-    assert !cues.take_start(m.phase, true, t + w1_ms(400))
+    assert m.phase() is .Idle
+    assert !cues.take_start(m.phase(), true, t + w1_ms(400))
     assert !cues.take_start(.Recording, true, t + w1_ms(500))
     assert cues.allows(.Error)
 }
@@ -293,7 +293,7 @@ test "tap, hands-free and explicit key shortcuts keep their prompt feedback" {
 test "media guard restores after a failed release read, once, even after the ramp" {
     let mg = MediaGuard.new()
     assert mg.begin(.DuckOutput, .Some(0.6f32), .None, true) is .SetVolume(_)
-    mg.ramp_done_ns = MEDIA_RAMP_SETTLE_NS
+    mg.set_ramp_done_ns(MEDIA_RAMP_SETTLE_NS)
     assert mg.end_at(.None, .None, MEDIA_RAMP_SETTLE_NS + 1) == MediaAction.SetVolume(0.6f32)
     assert mg.end_at(.None, .None, std.u64.MAX) is .None
     assert mg.begin(.MuteOutput, .None, .Some(false), true) is .SetMuted(true)
@@ -435,13 +435,10 @@ test "compute_hotkey_swallow_chords packs secondary chords only when allowed" {
 
     let ls = LiveSettings {
         binding: bare,
-        matcher: HotkeyMatcher.new(bare),
-        recorder: HotkeyRecorder.new(),
+        shortcuts: ShortcutRuntime { matcher: HotkeyMatcher.new(bare), recorder: HotkeyRecorder.new(), paste_last_binding: .Some(paste) },
         user_streaming: false,
         model_path: "",
         model_label: "",
-        home_dir: "",
-        paste_last_binding: .Some(paste),
     }
     let sw = compute_hotkey_swallow_chords(ls)
     let want_paste = hk_encode_swallow_chord(.Some(paste))
@@ -449,11 +446,11 @@ test "compute_hotkey_swallow_chords packs secondary chords only when allowed" {
 
     // Paste-last stays armed while a dictation runs, so repeats never leak `◊`.
     // The shortcut recorder clears it.
-    let _ = ls.matcher.step(.ModifiersChanged { mask: MOD_L_CMD | MOD_L_SHIFT, t_ns: 1_000_000 }, false)
+    let _ = ls.shortcuts.matcher.step(.ModifiersChanged { mask: MOD_L_CMD | MOD_L_SHIFT, t_ns: 1_000_000 }, false)
     assert compute_hotkey_swallow_chords(ls).c0 == want_paste
-    ls.matcher.lock_hands_free()
+    ls.shortcuts.matcher.lock_hands_free()
     assert compute_hotkey_swallow_chords(ls).c0 == want_paste
-    ls.recorder.active = true
+    ls.shortcuts.recorder.active = true
     assert compute_hotkey_swallow_chords(ls).c0 == 0u64
 }
 
@@ -496,13 +493,10 @@ test "custom:auto:opt with Option->Shift->V cancels or preempts cleanly without 
     assert !hk_can_preempt_for_paste_last(fin, m3, opt_shift, true)
     let ls = LiveSettings {
         binding: opt_auto,
-        matcher: m3,
-        recorder: HotkeyRecorder.new(),
+        shortcuts: ShortcutRuntime { matcher: m3, recorder: HotkeyRecorder.new(), paste_last_binding: .Some(paste) },
         user_streaming: false,
         model_path: "",
         model_label: "",
-        home_dir: "",
-        paste_last_binding: .Some(paste),
     }
     assert compute_hotkey_swallow_chords(ls).c0 == want_paste
 
@@ -591,13 +585,10 @@ test "default dictation hotkey holds or double-taps, saved setting wins, Option-
         assert hk_can_preempt_for_secondary(rec, m)
         let ls = LiveSettings {
             binding: any_opt,
-            matcher: m,
-            recorder: HotkeyRecorder.new(),
+            shortcuts: ShortcutRuntime { matcher: m, recorder: HotkeyRecorder.new(), paste_last_binding: .Some(paste) },
             user_streaming: false,
             model_path: "",
             model_label: "",
-            home_dir: "",
-            paste_last_binding: .Some(paste),
         }
         assert compute_hotkey_swallow_chords(ls).c0 == want_paste
         // Adding Shift inside CHORD_CANCEL_WINDOW_NS cancels the nascent Option hold.

@@ -2,7 +2,7 @@
 /// formatting, tag parity, geometry/non-overlap across all 6 visible kinds & 4 corners,
 /// hit-testing and pointer dispatch, hover/pin/offer-rules/saved-pause flows, spring &
 /// wave & throw settling (zero idle CPU spin), corner/Wayland placement, frame encoding,
-/// `in_memory` OS-window guard, env gate, and `--demo` parsing.
+/// `headless` OS-window guard, env gate, and `--demo` parsing.
 namespace hex
 
 priv fn mcap_test_rects_overlap(a: ui.Rect, b: ui.Rect) -> bool {
@@ -425,23 +425,23 @@ test "meeting capsule: corner placement, Wayland options, gate, demo & in-memory
     // Default `LiveMeetingRuntime` keeps `capsule_allow_window = false` and never opens an OS window.
     provide { ui.WindowHost, ui.WaylandHost } {
         let rt = LiveMeetingRuntime {}
-        assert !rt.capsule_allow_window
+        assert !rt.cap.allow_window
         assert meeting_next_deadline_ns(rt, MeetingUiState {}) is .None
         assert meeting_capsule_push_update(mut rt, MCAP_KIND_OFFER, .TopRight, CAP_FLAG_OFFER_CAN_ALWAYS, 0, 0, 0.0, "Record?", "Meet", "meet.google.com", true, 1_000_000_000)
-        rt.capsule_kind_shown = MCAP_KIND_OFFER
+        rt.cap.kind_shown = CapsuleKind.Offer
         tick_blood_meeting_capsule(mut rt, true, 1_008_000_000)
         assert meeting_capsule_poll_tag(mut rt, 1_008_000_000) == 0
         assert meeting_next_deadline_ns(rt, MeetingUiState {}) is .Some
-        if rt.capsule is .Some(cw) {
-            assert cw.in_memory && !cw.open && !cw.win.is_open()
+        if rt.cap.win is .Some(cw) {
+            assert cw.headless && !cw.open && !cw.win.is_open()
         } else {
             assert false
         }
         // Clearing `capsule_kind_shown` (as on Meetings disable) hides and clears deadline.
-        rt.capsule_kind_shown = 0
+        rt.cap.kind_shown = CapsuleKind.Hidden
         tick_blood_meeting_capsule(mut rt, true, 1_016_000_000)
         assert meeting_next_deadline_ns(rt, MeetingUiState {}) is .None
         close_blood_meeting_capsule(mut rt)
-        assert rt.capsule is .None
+        assert rt.cap.win is .None
     }
 }

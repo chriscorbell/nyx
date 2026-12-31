@@ -501,11 +501,9 @@ priv fn sync_live_hex_import_preview(
     preview: HexImportPreview,
     applied: HexImportApplied,
     mut db: bsqlite.Database,
-) -> bool needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
+) -> bool needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
     if applied.replacements_added > 0 {
-        let enc = serialize_replacements_setting(applied.merged_replacements.view_of())
-        app.machine.set_replacements(parse_replacements_setting(enc))
-        app.history.rules = parse_replacements_setting(enc)
+        vocab_adopt_persisted(mut app, applied.merged_replacements.view_of())
     }
     himp_sync_live_modes_and_hotkeys(mut app, preview, applied)
     if preview.cleanup_enabled is .Some(v) {
@@ -555,7 +553,7 @@ priv fn sync_live_hex_import_preview(
     if preview.compute_device is .Some(cd) {
         let prev_cd = app.settings.compute_device
         let mp = app.settings.model_path.clone()
-        let warming_target = app.models.is_warming() && app.models.staging_path == mp && app.models.staging_device == cd
+        let warming_target = app.models.is_warming() && app.models.staging_path() == mp && app.models.staging_device() == cd
         let needs_swap = mp.len() > 0 && !warming_target && (prev_cd != cd || (app.models.active_handle != 0 && app.models.active_device != cd))
         app.settings.compute_device = cd
         if needs_swap && !stage_model_swap(mp, mut app.models, mut app.settings, mut app.history) {

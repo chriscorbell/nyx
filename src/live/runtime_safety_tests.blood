@@ -1,0 +1,791 @@
+/// End-to-end runtime safety regression tests covering:
+///   - VocabularyStore refuses AddReplacement after failed load & serializes concurrent SQLite writers
+///   - Raw `StartRequested` during guide practice `ReleaseTail` resumes practice
+///   - Delayed paste target verification across dictation/paste-last/picker, shared picker capture,
+///     verified copy fallback, queue overflow reporting, and continuation committed only on `PasteOutcome.Sent`
+///   - Failed pause pre-decode span retires its ticket so late spans never masquerade as whole-clip text
+///   - Two-connection SQLite races between history delete/clear and audio archiving leave zero orphan WAVs
+///   - `step_polish_with_clock` rejects rewrites when the live clock passes the deadline mid-tick
+///   - Idle quit sets `quit_requested = true` so staged macOS updates apply
+namespace hex
+
+test "vocab safety: AddReplacement refuses after failed load and two SQLite connections preserve both rules" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-vocab-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = "${tmp.path()}/history.db"
+        let db1 = history_open(db_path)?
+        defer { bsqlite.Database.close(move db1) }
+        if second_connection_refused(db_path) { return }
+        let db2 = history_open(db_path)?
+        defer { bsqlite.Database.close(move db2) }
+
+        let seed: Vec<Replacement> = [
+            Replacement { find: "alpha", replace: "AlphaCo", whole_word: true },
+        ]
+        history_save_replacements(mut db1, seed.view_of())?
+
+        // 1. Simulate an unready VocabularyStore while SQLite is exclusively locked by another
+        //    connection and send HistoryUiAction.AddReplacement; it MUST refuse instead of wiping AlphaCo.
+        let app = new_test_app(mut db1, tmp.path())
+        app.vocab = VocabularyStore { rules: [], loaded: false, load_error: .Some("disk busy") }
+        app.history.vocab.mode = .Replacements
+        app.history.vocab.spoken.set("gamma")
+        app.history.vocab.replace.set("GammaInc")
+        app.history.vocab.edit = .None
+        let _ = db2.exec("BEGIN EXCLUSIVE")?
+        let evs: Vec<Event> = []
+        apply_history_action(mut app, .AddReplacement, 1_000, mut db1, mut evs)
+        let _ = db2.exec("ROLLBACK")?
+        let after_refused = history_load_replacements_checked(mut db2)
+        assert after_refused is .Ok(rs) && rs.len() == 1 && rs[0].find == "alpha"
+
+        // 2. Load clean store on db1, let independent connection db2 add "cliword",
+        //    then accept a learned word on db1 -> BOTH "cliword" and "newfix" MUST survive!
+        assert vocab_reload_from_db(mut app, mut db1) is .Ok
+        let cli_rules: Vec<Replacement> = [
+            Replacement { find: "alpha", replace: "AlphaCo", whole_word: true },
+            Replacement { find: "cliword", replace: "CliWord", whole_word: true },
+        ]
+        history_save_replacements(mut db2, cli_rules.view_of())?
+        assert vocab_remember_rule(mut app, "newfix", "NewFix", mut db1) is .Ok
+        let .Ok(final_rules) = history_load_replacements_checked(mut db2) else {
+            assert false
+            return
+        }
+        assert final_rules.len() == 3
+        let has_alpha = false
+        let has_cli = false
+        let has_new = false
+        for r in final_rules {
+            if r.find == "alpha" { has_alpha = true }
+            if r.find == "cliword" { has_cli = true }
+            if r.find == "newfix" { has_new = true }
+        }
+        assert has_alpha && has_cli && has_new
+    }
+}
+
+test "practice isolation: raw StartRequested during guide ReleaseTail resumes practice instead of dropping" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-prac-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 250
+        app.machine = DictationMachine.new(cfg)
+        app.audio.handle = 1
+        app.history_open = true
+        app.history.onboarding.active = true
+        app.history.onboarding.step = .TryIt
+        app.history.onboarding.guide_id = 77
+
+        let clip = new_mem_clipboard("untouched")
+        defer release_mem_clipboard(move clip)
+        provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+            // Raw StartRequested while onboarding captures practice starts a Practice take.
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: false, app_bundle: "com.ext.App", t_ns: 100 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 150 * NS_PER_MS },
+            ], .Authorized, 150 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Recording && app.machine.is_practice() && app.machine.practice_guide_id() == .Some(77)
+            let take1 = app.machine.take_id()
+            // Release after min_hold_ms enters ReleaseTail.
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 400 * NS_PER_MS, target: .SampleNow }], .Authorized, 400 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .ReleaseTail && app.machine.is_practice()
+            // Quick re-press arrives as raw StartRequested during ReleaseTail -> MUST resume practice!
+            live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: false, app_bundle: "com.ext.App", t_ns: 460 * NS_PER_MS }], .Authorized, 460 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Recording && app.machine.is_practice() && app.machine.take_id() == take1
+            app.paste.close_io()
+        }
+    }
+}
+
+test "paste safety: delayed target check, failed copy fallback, queue overflow, and continuation only on Sent" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-paste-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let _ = app.machine.step(.CancelRequested { t_ns: 10 })
+
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        let picker = LivePastePickerRuntime {}
+        let ctx = PasteContext { app_modes_enabled: false, paste_mode: .Paste, target_app_name: "", paste_prepare_us: 0 }
+
+        provide { MemPasteIo(clip.share()), LiveAsrSubmitIo } {
+            // 1. Dictation paste into changed foreground app MUST refuse paste and safely copy.
+            mem_clip_set_frontmost(clip, "com.wrong.BankApp")
+            let out1 = app.paste.submit_dictation(1, "private draft", .Verified { app_bundle: "com.notes.App" }, "", 0, picker, ctx, 100 * NS_PER_MS)
+            assert out1 is .Some(.TargetChangedCopied { .. })
+            assert mem_clip_snap(clip).pastes.len() == 0 && mem_clip_snap(clip).content == "private draft"
+            let f1: Vec<Event> = []
+            if move out1 is .Some(o) { handle_paste_outcome(mut app, move o, 100 * NS_PER_MS, mut f1) }
+            // Continuation MUST NOT record when delivery was copied-only / target-changed!
+            assert app.machine.continuation.last_text == ""
+
+            // 2. Same target check on delayed PasteLast + failed fallback copy returns `.Failed`.
+            mem_clip_set_copy_ok(clip, false)
+            let _ = app.paste.enqueue_paste_last("last item", .Verified { app_bundle: "com.notes.App" }, 200 * NS_PER_MS)
+            let out2 = app.paste.step_pending(picker, ctx, 200 * NS_PER_MS)
+            assert out2 is .Some(.Failed { message, .. }) && message.contains("copy failed")
+            assert mem_clip_snap(clip).pastes.len() == 0
+
+            // 3. Matching foreground app sends paste AND updates continuation.
+            mem_clip_set_copy_ok(clip, true)
+            mem_clip_set_frontmost(clip, "com.notes.App")
+            let out3 = app.paste.submit_dictation(2, "Delivered note.", .Verified { app_bundle: "com.notes.App" }, "", 0, picker, ctx, 300 * NS_PER_MS)
+            assert out3 is .Some(.Sent { .. })
+            assert mem_clip_snap(clip).pastes.len() == 1
+            let f3: Vec<Event> = []
+            if move out3 is .Some(o) { handle_paste_outcome(mut app, move o, 300 * NS_PER_MS, mut f3) }
+            assert app.machine.continuation.last_text == "Delivered note."
+
+            // 4. Queue overflow reports explicit Failed outcome instead of silently dropping!
+            let evicted_count: u64 = 0
+            for i in 0..12u64 {
+                let (_, ev) = app.paste.enqueue_paste_last("q-${i}", .Verified { app_bundle: "com.notes.App" }, 310 * NS_PER_MS)
+                if ev is .Some(.Failed { .. }) { evicted_count += 1 }
+            }
+            assert evicted_count == 3
+            app.paste.close_io()
+        }
+    }
+}
+
+test "broker safety: failed pause pre-decode span retires ticket so late span 2 cannot win over whole-clip fallback" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-span-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 0
+        app.machine = DictationMachine.new(cfg)
+        app.audio.handle = 1
+
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        mem_clip_set_frontmost(clip, "com.test")
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            // Start take 1 and simulate 2 pre-decoded pause spans queued under ticket T1.
+            live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: 100 * NS_PER_MS }], .Authorized, 100 * NS_PER_MS, mut db)
+            let take1 = app.machine.take_id()
+            let t1 = ensure_live_dictation_ticket(mut app, 0, take1)
+            live_step_events_io(mut app, [Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 150 * NS_PER_MS }], .Authorized, 150 * NS_PER_MS, mut db)
+            // Populate AC captured PCM so audio_has_speech passes DC removal and whole-clip fallback runs.
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+
+            // First span returns OfflineError during Recording -> MUST retire T1!
+            let err_q = new_mem_asr([HostAsrEvent { job_id: t1, kind: .OfflineError, elapsed_us: 1_000, ready_to_poll_us: 5, text: "span1 failed" }])
+            defer release_mem_asr(move err_q)
+            let evs1: Vec<Event> = []
+            provide { MemAsrPollIo(err_q.share()) } {
+                drain_asr_events_io(mut app, 180 * NS_PER_MS, mut evs1, mut db)
+            }
+            assert app.asr_broker.route(t1) is .None
+            live_step_events_io(mut app, move evs1, .Authorized, 180 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Recording
+
+            // Full end-to-end StopRequested through live_step_events_io -> live_run_offline -> MemAsrSubmitIo!
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 220 * NS_PER_MS, target: .SampleNow }], .Authorized, 220 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Finalizing
+            let t2 = app.asr_broker.dictation_ticket(take1) ?? 0
+            assert t2 > t1
+            let subs = mem_asr_submit_snap(sub)
+            assert subs.len() == 1 && subs[0].0 == t2
+
+            // Late span 2 arrives carrying old ticket T1 BEFORE whole-clip T2 -> MUST be rejected!
+            let race_q = new_mem_asr([
+                HostAsrEvent { job_id: t1, kind: .OfflineFinal, elapsed_us: 1_000, ready_to_poll_us: 5, text: "PARTIAL_SPAN_2_ONLY" },
+                HostAsrEvent { job_id: t2, kind: .OfflineFinal, elapsed_us: 5_000, ready_to_poll_us: 5, text: "Complete whole clip transcript." },
+            ])
+            defer release_mem_asr(move race_q)
+            let evs2: Vec<Event> = []
+            provide { MemAsrPollIo(race_q.share()) } {
+                drain_asr_events_io(mut app, 260 * NS_PER_MS, mut evs2, mut db)
+            }
+            live_step_events_io(mut app, move evs2, .Authorized, 260 * NS_PER_MS, mut db)
+            let snap = mem_clip_snap(clip)
+            assert snap.pastes.len() == 1
+            assert snap.pastes[0].contains("Complete whole clip transcript")
+            assert !snap.pastes[0].contains("PARTIAL_SPAN_2_ONLY")
+            app.paste.close_io()
+        }
+    }
+}
+
+test "archive safety: independent SQLite delete vs transactional archive attach leaves zero orphan WAVs" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.Threads.Live, hex_host.AsrHost, hex_host.ArchiveLive } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-arch-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = "${tmp.path()}/history.db"
+        let rec_dir = "${tmp.path()}/recordings"
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db_live = history_open(db_path)?
+        defer { bsqlite.Database.close(move db_live) }
+        if second_connection_refused(db_path) { return }
+        let db_cli = history_open(db_path)?
+        defer { bsqlite.Database.close(move db_cli) }
+
+        let row_id = history_record(mut db_live, HistoryInsert { created_ms: 1_000, raw_text: "a", final_text: "Alpha.", app_bundle: "com.test", model_name: "m", duration_ms: 500, asr_ms: 10 })?
+        let coord = AudioArchiveCoordinator.new()
+        defer coord.close()
+        let pcm: Vec<f32> = [0.1f32, -0.1f32, 0.2f32, -0.2f32]
+        assert coord.submit(rec_dir, row_id, pcm.view_of(), 16_000, 5)
+        // Independent CLI connection deletes the row BEFORE poll_completions runs (never calling note_row_deleted!).
+        assert history_remove_audio(mut db_cli, row_id, rec_dir)?
+        for i in 0..200u64 {
+            let _ = coord.poll_completions(rec_dir, (i + 1) * 5 * NS_PER_MS, mut db_live)
+            if !coord.has_pending() { break }
+            host_sleep_ms(5)
+        }
+        assert !coord.has_pending()
+        let entries = std.sys.Fs.list(rec_dir)?
+        assert entries.len() == 0
+    }
+}
+
+test "polish deadline: advancing live clock past deadline mid-tick rejects late rewrite" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-pol-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 0
+        app.machine = DictationMachine.new(cfg)
+        let _ = app.machine.step(.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: 100 })
+        let _ = app.machine.step(.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 1_600, t_ns: 200 })
+        let _ = app.machine.step(.StopRequested { t_ns: 300, target: .SampleNow })
+        assert app.machine.phase() == .Finalizing
+        app.polish.state = .Ready
+        // Tick starts at t = 1_000 (BEFORE deadline 2_000), while live PolishClock reads 2_500 (PAST deadline!).
+        app.polish.job = .Some(PolishJob {
+            id: 1,
+            gen: app.machine.take_id(),
+            is_stream: false,
+            heard: KnownText { text: "one two three", doubts: [], used: [] },
+            simpler: "One two three.",
+            asked_ns: 500,
+            deadline_ns: 2_000,
+        })
+        let evs: Vec<Event> = []
+        provide { FixedPolishClock(2_500) } {
+            let ch = step_polish_with_clock(mut app, .None, 1_000, mut evs)
+            if move ch is .Some(c) { c.abort() }
+        }
+        assert !polish_is_pending(app)
+        assert evs.len() == 1
+        assert evs[0] is Event.PostProcessFinished { text, formatted, .. } && text == "One two three." && !formatted
+    }
+}
+
+test "paste retargeting: Cmd+Tab during hands-free retargets on Stop, freezes on ReleaseTail, checks unknown target & native send" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-retarget-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 200
+        app.machine = DictationMachine.new(cfg)
+        app.audio.handle = 1
+
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        mem_clip_set_frontmost(clip, "com.test")
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            // Configure per-app AX + URL mock data so MemPasteIo proves WHOSE caret/screen/URL was read!
+            mem_clip_set_app_ax_full(clip, "com.app.A", 101, "we saw", "AlphaTerm", "https://alpha.example/a")
+            mem_clip_set_app_ax_full(clip, "com.app.B", 202, "", "BetaTerm", "https://beta.example/b")
+            mem_clip_set_app_ax_full(clip, "com.app.C", 303, "secret C prefix", "GammaSecret", "https://secret-c.example/c")
+            app.paste_picker.custom_modes = true
+
+            // 1. Start hands-free in App A, switch to App B (Cmd+Tab), Stop -> retargets to App B,
+            //    clears App A's caret/screen text, prefetches App B's text, & pastes Sent!
+            app.settings.ax_continuation_enabled = true
+            app.settings.screen_vocab_enabled = true
+            mem_clip_set_frontmost(clip, "com.app.A")
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", t_ns: 100 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 150 * NS_PER_MS },
+            ], .Authorized, 150 * NS_PER_MS, mut db)
+            // StartCapture prefetched App A's caret & screen context:
+            assert mem_clip_snap(clip).cached_ax_prefix == .Some("we saw")
+            assert mem_clip_snap(clip).cached_ax_screen == .Some("AlphaTerm")
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            // User presses Cmd+Tab to App B BEFORE StopRequested:
+            mem_clip_set_frontmost(clip, "com.app.B")
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 300 * NS_PER_MS, target: .SampleNow }], .Authorized, 300 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .ReleaseTail && app.machine.target_app() == "com.app.B"
+            // Retargeting on Stop cleared App A's text and read App B's text!
+            let snap_b = mem_clip_snap(clip)
+            assert snap_b.ax_prefetches == 2 && snap_b.last_ax_mask == 3u32
+            assert snap_b.cached_ax_prefix is .None && snap_b.cached_ax_screen == .Some("BetaTerm")
+
+            // 2. TargetAppChanged during ReleaseTail MUST be ignored, and ReleaseTail
+            //    PointerClick MUST NOT trigger URL refresh or retargeting!
+            live_step_events_io(mut app, [Event.TargetAppChanged { app_bundle: "com.app.C" }], .Authorized, 350 * NS_PER_MS, mut db)
+            assert app.machine.target_app() == "com.app.B"
+            let rt_triggers = HotkeyTriggers {}
+            let rt_gesture = PasteLastGesture {}
+            let rt_evs: Vec<Event> = []
+            app.settings.app_modes_enabled = true
+            let _ = drain_hotkeys_with_io(0, [.Key { ev: .PointerClick { t_ns: 360 * NS_PER_MS, preserve_dictation: false } }], mut app.settings, app.machine, 360 * NS_PER_MS, false, mut rt_triggers, mut rt_gesture, mut rt_evs)
+            assert !rt_triggers.context_refresh && rt_evs.len() == 0
+            app.settings.app_modes_enabled = false
+
+            // Advance past ReleaseTail -> Finalizing -> OfflineFinished delivers Sent to App B (no App A "we saw" join)!
+            live_step_events_io(mut app, [Event.Tick { t_ns: 600 * NS_PER_MS }], .Authorized, 600 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Finalizing
+            let take1 = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take1, text: "Hello App B", ok: true, t_ns: 650 * NS_PER_MS }], .Authorized, 650 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 1 && mem_clip_snap(clip).pastes[0] == "Hello App B"
+
+            // 2b. Between-stage switch (key-up sampled App B in Stage 3, then App C
+            //     took focus during Stage 4 before Stage 5 ran): MUST keep App B, clear App A AX text
+            //     WITHOUT reading App C's caret/screen/URL, and refuse paste into App C!
+            app.settings.app_modes_enabled = true
+            mem_clip_set_frontmost_pid(clip, "com.app.A", 101)
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", target_pid: 101, t_ns: 1_000 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 1_050 * NS_PER_MS },
+            ], .Authorized, 1_050 * NS_PER_MS, mut db)
+            let url_before_c = mem_clip_snap(clip).url_prefetches
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            mem_clip_set_frontmost_pid(clip, "com.app.C", 303)
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 1_100 * NS_PER_MS, target: .Captured { target: .Verified { app_bundle: "com.app.B", pid: 202 } } }], .Authorized, 1_100 * NS_PER_MS, mut db)
+            assert app.machine.target_app() == "com.app.B"
+            // MUST have cleared AX with mask 0 and NOT read App C's caret, screen, OR URL!
+            let snap_c = mem_clip_snap(clip)
+            assert snap_c.last_ax_mask == 0u32 && snap_c.cached_ax_prefix is .None && snap_c.cached_ax_screen is .None
+            assert snap_c.url_prefetches == url_before_c && app.hud.telemetry.target_url_tok == 0
+            app.settings.app_modes_enabled = false
+            live_step_events_io(mut app, [Event.Tick { t_ns: 1_400 * NS_PER_MS }], .Authorized, 1_400 * NS_PER_MS, mut db)
+            let take2 = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take2, text: "Not for App C", ok: true, t_ns: 1_450 * NS_PER_MS }], .Authorized, 1_450 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 1 && mem_clip_snap(clip).content.trim() == "Not for App C"
+
+            // 2c. Real status-menu ToggleDictate stop follows Cmd+Tab A -> B,
+            //     and ignores Orphic's own tray window focus (KeepCurrent)!
+            mem_clip_set_frontmost(clip, "com.app.A")
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", t_ns: 1_600 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 1_650 * NS_PER_MS },
+            ], .Authorized, 1_650 * NS_PER_MS, mut db)
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            mem_clip_set_frontmost(clip, "com.app.B")
+            let menu_evs: Vec<Event> = []
+            status_menu_toggle_dictate_io(app.machine.is_active(), live_activity(app, menu_evs.view_of()), 1_700 * NS_PER_MS, mut menu_evs)
+            live_step_events_io(mut app, move menu_evs, .Authorized, 1_700 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .ReleaseTail && app.machine.target_app() == "com.app.B"
+            live_step_events_io(mut app, [Event.Tick { t_ns: 1_950 * NS_PER_MS }], .Authorized, 1_950 * NS_PER_MS, mut db)
+            let take_menu = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take_menu, text: "Menu stop B", ok: true, t_ns: 2_000 * NS_PER_MS }], .Authorized, 2_000 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 2 && mem_clip_snap(clip).pastes[1].trim() == "Menu stop B"
+
+            // Own-app tray focus (Windows tray click): status_menu_toggle_dictate_io emits KeepCurrent, retaining App A!
+            mem_clip_set_frontmost(clip, "com.app.A")
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", t_ns: 2_100 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 2_150 * NS_PER_MS },
+            ], .Authorized, 2_150 * NS_PER_MS, mut db)
+            mem_clip_set_own_identity(clip, "orphic.exe")
+            mem_clip_set_frontmost(clip, "orphic.exe")
+            let tray_evs: Vec<Event> = []
+            status_menu_toggle_dictate_io(app.machine.is_active(), live_activity(app, tray_evs.view_of()), 2_200 * NS_PER_MS, mut tray_evs)
+            assert tray_evs.len() == 1 && tray_evs[0] is Event.StopRequested { target: StopTarget.KeepCurrent, .. }
+            live_step_events_io(mut app, move tray_evs, .Authorized, 2_200 * NS_PER_MS, mut db)
+            assert app.machine.target_app() == "com.app.A"
+            live_step_events_io(mut app, [Event.CancelRequested { t_ns: 2_250 * NS_PER_MS }], .Authorized, 2_250 * NS_PER_MS, mut db)
+
+            // 2d. Failed stop-time lookup (App A -> Stop(.Unverified) -> App A regains focus)
+            //     MUST clear destination to `""` and refuse paste into App A (verified copy fallback)!
+            mem_clip_set_frontmost(clip, "com.app.A")
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", t_ns: 2_300 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 2_350 * NS_PER_MS },
+            ], .Authorized, 2_350 * NS_PER_MS, mut db)
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            mem_clip_set_frontmost(clip, "")
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 2_400 * NS_PER_MS, target: .Captured { target: .Unverified } }], .Authorized, 2_400 * NS_PER_MS, mut db)
+            assert app.machine.target_app() == ""
+            // App A regains focus during finalization: MUST STILL REFUSE paste!
+            mem_clip_set_frontmost(clip, "com.app.A")
+            live_step_events_io(mut app, [Event.Tick { t_ns: 2_650 * NS_PER_MS }], .Authorized, 2_650 * NS_PER_MS, mut db)
+            let take_unk = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take_unk, text: "Must not paste A", ok: true, t_ns: 2_700 * NS_PER_MS }], .Authorized, 2_700 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 2 && mem_clip_snap(clip).content.trim() == "Must not paste A"
+
+            // 2e. Bundle-less / class-less fallback identity (`pid:4242`) pastes cleanly into
+            //     matching process, refuses a different process, and NEVER leaks PID into History!
+            mem_clip_set_frontmost_pid(clip, "pid:4242", 4242)
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "pid:4242", target_pid: 4242, t_ns: 2_800 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 2_850 * NS_PER_MS },
+            ], .Authorized, 2_850 * NS_PER_MS, mut db)
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 2_900 * NS_PER_MS, target: .Captured { target: .Verified { app_bundle: "pid:4242", pid: 4242 } } }], .Authorized, 2_900 * NS_PER_MS, mut db)
+            live_step_events_io(mut app, [Event.Tick { t_ns: 3_150 * NS_PER_MS }], .Authorized, 3_150 * NS_PER_MS, mut db)
+            let take_pid = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take_pid, text: "Bundleless ok", ok: true, t_ns: 3_200 * NS_PER_MS }], .Authorized, 3_200 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 3 && mem_clip_snap(clip).pastes[2] == "Bundleless ok"
+            let hrows = history_recent(mut db, 5i64)?
+            assert hrows.len() > 0 && hrows[0].final_text == "Bundleless ok" && hrows[0].app_bundle == ""
+
+            // 3. Explicit PasteTargetAuth (`Verified`/`Unverified`/`Unsupported`):
+            //    `Unverified` stays permanently copy-only even if capability subsequently drops to Unsupported!
+            let picker = LivePastePickerRuntime {}
+            let ctx = PasteContext { app_modes_enabled: false, paste_mode: .Paste, target_app_name: "", paste_prepare_us: 0 }
+            mem_clip_set_frontmost(clip, "")
+            let out_empty = app.paste.submit_dictation(2, "secret", .Verified { app_bundle: "com.app.B" }, "", 0, picker, ctx, 4_000 * NS_PER_MS)
+            assert out_empty is .Some(.TargetChangedCopied { .. })
+            let out_unver_cap = app.paste.submit_dictation(5, "unverified capable", .Unverified, "", 0, picker, ctx, 4_500 * NS_PER_MS)
+            assert out_unver_cap is .Some(.TargetChangedCopied { .. })
+            assert mem_clip_snap(clip).pastes.len() == 3
+            // Capability drops to Unsupported: `Unverified` MUST STILL refuse injection (copy-only),
+            // while genuinely `.Unsupported` allows identity-free paste, and `.Verified` still refuses!
+            mem_clip_set_frontmost_supported(clip, false)
+            let out_unver_drop = app.paste.submit_dictation(8, "unverified after drop", .Unverified, "", 0, picker, ctx, 4_600 * NS_PER_MS)
+            assert out_unver_drop is .Some(.TargetChangedCopied { .. }) && mem_clip_snap(clip).pastes.len() == 3
+            let out_wl = app.paste.submit_dictation(6, "wayland ok", .Unsupported, "", 0, picker, ctx, 4_700 * NS_PER_MS)
+            assert out_wl is .Some(.Sent { .. }) && mem_clip_snap(clip).pastes.len() == 4
+            let out_known_lost = app.paste.submit_dictation(7, "known origin lost", .Verified { app_bundle: "com.app.B" }, "", 0, picker, ctx, 4_800 * NS_PER_MS)
+            assert out_known_lost is .Some(.TargetChangedCopied { .. }) && mem_clip_snap(clip).pastes.len() == 4
+            mem_clip_set_frontmost_supported(clip, true)
+
+            // 4. Native send boundary mismatch refuses Cmd+V and safely copies!
+            mem_clip_set_frontmost(clip, "com.app.B")
+            mem_clip_set_native_mismatch(clip, true)
+            let out_nat = app.paste.submit_dictation(3, "native caught", .Verified { app_bundle: "com.app.B" }, "", 0, picker, ctx, 5_000 * NS_PER_MS)
+            assert out_nat is .Some(.TargetChangedCopied { .. })
+            mem_clip_set_native_mismatch(clip, false)
+
+            // 5. Failed perform that bumps change_count MUST NOT claim copy success when copy_user fails!
+            mem_clip_set_perform_fails(clip, true)
+            mem_clip_set_copy_ok(clip, false)
+            let out_fail = app.paste.submit_dictation(4, "lost?", .Verified { app_bundle: "com.app.B" }, "", 0, picker, ctx, 6_000 * NS_PER_MS)
+            assert out_fail is .Some(.Failed { message, .. }) && message == "Paste and copy failed"
+            app.paste.close_io()
+        }
+    }
+}
+
+test "destination auth & AX isolation: Unverified survives drop, Stage 3->5 A->C->A and same-tick stop+click never read C" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-auth-iso-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 200
+        app.machine = DictationMachine.new(cfg)
+        app.audio.handle = 1
+        app.settings.ax_continuation_enabled = true
+        app.settings.screen_vocab_enabled = true
+        app.settings.app_modes_enabled = true
+        app.paste_picker.custom_modes = true
+
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            mem_clip_set_app_ax_full(clip, "com.app.A", 101, "we saw", "AlphaTerm", "https://alpha.example/a")
+            mem_clip_set_app_ax_full(clip, "com.app.C", 303, "secret C", "GammaSecret", "https://secret-c.example/c")
+
+            // 1. Stage 3 captures App A (pid 101), App C (pid 303) steals focus before Stage 5:
+            //    StartCapture MUST scrub context and NEVER read App C's caret, screen, or URL.
+            mem_clip_set_frontmost_pid(clip, "com.app.C", 303)
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", target_pid: 101, target_supported: true, t_ns: 100 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 150 * NS_PER_MS },
+            ], .Authorized, 150 * NS_PER_MS, mut db)
+            let s_start = mem_clip_snap(clip)
+            assert s_start.last_ax_mask == 0u32 && s_start.url_prefetches == 0
+            assert s_start.cached_ax_prefix is .None && s_start.cached_ax_screen is .None
+            assert app.hud.telemetry.context_bound_app == ""
+            // App A regains focus before Stop -> Stop refreshes App A's OWN caret/screen/URL cleanly!
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            mem_clip_set_frontmost_pid(clip, "com.app.A", 101)
+            live_step_events_io(mut app, [Event.StopRequested { t_ns: 200 * NS_PER_MS, target: .Captured { target: .Verified { app_bundle: "com.app.A", pid: 101 } } }], .Authorized, 200 * NS_PER_MS, mut db)
+            let s_stop = mem_clip_snap(clip)
+            assert s_stop.last_ax_mask == 3u32 && s_stop.last_ax_pid == 101 && s_stop.url_prefetches == 1 && s_stop.last_url_pid == 101
+            assert s_stop.cached_ax_screen == .Some("AlphaTerm")
+            assert latch_dictation_target_url_io(mut app.hud.telemetry, true, true) == "https://alpha.example/a"
+            live_step_events_io(mut app, [Event.CancelRequested { t_ns: 220 * NS_PER_MS }], .Authorized, 220 * NS_PER_MS, mut db)
+
+            // 2. Same-tick queued StopRequested (from menu/ctl/HUD) + PointerClick in App C
+            //    MUST NOT emit TargetAppChanged or set context_refresh!
+            mem_clip_set_frontmost_pid(clip, "com.app.A", 101)
+            live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.app.A", target_pid: 101, target_supported: true, t_ns: 300 * NS_PER_MS }], .Authorized, 300 * NS_PER_MS, mut db)
+            mem_clip_set_frontmost_pid(clip, "com.app.C", 303)
+            let same_tick_evs: Vec<Event> = [Event.StopRequested { t_ns: 350 * NS_PER_MS, target: .Captured { target: .Verified { app_bundle: "com.app.A", pid: 101 } } }]
+            let same_tr = HotkeyTriggers {}
+            let same_g = PasteLastGesture {}
+            let _ = drain_hotkeys_with_io(0, [.Key { ev: .PointerClick { t_ns: 351 * NS_PER_MS, preserve_dictation: false } }], mut app.settings, app.machine, 351 * NS_PER_MS, false, mut same_tr, mut same_g, mut same_tick_evs)
+            assert !same_tr.context_refresh && same_tick_evs.len() == 1
+
+            // 3. Failed stop lookup -> Unverified -> backend drops to Unsupported -> MUST STILL copy-only!
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            live_step_events_io(mut app, [
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 360 * NS_PER_MS },
+                Event.StopRequested { t_ns: 400 * NS_PER_MS, target: .Captured { target: .Unverified } },
+            ], .Authorized, 400 * NS_PER_MS, mut db)
+            assert app.machine.target_auth() is .Unverified
+            mem_clip_set_frontmost_supported(clip, false)
+            live_step_events_io(mut app, [Event.Tick { t_ns: 700 * NS_PER_MS }], .Authorized, 700 * NS_PER_MS, mut db)
+            let take_u = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take_u, text: "Unverified copy only", ok: true, t_ns: 750 * NS_PER_MS }], .Authorized, 750 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 0 && mem_clip_snap(clip).content.trim() == "Unverified copy only"
+
+            // 4. live_target_app_name_io verifies target auth + PID and strips `pid:`/`xid:` fallbacks!
+            mem_clip_set_frontmost_pid(clip, "pid:4242", 4242)
+            mem_clip_set_frontmost_name(clip, "pid:4242")
+            assert live_target_app_name_io(app, .Verified { app_bundle: "pid:4242", pid: 4242 }) == ""
+            mem_clip_set_frontmost_name(clip, "CustomEditor")
+            assert live_target_app_name_io(app, .Verified { app_bundle: "pid:4242", pid: 4242 }) == "CustomEditor"
+            assert live_target_app_name_io(app, .Verified { app_bundle: "pid:4242", pid: 9999 }) == ""
+            assert live_target_app_name_io(app, .Unverified) == ""
+            app.paste.close_io()
+        }
+    }
+}
+
+test "vocab recovery: Try Again recovers after failed load, concurrent Terms survive, and full-rule conflicts fail safely" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-vocab-rec-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = "${tmp.path()}/history.db"
+        let db1 = history_open(db_path)?
+        defer { bsqlite.Database.close(move db1) }
+        if second_connection_refused(db_path) { return }
+        let db2 = history_open(db_path)?
+        defer { bsqlite.Database.close(move db2) }
+
+        // 1. Unready VocabularyStore recovers via vocab_ensure_ready on Try Again without wiping preexisting rules!
+        let seed: Vec<Replacement> = [Replacement { find: "alpha", replace: "AlphaCo", whole_word: true }]
+        history_save_replacements(mut db1, seed.view_of())?
+        let app = new_test_app(mut db1, tmp.path())
+        app.vocab = VocabularyStore { rules: [], loaded: false, load_error: .Some("transient busy") }
+        app.history.vocab.mode = .Replacements
+        app.history.vocab.spoken.set("gamma")
+        app.history.vocab.replace.set("GammaInc")
+        app.history.vocab.edit = .None
+        let evs: Vec<Event> = []
+        apply_history_action(mut app, .AddReplacement, 1_000, mut db1, mut evs)
+        assert app.vocab.is_ready()
+        let .Ok(after_rec) = history_load_replacements_checked(mut db2) else {
+            assert false
+            return
+        }
+        assert after_rec.len() == 2
+
+        // 2. Full-rule conflict detection rejects BOTH stale edit AND stale delete!
+        let mod_rules: Vec<Replacement> = [
+            Replacement { find: "alpha", replace: "AlphaV2", whole_word: true },
+            Replacement { find: "gamma", replace: "GammaInc", whole_word: true },
+        ]
+        history_save_replacements(mut db2, mod_rules.view_of())?
+        let stale_expected = Replacement { find: "alpha", replace: "AlphaCo", whole_word: true }
+        assert vocab_upsert_rule_direct(mut app.vocab, .Some(0), .Some(stale_expected), "alpha", "AlphaStale", true, mut app.machine, mut app.history, 0, mut db1) is .Err
+        // Restore stale cache and verify stale delete ALSO refuses instead of deleting AlphaV2!
+        app.vocab.rules = [
+            Replacement { find: "alpha", replace: "AlphaCo", whole_word: true },
+            Replacement { find: "gamma", replace: "GammaInc", whole_word: true },
+        ]
+        assert vocab_delete_rule(mut app, 0, mut db1) is .Err
+        let .Ok(check_rules) = history_load_replacements_checked(mut db2) else {
+            assert false
+            return
+        }
+        assert check_rules.len() == 2 && check_rules[0].replace == "AlphaV2"
+
+        // 3. Concurrent Terms adds preserve BOTH terms AND user-customized whole_word!
+        let t_a: Vec<VocabTerm> = [VocabTerm { term: "Orphic", sounds_like: ["orfic"] }]
+        assert ppa_merge_vocab_terms_tx(mut db1, t_a.view_of()) is .Ok
+        // User customizes `orfic => Orphic` to disable whole_word on db1:
+        let .Ok(cur_reps) = history_load_replacements_checked(mut db1) else {
+            assert false
+            return
+        }
+        let custom_reps: Vec<Replacement> = []
+        for r in cur_reps {
+            let nr = r.clone()
+            if nr.find == "orfic" { nr.whole_word = false }
+            custom_reps.push(nr)
+        }
+        history_save_replacements(mut db1, custom_reps.view_of())?
+        // Unrelated Terms merges on db1 and db2 MUST preserve `orfic` with `whole_word == false`!
+        let t_b: Vec<VocabTerm> = [VocabTerm { term: "Parakeet", sounds_like: ["pair a keet"] }]
+        let t_c: Vec<VocabTerm> = [VocabTerm { term: "Cohere", sounds_like: ["co here"] }]
+        assert ppa_merge_vocab_terms_tx(mut db1, t_b.view_of()) is .Ok
+        assert ppa_merge_vocab_terms_tx(mut db2, t_c.view_of()) is .Ok
+        let .Ok(final_terms) = ppa_load_vocab_terms(mut db1) else {
+            assert false
+            return
+        }
+        assert final_terms.len() == 3
+        let .Ok(final_reps) = history_load_replacements_checked(mut db1) else {
+            assert false
+            return
+        }
+        let has_para = false
+        let has_coh = false
+        let orfic_kept_custom = false
+        for r in final_reps {
+            if r.replace == "Parakeet" { has_para = true }
+            if r.replace == "Cohere" { has_coh = true }
+            if r.find == "orfic" && r.replace == "Orphic" && !r.whole_word { orfic_kept_custom = true }
+        }
+        assert has_para && has_coh && orfic_kept_custom
+    }
+}
+
+test "archive retries: succeed after transient lock and delete/clear unlink queued temp WAVs immediately" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.Threads.Live, hex_host.AsrHost, hex_host.ArchiveLive } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-arch-retry-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = "${tmp.path()}/history.db"
+        let rec_dir = "${tmp.path()}/recordings"
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db_live = history_open(db_path)?
+        defer { bsqlite.Database.close(move db_live) }
+        if second_connection_refused(db_path) { return }
+        let db_lock = history_open(db_path)?
+        defer { bsqlite.Database.close(move db_lock) }
+
+        let r1 = history_record(mut db_live, HistoryInsert { created_ms: 1_000, raw_text: "a", final_text: "One.", app_bundle: "com.test", model_name: "m", duration_ms: 400, asr_ms: 10 })?
+        let r2 = history_record(mut db_live, HistoryInsert { created_ms: 2_000, raw_text: "b", final_text: "Two.", app_bundle: "com.test", model_name: "m", duration_ms: 400, asr_ms: 10 })?
+        let r3 = history_record(mut db_live, HistoryInsert { created_ms: 3_000, raw_text: "c", final_text: "Three.", app_bundle: "com.test", model_name: "m", duration_ms: 400, asr_ms: 10 })?
+        let coord = AudioArchiveCoordinator.new()
+        defer coord.close()
+        let pcm: Vec<f32> = [0.1f32, -0.1f32, 0.2f32, -0.2f32]
+
+        // Hold an exclusive SQLite lock so completed background WAV writes enter `coord.retries`
+        // and survive > 5 retries within the 30 s window.
+        let _ = db_lock.exec("BEGIN EXCLUSIVE")?
+        assert coord.submit(rec_dir, r1, pcm.view_of(), 16_000, 5)
+        assert coord.submit(rec_dir, r2, pcm.view_of(), 16_000, 5)
+        assert coord.submit(rec_dir, r3, pcm.view_of(), 16_000, 5)
+        let t_ns: u64 = 1_000 * NS_PER_MS
+        for _ in 0..200u64 {
+            t_ns += 50 * NS_PER_MS
+            let _ = coord.poll_completions(rec_dir, t_ns, mut db_live)
+            if coord.retries.len() == 3 { break }
+            host_sleep_ms(5)
+        }
+        // Poll 7 more times under contention (well past old 5-try cap, still within 30 s window):
+        for _ in 0..7u64 {
+            t_ns += 100 * NS_PER_MS
+            let _ = coord.poll_completions(rec_dir, t_ns, mut db_live)
+        }
+        assert coord.retries.len() == 3
+        assert (std.sys.Fs.list(rec_dir)?).len() == 3
+        let _ = db_lock.exec("ROLLBACK")?
+
+        // 1. Delete r1 + note_row_deleted -> r1 temp WAV MUST vanish immediately!
+        assert history_remove_audio(mut db_live, r1, rec_dir)?
+        coord.note_row_deleted(r1)
+        assert coord.retries.len() == 2
+        assert (std.sys.Fs.list(rec_dir)?).len() == 2
+
+        // 2. Delete r2 + note_row_deleted -> only r3 remains queued, then poll_completions SUCCEEDS!
+        assert history_remove_audio(mut db_live, r2, rec_dir)?
+        coord.note_row_deleted(r2)
+        assert coord.retries.len() == 1
+        assert coord.poll_completions(rec_dir, t_ns + 100 * NS_PER_MS, mut db_live)
+        assert !coord.has_pending()
+        let rows = history_recent(mut db_live, 10i64)?
+        assert rows.len() == 1 && rows[0].id == r3 && rows[0].audio_path.ends_with("rec-${r3}.wav")
+        assert (std.sys.Fs.list(rec_dir)?).len() == 1
+
+        // 3. Verify note_history_cleared ALSO immediately unlinks queued retry temp WAVs!
+        let r4 = history_record(mut db_live, HistoryInsert { created_ms: 4_000, raw_text: "d", final_text: "Four.", app_bundle: "com.test", model_name: "m", duration_ms: 400, asr_ms: 10 })?
+        let _ = db_lock.exec("BEGIN EXCLUSIVE")?
+        assert coord.submit(rec_dir, r4, pcm.view_of(), 16_000, 5)
+        for _ in 0..200u64 {
+            t_ns += 50 * NS_PER_MS
+            let _ = coord.poll_completions(rec_dir, t_ns, mut db_live)
+            if coord.retries.len() == 1 { break }
+            host_sleep_ms(5)
+        }
+        assert coord.retries.len() == 1
+        let _ = db_lock.exec("ROLLBACK")?
+        let _ = history_clear_all_audio(mut db_live, rec_dir)?
+        coord.note_history_cleared()
+        assert !coord.has_pending()
+        assert (std.sys.Fs.list(rec_dir)?).len() == 0
+    }
+}
+
+test "decode & settings safety: attempt-scoped decode failure never kills newer take and checked meeting reload keeps state on error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-dec-safe-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 0
+        app.machine = DictationMachine.new(cfg)
+        app.audio.handle = 1
+
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        mem_clip_set_frontmost(clip, "com.test")
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            // 1. Same-batch [Cancel, Start(take 2), TakeDecodeFailed(take 1)] MUST NOT kill take 2!
+            live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.a", t_ns: 100 * NS_PER_MS }], .Authorized, 100 * NS_PER_MS, mut db)
+            let take1 = app.machine.take_id()
+            live_step_events_io(mut app, [
+                Event.CancelRequested { t_ns: 120 * NS_PER_MS },
+                Event.StartRequested { is_tap_mode: true, app_bundle: "com.a", t_ns: 125 * NS_PER_MS },
+                Event.TakeDecodeFailed { gen: take1, ticket: 0, message: "old span failed", t_ns: 126 * NS_PER_MS },
+            ], .Authorized, 126 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Recording && app.machine.take_id() > take1
+
+            // 2. Same-batch [StopRequested(-> t2), stale OfflineFinished(ticket: t1, ok: false)] drops stale t1!
+            let take2 = app.machine.take_id()
+            let t1 = ensure_live_dictation_ticket(mut app, 0, take2)
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            live_step_events_io(mut app, [
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 150 * NS_PER_MS },
+                Event.StopRequested { t_ns: 200 * NS_PER_MS, target: .SampleNow },
+                Event.OfflineFinished { gen: take2, ticket: t1, text: "", ok: false, t_ns: 201 * NS_PER_MS },
+            ], .Authorized, 201 * NS_PER_MS, mut db)
+            assert app.machine.phase() == .Finalizing && (app.asr_broker.dictation_ticket(take2) ?? 0) > t1
+            app.paste.close_io()
+        }
+
+        // 3. Checked meeting settings reload retains runtime snapshot and returns `.Err` on SQLite failure!
+        app.meetings.settings.enabled = true
+        app.meetings.settings.stop_when_call_ends = false
+        let bad_db = history_open_memory()?
+        defer { bsqlite.Database.close(move bad_db) }
+        let _ = bad_db.exec("DROP TABLE settings")?
+        assert sync_meeting_setting_from_ctl(mut app, "meetings_enabled", mut bad_db, "${tmp.path()}/history.db") is .Err
+        assert app.meetings.settings.enabled && !app.meetings.settings.stop_when_call_ends
+    }
+}

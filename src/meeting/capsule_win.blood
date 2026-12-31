@@ -193,7 +193,7 @@ pub struct MeetingCapsuleWin {
     priv win: ui.Window = ui.Window.headless(ui.tokens.Theme.Dark)
     priv tb: Vec<u8> = []
     /// When `true` (default in unit tests), never calls `ui.Window.open` / `open_layer`.
-    priv in_memory: bool = true
+    priv headless: bool = true
     priv open: bool = false
     priv visible: bool = false
     priv layer_shell: bool = false
@@ -290,7 +290,7 @@ priv fn mcap_reopen_surface(mut cw: MeetingCapsuleWin, w: u32, h: u32, dark: boo
 }
 
 pub fn MeetingCapsuleWin.sync_window(mut cw: MeetingCapsuleWin, allow_shrink: bool) needs { ui.WindowHost, ui.WaylandHost } {
-    if cw.in_memory { return }
+    if cw.headless { return }
     if cw.st.kind == MCAP_KIND_HIDDEN {
         if cw.open && cw.visible {
             cw.win.set_visible(false)
@@ -396,7 +396,7 @@ priv fn mcap_finish_drag(mut cw: MeetingCapsuleWin, now_ns: u64) needs { ui.Wind
 }
 
 pub fn MeetingCapsuleWin.poll_events(mut cw: MeetingCapsuleWin, now_ns: u64) needs { ui.WindowHost } {
-    if cw.in_memory || !cw.open || !cw.visible { return }
+    if cw.headless || !cw.open || !cw.visible { return }
     let bw = cw.win_w.to_f32()
     let bh = cw.win_h.to_f32()
     let can_drag = !cw.layer_shell && cw.win.has_cap(ui.CAP_PANEL_ORIGIN)
@@ -478,7 +478,7 @@ pub fn MeetingCapsuleWin.tick(mut cw: MeetingCapsuleWin, prefer_dark: bool, now_
         let still = cw.st.throw_st.step_glide(gdt)
         let gx = std.f32.round(cw.st.throw_st.x)
         let gy = std.f32.round(cw.st.throw_st.y)
-        if !cw.in_memory && cw.open && cw.win.set_panel_origin(gx, gy) {
+        if !cw.headless && cw.open && cw.win.set_panel_origin(gx, gy) {
             cw.origin_x = gx
             cw.origin_y = gy
             cw.has_origin = true
@@ -498,7 +498,7 @@ pub fn MeetingCapsuleWin.tick(mut cw: MeetingCapsuleWin, prefer_dark: bool, now_
     } else {
         cw.sync_window(settled)
     }
-    if cw.in_memory || !cw.open || !cw.visible || cw.st.kind == MCAP_KIND_HIDDEN { return }
+    if cw.headless || !cw.open || !cw.visible || cw.st.kind == MCAP_KIND_HIDDEN { return }
     if cw.st.dirty {
         build_meeting_capsule_frame(mut cw.win.core.fb, mut cw.tb, cw.st, cw.win_w.to_f32(), cw.win_h.to_f32(), false)
         geist_set_faces(mut cw.win.core.fb, cw.geist)
@@ -522,25 +522,25 @@ pub fn MeetingCapsuleWin.close(mut cw: MeetingCapsuleWin) needs { ui.WindowHost 
 // --- `LiveMeetingRuntime` integration helpers ---------------------------------------------------
 
 priv fn init_blood_meeting_capsule(mut rt: LiveMeetingRuntime, env_val: str, resources: str) {
-    rt.use_blood_capsule = blood_capsule_enabled_for(std.os.macos(), env_val)
-    rt.capsule_allow_window = true
-    rt.resources = resources.clone()
+    rt.cap.use_blood = blood_capsule_enabled_for(std.os.macos(), env_val)
+    rt.cap.allow_window = true
+    rt.cap.resources = resources.clone()
 }
 
 @budget(max_heap_allocs: 0)
 priv fn meeting_capsule_next_deadline_ns(rt: LiveMeetingRuntime) -> u64 {
-    match rt.capsule {
+    match rt.cap.win {
         .Some(cw) => cw.st.next_deadline_ns()
         .None => 0
     }
 }
 
 priv fn meeting_capsule_poll_tag(mut rt: LiveMeetingRuntime, now_ns: u64) -> u64 needs { ui.WindowHost } {
-    let opt = std.mem.replace(mut rt.capsule, .None)
+    let opt = std.mem.replace(mut rt.cap.win, .None)
     let .Some(cw) = move opt else { return 0 }
     cw.poll_events(now_ns)
     let tag = cw.st.pop_action()
-    rt.capsule = .Some(move cw)
+    rt.cap.win = .Some(move cw)
     tag
 }
 
@@ -549,34 +549,34 @@ priv fn meeting_capsule_push_update(
     elapsed_sec: u64, countdown_sec: u64, level: f32, title: str, subtitle: str, url: str,
     prefer_dark: bool, now_ns: u64,
 ) -> bool needs { ui.WindowHost } {
-    if kind == MCAP_KIND_HIDDEN && rt.capsule is .None { return true }
-    let opt = std.mem.replace(mut rt.capsule, .None)
+    if kind == MCAP_KIND_HIDDEN && rt.cap.win is .None { return true }
+    let opt = std.mem.replace(mut rt.cap.win, .None)
     let cw = match move opt {
         .Some(existing) => existing
-        .None => MeetingCapsuleWin { in_memory: !rt.capsule_allow_window, resources: rt.resources.clone() }
+        .None => MeetingCapsuleWin { headless: !rt.cap.allow_window, resources: rt.cap.resources.clone() }
     }
-    cw.in_memory = !rt.capsule_allow_window
+    cw.headless = !rt.cap.allow_window
     cw.st.apply_update(kind, corner, flags, elapsed_sec, countdown_sec, level, title, subtitle, url, prefer_dark, now_ns)
     if kind == MCAP_KIND_HIDDEN { cw.open_failed = false }
     if cw.open && cw.st.metrics_dirty { sync_capsule_text_metrics(mut cw.st, cw.win.host_handle(), cw.geist) }
-    let ok = cw.in_memory || kind == MCAP_KIND_HIDDEN || !cw.open_failed
-    rt.capsule = .Some(move cw)
+    let ok = cw.headless || kind == MCAP_KIND_HIDDEN || !cw.open_failed
+    rt.cap.win = .Some(move cw)
     ok
 }
 
 priv fn tick_blood_meeting_capsule(mut rt: LiveMeetingRuntime, prefer_dark: bool, now_ns: u64) needs { ui.WindowHost, ui.WaylandHost } {
-    if rt.capsule is .None { return }
-    let opt = std.mem.replace(mut rt.capsule, .None)
+    if rt.cap.win is .None { return }
+    let opt = std.mem.replace(mut rt.cap.win, .None)
     let .Some(cw) = move opt else { return }
     // Keep in sync when `step_live_meeting_for_app` clears `capsule_kind_shown` on disable.
-    if rt.capsule_kind_shown == 0 && cw.st.kind != MCAP_KIND_HIDDEN && !cw.st.exiting {
+    if (rt.cap.kind_shown is .Hidden) && cw.st.kind != MCAP_KIND_HIDDEN && !cw.st.exiting {
         cw.st.hide(cw.visible, now_ns)
     }
     cw.tick(prefer_dark, now_ns)
-    rt.capsule = .Some(move cw)
+    rt.cap.win = .Some(move cw)
 }
 
 priv fn close_blood_meeting_capsule(mut rt: LiveMeetingRuntime) needs { ui.WindowHost } {
-    let opt = std.mem.replace(mut rt.capsule, .None)
+    let opt = std.mem.replace(mut rt.cap.win, .None)
     if move opt is .Some(cw) { cw.close() }
 }

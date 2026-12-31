@@ -375,7 +375,7 @@ priv fn clear_meeting_search(mut st: HistoryUiState) -> HistoryUiAction {
     st.meetings.search_focus = false
     st.meetings.list_scroll_y = 0.0
     st.meetings.selected_idx = 0
-    st.fields_dirty = true
+    st.env.fields_dirty = true
     st.dirty = true
     wrap_m_act(.SearchChanged)
 }
@@ -455,9 +455,8 @@ priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f3
     if meeting_header_record_visible(st) && rect_contains(meeting_header_record_rect(st, 0), x, y) {
         return match st.meetings.menu_state {
             MeetingMenuState.Idle => wrap_m_act(.StartRecording)
-            MeetingMenuState.Recording { stopping, .. } => if stopping { .None } else { wrap_m_act(.StopRecording) }
-            MeetingMenuState.Starting { stopping } => if stopping { .None } else { wrap_m_act(.StopRecording) }
-            MeetingMenuState.Transcribing => .None
+            MeetingMenuState.Recording => wrap_m_act(.StopRecording)
+            MeetingMenuState.Transcribing | MeetingMenuState.Publishing => .None
         }
     }
     if in_settings { return meeting_settings_click(st, x, y) }
@@ -578,7 +577,7 @@ priv fn meetings_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> Histor
         }
         if st.meetings.search_focus {
             st.meetings.search_focus = false
-            st.fields_dirty = true
+            st.env.fields_dirty = true
             st.dirty = true
             return .None
         }
@@ -639,13 +638,58 @@ priv fn meetings_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> Histor
     .None
 }
 
-/// Applies pure in-memory UI transitions on `HistoryUiState` (usable in unit tests without a DB/GPU).
-priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction) {
+/// Single pure transition function for `MeetingSettings` mutations. Live code applies it directly
+/// to authoritative `app.meetings.settings` and mirrors one-way to UI; pure UI tests reuse it.
+priv fn apply_meeting_setting_action(mut s: MeetingSettings, act: MeetingUiAction) -> bool {
     match act {
         MeetingUiAction.EnableMeetings => {
-            st.meetings.settings.enabled = true
-            st.dirty = true
+            s.enabled = true
+            true
         }
+        MeetingUiAction.SetEnabled { enabled } => {
+            s.enabled = enabled
+            true
+        }
+        MeetingUiAction.SetDefaultPolicy { policy } => {
+            s.set_default_policy(policy)
+            true
+        }
+        MeetingUiAction.SetRetention { retention } => {
+            s.retention = .Some(retention)
+            true
+        }
+        MeetingUiAction.ToggleStopOnEnd => {
+            s.stop_when_call_ends = !s.stop_when_call_ends
+            true
+        }
+        MeetingUiAction.ToggleMenuBarTimer => {
+            s.menu_bar_timer = !s.menu_bar_timer
+            true
+        }
+        MeetingUiAction.ToggleDescriptiveFilenames => {
+            s.descriptive_filenames = !s.descriptive_filenames
+            true
+        }
+        MeetingUiAction.ToggleSpeakerNames => {
+            s.speaker_names = !s.speaker_names
+            true
+        }
+        MeetingUiAction.CycleProviderPolicy { key, label } => {
+            let cur = s.policy_for(key)
+            let _ = s.set_provider(key, label, meeting_policy_next(cur))
+            true
+        }
+        _ => false
+    }
+}
+
+/// Applies pure in-memory UI transitions on `HistoryUiState` (usable in unit tests without a DB/GPU).
+priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction) {
+    if apply_meeting_setting_action(mut st.meetings.settings, act) {
+        st.dirty = true
+        return
+    }
+    match act {
         MeetingUiAction.OpenSettingsSubview => {
             st.blur_fields()
             st.meetings.subview = .Settings
@@ -657,39 +701,6 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             st.meetings.subview = .Recordings
             if !meeting_detail_visible(st) { st.meetings.trash_confirm = false }
             st.page_scroll = 0.0
-            st.dirty = true
-        }
-        MeetingUiAction.SetEnabled { enabled } => {
-            st.meetings.settings.enabled = enabled
-            st.dirty = true
-        }
-        MeetingUiAction.SetDefaultPolicy { policy } => {
-            st.meetings.settings.set_default_policy(policy)
-            st.dirty = true
-        }
-        MeetingUiAction.SetRetention { retention } => {
-            st.meetings.settings.retention = .Some(retention)
-            st.dirty = true
-        }
-        MeetingUiAction.ToggleStopOnEnd => {
-            st.meetings.settings.stop_when_call_ends = !st.meetings.settings.stop_when_call_ends
-            st.dirty = true
-        }
-        MeetingUiAction.ToggleMenuBarTimer => {
-            st.meetings.settings.menu_bar_timer = !st.meetings.settings.menu_bar_timer
-            st.dirty = true
-        }
-        MeetingUiAction.ToggleDescriptiveFilenames => {
-            st.meetings.settings.descriptive_filenames = !st.meetings.settings.descriptive_filenames
-            st.dirty = true
-        }
-        MeetingUiAction.ToggleSpeakerNames => {
-            st.meetings.settings.speaker_names = !st.meetings.settings.speaker_names
-            st.dirty = true
-        }
-        MeetingUiAction.CycleProviderPolicy { key, label } => {
-            let cur = st.meetings.settings.policy_for(key)
-            let _ = st.meetings.settings.set_provider(key, label, meeting_policy_next(cur))
             st.dirty = true
         }
         MeetingUiAction.SearchChanged => {
@@ -756,14 +767,14 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
                 st.meetings.renaming = true
                 st.meetings.detail_scroll_y = 0.0
                 st.meetings.search_focus = false
-                st.fields_dirty = true
+                st.env.fields_dirty = true
                 st.dirty = true
             }
         }
         MeetingUiAction.CancelRename => {
             st.meetings.title_field.blur()
             st.meetings.renaming = false
-            st.fields_dirty = true
+            st.env.fields_dirty = true
             st.dirty = true
         }
         MeetingUiAction.Summary { act: what } => apply_pure_summary_act(mut st, what)

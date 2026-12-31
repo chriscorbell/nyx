@@ -50,21 +50,21 @@ test "HUD Orb collapses monotonically to circle with zero outward pulse and tuck
 
 test "sustained trailing speech extends ReleaseTail while single key-up clicks do not" {
     let cfg = DictationConfig.default()
-    cfg.streaming_enabled = false
+    cfg.stream_mode = StreamMode.Off
     let m = DictationMachine.new(cfg)
     let _ = m.step(Event.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
     let _ = m.step(Event.AudioLevel { peak: 0.20, rms: 0.08, speech: true, quiet: false, sample_count: 1600, t_ns: 350 * NS_PER_MS })
     // Brief 70 ms inter-syllable gap before releasing at 420 ms keeps full 160 ms base tail (580 ms).
-    let _ = m.step(Event.StopRequested { t_ns: 420 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
+    let _ = m.step(Event.StopRequested { t_ns: 420 * NS_PER_MS, target: .SampleNow })
+    assert m.phase() is .ReleaseTail
     // Sustained 3-frame trailing word at +100/+120/+140 ms extends tail to 560 + 100 = 660 ms.
     let _ = m.step(Event.AudioLevel { peak: 0.05, rms: 0.012, speech: true, quiet: false, sample_count: 320, t_ns: 520 * NS_PER_MS })
     let _ = m.step(Event.AudioLevel { peak: 0.05, rms: 0.012, speech: true, quiet: false, sample_count: 320, t_ns: 540 * NS_PER_MS })
     let _ = m.step(Event.AudioLevel { peak: 0.05, rms: 0.012, speech: true, quiet: false, sample_count: 320, t_ns: 560 * NS_PER_MS })
     let _ = m.step(Event.Tick { t_ns: 640 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
+    assert m.phase() is .ReleaseTail
     let fin = m.step(Event.Tick { t_ns: 670 * NS_PER_MS })
-    assert m.phase is .Finalizing && fin.len() >= 2
+    assert m.phase() is .Finalizing && fin.len() >= 2
 }
 
 test "screen vocabulary extracts identifiers and snaps multi-word and 1-edit ASR misses" {
@@ -189,9 +189,9 @@ test "hex_import parses modern Hex vocabulary array and CamelCase spoken splits"
 test "TargetAppChanged retargets paste & bundled Hex sound sets decode cleanly" {
     let m = DictationMachine.new(DictationConfig.default())
     let _ = m.step(Event.StartRequested { is_tap_mode: false, app_bundle: "com.apple.Safari", t_ns: 0 })
-    assert m.target_app == "com.apple.Safari"
+    assert m.target_app() == "com.apple.Safari"
     let _ = m.step(Event.TargetAppChanged { app_bundle: "anomaly.opencode-rune" })
-    assert m.target_app == "anomaly.opencode-rune"
+    assert m.target_app() == "anomaly.opencode-rune"
     provide { std.sys.Host } {
         let sdir = sfx_resolve_sounds_dir("")
         assert sdir == "resources/sounds"

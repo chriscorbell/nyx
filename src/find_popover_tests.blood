@@ -20,7 +20,7 @@ test "ThemeMode roundtrip, Palette.light contrast, and settings validator" {
     assert validate_setting_kv("appearance", "bogus") is .Err
 
     let st = HistoryUiState.new()
-    st.opaque_sidebar = true
+    st.env.opaque_sidebar = true
     st.theme_mode = .Dark
     let dp = companion_palette(st)
     assert dp.label_primary.r > dp.page_bg.r
@@ -63,7 +63,7 @@ test "Appearance segmented row fits inside default window and returns SetThemeMo
     st.find.field.set("import from hex")
     let k0 = fp_source_key(st)
     assert find_build_entries(st).len() == 0
-    st.hex_import_available = true
+    st.general.hex_import_available = true
     assert fp_source_key(st) != k0
     let imp = find_build_entries(st)
     assert imp.len() == 1 && imp[0].action == .ImportFromHex
@@ -83,7 +83,7 @@ test "Appearance segmented row fits inside default window and returns SetThemeMo
 test "Cmd+K Find popover toggles, filters via EV_TEXT, navigates, and executes" {
     let st = HistoryUiState.new()
     st.entries.push(TranscriptEntry { id: 42, created_ms: 1, raw_text: "hello", final_text: "quarterly budget memo", app_bundle: "com.example.app", model_name: "parakeet", duration_ms: 500, asr_ms: 10, word_count: 3 })
-    st.entries_rev += 1
+    st.list.entries_rev += 1
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
 
     provide { ui.WindowHost } {
@@ -114,7 +114,7 @@ test "Cmd+K Find popover toggles, filters via EV_TEXT, navigates, and executes" 
 test "Find popover scroll persistence, bottom padding dead zone, small card height, and >64-byte transcript match" {
     let st = HistoryUiState.new()
     st.entries.push(TranscriptEntry { id: 99, created_ms: 1, raw_text: "", final_text: "0123456789012345678901234567890123456789012345678901234567890123456789 needleword", app_bundle: "com.example.app", model_name: "p", duration_ms: 1, asr_ms: 1, word_count: 2 })
-    st.entries_rev += 1
+    st.list.entries_rev += 1
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     provide { ui.WindowHost } {
         // Cmd+Shift+K (mods=3) does not open
@@ -233,7 +233,7 @@ test "Find cache invalidates on same-length history eviction, in-place edit, and
         // Replace row 63 (evicting id 64) and row 0 with identical 64-row length.
         st.entries[0] = fp_test_entry(1000, "zzq brand new transcript replacing first row")
         st.entries[63] = fp_test_entry(65, "alpha archived transcript row 65 payload")
-        st.entries_rev += 1
+        st.list.entries_rev += 1
         assert st.entries.len() == 64
         assert !fp_cache_fresh(st)
 
@@ -249,11 +249,11 @@ test "Find cache invalidates on same-length history eviction, in-place edit, and
         // Reopen and verify same-ID, same-byte-length in-place final_text edit invalidates cache.
         assert companion_dispatch(mut st, 0, snap, fp_key(107, 1)) == .FindOpened
         st.entries[0] = fp_test_entry(1000, "zzq same length transcript version alpha one")
-        st.entries_rev += 1
+        st.list.entries_rev += 1
         let _ = companion_dispatch(mut st, 0, snap, mv)
         assert fp_cache_fresh(st)
         st.entries[0] = fp_test_entry(1000, "zzq same length transcript version bravo two")
-        st.entries_rev += 1
+        st.list.entries_rev += 1
         assert !fp_cache_fresh(st)
         let _ = companion_dispatch(mut st, 0, snap, mv)
         assert fp_cache_fresh(st)
@@ -285,7 +285,7 @@ test "Find cache invalidates on byte-80 edit in 512-byte transcript via set_entr
     assert body_a.len() == 512u64 && body_b.len() == 512u64
     let rows_a: Vec<TranscriptEntry> = [fp_test_entry(700, body_a)]
     st.set_entries(move rows_a, 1, 1)
-    assert st.entries_rev == 1u64
+    assert st.list.entries_rev == 1u64
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     provide { ui.WindowHost } {
         assert companion_dispatch(mut st, 0, snap, fp_key(107, 1)) == .FindOpened
@@ -306,7 +306,7 @@ test "Find cache invalidates on byte-80 edit in 512-byte transcript via set_entr
         // Replace token at byte 80 (same ID, same 512-byte length) via set_entries -> cache invalidates.
         let rows_b: Vec<TranscriptEntry> = [fp_test_entry(700, body_b)]
         st.set_entries(move rows_b, 1, 1)
-        assert st.entries_rev == 2u64
+        assert st.list.entries_rev == 2u64
         assert !fp_cache_fresh(st)
         let _ = companion_dispatch(mut st, 0, snap, mv)
         assert fp_cache_fresh(st)
@@ -316,7 +316,7 @@ test "Find cache invalidates on byte-80 edit in 512-byte transcript via set_entr
         // Restore token at byte 80 via set_entries -> Return refreshes and activates id 700 again.
         let rows_a2: Vec<TranscriptEntry> = [fp_test_entry(700, body_a)]
         st.set_entries(move rows_a2, 1, 1)
-        assert st.entries_rev == 3u64
+        assert st.list.entries_rev == 3u64
         assert !fp_cache_fresh(st)
         assert companion_dispatch(mut st, 0, snap, fp_key(13, 0)) == .Find { act: .SelectHistory { id: 700 } }
     }

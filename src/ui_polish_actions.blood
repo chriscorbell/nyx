@@ -43,7 +43,7 @@ priv fn apply_find_action(mut app: LiveRuntime, act: FindAction, mut db: bsqlite
                 }
             }
             app.history.detail_scroll_y = 0.0
-            app.history.cached_diff_id = -1
+            app.history.diff_cache.id = .None
             reveal_selected(mut app.history)
             hist_clamp_both(mut app.history)
             app.history.dirty = true
@@ -67,15 +67,15 @@ priv fn apply_find_action(mut app: LiveRuntime, act: FindAction, mut db: bsqlite
 }
 /// Shared runtime pause/resume shortcut toggle for both the menu bar and General pane.
 priv fn toggle_live_shortcuts_pause(mut app: LiveRuntime, now_ns: u64, mut events: Vec<Event>) {
-    let neutral = app.settings.held_keys.is_neutral(app.settings.mod_mask)
-    if app.settings.pause.toggle(now_ns, neutral) is .Paused {
+    let neutral = app.settings.shortcuts.held_keys.is_neutral(app.settings.shortcuts.mod_mask)
+    if app.settings.shortcuts.pause.toggle(now_ns, neutral) is .Paused {
         if app.machine.is_active() {
-            app.settings.matcher.cancel_active(app.settings.mod_mask)
+            app.settings.shortcuts.matcher.cancel_active(app.settings.shortcuts.mod_mask)
             events.push(Event.CancelRequested { t_ns: now_ns })
         }
-        app.settings.matcher.clear_lock()
-        app.settings.matcher.chord_held = false
-        app.settings.pending_click = .None
+        app.settings.shortcuts.matcher.clear_lock()
+        app.settings.shortcuts.matcher.chord_held = false
+        app.settings.shortcuts.pending_click = .None
         app.paste_picker.gesture.cancel()
     }
     app.menu.last_refresh_ns = 0
@@ -89,29 +89,29 @@ priv fn upa_slot_visible(st: HistoryUiState, slot: ShortcutSlot) -> bool {
 }
 
 priv fn cancel_hotkey_recording(mut app: LiveRuntime) {
-    app.settings.recorder.cancel()
-    app.settings.recording_slot = .Primary
+    app.settings.shortcuts.recorder.cancel()
+    app.settings.shortcuts.recording_slot = .Primary
     app.history.status_note = ""
     app.history.dirty = true
 }
 
 priv fn cancel_hidden_hotkey_recording(mut app: LiveRuntime) {
-    if app.settings.recorder.active && !upa_slot_visible(app.history, app.settings.recording_slot) {
+    if app.settings.shortcuts.recorder.active && !upa_slot_visible(app.history, app.settings.shortcuts.recording_slot) {
         cancel_hotkey_recording(mut app)
     }
 }
 
 priv fn upa_begin_slot_record(mut app: LiveRuntime, slot: ShortcutSlot) needs { hex_host.HotkeyHost } {
-    if app.settings.desktop.grant.owns_keys() {
+    if app.settings.shortcuts.desktop.grant.owns_keys() {
         desktop_open_settings(mut app)
         return
     }
-    if app.settings.recorder.active && app.settings.recording_slot == slot {
+    if app.settings.shortcuts.recorder.active && app.settings.shortcuts.recording_slot == slot {
         cancel_hotkey_recording(mut app)
         return
     }
-    app.settings.recording_slot = slot
-    app.settings.recorder.begin(HotkeyMode.Tap)
+    app.settings.shortcuts.recording_slot = slot
+    app.settings.shortcuts.recorder.begin(HotkeyMode.Tap)
     app.history.status_note = "Press a key shortcut for ${slot.label()} (Esc to cancel)"
     app.history.dirty = true
 }
@@ -125,12 +125,12 @@ priv fn upa_store_slot_binding(mut app: LiveRuntime, slot: ShortcutSlot, b: Opti
     let saved = match slot {
         ShortcutSlot.Primary => true
         ShortcutSlot.PasteLast => {
-            app.settings.paste_last_binding = b
+            app.settings.shortcuts.paste_last_binding = b
             upa_save_text_ok(mut db, "paste_last_hotkey", enc)
         }
         ShortcutSlot.Cancel => {
-            app.settings.cancel_binding = b
-            app.settings.cancel_uses_escape = false
+            app.settings.shortcuts.cancel_binding = b
+            app.settings.shortcuts.cancel_uses_escape = false
             sync_matcher_flags(mut app.settings)
             upa_save_text_ok(mut db, "cancel_hotkey", enc)
         }
@@ -147,8 +147,8 @@ priv fn upa_store_slot_binding(mut app: LiveRuntime, slot: ShortcutSlot, b: Opti
 }
 
 priv fn upa_reset_cancel_hotkey(mut app: LiveRuntime, mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
-    app.settings.cancel_binding = .None
-    app.settings.cancel_uses_escape = true
+    app.settings.shortcuts.cancel_binding = .None
+    app.settings.shortcuts.cancel_uses_escape = true
     sync_matcher_flags(mut app.settings)
     let saved = upa_save_text_ok(mut db, "cancel_hotkey", "esc")
     app.history.status_note = if saved {
@@ -162,13 +162,13 @@ priv fn upa_reset_cancel_hotkey(mut app: LiveRuntime, mut db: bsqlite.Database) 
 
 /// Applies a recorded shortcut to a secondary (Paste Last or Cancel) slot.
 priv fn apply_slot_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut db: bsqlite.Database) needs { ui.WindowHost, std.sys.Fs } {
-    let slot = app.settings.recording_slot
+    let slot = app.settings.shortcuts.recording_slot
     match r {
         RecorderResult.None => ()
         RecorderResult.Changed => app.history.dirty = true
         RecorderResult.Cancelled => cancel_hotkey_recording(mut app)
         RecorderResult.ResetDefault => {
-            app.settings.recording_slot = .Primary
+            app.settings.shortcuts.recording_slot = .Primary
             if slot is .Cancel {
                 let _ = upa_reset_cancel_hotkey(mut app, mut db)
             } else {
@@ -177,7 +177,7 @@ priv fn apply_slot_recorder_result(mut app: LiveRuntime, r: RecorderResult, mut 
             }
         }
         RecorderResult.Committed { binding } => {
-            app.settings.recording_slot = .Primary
+            app.settings.shortcuts.recording_slot = .Primary
             if !(binding.key_code is .Some) {
                 app.history.status_note = "${slot.label()} requires a key (not a bare modifier)"
                 app.history.dirty = true
@@ -209,12 +209,10 @@ priv fn apply_extra_settings_action(mut app: LiveRuntime, act: ExtraSettingsActi
             save_setting_quiet(mut db, "screen_vocab_enabled", if app.settings.screen_vocab_enabled { "1" } else { "0" })
         }
         ExtraSettingsAction.ToggleAskWords => {
-            app.settings.ask_words_enabled = !app.settings.ask_words_enabled
-            save_setting_quiet(mut db, "ask_words_enabled", if app.settings.ask_words_enabled { "1" } else { "0" })
+            set_live_bool_setting(mut app, "ask_words_enabled", !app.settings.ask_words_enabled, mut db)
         }
         ExtraSettingsAction.ToggleAccents => {
-            app.settings.accented_letters = !app.settings.accented_letters
-            save_setting_quiet(mut db, "accented_letters", if app.settings.accented_letters { "1" } else { "0" })
+            set_live_bool_setting(mut app, "accented_letters", !app.settings.accented_letters, mut db)
         }
         ExtraSettingsAction.ToggleAppModes => {
             app.settings.app_modes_enabled = !app.settings.app_modes_enabled
@@ -227,7 +225,7 @@ priv fn apply_extra_settings_action(mut app: LiveRuntime, act: ExtraSettingsActi
         }
         ExtraSettingsAction.ToggleMiddleMouseDictation => {
             app.settings.middle_mouse_dictation = !app.settings.middle_mouse_dictation
-            if !app.settings.middle_mouse_dictation { app.settings.aux.reset_transient() }
+            if !app.settings.middle_mouse_dictation { app.settings.shortcuts.aux.reset_transient() }
             save_setting_quiet(mut db, "middle_mouse_dictation", if app.settings.middle_mouse_dictation { "1" } else { "0" })
         }
         ExtraSettingsAction.ToggleDesktopCancel => desktop_toggle_cancel(mut app, mut db)

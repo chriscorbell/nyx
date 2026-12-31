@@ -1,0 +1,198 @@
+/// End-to-end destination-ownership and multi-process `(app_bundle, pid)` tests:
+///   - Same-binary multi-PID click and stop context binding (`editor.exe` PID 101 vs PID 202)
+///   - Post-stop / pre-ASR switch to a sibling process (PID 101 -> Stop -> PID 202 -> ASR finishes):
+///     zero injected pastes, durable copy fallback, and no `FixWatch` armed
+///   - `FixWatch` PID-bound foreground verification (`fix_watch_target_matches`)
+///   - Paste Last & Picker PID preservation and same-binary sibling refusal
+///   - `PasteTargetAuth.Unverified` surviving capability drops and Windows tray own-app focus
+namespace hex
+
+test "destination ownership: multi-PID delivery, post-stop sibling switch refusal, FixWatch PID binding, and tray/capability safety" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-dest-own-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let cfg = DictationConfig.default()
+        cfg.stream_mode = StreamMode.Off
+        cfg.release_tail_ms = 200
+        app.machine = DictationMachine.new(cfg)
+        app.audio.handle = 1
+        app.settings.ax_continuation_enabled = true
+        app.settings.screen_vocab_enabled = true
+        app.settings.app_modes_enabled = true
+        app.settings.ask_words_enabled = true
+        app.paste_picker.custom_modes = true
+
+        let clip = new_mem_clipboard("orig")
+        defer release_mem_clipboard(move clip)
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            // Two distinct processes sharing the same executable identifier `editor.exe`:
+            mem_clip_set_app_ax_full(clip, "editor.exe", 101, "doc1 ", "AlphaOne", "https://one.example/doc")
+            mem_clip_set_app_ax_full(clip, "editor.exe", 202, "doc2 ", "BetaSecret", "https://two.example/secret")
+
+            // 1. Start in editor.exe PID 101 -> click editor.exe PID 202 -> keyboard back to PID 101 -> stop.
+            //    Must track `(app_bundle, pid)` across click and stop so PID 202's context never leaks.
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 101)
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "editor.exe", target_pid: 101, target_supported: true, t_ns: 100 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 150 * NS_PER_MS },
+            ], .Authorized, 150 * NS_PER_MS, mut db)
+            assert app.machine.target_pid() == 101
+            assert app.hud.telemetry.context_bound_app == "editor.exe" && app.hud.telemetry.context_bound_pid == 101
+
+            // Click into second `editor.exe` instance (PID 202):
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 202)
+            let click_evs: Vec<Event> = []
+            let click_tr = HotkeyTriggers {}
+            let click_g = PasteLastGesture {}
+            let _ = drain_hotkeys_with_io(0, [.Key { ev: .PointerClick { t_ns: 180 * NS_PER_MS, preserve_dictation: false } }], mut app.settings, app.machine, 180 * NS_PER_MS, false, mut click_tr, mut click_g, mut click_evs)
+            assert click_tr.context_refresh && click_tr.context_pid == 202
+            assert click_evs.len() == 1 && click_evs[0] is Event.TargetAppChanged { target_pid: 202, .. }
+            sync_dictation_context_io(mut app.hud.telemetry, app.settings, true, .Verified { app_bundle: "editor.exe", pid: 202 })
+            assert app.hud.telemetry.context_bound_pid == 202
+            assert mem_clip_snap(clip).cached_ax_screen == .Some("BetaSecret")
+            live_step_events_io(mut app, move click_evs, .Authorized, 185 * NS_PER_MS, mut db)
+            assert app.machine.target_pid() == 202
+
+            // Keyboard-switch back to PID 101 and stop -> retargets PID 101 and refreshes PID 101's context:
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 101)
+            live_step_events_io(mut app, [
+                Event.StopRequested { t_ns: 200 * NS_PER_MS, target: .Captured { target: .Verified { app_bundle: "editor.exe", pid: 101 } } },
+            ], .Authorized, 200 * NS_PER_MS, mut db)
+            assert app.machine.target_pid() == 101 && app.hud.telemetry.context_bound_pid == 101
+            let s101 = mem_clip_snap(clip)
+            assert s101.last_ax_pid == 101 && s101.last_url_pid == 101
+            assert s101.cached_ax_screen == .Some("AlphaOne")
+
+            // 2. Deliver ASR completion via `drain_asr_events_io` while PID 101 stays focused ->
+            //    cleanup latches PID 101's URL via `MemPasteIo` and delivers cleanly to PID 101.
+            live_step_events_io(mut app, [Event.Tick { t_ns: 500 * NS_PER_MS }], .Authorized, 500 * NS_PER_MS, mut db)
+            let take1 = app.machine.take_id()
+            let tkt1 = app.asr_broker.dictation_ticket(take1) ?? 0
+            let q1 = new_mem_asr([HostAsrEvent { job_id: tkt1, kind: .OfflineFinal, elapsed_us: 3_000, ready_to_poll_us: 5, text: "hello world" }])
+            defer release_mem_asr(move q1)
+            let asr_evs: Vec<Event> = []
+            provide { MemAsrPollIo(q1.share()) } {
+                drain_asr_events_io(mut app, 550 * NS_PER_MS, mut asr_evs, mut db)
+            }
+            assert app.hud.telemetry.target_url == "https://one.example/doc"
+            live_step_events_io(mut app, move asr_evs, .Authorized, 550 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 1
+            live_step_post_paste_io(mut app, 1_500 * NS_PER_MS, mut db)
+
+            // 3. Post-stop / pre-ASR sibling-process switch:
+            //    Start and Stop in `editor.exe` PID 101, then switch foreground to `editor.exe` PID 202
+            //    BEFORE ASR finishes. Must inject ZERO pastes, perform durable copy fallback, and leave
+            //    `FixWatch` inactive!
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 101)
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "editor.exe", target_pid: 101, target_supported: true, t_ns: 1_600 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 1_650 * NS_PER_MS },
+            ], .Authorized, 1_650 * NS_PER_MS, mut db)
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            live_step_events_io(mut app, [
+                Event.StopRequested { t_ns: 1_700 * NS_PER_MS, target: .Captured { target: .Verified { app_bundle: "editor.exe", pid: 101 } } },
+            ], .Authorized, 1_700 * NS_PER_MS, mut db)
+            assert app.machine.target_pid() == 101
+            // Sibling `editor.exe` PID 202 takes focus AFTER Stop and BEFORE ASR completes:
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 202)
+            live_step_events_io(mut app, [Event.Tick { t_ns: 2_000 * NS_PER_MS }], .Authorized, 2_000 * NS_PER_MS, mut db)
+            let take_sib = app.machine.take_id()
+            let tkt_sib = app.asr_broker.dictation_ticket(take_sib) ?? 0
+            let q_sib = new_mem_asr([HostAsrEvent { job_id: tkt_sib, kind: .OfflineFinal, elapsed_us: 3_000, ready_to_poll_us: 5, text: "private for pid 101" }])
+            defer release_mem_asr(move q_sib)
+            let sib_evs: Vec<Event> = []
+            provide { MemAsrPollIo(q_sib.share()) } {
+                drain_asr_events_io(mut app, 2_050 * NS_PER_MS, mut sib_evs, mut db)
+            }
+            live_step_events_io(mut app, move sib_evs, .Authorized, 2_050 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 1
+            assert mem_clip_snap(clip).content.contains("private for pid 101")
+            assert app.history.status_note == "Copied (window changed)"
+            assert !app.fixes.is_active()
+
+            // 4. Production `handle_paste_outcome` -> `FixWatch` PID handoff:
+            //    dispatches `.Sent { target_pid: 101 }` through `handle_paste_outcome` and asserts
+            //    `app.fixes` itself received `(editor.exe, 101)` and rejects sibling/missing PIDs!
+            let direct_ctx = PasteContext { app_modes_enabled: false, paste_mode: .Paste, target_app_name: "", paste_prepare_us: 0 }
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 101)
+            let sent_out = app.paste.submit_dictation(99, "Send it to Keelan", .Verified { app_bundle: "editor.exe", pid: 101 }, "", 0, app.paste_picker, direct_ctx, 2_200 * NS_PER_MS)
+            assert sent_out is .Some(.Sent { target_pid: 101, .. })
+            let f_evs: Vec<Event> = []
+            if move sent_out is .Some(o) {
+                handle_paste_outcome(mut app, move o, 2_200 * NS_PER_MS, mut f_evs, true)
+            }
+            assert app.fixes.is_active()
+            let due = app.fixes.take_due_target(2_200 * NS_PER_MS + FIX_FIRST_LOOK_NS + 1_000)
+            assert due == .Some(("editor.exe", 101))
+            assert !fix_watch_target_matches("editor.exe", 101, "editor.exe", 202)
+            assert !fix_watch_target_matches("editor.exe", 101, "editor.exe", 0)
+            assert fix_watch_target_matches("editor.exe", 101, "editor.exe", 101)
+            assert fix_watch_target_matches("editor.exe", 0, "editor.exe", 202)
+            app.fixes.stop()
+            live_step_post_paste_io(mut app, 3_000 * NS_PER_MS, mut db)
+
+            // 5. Paste Last & Picker preserve captured PID and refuse sibling processes!
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 101)
+            let pl_pid_evs: Vec<Event> = []
+            status_menu_paste_last_io(3_100 * NS_PER_MS, mut pl_pid_evs)
+            assert pl_pid_evs.len() == 1 && pl_pid_evs[0] is Event.PasteLastRequested { target: PasteTargetAuth.Verified { app_bundle: "editor.exe", pid: 101 }, .. }
+            mem_clip_set_frontmost_pid(clip, "editor.exe", 202)
+            live_step_events_io(mut app, move pl_pid_evs, .Authorized, 3_110 * NS_PER_MS, mut db)
+            live_step_post_paste_io(mut app, 3_120 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 2
+            let (_, ev_pick) = app.paste.enqueue_picker("Picker PID text", .Verified { app_bundle: "editor.exe", pid: 101 }, 3_200 * NS_PER_MS, 10 * NS_PER_MS, 50 * NS_PER_MS)
+            assert ev_pick is .None
+            // PID 202 stays focused past focus timeout -> refuses paste, falls back to copy!
+            assert app.paste.step_pending(app.paste_picker, direct_ctx, 3_220 * NS_PER_MS) is .None
+            let pick_out = app.paste.step_pending(app.paste_picker, direct_ctx, 3_260 * NS_PER_MS)
+            assert pick_out is .Some(.TargetChangedCopied { .. }) && mem_clip_snap(clip).pastes.len() == 2
+
+            // 6. Paste Last captures `.Unverified` on failed capable lookup in Stage 3;
+            //    even if capability drops to `Unsupported` before Stage 5, PasteSaved MUST copy-only!
+            mem_clip_set_frontmost_pid(clip, "", 0)
+            let pl_evs: Vec<Event> = []
+            status_menu_paste_last_io(3_400 * NS_PER_MS, mut pl_evs)
+            assert pl_evs.len() == 1 && pl_evs[0] is Event.PasteLastRequested { target: PasteTargetAuth.Unverified, .. }
+            mem_clip_set_frontmost_supported(clip, false)
+            live_step_events_io(mut app, move pl_evs, .Authorized, 3_410 * NS_PER_MS, mut db)
+            live_step_post_paste_io(mut app, 3_420 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 2
+
+            // 7. Windows tray Paste Last when Orphic itself is frontmost emits `.Unverified` (copy-only).
+            mem_clip_set_own_identity(clip, "orphic.exe")
+            mem_clip_set_frontmost_pid(clip, "orphic.exe", 555)
+            let own_pl: Vec<Event> = []
+            status_menu_paste_last_io(3_500 * NS_PER_MS, mut own_pl)
+            assert own_pl.len() == 1 && own_pl[0] is Event.PasteLastRequested { target: PasteTargetAuth.Unverified, .. }
+            live_step_events_io(mut app, move own_pl, .Authorized, 3_510 * NS_PER_MS, mut db)
+            live_step_post_paste_io(mut app, 3_520 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 2
+
+            // 8. Unsupported start -> capable failed stop (`StopTarget.Captured(.Unverified)`)
+            //    -> capability drops back to Unsupported before Stage 5 -> stays `.Unverified` (copy-only)!
+            mem_clip_set_frontmost_pid(clip, "", 0)
+            mem_clip_set_frontmost_supported(clip, false)
+            live_step_events_io(mut app, [
+                Event.StartRequested { is_tap_mode: true, app_bundle: "", target_pid: 0, target_supported: false, t_ns: 4_000 * NS_PER_MS },
+                Event.AudioLevel { peak: 0.3, rms: 0.1, speech: true, quiet: false, sample_count: 6_400, t_ns: 4_050 * NS_PER_MS },
+            ], .Authorized, 4_050 * NS_PER_MS, mut db)
+            assert app.machine.target_auth() is .Unsupported
+            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+            live_step_events_io(mut app, [
+                Event.StopRequested { t_ns: 4_100 * NS_PER_MS, target: .Captured { target: .Unverified } },
+            ], .Authorized, 4_100 * NS_PER_MS, mut db)
+            assert app.machine.target_auth() is .Unverified
+            live_step_events_io(mut app, [Event.Tick { t_ns: 4_400 * NS_PER_MS }], .Authorized, 4_400 * NS_PER_MS, mut db)
+            let take2 = app.machine.take_id()
+            live_step_events_io(mut app, [Event.OfflineFinished { gen: take2, text: "Unsupported then failed stop", ok: true, t_ns: 4_450 * NS_PER_MS }], .Authorized, 4_450 * NS_PER_MS, mut db)
+            assert mem_clip_snap(clip).pastes.len() == 2 && mem_clip_snap(clip).content.trim() == "Unsupported then failed stop"
+            app.paste.close_io()
+        }
+    }
+}

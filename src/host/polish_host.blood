@@ -55,9 +55,9 @@ priv fn host_spawn_summary_helper(exe_path: str, server_path: str, job: SummaryJ
     }
 }
 
-/// Stops a process where it is, or lets it go on.
-priv fn host_freeze_process(pid: u64, frozen: bool) needs { hex_host.StatusHost } {
-    let _ = hex_host.StatusHost.freeze_process(pid, if frozen { 1 } else { 0 })
+/// Stops a process where it is, or lets it go on. Returns `true` when the OS applied the change.
+priv fn host_freeze_process(pid: u64, frozen: bool) -> bool needs { hex_host.StatusHost } {
+    hex_host.StatusHost.freeze_process(pid, if frozen { 1 } else { 0 }) != 0
 }
 
 /// The graphics cards the engine can use. It takes about a tenth of a second to say.

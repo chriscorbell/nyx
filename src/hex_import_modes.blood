@@ -671,18 +671,18 @@ priv fn himp_sync_live_modes_and_hotkeys(mut app: LiveRuntime, preview: HexImpor
     }
     if applied.hotkey is .Some(b) {
         let active = app.machine.is_active()
-        app.settings.recorder.cancel()
-        app.settings.shortcut_key_down = false
+        app.settings.shortcuts.recorder.cancel()
+        app.settings.shortcuts.shortcut_key_down = false
         app.settings.binding = b
-        app.settings.matcher = HotkeyMatcher.synced(b, active)
+        app.settings.shortcuts.matcher = HotkeyMatcher.synced(b, active)
         sync_matcher_flags(mut app.settings)
     }
     match preview.paste_last_hotkey {
         .Absent => ()
-        .Disabled => { app.settings.paste_last_binding = .None }
+        .Disabled => { app.settings.shortcuts.paste_last_binding = .None }
         .Bound(b) => {
             if parse_optional_hotkey_setting(b.slug()) is .Some(valid) {
-                app.settings.paste_last_binding = .Some(valid)
+                app.settings.shortcuts.paste_last_binding = .Some(valid)
             }
         }
     }

@@ -25,8 +25,8 @@ priv fn search_viewport(st: HistoryUiState) -> ui.Rect {
 }
 
 pub fn HistoryUiState.blur_fields(mut st: HistoryUiState) {
-    st.vocab_spoken.blur()
-    st.vocab_replace.blur()
+    st.vocab.spoken.blur()
+    st.vocab.replace.blur()
     st.query.blur()
     st.meetings.search.blur()
     st.meetings.title_field.blur()
@@ -34,32 +34,32 @@ pub fn HistoryUiState.blur_fields(mut st: HistoryUiState) {
     st.modes.right.blur()
     st.find.field.blur()
     st.shortcuts.field.blur()
-    st.blink.wake()
+    st.env.blink.wake()
     st.dirty = true
-    st.fields_dirty = true
+    st.env.fields_dirty = true
 }
 
 pub fn HistoryUiState.focus_vocab(mut st: HistoryUiState, field: VocabField) {
-    if field != st.vocab_focus { st.blur_fields() }
-    st.vocab_focus = field
-    st.blink.wake()
-    st.fields_dirty = true
+    if field != st.vocab.focus { st.blur_fields() }
+    st.vocab.focus = field
+    st.env.blink.wake()
+    st.env.fields_dirty = true
     st.dirty = true
 }
 
 pub fn HistoryUiState.focus_search(mut st: HistoryUiState, focused: bool) {
     if focused != st.search_focus { st.blur_fields() }
     st.search_focus = focused
-    st.blink.wake()
-    st.fields_dirty = true
+    st.env.blink.wake()
+    st.env.fields_dirty = true
     st.dirty = true
 }
 
 priv fn HistoryUiState.focus_meeting_search(mut st: HistoryUiState, focused: bool) {
     if focused != st.meetings.search_focus { st.blur_fields() }
     st.meetings.search_focus = focused
-    st.blink.wake()
-    st.fields_dirty = true
+    st.env.blink.wake()
+    st.env.fields_dirty = true
     st.dirty = true
 }
 
@@ -67,8 +67,8 @@ priv fn HistoryUiState.focus_meeting_search(mut st: HistoryUiState, focused: boo
 priv fn HistoryUiState.focus_mode_field(mut st: HistoryUiState, right: bool) {
     if right != st.modes.focus_right { st.blur_fields() }
     st.modes.focus_right = right
-    st.blink.wake()
-    st.fields_dirty = true
+    st.env.blink.wake()
+    st.env.fields_dirty = true
     st.dirty = true
 }
 
@@ -81,7 +81,7 @@ priv fn meetings_rename_active(st: HistoryUiState) -> bool {
 }
 
 pub fn HistoryUiState.editing(st: HistoryUiState) -> bool {
-    st.window_active && (
+    st.env.window_active && (
         st.tab is .Vocabulary
         || st.tab is .Modes
         || (st.tab is .History && st.search_focus)
@@ -92,8 +92,8 @@ pub fn HistoryUiState.editing(st: HistoryUiState) -> bool {
 
 /// Advances the caret blink timer when an active pane or modal text field owns focus.
 pub fn HistoryUiState.tick_blink(mut st: HistoryUiState, now_ns: u64) -> bool {
-    let modal_editing = st.window_active && (st.find.open || st.shortcuts.open)
-    if (st.editing() || modal_editing) && st.blink.tick(now_ns) {
+    let modal_editing = st.env.window_active && (st.find.open || st.shortcuts.open)
+    if (st.editing() || modal_editing) && st.env.blink.tick(now_ns) {
         st.dirty = true
         return true
     }
@@ -108,16 +108,16 @@ pub fn HistoryUiState.field_pointer(mut st: HistoryUiState, ev: ui.engine.HostEv
     if st.tab is .Vocabulary {
         let lay = active_vocab_layout(st)
         if down {
-            let clip = if st.vocab_edit is .Some { vocab_list_clip(st, lay) } else { page_clip(st.width, st.height) }
+            let clip = if st.vocab.edit is .Some { vocab_list_clip(st, lay) } else { page_clip(st.width, st.height) }
             if !rect_contains(clip, x, y) { return false }
             if rect_contains(lay.spoken, x, y) { st.focus_vocab(.Spoken) }
             else if rect_contains(lay.replace, x, y) { st.focus_vocab(.Replace) }
             else { return false }
         }
-        handled = if st.vocab_focus is .Spoken {
-            st.vocab_spoken.pointer_event(vocab_viewport(lay.spoken), ev)
+        handled = if st.vocab.focus is .Spoken {
+            st.vocab.spoken.pointer_event(vocab_viewport(lay.spoken), ev)
         } else {
-            st.vocab_replace.pointer_event(vocab_viewport(lay.replace), ev)
+            st.vocab.replace.pointer_event(vocab_viewport(lay.replace), ev)
         }
     } else if st.tab is .Modes {
         let lay = modes_add_layout(st.width)
@@ -148,8 +148,8 @@ pub fn HistoryUiState.field_pointer(mut st: HistoryUiState, ev: ui.engine.HostEv
         handled = st.meetings.search.pointer_event(meeting_search_viewport(st.width), ev)
     }
     if handled {
-        st.blink.wake()
-        st.fields_dirty = true
+        st.env.blink.wake()
+        st.env.fields_dirty = true
         st.dirty = true
     }
     handled
@@ -157,7 +157,7 @@ pub fn HistoryUiState.field_pointer(mut st: HistoryUiState, ev: ui.engine.HostEv
 
 pub fn HistoryUiState.field_event(mut st: HistoryUiState, host: u64, ev: ui.engine.HostEvent) -> Option<HistoryUiAction> needs { ui.WindowHost } {
     if ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_FOCUS {
-        st.window_active = ev.kind == ui.engine.EV_FOCUS
+        st.env.window_active = ev.kind == ui.engine.EV_FOCUS
         st.blur_fields()
         return .Some(.None)
     }
@@ -171,8 +171,8 @@ pub fn HistoryUiState.field_event(mut st: HistoryUiState, host: u64, ev: ui.engi
         if st.tab is .Modes && (id == AX_MODE_LEFT || id == AX_MODE_RIGHT) { st.focus_mode_field(id == AX_MODE_RIGHT) }
         // The rename field is the only editor while renaming: re-arm its caret and IME target.
         if meetings_rename_active(st) && id == AX_MEETING_TITLE {
-            st.blink.wake()
-            st.fields_dirty = true
+            st.env.blink.wake()
+            st.env.fields_dirty = true
             st.dirty = true
         }
         return .Some(.None)
@@ -211,14 +211,14 @@ pub fn HistoryUiState.field_event(mut st: HistoryUiState, host: u64, ev: ui.engi
     } else if st.tab is .Modes {
         if st.modes.focus_right { st.modes.right.handle(host, ev) } else { st.modes.left.handle(host, ev) }
     } else if st.tab is .Vocabulary {
-        if st.vocab_focus is .Spoken { st.vocab_spoken.handle(host, ev) } else { st.vocab_replace.handle(host, ev) }
+        if st.vocab.focus is .Spoken { st.vocab.spoken.handle(host, ev) } else { st.vocab.replace.handle(host, ev) }
     } else {
         ui.FieldAction.Pass
     }
     if result is .Pass { return .None }
     st.dirty = true
-    st.blink.wake()
-    st.fields_dirty = true
+    st.env.blink.wake()
+    st.env.fields_dirty = true
     if st.tab is .History && result is .Changed { return .Some(query_changed(mut st)) }
     if meetings_search_available(st) && result is .Changed {
         apply_pure_meeting_ui_state(mut st, .SearchChanged)
@@ -235,8 +235,8 @@ pub fn HistoryUiState.layout_fields(mut st: HistoryUiState, host: u64) needs { u
     let font = ui.FieldFont { size: DS_FONT_CONTROL, face: st.geist.face(ui.FACE_REGULAR) }
     if st.tab is .Vocabulary {
         let lay = active_vocab_layout(st)
-        st.vocab_spoken.layout(host, font, vocab_viewport(lay.spoken).w)
-        st.vocab_replace.layout(host, font, vocab_viewport(lay.replace).w)
+        st.vocab.spoken.layout(host, font, vocab_viewport(lay.spoken).w)
+        st.vocab.replace.layout(host, font, vocab_viewport(lay.replace).w)
     } else if st.tab is .Modes {
         let lay = modes_add_layout(st.width)
         st.modes.left.layout(host, font, vocab_viewport(lay.left).w)
@@ -260,29 +260,29 @@ pub fn HistoryUiState.layout_fields(mut st: HistoryUiState, host: u64) needs { u
 /// Publish only when the field, focus or frame changes. A blink never resends
 /// the accessibility tree or reconstructs any text.
 pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) needs { ui.WindowHost } {
-    if !st.fields_dirty { return }
-    st.fields_dirty = false
+    if !st.env.fields_dirty { return }
+    st.env.fields_dirty = false
     let ime = ui.ImeCursor.inactive()
     let ax = sh.caps.has(ui.CAP_A11Y)
-    if ax && (st.ax_vocab || st.ax_search || st.meetings.ax_active || st.ax_modes) {
+    if ax && (st.ax.vocab || st.ax.search || st.meetings.ax_active || st.ax.modes) {
         sh.a11y_focus = 0
         sh.a11y_focus_changed = true
     }
     if st.tab is .Vocabulary {
         let lay = active_vocab_layout(st)
-        let spoken = st.window_active && st.vocab_focus is .Spoken
-        let replace = st.window_active && st.vocab_focus is .Replace
-        if spoken { ime = st.vocab_spoken.ime_cursor(vocab_viewport(lay.spoken)) }
-        if replace { ime = st.vocab_replace.ime_cursor(vocab_viewport(lay.replace)) }
+        let spoken = st.env.window_active && st.vocab.focus is .Spoken
+        let replace = st.env.window_active && st.vocab.focus is .Replace
+        if spoken { ime = st.vocab.spoken.ime_cursor(vocab_viewport(lay.spoken)) }
+        if replace { ime = st.vocab.replace.ime_cursor(vocab_viewport(lay.replace)) }
         if ax {
-            let is_terms = st.vocab_mode is .Terms
-            st.vocab_spoken.describe(mut sh, AX_SPOKEN, if is_terms { "Term" } else { "What you say" }, lay.spoken, spoken)
-            st.vocab_replace.describe(mut sh, AX_REPLACE, if is_terms { "Sounds like (comma-separated)" } else { "What to type" }, lay.replace, replace)
+            let is_terms = st.vocab.mode is .Terms
+            st.vocab.spoken.describe(mut sh, AX_SPOKEN, if is_terms { "Term" } else { "What you say" }, lay.spoken, spoken)
+            st.vocab.replace.describe(mut sh, AX_REPLACE, if is_terms { "Sounds like (comma-separated)" } else { "What to type" }, lay.replace, replace)
         }
     } else if st.tab is .Modes {
         let lay = modes_add_layout(st.width)
-        let fl = st.window_active && !st.modes.focus_right
-        let fr = st.window_active && st.modes.focus_right
+        let fl = st.env.window_active && !st.modes.focus_right
+        let fr = st.env.window_active && st.modes.focus_right
         if fl { ime = st.modes.left.ime_cursor(vocab_viewport(lay.left)) }
         if fr { ime = st.modes.right.ime_cursor(vocab_viewport(lay.right)) }
         if ax {
@@ -301,23 +301,23 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
         if ax { st.meetings.search.describe(mut sh, AX_MEETING_SEARCH, "Search meetings", meeting_search_rect(st.width), st.editing()) }
     }
     if ax {
-        if st.ax_vocab && !(st.tab is .Vocabulary) {
+        if st.ax.vocab && !(st.tab is .Vocabulary) {
             sh.a11y_removed.push(AX_SPOKEN)
             sh.a11y_removed.push(AX_REPLACE)
         }
-        if st.ax_search && !(st.tab is .History) { sh.a11y_removed.push(AX_SEARCH) }
+        if st.ax.search && !(st.tab is .History) { sh.a11y_removed.push(AX_SEARCH) }
         if st.meetings.ax_active && !(st.tab is .Meetings) {
             sh.a11y_removed.push(AX_MEETING_SEARCH)
             sh.a11y_removed.push(AX_MEETING_TITLE)
         }
-        st.ax_vocab = st.tab is .Vocabulary
-        st.ax_search = st.tab is .History
-        if st.ax_modes && !(st.tab is .Modes) {
+        st.ax.vocab = st.tab is .Vocabulary
+        st.ax.search = st.tab is .History
+        if st.ax.modes && !(st.tab is .Modes) {
             sh.a11y_removed.push(AX_MODE_LEFT)
             sh.a11y_removed.push(AX_MODE_RIGHT)
         }
         st.meetings.ax_active = st.tab is .Meetings
-        st.ax_modes = st.tab is .Modes
+        st.ax.modes = st.tab is .Modes
         if sh.a11y_removed.len() > 0 { sh.a11y_dirty = true }
     }
     let next = if !st.editing() { 0u64 }
@@ -325,12 +325,12 @@ pub fn HistoryUiState.sync_fields(mut st: HistoryUiState, mut sh: ui.Window) nee
         else if meetings_rename_active(st) { AX_MEETING_TITLE }
         else if meetings_search_available(st) { AX_MEETING_SEARCH }
         else if st.tab is .Modes { if st.modes.focus_right { AX_MODE_RIGHT } else { AX_MODE_LEFT } }
-        else if st.vocab_focus is .Spoken { AX_SPOKEN }
+        else if st.vocab.focus is .Spoken { AX_SPOKEN }
         else { AX_REPLACE }
-    if st.ime_target != 0 && next != 0 && next != st.ime_target {
+    if st.ax.ime_target != 0 && next != 0 && next != st.ax.ime_target {
         let _ = sh.set_ime_cursor(ui.ImeCursor.inactive())
     }
-    st.ime_target = next
+    st.ax.ime_target = next
     ime.x += st.chrome.margin
     ime.y += st.chrome.margin
     let _ = sh.set_ime_cursor(ime)

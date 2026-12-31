@@ -85,30 +85,33 @@ priv enum LinuxPasteKeys {
     ShiftInsert
 }
 
-/// Some Wayland desktops (GNOME) don't tell which app has the keyboard. Shift+Insert pastes in
-/// ordinary apps and terminals alike, but terminals take the selected text instead of the
-/// clipboard, so the text has to be in both places. xterm and rxvt know no other keys.
-priv fn linux_paste_needs_primary() -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
-{
-    if !linux_is_wayland() {
-        let info = linux_active_window_info()
-        return info.has_app && linux_is_old_terminal(info.app)
-    }
-    !linux_on_kde() && std.sys.Env.var_non_empty("SWAYSOCK") is .None
-        && std.sys.Env.var_non_empty("HYPRLAND_INSTANCE_SIGNATURE") is .None
-}
-
-priv fn linux_paste_keys() -> LinuxPasteKeys
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
+/// Derives the paste chord directly from an already-validated `(backend, info)` snapshot so
+/// `linux_send_cmd_v_target` never performs a second foreground-window lookup after validation.
+priv fn linux_paste_keys_for(backend: LinuxFrontBackend, info: LinuxWinInfo) -> LinuxPasteKeys
+    needs { std.sys.Env }
 {
     if std.sys.Env.var_non_empty("ORPHIC_PASTE_SHIFT") is .Some(ov) {
         if ov.byte(0) == '1' { return .CtrlShiftV }
         if ov.byte(0) == '0' { return .CtrlV }
     }
-    if linux_paste_needs_primary() { return .ShiftInsert }
-    let info = linux_active_window_info()
+    if backend is .Unsupported {
+        if linux_is_wayland() { return .ShiftInsert }
+        return .CtrlV
+    }
+    if backend is .X11 && info.has_app && linux_is_old_terminal(info.app) { return .ShiftInsert }
     if info.has_app && linux_is_terminal_app(info.app) { .CtrlShiftV } else { .CtrlV }
+}
+
+priv fn linux_paste_needs_primary() -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
+{
+    let backend = linux_front_backend()
+    if backend is .Unsupported { return linux_is_wayland() }
+    if backend is .X11 {
+        let info = linux_active_window_info_for(backend, false)
+        return info.has_app && linux_is_old_terminal(info.app)
+    }
+    false
 }
 
 // ---- Clipboard read/write/snapshot/restore ----
@@ -502,16 +505,49 @@ priv fn linux_ydotool_args(c: LinuxChord) -> Vec<str> {
     args
 }
 
-priv fn linux_send_paste(keys: LinuxPasteKeys) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim } {
+priv fn linux_reverify_target(expected: [u8], expected_pid: i64) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
+{
+    let backend = linux_front_backend()
+    let info = linux_active_window_info_for(backend, true)
+    linux_verify_target_snapshot(backend, info, expected, expected_pid)
+}
+
+/// Pure two-phase portal decision: after `portal_prepare` settles, `reverified` MUST hold
+/// (for both verified targets and `.Unsupported` targets!) before `portal_inject_ready` runs.
+/// Returns `.Some(2)` on target mismatch/capability change (zero keys sent), `.Some(1)` on sent,
+/// `.Some(0)` on ambiguous (never duplicate), or `.None` to permit fallback after revalidation.
+priv fn linux_portal_phase_outcome(prepared: bool, reverified: bool, inject_rc: u64) -> Option<u64> {
+    if !prepared { return .None }
+    if !reverified { return .Some(2) }
+    if inject_rc == 1 { .Some(1) }
+    else if inject_rc == 2 { .Some(0) }
+    else { .None }
+}
+
+priv fn linux_send_paste_target(keys: LinuxPasteKeys, expected: [u8], expected_pid: i64) -> u64
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, LinuxShim }
+{
     let c = linux_paste_chord(keys)
     let ctrl: u64 = if c.ctrl { 1 } else { 0 }
     let shift: u64 = if c.shift { 1 } else { 0 }
     if linux_is_wayland() {
-        if linux_wtype_works() && linux_spawn_wait("wtype", linux_wtype_args(c).view_of(), 2000) { return 1 }
+        if linux_wtype_works() {
+            if linux_spawn_wait("wtype", linux_wtype_args(c).view_of(), 2000) { return 1 }
+            if !linux_reverify_target(expected, expected_pid) { return 2 }
+        }
         // Prefer the XDG RemoteDesktop portal over ydotool on KWin/GNOME: it needs no extra daemon.
-        // 2 means it may have been sent. Leave the text on the clipboard then, and never paste twice.
-        let sent = LinuxShim.portal_chord(ctrl, shift, c.code, c.sym, linux_paste_settle_ms(linux_pb_tool(), linux_on_gnome()))
-        if sent != 0 { return if sent == 1 { 1 } else { 0 } }
+        // Run 2-phase prepare -> Blood authoritative revalidation (covering KDE, Hyprland, Sway,
+        // PID checks, and `.Unsupported` recovery via one single source of truth) -> inject_ready
+        // (which never reopens or sleeps).
+        let settle_ms = linux_paste_settle_ms(linux_pb_tool(), linux_on_gnome())
+        let prepared = LinuxShim.portal_prepare(settle_ms) != 0
+        if prepared {
+            let rev = linux_reverify_target(expected, expected_pid)
+            let inject_rc = if rev { LinuxShim.portal_inject_ready(ctrl, shift, c.code, c.sym) } else { 0u64 }
+            if linux_portal_phase_outcome(true, rev, inject_rc) is .Some(rc) { return rc }
+        }
+        if !linux_reverify_target(expected, expected_pid) { return 2 }
         if linux_has_cmd("ydotool") && linux_spawn_wait("ydotool", linux_ydotool_args(c).view_of(), 2000) { return 1 }
         // Do not fall through to XTest/xdotool on Wayland: matches linux_ax_trusted() and avoids
         // pasting into a stale XWayland window instead of the focused app.
@@ -519,6 +555,7 @@ priv fn linux_send_paste(keys: LinuxPasteKeys) -> u64 needs { std.sys.Env, std.s
     }
     if LinuxShim.xtest_chord(ctrl, shift, c.sym) != 0 { return 1 }
     if linux_is_x11() && linux_has_cmd("xdotool") {
+        if !linux_reverify_target(expected, expected_pid) { return 2 }
         let mods = "${if c.ctrl { "ctrl+" } else { "" }}${if c.shift { "shift+" } else { "" }}"
         let args: [str; 3] = ["key", "--clearmodifiers", "${mods}${c.name}"]
         if linux_spawn_wait("xdotool", args, 2000) { return 1 }
@@ -527,10 +564,37 @@ priv fn linux_send_paste(keys: LinuxPasteKeys) -> u64 needs { std.sys.Env, std.s
 }
 
 @target(os: "linux")
-@export("hex_mac_send_cmd_v")
-pub fn linux_send_cmd_v() -> u64 {
+@export("hex_mac_frontmost_supported")
+pub fn linux_frontmost_supported() -> u64 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, LinuxShim } {
+        if linux_front_backend() is .Unsupported { 0 } else { 1 }
+    }
+}
+
+/// Pure native-send destination gate shared between `linux_send_cmd_v_target` and unit tests:
+/// - Any non-empty `expected` MUST match a non-empty `info.app` on a supported backend (even if
+///   capability dropped to `.Unsupported` between coordinator verification and native send), and
+///   when `expected_pid > 0` MUST match a positive `info.pid`.
+/// - An empty `expected` is permitted ONLY on a genuinely `.Unsupported` backend with `expected_pid <= 0`.
+priv fn linux_verify_target_snapshot(backend: LinuxFrontBackend, info: LinuxWinInfo, expected: [u8], expected_pid: i64) -> bool {
+    if expected.len() > 0 {
+        if backend is .Unsupported { return false }
+        let want = slice_to_str_exact(expected, expected.len()) ?? return false
+        if !info.has_app || info.app.len() == 0 || info.app != want { return false }
+        if expected_pid > 0 && (info.pid <= 0 || info.pid != expected_pid) { return false }
+        return true
+    }
+    backend is .Unsupported && expected_pid <= 0
+}
+
+@target(os: "linux")
+@export("hex_mac_send_cmd_v_target")
+pub fn linux_send_cmd_v_target(expected: [u8], expected_pid: i64) -> u64 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, LinuxShim } {
-        linux_send_paste(linux_paste_keys())
+        let backend = linux_front_backend()
+        let info = linux_active_window_info_for(backend, true)
+        if !linux_verify_target_snapshot(backend, info, expected, expected_pid) { return 2 }
+        linux_send_paste_target(linux_paste_keys_for(backend, info), expected, expected_pid)
     }
 }
 
@@ -551,8 +615,8 @@ pub fn linux_ax_trusted() -> u64 {
 }
 
 @target(os: "linux")
-@export("hex_mac_ax_caret_prefetch")
-pub fn linux_ax_caret_prefetch(_mask: u32) -> u64 { 0 }
+@export("hex_mac_ax_caret_prefetch_pid")
+pub fn linux_ax_caret_prefetch_pid(_mask: u32, _expected_pid: i64) -> u64 { 0 }
 
 @target(os: "linux")
 @export("hex_mac_ax_caret_prefix")
@@ -563,20 +627,24 @@ pub fn linux_ax_caret_prefix(mut _out: [u8]) -> u64 { 0 }
 pub fn linux_ax_screen_context(mut _out: [u8]) -> u64 { 0 }
 
 @target(os: "linux")
-@export("hex_mac_ax_url_prefetch")
-pub fn linux_ax_url_prefetch() -> u64 { 0 }
+@export("hex_mac_ax_url_prefetch_pid")
+pub fn linux_ax_url_prefetch_pid(_expected_pid: i64) -> u64 { 0 }
 
 @target(os: "linux")
 @export("hex_mac_ax_url_read")
 pub fn linux_ax_url_read(_token: u64, mut _out: [u8]) -> u64 { 0 }
 
 @target(os: "linux")
-@export("hex_mac_ax_correction_prefetch")
-pub fn linux_ax_correction_prefetch() -> u64 { 0 }
+@export("hex_mac_ax_correction_prefetch_pid")
+pub fn linux_ax_correction_prefetch_pid(_expected_pid: i64) -> u64 { 0 }
 
 @target(os: "linux")
 @export("hex_mac_ax_correction_poll")
 pub fn linux_ax_correction_poll(mut _out: [u8]) -> i64 { 0 }
+
+@target(os: "linux")
+@export("hex_mac_ax_correction_cancel")
+pub fn linux_ax_correction_cancel() {}
 
 @target(os: "linux")
 @export("hex_mac_ax_click_begin")

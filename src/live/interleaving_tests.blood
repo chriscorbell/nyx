@@ -1,0 +1,377 @@
+/// Deterministic seeded cross-feature interleaving tests.
+/// Randomly interleaves dictation, practice takes, strictly-older stale ASR receipts,
+/// Polish deadlines, history retranscribe, meetings (including publish failure/retry),
+/// call-ended countdown toggles, vocabulary updates (including failed-load refusal),
+/// paste/restore failures, and mid-schedule deferred quit — asserting observable clipboard,
+/// history, worker, wake-plan, and convergence invariants without manual state repair.
+namespace hex
+
+@derive(Copy)
+priv struct InterleaveRng {
+    state: u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn InterleaveRng.next(mut r: InterleaveRng) -> u64 {
+    let x = r.state
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    r.state = x
+    x
+}
+
+@budget(max_heap_allocs: 0)
+priv fn InterleaveRng.range(mut r: InterleaveRng, bound: u64) -> u64 {
+    if bound == 0 { 0 } else { r.next() % bound }
+}
+
+priv fn assert_interleave_invariants(app: LiveRuntime, now_ns: u64, min_vocab_rules: u64) {
+    // 1. AsrBroker exclusivity: dictation never coexists with history or meeting leases.
+    if app.asr_broker.has_dictation() {
+        assert !app.asr_broker.has_history()
+        assert !app.asr_broker.has_meeting()
+    }
+    // 2. VocabularyStore authority never silently drops saved rules.
+    assert app.vocab.is_ready()
+    assert app.vocab.rules_view().len() >= min_vocab_rules
+    assert app.machine.replacements_view().len() == app.vocab.rules_view().len()
+    // 3. CallEndedState never retains a countdown when stop_when_call_ends is off.
+    if !app.meetings.settings.stop_when_call_ends {
+        assert app.meetings.call_ended.deadline_ns() is .None
+    }
+    // 4. WakePlan never spins at 0 ms when idle with FixWatch suspended & no due timers.
+    let no_evs: Vec<Event> = []
+    let act = live_activity(app, no_evs.view_of())
+    if !act.blocks_quit()
+        && !app.machine.is_showing_error()
+        && !app.settings.ask_words_enabled
+        && app.meetings.offer.active is .None
+        && app.meetings.cap.saved_toast_until_ns == 0
+        && app.meetings.cal.next_poll_ns == 0
+        && app.hud.preview_until_ns == 0
+        && !app.updater.is_enabled()
+    {
+        let plan = collect_live_wake_plan(app, false, false, false, now_ns)
+        assert plan.earliest_deadline_ns is .None && plan.wait_ms > 0
+    }
+}
+
+test "interleaving: 10 seeded schedules preserve broker, paste, practice, vocab, polish, meeting, wake, and real quit convergence" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let total_stale_injected: u64 = 0
+        let total_dictation_pastes: u64 = 0
+        let total_practice_done: u64 = 0
+        let total_polish_expired: u64 = 0
+        let total_publish_retried: u64 = 0
+        let total_vocab_refused: u64 = 0
+        let total_mid_quits: u64 = 0
+
+        for seed in 1..11u64 {
+            let tmp = std.r#test.TempDir.with_prefix("bh-interleave-")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let db = history_open_memory()?
+            defer { bsqlite.Database.close(move db) }
+
+            // Seed 2 preexisting vocabulary rules before starting the app.
+            let init_rules: Vec<Replacement> = [
+                Replacement { find: "alpha", replace: "AlphaCo", whole_word: true },
+                Replacement { find: "beta", replace: "BetaLabs", whole_word: true },
+            ]
+            history_save_replacements(mut db, init_rules.view_of())?
+
+            let app = new_test_app(mut db, tmp.path())
+            let _ = app.machine.step(.CancelRequested { t_ns: 10 * NS_PER_MS })
+            app.audio.handle = 1
+            app.settings.ask_words_enabled = false
+            app.meetings = init_live_meetings(mut db, "${tmp.path()}/history.db")
+            app.meetings.settings.enabled = true
+            app.meetings.settings.stop_when_call_ends = true
+            publish_meeting_settings(mut app)
+            assert vocab_reload_from_db(mut app, mut db) is .Ok
+            let min_rules: u64 = 2
+
+            // Exercise failed-load vocabulary refusal on an unreadable DB copy.
+            if seed == 1 {
+                let bad_db = history_open_memory()?
+                defer { bsqlite.Database.close(move bad_db) }
+                let _ = bad_db.exec("DROP TABLE settings")?
+                let unready = VocabularyStore { rules: [], loaded: false, load_error: .Some("locked") }
+                let dummy_m = DictationMachine.new(DictationConfig.default())
+                let dummy_h = HistoryUiState.new()
+                if vocab_upsert_rule_direct(mut unready, .None, .None, "x", "X", true, mut dummy_m, mut dummy_h, 0, mut bad_db) is .Err {
+                    total_vocab_refused += 1
+                }
+            }
+
+            let clip = new_mem_clipboard("seed-clip")
+            defer release_mem_clipboard(move clip)
+            mem_clip_set_frontmost(clip, "com.test.Editor")
+            let sub = new_mem_asr_submit(true)
+            defer release_mem_asr_submit(move sub)
+
+            let rng = InterleaveRng { state: 0x2545_f491_4f6c_dd1du64 + seed * 0x0100_0193u64 }
+            let now_ns: u64 = 1_000 * NS_PER_MS
+            let retired_tickets: Vec<u64> = []
+            let practice_secret = "SECRET_PRACTICE_TOKEN_${seed}"
+            let quit_mid_step: u64 = if seed % 2 == 0 { 45 } else { 999 }
+            let pub_blocked_dir = ""
+
+            provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+                for step in 0..120u64 {
+                    now_ns += (20 + rng.range(120)) * NS_PER_MS
+                    let now_ms = now_ns / NS_PER_MS
+
+                    // Inject graceful quit mid-schedule on half the seeds to test real admission & draining.
+                    if step == quit_mid_step && !app.quit_requested {
+                        let empty_evs: Vec<Event> = []
+                        let _ = request_live_quit(mut app, empty_evs.view_of())
+                        total_mid_quits += 1
+                    }
+
+                    let op = rng.range(14)
+                    if op == 0 {
+                        // Start external dictation (must be ignored once quit_requested!)
+                        let was_idle = app.machine.phase() == .Idle
+                        if was_idle { app.history.onboarding.active = false }
+                        mem_clip_set_ax(clip, true)
+                        mem_clip_set_frontmost(clip, "com.test.Editor")
+                        live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.test.Editor", t_ns: now_ns }], .Authorized, now_ns, mut db)
+                        if app.quit_requested && was_idle { assert app.machine.phase() == .Idle }
+                    } else if op == 1 {
+                        // Start practice dictation with onboarding guide open so DeliverPractice actually delivers!
+                        if app.machine.phase() == .Idle {
+                            app.history_open = true
+                            app.history.onboarding.active = true
+                            app.history.onboarding.step = .TryIt
+                            app.history.onboarding.guide_id = 99
+                            app.history.onboarding.practice = .Waiting
+                            app.history.onboarding.practice_text = ""
+                        }
+                        live_step_events_io(mut app, [Event.StartPracticeRequested { guide_id: 99, is_tap_mode: true, t_ns: now_ns }], .Authorized, now_ns, mut db)
+                    } else if op == 2 {
+                        // Populate real AC PCM + feed speech + stop dictation so takes genuinely enter Finalizing!
+                        if app.machine.phase() == .Recording && app.audio.captured_16k.len() < 3_200 {
+                            for k in 0..3_200u64 { app.audio.captured_16k.push(if k % 2 == 0 { 0.25f32 } else { -0.25f32 }) }
+                        }
+                        live_step_events_io(mut app, [
+                            Event.AudioLevel { peak: 0.35, rms: 0.14, speech: true, quiet: false, sample_count: 6_400, t_ns: now_ns },
+                            Event.StopRequested { t_ns: now_ns + NS_PER_MS, target: .SampleNow },
+                        ], .Authorized, now_ns + NS_PER_MS, mut db)
+                    } else if op == 3 {
+                        // Cancel dictation, recording retired ticket for genuine stale-ticket injection.
+                        if app.machine.is_active() {
+                            if app.asr_broker.dictation_ticket(app.machine.take_id()) is .Some(old_t) {
+                                if retired_tickets.len() < 6 { retired_tickets.push(old_t) }
+                            }
+                        }
+                        live_step_events_io(mut app, [Event.CancelRequested { t_ns: now_ns }], .Authorized, now_ns, mut db)
+                    } else if op == 4 {
+                        // Advance tick & inject BOTH a strictly-older stale ticket AND the active ticket.
+                        live_step_events_io(mut app, [Event.Tick { t_ns: now_ns }], .Authorized, now_ns, mut db)
+                        if app.machine.phase() == .Finalizing {
+                            let cur_take = app.machine.take_id()
+                            let was_practice = app.machine.is_practice()
+                            let tkt = match app.asr_broker.dictation_ticket(cur_take) {
+                                .Some(t) => t
+                                .None => app.asr_broker.ensure_dictation_ticket(cur_take).0
+                            }
+                            let spoken = if was_practice { practice_secret.clone() } else { "dictated step ${step}" }
+                            let ev_list: Vec<HostAsrEvent> = []
+                            for old_t in retired_tickets {
+                                if old_t < tkt {
+                                    ev_list.push(HostAsrEvent { job_id: old_t, kind: .OfflineFinal, elapsed_us: 2_000, ready_to_poll_us: 5, text: "STALE_GHOST" })
+                                    total_stale_injected += 1
+                                    break
+                                }
+                            }
+                            ev_list.push(HostAsrEvent { job_id: tkt, kind: .OfflineFinal, elapsed_us: 4_000, ready_to_poll_us: 10, text: spoken })
+                            let asr_q = new_mem_asr(move ev_list)
+                            defer release_mem_asr(move asr_q)
+                            let out_evs: Vec<Event> = []
+                            provide { MemAsrPollIo(asr_q.share()) } {
+                                drain_asr_events_io(mut app, now_ns, mut out_evs, mut db)
+                            }
+                            let before_pastes = mem_clip_snap(clip).pastes.len()
+                            live_step_events_io(mut app, move out_evs, .Authorized, now_ns, mut db)
+                            if was_practice {
+                                assert mem_clip_snap(clip).pastes.len() == before_pastes
+                                if app.history.onboarding.practice is .Heard && app.history.onboarding.practice_text.contains(practice_secret) {
+                                    total_practice_done += 1
+                                    app.history.onboarding.practice = .Waiting
+                                    app.history.onboarding.practice_text = ""
+                                }
+                            }
+                            if retired_tickets.len() < 6 { retired_tickets.push(tkt) }
+                        }
+                    } else if op == 5 {
+                        // Flip AX permission randomly and step post-paste & clipboard restore
+                        mem_clip_set_ax(clip, rng.range(3) != 0)
+                        mem_clip_set_frontmost(clip, if rng.range(3) == 0 { "com.other.App" } else { "com.test.Editor" })
+                        live_step_post_paste_io(mut app, now_ns, mut db)
+                    } else if op == 6 {
+                        // Exercise history or meeting ASR leases through real completion/expiry paths
+                        if app.retranscribe is .None && !app.quit_requested && rng.range(2) == 0 {
+                            if app.asr_broker.begin_history(step.to_i64()) is .Some(ht) {
+                                app.retranscribe = .Some(HistoryDecode { row_id: step.to_i64(), ticket: ht, ctl: 0, framed: .Raw, deadline_ns: now_ns + 50 * NS_PER_MS })
+                            }
+                        } else if app.retranscribe is .Some {
+                            let empty_q = new_mem_asr([])
+                            defer release_mem_asr(move empty_q)
+                            let out_evs: Vec<Event> = []
+                            provide { MemAsrPollIo(empty_q.share()) } {
+                                drain_asr_events_io(mut app, now_ns, mut out_evs, mut db)
+                            }
+                        }
+                    } else if op == 7 {
+                        // Start or stop a meeting (injecting a transient publish failure once so retry executes!)
+                        if app.meetings.menu_state is .Idle {
+                            apply_meeting_ui_action(mut app, .StartRecording, now_ns, mut db)
+                            if app.quit_requested { assert app.meetings.menu_state is .Idle }
+                        } else if app.meetings.menu_state is .Recording {
+                            if rng.range(2) == 0 {
+                                meeting_on_call_ended(mut app.meetings, "Zoom", now_ns)
+                                apply_meeting_ui_action(mut app, .ToggleStopOnEnd, now_ns, mut db)
+                            } else {
+                                if pub_blocked_dir.len() == 0 && app.meetings.active_dir.len() > 0 {
+                                    if app.meetings.live_lines.len() == 0 {
+                                        app.meetings.live_lines.push(MeetingLine.new(.Microphone, 0, 1_000, "Agenda ${seed}"))
+                                    }
+                                    let mpath = "${app.meetings.active_dir}/${MEETING_MANIFEST_FILE}"
+                                    let _ = (try std.sys.Fs.remove(mpath)).is_ok()
+                                    let _ = (try std.sys.Fs.make_dir_all(mpath)).is_ok()
+                                    pub_blocked_dir = mpath
+                                }
+                                apply_meeting_ui_action(mut app, .StopRecording, now_ns, mut db)
+                            }
+                        }
+                    } else if op == 8 {
+                        // Add a vocabulary rule via VocabularyStore (either remember_rule or Settings AddReplacement)
+                        let w = "word${seed}_${step}"
+                        if rng.range(2) == 0 {
+                            if vocab_remember_rule(mut app, w, "Word${seed}_${step}", mut db) is .Ok { min_rules += 1 }
+                        } else {
+                            app.history.vocab.mode = .Replacements
+                            app.history.vocab.spoken.set(w)
+                            app.history.vocab.replace.set("Word${seed}_${step}")
+                            app.history.vocab.edit = .None
+                            commit_replacement(mut app.vocab, mut app.history, mut app.machine, 0, mut db)
+                            min_rules += 1
+                        }
+                    } else if op == 9 {
+                        // Enqueue a picker paste with varying foreground app to verify safe copy fallback
+                        mem_clip_set_frontmost(clip, if rng.range(2) == 0 { "com.wrong.App" } else { "com.target.App" })
+                        let _ = app.paste.enqueue_picker("pick-${step}", .Verified { app_bundle: "com.target.App" }, now_ns, 20 * NS_PER_MS, 80 * NS_PER_MS)
+                    } else if op == 10 {
+                        // Check model swap promotion policy
+                        let no_evs: Vec<Event> = []
+                        let can_prom = live_activity(app, no_evs.view_of()).can_promote_model()
+                        if app.machine.is_active() || app.asr_broker.has_meeting() || app.asr_broker.has_history() {
+                            assert !can_prom
+                        }
+                    } else if op == 11 {
+                        // Advance tick (matching real Stage 5) & exercise Polish late-answer rejection + expiry on a genuinely Finalizing take!
+                        live_step_events_io(mut app, [Event.Tick { t_ns: now_ns }], .Authorized, now_ns, mut db)
+                        if app.machine.phase() == .Finalizing && !polish_is_pending(app) {
+                            app.polish.state = .Ready
+                            app.polish.ask(app.machine.take_id(), false, KnownText { text: "one two three", doubts: [], used: [] }, "One two three.", now_ns)
+                            let pevs: Vec<Event> = []
+                            polish_answer(mut app, PolishSaid { id: 9999, text: "wrong id", ms: 5 }, now_ns + 1, mut pevs)
+                            assert pevs.len() == 0
+                            polish_expire(mut app, now_ns + 30_000 * NS_PER_MS, mut pevs)
+                            if pevs.len() > 0 { total_polish_expired += 1 }
+                            live_step_events_io(mut app, move pevs, .Authorized, now_ns + 30_000 * NS_PER_MS, mut db)
+                        }
+                    } else if op == 12 {
+                        // Unblock any simulated publish failure and verify retry publication completes!
+                        if pub_blocked_dir.len() > 0 && (app.meetings.menu_state is .Publishing) {
+                            let _ = (try std.sys.Fs.remove_tree(pub_blocked_dir)).is_ok()
+                            pub_blocked_dir = ""
+                            let retry_t = app.meetings.pub_retry.retry_ns + NS_PER_MS
+                            step_live_meeting(mut app.meetings, 0, app.machine.is_active(), !app.quit_requested, mut app.asr_broker, now_ms + 3_000, retry_t)
+                            if app.meetings.menu_state is .Idle { total_publish_retried += 1 }
+                        } else {
+                            step_live_meeting(mut app.meetings, 0, app.machine.is_active(), !app.quit_requested, mut app.asr_broker, now_ms, now_ns)
+                        }
+                    } else {
+                        live_step_post_paste_io(mut app, now_ns, mut db)
+                    }
+
+                    // Observable safety invariants: neither practice secret NOR stale ghost ever leaks!
+                    let snap = mem_clip_snap(clip)
+                    assert !snap.content.contains(practice_secret)
+                    assert !snap.content.contains("STALE_GHOST")
+                    for p in snap.pastes {
+                        assert !p.contains(practice_secret)
+                        assert !p.contains("STALE_GHOST")
+                    }
+                    assert_interleave_invariants(app, now_ns, min_rules)
+                    let _ = step_live_deferred_quit(mut app)
+                    if !app.running { break }
+                }
+
+                if pub_blocked_dir.len() > 0 {
+                    let _ = (try std.sys.Fs.remove_tree(pub_blocked_dir)).is_ok()
+                    pub_blocked_dir = ""
+                }
+
+                // Request quit (if not already requested mid-schedule) and drive REAL ticks until
+                // convergence — zero manual lease clearing or forced `menu_state = .Idle`!
+                if !app.quit_requested {
+                    let empty_evs: Vec<Event> = []
+                    let _ = request_live_quit(mut app, empty_evs.view_of())
+                }
+                // Refuse new dictation & meeting starts once quit is requested.
+                live_step_events_io(mut app, [Event.StartRequested { is_tap_mode: true, app_bundle: "com.test", t_ns: now_ns + 10 * NS_PER_MS }], .Authorized, now_ns + 10 * NS_PER_MS, mut db)
+                let drain_t = now_ns + 10 * NS_PER_MS
+                for _ in 0..40u64 {
+                    if !app.running { break }
+                    drain_t += 2_000 * NS_PER_MS
+                    let d_ms = drain_t / NS_PER_MS
+                    // Real machine timeout/completion ticks:
+                    if app.machine.phase() == .Recording {
+                        live_step_events_io(mut app, [Event.StopRequested { t_ns: drain_t, target: .SampleNow }], .Authorized, drain_t, mut db)
+                    } else {
+                        live_step_events_io(mut app, [Event.Tick { t_ns: drain_t }], .Authorized, drain_t, mut db)
+                    }
+                    // Real ASR timeout drain (retranscribe & dictation):
+                    let empty_q = new_mem_asr([])
+                    defer release_mem_asr(move empty_q)
+                    let drain_evs: Vec<Event> = []
+                    provide { MemAsrPollIo(empty_q.share()) } {
+                        drain_asr_events_io(mut app, drain_t, mut drain_evs, mut db)
+                    }
+                    polish_expire(mut app, drain_t, mut drain_evs)
+                    live_step_events_io(mut app, move drain_evs, .Authorized, drain_t, mut db)
+                    step_live_meeting(mut app.meetings, 0, app.machine.is_active(), false, mut app.asr_broker, d_ms, drain_t)
+                    live_step_post_paste_io(mut app, drain_t, mut db)
+                    let _ = step_live_deferred_quit(mut app)
+                }
+                assert !app.running && app.quit_requested
+                assert !step_live_deferred_quit(mut app).blocks_quit()
+
+                // Verify SQLite history never recorded practice secret or STALE_GHOST.
+                let rows = history_recent(mut db, 200i64)?
+                for row in rows {
+                    assert !row.final_text.contains(practice_secret)
+                    assert !row.final_text.contains("STALE_GHOST")
+                }
+                // Count ONLY genuine accepted dictation pastes (never picker pastes!).
+                for p in mem_clip_snap(clip).pastes {
+                    if p.starts_with("dictated step ") || p.starts_with("Dictated step ") {
+                        total_dictation_pastes += 1
+                    }
+                }
+                app.paste.close_io()
+            }
+        }
+        // Positive coverage counters: make vacuous passes mathematically impossible!
+        assert total_stale_injected > 0
+        assert total_dictation_pastes > 0
+        assert total_practice_done > 0
+        assert total_polish_expired > 0
+        assert total_publish_retried > 0
+        assert total_vocab_refused > 0
+        assert total_mid_quits == 5
+    }
+}

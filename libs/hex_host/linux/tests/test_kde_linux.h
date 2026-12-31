@@ -68,7 +68,53 @@ static void test_kde_active_window_headless(void) {
     assert(unsetenv("XDG_SESSION_TYPE") == 0);
     assert(hex_mac_linux_kde_active_window(app, sizeof(app), title, sizeof(title), meta, 3) == 0);
 
+    // Pure KDE capability state machine: transient failure retains last known availability,
+    // definite answers update state cleanly (0=UNKNOWN, 1=UNAVAILABLE, 2=AVAILABLE).
+    assert(hx_kde_next_mgr_state(0u, false, false) == 0u);
+    assert(hx_kde_next_mgr_state(2u, false, false) == 2u);
+    assert(hx_kde_next_mgr_state(1u, false, true) == 1u);
+    assert(hx_kde_next_mgr_state(0u, true, true) == 2u);
+    assert(hx_kde_next_mgr_state(2u, true, false) == 1u);
+    assert(hx_kde_next_mgr_state(1u, true, true) == 2u);
+
+    // Live Unix socket probe recovery: run BEFORE missing-display tests so cache starts clean.
+    // A stalled Wayland socket must keep KDE fail-closed (UNKNOWN -> supported=1, never
+    // collapsing into Unsupported) AND reconnect after cache TTL expiry!
+    char sock_dir[] = "/tmp/orphic-kde-sock-XXXXXX";
+    assert(mkdtemp(sock_dir) != NULL);
+    int srv = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    assert(srv >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/wl-stall", sock_dir);
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 4) == 0);
+    assert(setenv("XDG_RUNTIME_DIR", sock_dir, 1) == 0);
+    assert(setenv("WAYLAND_DISPLAY", "wl-stall", 1) == 0);
+    assert(setenv("XDG_SESSION_TYPE", "wayland", 1) == 0);
+    assert(setenv("XDG_CURRENT_DESKTOP", "KDE", 1) == 0);
+    uint64_t sup1 = hex_mac_linux_kde_supported();
+    int c1 = accept(srv, NULL, NULL);
+    // When libwayland-client is present, initial timeout leaves state UNKNOWN (fail-closed=1)
+    // and a follow-up call past cache TTL initiates a second connection.
+    if (c1 >= 0) {
+        assert(sup1 == 1u);
+        close(c1);
+        usleep(230000);
+        assert(hex_mac_linux_kde_supported() == 1u);
+        int c2 = accept(srv, NULL, NULL);
+        assert(c2 >= 0);
+        close(c2);
+    } else {
+        assert(sup1 == 0u);
+    }
+    close(srv);
+    unlink(addr.sun_path);
+    rmdir(sock_dir);
+
     // Invalid WAYLAND_DISPLAY on KDE returns 0 cleanly (and repeated call hits TTL cache).
+    assert(setenv("XDG_RUNTIME_DIR", "/tmp", 1) == 0);
     assert(setenv("WAYLAND_DISPLAY", "orphic-missing-wayland-99999", 1) == 0);
     assert(setenv("XDG_SESSION_TYPE", "wayland", 1) == 0);
     meta[0] = 4; meta[1] = 5; meta[2] = 6;

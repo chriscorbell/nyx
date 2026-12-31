@@ -269,7 +269,7 @@ test "model family and streaming capability: GGUF metadata, Hex 3 filenames, and
     let fsp = WarmModelPool.new(10, "/m/fluid-speech-pro-Q8_0.gguf", .Auto, "auto")
     assert fsp.active_family == .Parakeet && !fsp.active_streams
     assert fsp.stream_handle() == 0 && fsp.live_words_mode() is .Off && !fsp.uses_separate_draft()
-    fsp.draft_handle = 77
+    fsp.begin_draft_load(77, "/m/parakeet-unified-en-0.6b-Q8_0.gguf")
     assert fsp.stream_handle() == 77 && fsp.uses_separate_draft() && fsp.live_words_mode() is .DraftOnly
 
     // Promoting a streaming model updates active_streams; promoting an offline one clears it.
@@ -377,8 +377,8 @@ test "model discovery: reads GGUF metadata, skips offline drafts, and disambigua
 
 test "model picker layout and header label: fits long names without overlapping size column" {
     let st = HistoryUiState.new()
-    st.picker = .Model
-    st.models = [
+    st.general.picker = .Model
+    st.general.models = [
         InstalledModel {
             path: "/m/my-uk-checkpoint-Q8_0.gguf",
             filename: "my-uk-checkpoint-Q8_0.gguf",
@@ -389,8 +389,8 @@ test "model picker layout and header label: fits long names without overlapping 
     ]
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.cmd_shift())
     snap.model_state = .Ready
-    assert model_row_display_label_for(snap, "my-uk-checkpoint-Q8_0.gguf", st.models.view_of()) == "Fluid Speech Pro (UK Custom)"
-    assert model_row_display_label_for(snap, "cohere-transcribe-2.0-Q8_0.gguf", st.models.view_of()) == "Cohere Transcribe 2.0"
+    assert model_row_display_label_for(snap, "my-uk-checkpoint-Q8_0.gguf", st.general.models.view_of()) == "Fluid Speech Pro (UK Custom)"
+    assert model_row_display_label_for(snap, "cohere-transcribe-2.0-Q8_0.gguf", st.general.models.view_of()) == "Cohere Transcribe 2.0"
 
     // Default and minimum (660 pt) companion widths: name column never overlaps size column,
     // and gains width over the old fixed 0.62 * r.w split on standard rows.
@@ -418,15 +418,15 @@ test "model picker layout and header label: fits long names without overlapping 
 
 test "WarmModelPool clears draft_failed on retry and idle reload, and defers mid-take active_streams" {
     let pool = WarmModelPool.new(10, "/m/cohere-transcribe-2.0-Q8_0.gguf", .Auto, "auto")
-    pool.draft_failed = true
+    let _ = pool.fail_draft()
+    assert pool.draft_failed()
     pool.reset_draft_failure()
-    assert !pool.draft_failed && pool.active_handle == 10 && pool.draft_handle == 0
+    assert !pool.draft_failed() && pool.active_handle == 10 && pool.draft_handle() == 0
 
-    pool.active_handle = 0
-    pool.unloaded_idle = true
-    pool.draft_failed = true
+    let _ = pool.rest_idle()
+    let _ = pool.fail_draft()
     pool.finish_idle_reload(42)
-    assert pool.active_handle == 42 && !pool.unloaded_idle && !pool.draft_failed
+    assert pool.active_handle == 42 && !pool.unloaded_idle && !pool.draft_failed()
 
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-midtake-asr-")?
@@ -435,21 +435,27 @@ test "WarmModelPool clears draft_failed on retry and idle reload, and defers mid
         defer { bsqlite.Database.close(move db) }
         let app = new_test_app(mut db, tmp.path())
         assert app.machine.is_active()
-        app.models.active_handle = 0
-        app.models.active_streams = true
+        let _ = app.models.rest_idle()
+        app.models.set_active_streams(true)
         app.hud.preview_sync_pending = false
 
         // host_asr_get_caps(0) reports supports_streaming == false; mid-take ModelReady must defer.
-        let mid_q = asr_poller_memory([HostAsrEvent { job_id: 0, kind: .ModelReady, elapsed_us: 0, ready_to_poll_us: 0, text: "" }])
+        let mid_q = new_mem_asr([HostAsrEvent { job_id: 0, kind: .ModelReady, elapsed_us: 0, ready_to_poll_us: 0, text: "" }])
+        defer release_mem_asr(move mid_q)
         let evs: Vec<Event> = []
-        drain_asr_events_with(mut app, 100 * NS_PER_MS, mut evs, mut db, mut mid_q)
+        provide { MemAsrPollIo(mid_q.share()), LiveAsrSubmitIo, LivePasteIo } {
+            drain_asr_events_io(mut app, 100 * NS_PER_MS, mut evs, mut db)
+        }
         assert app.models.active_streams && app.hud.preview_sync_pending
 
         // Once idle, ModelReady updates active_streams and clears preview_sync_pending.
         let _ = app.machine.step(.CancelRequested { t_ns: 200 * NS_PER_MS })
         assert !app.machine.is_active()
-        let idle_q = asr_poller_memory([HostAsrEvent { job_id: 0, kind: .ModelReady, elapsed_us: 0, ready_to_poll_us: 0, text: "" }])
-        drain_asr_events_with(mut app, 300 * NS_PER_MS, mut evs, mut db, mut idle_q)
+        let idle_q = new_mem_asr([HostAsrEvent { job_id: 0, kind: .ModelReady, elapsed_us: 0, ready_to_poll_us: 0, text: "" }])
+        defer release_mem_asr(move idle_q)
+        provide { MemAsrPollIo(idle_q.share()), LiveAsrSubmitIo, LivePasteIo } {
+            drain_asr_events_io(mut app, 300 * NS_PER_MS, mut evs, mut db)
+        }
         assert !app.models.active_streams && !app.hud.preview_sync_pending
     }
 }

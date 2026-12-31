@@ -188,6 +188,7 @@ priv fn rejoin_split_lines(pieces: [MeetingLine], parents: [u64]) -> Vec<Meeting
 }
 
 /// Names each remote line of a Teams call, first splitting lines that hold more than one speaker.
+/// Indexes `timed` by `(start_ms, end_ms)` for O(L + T) lookup instead of O(L * T) scanning.
 priv fn resolve_split_meeting_speakers(
     evidence: [SpeakerEvidence],
     timed: [TimedMeetingLine],
@@ -195,11 +196,23 @@ priv fn resolve_split_meeting_speakers(
     mut lines: Vec<MeetingLine>,
     mut key_map: Vec<SpeakerKeyBinding>,
 ) {
+    let timed_idx: Map<str, u64> = Map.with_capacity(timed.len())
+    for ti in 0..timed.len() {
+        if !(timed[ti].key.source is .System) { continue }
+        let k = "${timed[ti].key.start_ms}:${timed[ti].key.end_ms}"
+        if Map.lookup_str(timed_idx, k) is .None {
+            let _ = Map.put(mut timed_idx, k, ti)
+        }
+    }
     let pieces: Vec<MeetingLine> = []
     let parents: Vec<u64> = []
     for i in 0..lines.len() {
-        let parts: Vec<MeetingLine> = for t in timed {
-            if (lines[i].source is .System) && t.key.matches(lines[i]) { break split_timed_line(lines[i], t.words.view_of()) }
+        let parts: Vec<MeetingLine> = if lines[i].source is .System {
+            let k = "${lines[i].start_ms}:${lines[i].end_ms}"
+            match Map.lookup_str(timed_idx, k) {
+                .Some(ti) => split_timed_line(lines[i], timed[ti].words.view_of())
+                .None => [lines[i].clone()]
+            }
         } else {
             [lines[i].clone()]
         }

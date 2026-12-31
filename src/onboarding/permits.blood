@@ -24,7 +24,7 @@ priv fn OnboardingState.mic_grant(s: OnboardingState, perms: PermissionsSnap) ->
 pub fn OnboardingState.ax_grant(s: OnboardingState, perms: PermissionsSnap) -> OnbGrant {
     // Resetting a stale TCC entry only exists on macOS.
     let ok = perms.ax_ok && (perms.input_ok || !std.os.linux())
-    if ok { .Ready } else if !s.ax_asked { .Todo } else if s.ax_stale && std.os.macos() { .Stale } else { .Waiting }
+    if ok { .Ready } else if !s.ax.asked { .Todo } else if s.ax.stale && std.os.macos() { .Stale } else { .Waiting }
 }
 
 /// One permission's row and the button that asks for it, gone once granted.

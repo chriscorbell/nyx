@@ -1,6 +1,92 @@
-/// Pure-Blood typed settings registry, canonical validator, and JSON serializers for
-/// `ctl state --json`, `ctl settings --json`, `ctl get <key>`, and `ctl set <key> <value>`.
+/// Pure-Blood typed settings registry, single declarative descriptor tables,
+/// canonical validator, and JSON serializers for `ctl state --json`, `ctl settings --json`,
+/// `ctl get <key>`, and `ctl set <key> <value>`.
 namespace hex
+
+/// Single declarative metadata entry for every boolean setting persisted in SQLite.
+@derive(Copy, Eq, Show)
+pub enum BoolSettingKey {
+    Streaming
+    LivePreview
+    HudVisible
+    CleanupEnabled
+    CapsLockDictation
+    MiddleMouseDictation
+    AxContinuationEnabled
+    SaveAudio
+    AvoidBtHfp
+    KeepMicOpen
+    ShowDockIcon
+    ShowMenuBarIcon
+    ScreenVocabEnabled
+    AskWordsEnabled
+    AccentedLetters
+    AppModesEnabled
+    MeetingsEnabled
+    MeetingsIndicator
+    MeetingsMenuBarTimer
+    MeetingsStopOnEnd
+    MeetingsSpeakerNames
+    MeetingsDescriptiveFilenames
+    MeetingsWriteNotes
+}
+
+priv struct BoolSettingSpec {
+    id: BoolSettingKey
+    key: str
+    default_val: bool
+    is_meeting: bool
+}
+
+/// Authoritative list of all 23 boolean settings and their defaults.
+priv fn all_bool_setting_specs() -> Vec<BoolSettingSpec> {
+    [
+        BoolSettingSpec { id: .Streaming, key: "streaming", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .LivePreview, key: "live_preview", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .HudVisible, key: "hud_visible", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .CleanupEnabled, key: "cleanup_enabled", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .CapsLockDictation, key: "caps_lock_dictation", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .MiddleMouseDictation, key: "middle_mouse_dictation", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .AxContinuationEnabled, key: "ax_continuation_enabled", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .SaveAudio, key: "save_audio", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .AvoidBtHfp, key: "avoid_bt_hfp", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .KeepMicOpen, key: "keep_mic_open", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .ShowDockIcon, key: "show_dock_icon", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .ShowMenuBarIcon, key: "show_menu_bar_icon", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .ScreenVocabEnabled, key: "screen_vocab_enabled", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .AskWordsEnabled, key: "ask_words_enabled", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .AccentedLetters, key: "accented_letters", default_val: false, is_meeting: false },
+        BoolSettingSpec { id: .AppModesEnabled, key: "app_modes_enabled", default_val: true, is_meeting: false },
+        BoolSettingSpec { id: .MeetingsEnabled, key: "meetings_enabled", default_val: false, is_meeting: true },
+        BoolSettingSpec { id: .MeetingsIndicator, key: "meetings_indicator", default_val: true, is_meeting: true },
+        BoolSettingSpec { id: .MeetingsMenuBarTimer, key: "meetings_menu_bar_timer", default_val: true, is_meeting: true },
+        BoolSettingSpec { id: .MeetingsStopOnEnd, key: "meetings_stop_on_end", default_val: false, is_meeting: true },
+        BoolSettingSpec { id: .MeetingsSpeakerNames, key: "meetings_speaker_names", default_val: true, is_meeting: true },
+        BoolSettingSpec { id: .MeetingsDescriptiveFilenames, key: "meetings_descriptive_filenames", default_val: true, is_meeting: true },
+        BoolSettingSpec { id: .MeetingsWriteNotes, key: "meetings_write_notes", default_val: true, is_meeting: true },
+    ]
+}
+
+priv fn lookup_bool_setting_key(key: str) -> Option<BoolSettingKey> {
+    for spec in all_bool_setting_specs() {
+        if spec.key == key { return .Some(spec.id) }
+    }
+    .None
+}
+
+priv fn bool_setting_default(id: BoolSettingKey) -> bool {
+    for spec in all_bool_setting_specs() {
+        if spec.id == id { return spec.default_val }
+    }
+    false
+}
+
+priv fn bool_setting_key_str(id: BoolSettingKey) -> str {
+    for spec in all_bool_setting_specs() {
+        if spec.id == id { return spec.key.clone() }
+    }
+    ""
+}
 
 /// Escapes a UTF-8 string for embedding inside a JSON double-quoted string literal.
 priv fn json_escape_str(s: str) -> str {
@@ -126,7 +212,7 @@ priv fn validate_setting_kv(key: str, val: str) -> Result<str, str> {
             .None => .Err("expected paste|paste_and_copy|copy")
         }
     }
-    if k == "streaming" || k == "live_preview" || k == "hud_visible" || k == "cleanup_enabled" || k == "caps_lock_dictation" || k == "middle_mouse_dictation" || k == "ax_continuation_enabled" || k == "save_audio" || k == "avoid_bt_hfp" || k == "keep_mic_open" || k == "show_dock_icon" || k == "show_menu_bar_icon" || k == "screen_vocab_enabled" || k == "ask_words_enabled" || k == "accented_letters" || k == "app_modes_enabled" || k == "meetings_enabled" || k == "meetings_indicator" || k == "meetings_menu_bar_timer" || k == "meetings_stop_on_end" || k == "meetings_speaker_names" || k == "meetings_descriptive_filenames" || k == "meetings_write_notes" {
+    if lookup_bool_setting_key(k) is .Some {
         return match parse_bool_flag(v) {
             .Some(b) => .Ok(if b { "1" } else { "0" })
             .None => .Err("expected true|false|1|0")

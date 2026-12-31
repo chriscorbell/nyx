@@ -193,7 +193,7 @@ priv fn onb_text_in(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint
     // A run is cut to its own rect, so descenders and tight line heights need room around the box.
     // Past 2.2 em the host sets a paragraph from the top instead of centering one line.
     let half = min_f32(r.h * 0.5 + size * 0.5, size * 1.08)
-    let run = ui.engine.text_run(
+    let run = color_text_run(
         ui.Rect.new(r.x, r.y + r.h * 0.5 - half, r.w, half * 2.0),
         ui.Rect.zero(),
         off,
@@ -201,10 +201,7 @@ priv fn onb_text_in(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, p: OnbPaint
         size,
         face,
         align,
-        linear_to_srgb_u8(ink.r),
-        linear_to_srgb_u8(ink.g),
-        linear_to_srgb_u8(ink.b),
-        alpha_to_u8(ink.a),
+        ink,
     )
     fb.runs.push(p.layered(run))
 }
@@ -426,7 +423,7 @@ priv fn onb_faded_u8(a: u8, k: f32) -> u8 { (a.to_f32() * k + 0.5).to_u8() }
 priv fn onb_faded(v: simd<f16, 4>, on: ui.Color, k: f32) -> simd<f16, 4> {
     let c = std.simd.f16x4.to_array(v)
     if c[3].to_f32() < 0.98 { return onb_half_scaled(v, [k, k, k, k]) }
-    let to = onb_over(on, ui.Color { r: c[0].to_f32(), g: c[1].to_f32(), b: c[2].to_f32(), a: 1.0 }, k)
+    let to = onb_over(on, color_with_alpha(color_from_gpu_f16x4(v), 1.0), k)
     std.simd.f16x4.from_array([to.r.to_f16(), to.g.to_f16(), to.b.to_f16(), 1.0f32.to_f16()])
 }
 

@@ -535,11 +535,10 @@ test "ImportFromHex surfaces compute_device swap warning when staging fails" {
             settings: move ls,
             models: WarmModelPool.new(0, "", .Auto, "auto"),
             cleanup: .None,
+            finishing: FinishingPipeline.new(),
             audio: AudioPipeline.new(),
-            chunks: ChunkDecodeQueue.new(),
-            pauses: LivePauseCapture.new(),
             media: MediaGuard.new(),
-            paste_gate: PasteGate.new(),
+            paste: PasteCoordinator.new(),
             panel: ui.Window.headless(.Dark),
             hud: move hs,
             companion: ui.Window.headless(.Dark),
@@ -583,12 +582,12 @@ test "refresh_history_state uses typing_wpm and reflects imported value" {
 
         let st = HistoryUiState.new()
         refresh_history_state(mut st, mut db, DEFAULT_TYPING_WPM)
-        assert st.total_words == 90
-        assert st.time_saved_sec == 110
+        assert st.stats.total_words == 90
+        assert st.stats.time_saved_sec == 110
 
         // Values below 10 fall back to DEFAULT_TYPING_WPM.
         refresh_history_state(mut st, mut db, 5u32)
-        assert st.time_saved_sec == 110
+        assert st.stats.time_saved_sec == 110
 
         let prev = parse_hex_settings_json(r#"{"typing_wpm":90}"#)
         let applied = apply_hex_import_preview(prev, mut db)?
@@ -597,7 +596,7 @@ test "refresh_history_state uses typing_wpm and reflects imported value" {
         assert wpm == 90u32
 
         refresh_history_state(mut st, mut db, wpm)
-        assert st.time_saved_sec == 50
+        assert st.stats.time_saved_sec == 50
     }
 }
 
@@ -644,17 +643,17 @@ test "live hex import handles history-only, combined without pruning, and idempo
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let app = new_test_app(mut db, home)
-        assert !app.settings.hex_import_available
+        assert !app.settings.host.hex_import_available
         let evs: Vec<Event> = []
         apply_history_action(mut app, .ImportFromHex, 0, mut db, mut evs)
-        assert app.history.total_count == 2 && app.history.entries.len() == 2
+        assert app.history.stats.total_count == 2 && app.history.entries.len() == 2
         assert app.history.status_note == "Imported 2 transcripts from Hex."
 
         // 2. Idempotent re-import adds 0 duplicates and reports skipped count.
         let reload = false
         let rep = ctl_import_hex(mut app, false, mut db, mut reload)
         assert rep == "ok imported replacements=0 transcripts=0 skipped=2\n"
-        assert app.history.total_count == 2
+        assert app.history.stats.total_count == 2
         assert app.history.status_note == "No new items in Hex (2 transcripts skipped)."
 
         // 3. Combined settings.json + history.json never tightens retention (including on next launch).
@@ -668,10 +667,10 @@ test "live hex import handles history-only, combined without pruning, and idempo
         apply_history_action(mut app2, .ImportFromHex, 0, mut db2, mut evs)
         assert !app2.settings.keep_mic_open && !app2.audio.keep_mic_open && !app2.settings.hud_visible
         assert app2.settings.retention is .Forever && history_get_setting(mut db2, "history_retention")? is .None
-        assert load_retention(mut db2, app2.settings.recordings_dir) is .Forever
+        assert load_retention(mut db2, app2.settings.paths.recordings_dir) is .Forever
         let (cnt, _) = history_stats(mut db2)?
-        assert cnt == 3 && app2.history.total_count == 3
-        assert app2.history.rules.len() == 1 && app2.history.rules[0].replace == "Hex 3"
+        assert cnt == 3 && app2.history.stats.total_count == 3
+        assert app2.history.vocab.rules.len() == 1 && app2.history.vocab.rules[0].replace == "Hex 3"
         assert app2.history.status_note == "Imported 2 transcripts, 1 replacement, 2 settings from Hex."
         // Explicit Forever also resists "week"; Days7 widens to "forever".
         history_set_setting(mut db2, "history_retention", "forever")?

@@ -1,5 +1,7 @@
 /// Keeps the small cleanup model (`hex_tagger`) loaded and runs it away from the main thread, the
 /// same way on every system. The app holds plain numbers: one for the loaded model, one per run.
+/// Every `TaggerSlot` owns a dedicated background reaper thread so cancelling a run NEVER blocks
+/// the UI thread with `Thread.join`.
 namespace hex_host
 
 /// Where the weights are inside the model's folder. The download is a CoreML package, so they
@@ -55,11 +57,14 @@ priv linear struct TaggerLoad {
     mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Tagger>>>
 }
 
-/// A loaded or loading model.
+/// A loaded or loading model paired with a mandatory background reaper thread so cancelling a
+/// cleanup run never stalls the UI thread. If spawning the reaper fails, `tagger_open` fails.
 priv linear struct TaggerSlot {
     model: Option<std.sync.Shared<hex_tagger.Tagger>>
     mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Tagger>>>
     thread: Option<std.sys.Thread<()>>
+    retire_tx: std.sync.Channel<std.sys.Thread<()>>
+    reaper: std.sys.Thread<()>
     failed: str
 }
 
@@ -74,6 +79,32 @@ priv linear struct TaggerWork {
 priv linear struct TaggerJob {
     mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Scores>>>
     thread: std.sys.Thread<()>
+    retire: std.sync.Sink<std.sys.Thread<()>>
+}
+
+priv fn tagger_reaper_thread(move rx: std.sync.Receiver<std.sys.Thread<()>>) {
+    loop {
+        let th = try { rx.recv()? } catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+        std.sys.Thread.join(move th)
+    }
+    std.sync.Receiver.release(move rx)
+}
+
+priv fn tagger_spawn_reaper() -> Option<(std.sync.Channel<std.sys.Thread<()>>, std.sys.Thread<()>)> needs { std.sys.Threads } {
+    let tx = std.sync.Channel.unbounded<std.sys.Thread<()>>()
+    let rx = tx.with_receiver { r => r.share() }
+    let opts = std.sys.Thread.Options { name: .Some("orphic-cleanup-reap") }
+    match std.sys.Thread.spawn(move rx, opts, { move r => tagger_reaper_thread(move r) }) {
+        .Ok(th) => .Some((move tx, move th))
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg: lost, .. } = move e
+            std.sync.Receiver.release(move lost)
+            std.sync.Channel.close_drain(move tx) { move th => std.sys.Thread.join(move th) }
+            .None
+        }
+    }
 }
 
 priv fn tagger_read(folder: str) -> Result<hex_tagger.Tagger, str> needs { std.sys.Fs } {
@@ -121,16 +152,21 @@ priv fn tagger_work_thread(move w: TaggerWork) needs { std.sys.Clock, std.tasks.
 }
 
 priv fn tagger_open(folder: str) -> u64 needs { std.sys.Threads, std.sys.Fs, WakeHost } {
+    // Require a live background reaper before accepting asynchronous cleanup jobs.
+    let .Some((retire_tx, reaper)) = tagger_spawn_reaper() else { return 0 }
     let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Tagger> { stop: false, answer: .None })
     let load = TaggerLoad { folder: folder.clone(), mail: mail.share() }
     let opts = std.sys.Thread.Options { name: .Some("orphic-cleanup-load") }
     match std.sys.Thread.spawn(move load, opts, { move l => tagger_load_thread(move l) }) {
-        .Ok(th) => tagger_box(TaggerSlot { model: .None, mail: move mail, thread: .Some(move th), failed: "" })
+        .Ok(th) => tagger_box(TaggerSlot { model: .None, mail: move mail, thread: .Some(move th), retire_tx: move retire_tx, reaper: move reaper, failed: "" })
         .Err(e) => {
             let std.sys.Thread.SpawnError { arg: lost, .. } = move e
             let TaggerLoad { mail: also, .. } = move lost
             std.sync.Shared.release_mutex(move also)
             std.sync.Shared.release_mutex(move mail)
+            retire_tx.close()
+            std.sys.Thread.join(move reaper)
+            std.sync.Channel.close_drain(move retire_tx) { move leftover => std.sys.Thread.join(move leftover) }
             0
         }
     }
@@ -147,8 +183,11 @@ priv fn tagger_box(move s: TaggerSlot) -> u64 {
 }
 
 priv fn tagger_slot_drop(move s: TaggerSlot) {
-    let TaggerSlot { model, mail, thread, .. } = move s
+    let TaggerSlot { model, mail, thread, retire_tx, reaper, .. } = move s
     if move thread is .Some(th) { std.sys.Thread.join(move th) }
+    retire_tx.close()
+    std.sys.Thread.join(move reaper)
+    std.sync.Channel.close_drain(move retire_tx) { move leftover => std.sys.Thread.join(move leftover) }
     if move model is .Some(m) { std.sync.Shared.release(move m) }
     std.sync.Shared.release_mutex(move mail)
 }
@@ -178,30 +217,31 @@ priv fn tagger_close(handle: u64) {
     if std.hot.try_box_into_inner<TaggerSlot>(handle) is .Some(s) { tagger_slot_drop(move s) }
 }
 
-/// The loaded model, shared so that closing the handle doesn't pull it from under a run.
-priv fn tagger_model(handle: u64) -> Option<std.sync.Shared<hex_tagger.Tagger>> {
-    std.hot.try_with_box<TaggerSlot, Option<std.sync.Shared<hex_tagger.Tagger>>>(handle) { s =>
+/// The loaded model and mandatory non-blocking thread retirement sink.
+priv fn tagger_model_and_retire(handle: u64) -> Option<(std.sync.Shared<hex_tagger.Tagger>, std.sync.Sink<std.sys.Thread<()>>)> {
+    std.hot.try_with_box<TaggerSlot, Option<(std.sync.Shared<hex_tagger.Tagger>, std.sync.Sink<std.sys.Thread<()>>)>>(handle) { s =>
         match s.model {
-            .Some(m) => .Some(m.share())
+            .Some(m) => .Some((m.share(), s.retire_tx.sink()))
             .None => .None
         }
     } ?? .None
 }
 
 priv fn tagger_run_now(handle: u64, deadline_ns: u64, ids: [i32]) -> Result<hex_tagger.Scores, str> needs { std.sys.Clock, std.tasks.Tasks } {
-    let .Some(model) = tagger_model(handle) else { return .Err("cleanup model isn't loaded") }
+    let .Some((model, sink)) = tagger_model_and_retire(handle) else { return .Err("cleanup model isn't loaded") }
+    std.sync.Sink.release(move sink)
     let got = std.sync.Shared.with(model) { m => tagger_run(m, ids) { => tagger_late(deadline_ns) } }
     std.sync.Shared.release(move model)
     got
 }
 
 priv fn tagger_submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { std.sys.Threads, std.sys.Clock, std.tasks.Tasks, WakeHost } {
-    let .Some(model) = tagger_model(handle) else { return 0 }
+    let .Some((model, retire)) = tagger_model_and_retire(handle) else { return 0 }
     let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Scores> { stop: false, answer: .None })
     let work = TaggerWork { model: move model, ids: ids.to_vec(), deadline_ns, mail: mail.share() }
     let opts = std.sys.Thread.Options { name: .Some("orphic-cleanup") }
     match std.sys.Thread.spawn(move work, opts, { move w => tagger_work_thread(move w) }) {
-        .Ok(th) => match std.hot.try_box_new_shared<TaggerJob>(TaggerJob { mail: move mail, thread: move th }) {
+        .Ok(th) => match std.hot.try_box_new_shared<TaggerJob>(TaggerJob { mail: move mail, thread: move th, retire: move retire }) {
             .Ok(id) => id
             .Err(lost) => {
                 tagger_job_drop(move lost)
@@ -214,15 +254,29 @@ priv fn tagger_submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { 
             std.sync.Shared.release(move unused)
             std.sync.Shared.release_mutex(move also)
             std.sync.Shared.release_mutex(move mail)
+            std.sync.Sink.release(move retire)
             0
         }
     }
 }
 
+/// Signals cancellation and retires the worker thread off the UI thread through the unbounded
+/// reaper channel (joining inline only if the thread has already finished or the slot is closing).
 priv fn tagger_job_drop(move j: TaggerJob) {
-    let TaggerJob { mail, thread } = move j
+    let TaggerJob { mail, thread, retire } = move j
     std.sync.Shared.with_mutex(mail) { mut m => m.stop = true }
-    std.sys.Thread.join(move thread)
+    if thread.is_finished() {
+        std.sys.Thread.join(move thread)
+    } else {
+        match retire.send(move thread) {
+            .Ok(_) => ()
+            .Err(err) => match move err {
+                std.sync.SendError.Full { item: fallback } => std.sys.Thread.join(move fallback)
+                std.sync.SendError.Closed { item: fallback } => std.sys.Thread.join(move fallback)
+            }
+        }
+    }
+    std.sync.Sink.release(move retire)
     std.sync.Shared.release_mutex(move mail)
 }
 

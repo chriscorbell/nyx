@@ -260,9 +260,9 @@ test "hud_visible defaults true, Off collapses Appearance and preserves live_pre
 
     // A pill that would take the keyboard stays away: no overlay on X11 and no Wayland layer.
     assert hud_may_show(true, LiveHudState { clicks: true })
-    assert hud_may_show(true, LiveHudState { clicks: false, layer_shell: true })
-    assert !hud_may_show(true, LiveHudState { clicks: false, layer_shell: false })
-    assert !hud_may_show(false, LiveHudState { clicks: true, layer_shell: true })
+    assert hud_may_show(true, LiveHudState { clicks: false, layer: HudWaylandLayer { shell: true } })
+    assert !hud_may_show(true, LiveHudState { clicks: false, layer: HudWaylandLayer { shell: false } })
+    assert !hud_may_show(false, LiveHudState { clicks: true, layer: HudWaylandLayer { shell: true } })
 
     let top = DS_HEADER_H
     let off = AppearancePillMode { visible: false, live_preview: true }
@@ -508,10 +508,10 @@ test "show_dock_icon defaults true, validates, gates row to macOS cap, persists,
         assert history_get_setting(mut db, "show_dock_icon")? == .Some("0")
 
         // Headless panel has no host handle, so dock_icon_applied stays unset rather than faked.
-        app.settings.dock_icon_available = true
+        app.settings.host.dock_icon_available = true
         app.status = 1
         sync_live_dock_icon(mut app)
-        assert app.settings.dock_icon_applied is .None
+        assert app.settings.host.dock_icon_applied is .None
 
         let flags = LiveStartupFlags { model_pinned: false, no_model: true, shader_pending: false, cleanup_available: false }
         let (_, ls2, _) = load_live_startup_settings(mut db, "", tmp.path(), "${tmp.path()}/h.sqlite", .None, .None, "", flags)
@@ -571,27 +571,27 @@ test "cancel_hotkey 3-state parse, format, shortcuts sheet, DB round-trip, and l
 
         // Unset in DB -> Esc default.
         let app = new_test_app(mut db, tmp.path())
-        assert app.settings.cancel_binding is .None && app.settings.cancel_uses_escape && app.settings.matcher.escape_cancels
+        assert app.settings.shortcuts.cancel_binding is .None && app.settings.shortcuts.cancel_uses_escape && app.settings.shortcuts.matcher.escape_cancels
         assert ctl_get_setting(app, "cancel_hotkey", mut db) == "esc\n"
         assert ctl_format_state_or_settings_json(app, 0, 0, false).contains("\"cancel_hotkey\":\"esc\"")
 
         // Clear via UI action -> "none", Esc disabled across restart and primary-hotkey rebind.
         let evs: Vec<Event> = []
         apply_extra_settings_action(mut app, .ClearSlot { slot: .Cancel }, 0, mut db, mut evs)
-        assert app.settings.cancel_binding is .None && !app.settings.cancel_uses_escape && !app.settings.matcher.escape_cancels
+        assert app.settings.shortcuts.cancel_binding is .None && !app.settings.shortcuts.cancel_uses_escape && !app.settings.shortcuts.matcher.escape_cancels
         assert history_get_setting(mut db, "cancel_hotkey")? == .Some("none")
         assert ctl_get_setting(app, "cancel_hotkey", mut db) == "none\n"
         let (_, ls_clr, _) = load_live_startup_settings(mut db, "", tmp.path(), db_path, .None, .None, "", flags)
-        assert ls_clr.cancel_binding is .None && !ls_clr.cancel_uses_escape && !ls_clr.matcher.escape_cancels
+        assert ls_clr.shortcuts.cancel_binding is .None && !ls_clr.shortcuts.cancel_uses_escape && !ls_clr.shortcuts.matcher.escape_cancels
         set_binding(HotkeyBinding.right_option(), false, mut app.settings, mut app.history, mut db)
-        assert !app.settings.matcher.escape_cancels
+        assert !app.settings.shortcuts.matcher.escape_cancels
 
         // Record custom chord via ctl -> Esc stays disabled; custom chord cancels active toggle dictation.
         let reload = false
         assert ctl_set_setting(mut app, "cancel_hotkey", "custom:tap:cmd+shift+I", false, 0, mut db, mut reload) == "ok cancel_hotkey=custom:tap:shift+cmd+I\n"
-        assert app.settings.cancel_binding == .Some(custom) && !app.settings.cancel_uses_escape && !app.settings.matcher.escape_cancels
+        assert app.settings.shortcuts.cancel_binding == .Some(custom) && !app.settings.shortcuts.cancel_uses_escape && !app.settings.shortcuts.matcher.escape_cancels
         let (_, ls_cus, _) = load_live_startup_settings(mut db, "", tmp.path(), db_path, .None, .None, "", flags)
-        assert ls_cus.cancel_binding == .Some(custom) && !ls_cus.cancel_uses_escape && !ls_cus.matcher.escape_cancels
+        assert ls_cus.shortcuts.cancel_binding == .Some(custom) && !ls_cus.shortcuts.cancel_uses_escape && !ls_cus.shortcuts.matcher.escape_cancels
 
         let rec_m = DictationMachine.new(DictationConfig.default())
         let _ = rec_m.step(Event.StartRequested { is_tap_mode: true, app_bundle: "com.example.app", t_ns: 10 * NS_PER_MS })
@@ -608,20 +608,20 @@ test "cancel_hotkey 3-state parse, format, shortcuts sheet, DB round-trip, and l
         assert hk_evs2.len() == 1 && (hk_evs2[0] is Event.CancelRequested)
 
         // Cancelling recorder preserves the custom binding; ResetDefault and ResetCancel restore Esc.
-        app.settings.recording_slot = .Cancel
+        app.settings.shortcuts.recording_slot = .Cancel
         apply_slot_recorder_result(mut app, .Cancelled, mut db)
-        assert app.settings.cancel_binding == .Some(custom) && !app.settings.cancel_uses_escape
+        assert app.settings.shortcuts.cancel_binding == .Some(custom) && !app.settings.shortcuts.cancel_uses_escape
 
-        app.settings.recording_slot = .Cancel
+        app.settings.shortcuts.recording_slot = .Cancel
         apply_slot_recorder_result(mut app, .ResetDefault, mut db)
-        assert app.settings.cancel_binding is .None && app.settings.cancel_uses_escape && app.settings.matcher.escape_cancels
+        assert app.settings.shortcuts.cancel_binding is .None && app.settings.shortcuts.cancel_uses_escape && app.settings.shortcuts.matcher.escape_cancels
         assert history_get_setting(mut db, "cancel_hotkey")? == .Some("esc")
 
         apply_extra_settings_action(mut app, .ClearSlot { slot: .Cancel }, 0, mut db, mut evs)
-        assert !app.settings.cancel_uses_escape
+        assert !app.settings.shortcuts.cancel_uses_escape
         apply_extra_settings_action(mut app, .ResetCancel, 0, mut db, mut evs)
-        assert app.settings.cancel_binding is .None && app.settings.cancel_uses_escape && app.settings.matcher.escape_cancels
+        assert app.settings.shortcuts.cancel_binding is .None && app.settings.shortcuts.cancel_uses_escape && app.settings.shortcuts.matcher.escape_cancels
         let (_, ls_esc, _) = load_live_startup_settings(mut db, "", tmp.path(), db_path, .None, .None, "", flags)
-        assert ls_esc.cancel_binding is .None && ls_esc.cancel_uses_escape && ls_esc.matcher.escape_cancels
+        assert ls_esc.shortcuts.cancel_binding is .None && ls_esc.shortcuts.cancel_uses_escape && ls_esc.shortcuts.matcher.escape_cancels
     }
 }

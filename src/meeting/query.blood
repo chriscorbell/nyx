@@ -124,17 +124,12 @@ priv fn meeting_list_dir(root_dir: str, active_id: Option<str>, load_lines: bool
             }
         }
     }
-    let n = loaded.len()
-    for i in 1..n {
-        let j = i
-        while j > 0 {
-            let a = loaded[j - 1].manifest
-            let b = loaded[j].manifest
-            let swap = b.created_at_ms > a.created_at_ms || (b.created_at_ms == a.created_at_ms && b.id > a.id)
-            if !swap { break }
-            loaded.swap(j - 1, j)
-            j -= 1
-        }
+    loaded.sort_by { a, b =>
+        if b.manifest.created_at_ms > a.manifest.created_at_ms { .Greater }
+        else if b.manifest.created_at_ms < a.manifest.created_at_ms { .Less }
+        else if b.manifest.id > a.manifest.id { .Greater }
+        else if b.manifest.id < a.manifest.id { .Less }
+        else { .Equal }
     }
     loaded
 }

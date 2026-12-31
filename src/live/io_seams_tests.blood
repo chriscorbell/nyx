@@ -1,0 +1,323 @@
+/// Test-only in-memory Blood layers implementing `AsrPollIo` and `PasteIo`.
+/// Lives in `*_tests.blood` so test fakes are excluded from the production `hex` batch.
+namespace hex
+
+priv struct MemAsrQueue {
+    events: Vec<HostAsrEvent> = []
+}
+
+priv fn release_mem_asr(move st: std.sync.Shared<std.sync.Mutex<MemAsrQueue>>) {
+    std.sync.Shared.release_mutex(move st)
+}
+
+priv fn new_mem_asr(move events: Vec<HostAsrEvent>) -> std.sync.Shared<std.sync.Mutex<MemAsrQueue>> {
+    std.sync.Shared.new_mutex(MemAsrQueue { events: move events })
+}
+
+priv layer MemAsrPollIo(move st: std.sync.Shared<std.sync.Mutex<MemAsrQueue>>): AsrPollIo {
+    defer release_mem_asr(move st)
+    fn next(_handle: u64) -> Option<HostAsrEvent> {
+        std.sync.Shared.with_mutex(st) { mut q =>
+            let ev = q.events.remove(0) ?? return .None
+            .Some(ev)
+        }
+    }
+}
+
+/// Deterministic in-memory clipboard state for paste-and-restore tests (never touches the OS pasteboard).
+priv struct MemClipboard {
+    content: str = ""
+    change_count: i64 = 1
+    next_snap: u64 = 1
+    snapshots: Vec<(u64, str)> = []
+    pastes: Vec<str> = []
+    restores: u64 = 0
+    drops: u64 = 0
+    ax_trusted: bool = true
+    copy_ok: bool = true
+    frontmost_bundle: str = ""
+    frontmost_pid: i64 = 1000
+    frontmost_name: str = ""
+    has_frontmost_id: bool = false
+    own_identity: str = "com.chriscorbell.orphic.dev"
+    native_mismatch: bool = false
+    perform_fails: bool = false
+    ax_prefetches: u64 = 0
+    url_prefetches: u64 = 0
+    last_ax_mask: u32 = 0
+    last_ax_pid: i64 = 0
+    last_url_pid: i64 = 0
+    next_url_tok: u64 = 1
+    /// Per-app AX mock table: (bundle, pid, caret_prefix, screen_context, page_url).
+    app_ax_map: Vec<(str, i64, str, str, str)> = []
+    url_tokens: Vec<(u64, str)> = []
+    cached_ax_prefix: Option<str> = .None
+    cached_ax_screen: Option<str> = .None
+}
+
+priv fn release_mem_clipboard(move st: std.sync.Shared<std.sync.Mutex<MemClipboard>>) {
+    std.sync.Shared.release_mutex(move st)
+}
+
+priv fn new_mem_clipboard(initial: str) -> std.sync.Shared<std.sync.Mutex<MemClipboard>> {
+    std.sync.Shared.new_mutex(MemClipboard { content: initial.clone() })
+}
+
+priv fn mem_clip_take_snap(mut m: MemClipboard, snap: u64) -> Option<str> {
+    if snap == 0 { return .None }
+    for i in 0..m.snapshots.len() {
+        if m.snapshots[i].0 == snap {
+            let entry = m.snapshots.remove(i) ?? return .None
+            return .Some(entry.1)
+        }
+    }
+    .None
+}
+
+priv layer MemPasteIo(move st: std.sync.Shared<std.sync.Mutex<MemClipboard>>): PasteIo {
+    defer release_mem_clipboard(move st)
+    fn clock_ns(fallback_ns: u64) -> u64 { fallback_ns }
+    fn change_count() -> i64 {
+        std.sync.Shared.with_mutex(st) { mut m => m.change_count }
+    }
+    fn snapshot() -> u64 {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            let id = m.next_snap
+            m.next_snap += 1
+            m.snapshots.push((id, m.content.clone()))
+            id
+        }
+    }
+    fn restore(snap: u64) {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            if mem_clip_take_snap(mut m, snap) is .Some(saved) {
+                m.content = saved
+                m.change_count += 1
+                m.restores += 1
+            }
+        }
+    }
+    fn drop_snap(snap: u64) {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            if mem_clip_take_snap(mut m, snap) is .Some {
+                m.drops += 1
+            }
+        }
+    }
+    fn perform(text: str, expected_bundle: str, expected_pid: i64) -> (PasteSendStatus, i64) {
+        let owned = text.clone()
+        let exp = expected_bundle.clone()
+        std.sync.Shared.with_mutex(st) { mut m =>
+            if !m.ax_trusted { return (.NoAccessibility, m.change_count) }
+            // Simulate macOS pasteboard clearContents changing change_count even if send fails.
+            m.change_count += 1
+            let pid_bad = expected_pid > 0 && (m.frontmost_pid <= 0 || m.frontmost_pid != expected_pid)
+            if m.native_mismatch || (m.has_frontmost_id && (exp.len() == 0 || m.frontmost_bundle.len() == 0 || m.frontmost_bundle != exp || pid_bad)) {
+                return (.TargetChanged, m.change_count)
+            }
+            if m.perform_fails {
+                return (.Failed, m.change_count)
+            }
+            m.content = owned.clone()
+            m.pastes.push(owned)
+            (.Sent, m.change_count)
+        }
+    }
+    fn copy_user(text: str) -> bool {
+        let owned = text.clone()
+        std.sync.Shared.with_mutex(st) { mut m =>
+            if !m.copy_ok { return false }
+            m.content = owned
+            m.change_count += 1
+            true
+        }
+    }
+    fn frontmost_bundle() -> str {
+        std.sync.Shared.with_mutex(st) { mut m => m.frontmost_bundle.clone() }
+    }
+    fn frontmost_snapshot() -> (str, i64) {
+        std.sync.Shared.with_mutex(st) { mut m => (m.frontmost_bundle.clone(), m.frontmost_pid) }
+    }
+    fn frontmost_app_name() -> str {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            if m.frontmost_name.len() > 0 { m.frontmost_name.clone() } else { m.frontmost_bundle.clone() }
+        }
+    }
+    fn has_frontmost_identity() -> bool {
+        std.sync.Shared.with_mutex(st) { mut m => m.has_frontmost_id }
+    }
+    fn own_app_identity() -> str {
+        std.sync.Shared.with_mutex(st) { mut m => m.own_identity.clone() }
+    }
+    fn ax_caret_prefetch_pid(mask: u32, expected_pid: i64) {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            m.ax_prefetches += 1
+            m.last_ax_mask = mask
+            m.last_ax_pid = expected_pid
+            m.cached_ax_prefix = .None
+            m.cached_ax_screen = .None
+            if mask != 0 && expected_pid > 0 && m.frontmost_bundle.len() > 0 && m.frontmost_pid == expected_pid {
+                for (b, p, pre, ctx, _u) in m.app_ax_map {
+                    if b == m.frontmost_bundle && (p == 0 || p == expected_pid) {
+                        if (mask & 1u32) != 0 && pre.len() > 0 { m.cached_ax_prefix = .Some(pre.clone()) }
+                        if (mask & 2u32) != 0 && ctx.len() > 0 { m.cached_ax_screen = .Some(ctx.clone()) }
+                        break
+                    }
+                }
+            }
+        }
+    }
+    fn ax_caret_prefix() -> Option<str> {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            let out = m.cached_ax_prefix.clone()
+            m.cached_ax_prefix = .None
+            out
+        }
+    }
+    fn ax_screen_context() -> Option<str> {
+        std.sync.Shared.with_mutex(st) { mut m => m.cached_ax_screen.clone() }
+    }
+    fn ax_url_prefetch_pid(expected_pid: i64) -> u64 {
+        std.sync.Shared.with_mutex(st) { mut m =>
+            if expected_pid <= 0 { return 0u64 }
+            m.url_prefetches += 1
+            m.last_url_pid = expected_pid
+            let tok = m.next_url_tok
+            m.next_url_tok += 1
+            let found_url = ""
+            if m.frontmost_bundle.len() > 0 && m.frontmost_pid == expected_pid {
+                for (b, p, _pre, _ctx, u) in m.app_ax_map {
+                    if b == m.frontmost_bundle && (p == 0 || p == expected_pid) {
+                        found_url = u.clone()
+                        break
+                    }
+                }
+            }
+            m.url_tokens.push((tok, found_url))
+            tok
+        }
+    }
+    fn ax_url_poll(token: u64) -> Option<str> {
+        if token == 0 { return .Some("") }
+        std.sync.Shared.with_mutex(st) { mut m =>
+            for (t, u) in m.url_tokens {
+                if t == token { return .Some(u.clone()) }
+            }
+            .Some("")
+        }
+    }
+}
+
+priv fn mem_clip_snap(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>) -> MemClipboard {
+    std.sync.Shared.with_mutex(st) { mut m => m.clone() }
+}
+
+priv fn mem_clip_set_ax(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, trusted: bool) {
+    std.sync.Shared.with_mutex(st) { mut m => m.ax_trusted = trusted }
+}
+
+priv fn mem_clip_set_frontmost(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, bundle: str) {
+    let owned = bundle.clone()
+    std.sync.Shared.with_mutex(st) { mut m =>
+        m.has_frontmost_id = true
+        m.frontmost_bundle = owned.clone()
+        m.frontmost_name = ""
+        let pid_val: i64 = if owned.len() > 0 { 1000 } else { 0 }
+        for (b, p, _pre, _ctx, _u) in m.app_ax_map {
+            if b == owned && p > 0 {
+                pid_val = p
+                break
+            }
+        }
+        m.frontmost_pid = pid_val
+    }
+}
+
+priv fn mem_clip_set_frontmost_pid(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, bundle: str, pid: i64) {
+    let owned = bundle.clone()
+    std.sync.Shared.with_mutex(st) { mut m =>
+        m.has_frontmost_id = true
+        m.frontmost_bundle = owned
+        m.frontmost_pid = pid
+        m.frontmost_name = ""
+    }
+}
+
+priv fn mem_clip_set_frontmost_name(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, name: str) {
+    let owned = name.clone()
+    std.sync.Shared.with_mutex(st) { mut m => m.frontmost_name = owned }
+}
+
+priv fn mem_clip_set_frontmost_supported(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, supported: bool) {
+    std.sync.Shared.with_mutex(st) { mut m => m.has_frontmost_id = supported }
+}
+
+priv fn mem_clip_set_own_identity(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, own: str) {
+    let owned = own.clone()
+    std.sync.Shared.with_mutex(st) { mut m => m.own_identity = owned }
+}
+
+priv fn mem_clip_set_app_ax(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, bundle: str, prefix: str, screen: str) {
+    mem_clip_set_app_ax_full(st, bundle, 0, prefix, screen, "")
+}
+
+priv fn mem_clip_set_app_ax_full(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, bundle: str, pid: i64, prefix: str, screen: str, url: str) {
+    let b = bundle.clone()
+    let p = prefix.clone()
+    let s = screen.clone()
+    let u = url.clone()
+    std.sync.Shared.with_mutex(st) { mut m =>
+        for i in 0..m.app_ax_map.len() {
+            if m.app_ax_map[i].0 == b && m.app_ax_map[i].1 == pid {
+                m.app_ax_map[i] = (b, pid, p, s, u)
+                return
+            }
+        }
+        m.app_ax_map.push((b, pid, p, s, u))
+    }
+}
+
+priv fn mem_clip_set_native_mismatch(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, mismatch: bool) {
+    std.sync.Shared.with_mutex(st) { mut m => m.native_mismatch = mismatch }
+}
+
+priv fn mem_clip_set_perform_fails(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, fails: bool) {
+    std.sync.Shared.with_mutex(st) { mut m => m.perform_fails = fails }
+}
+
+priv fn mem_clip_set_copy_ok(st: std.sync.Shared<std.sync.Mutex<MemClipboard>>, ok: bool) {
+    std.sync.Shared.with_mutex(st) { mut m => m.copy_ok = ok }
+}
+
+priv layer FixedPolishClock(now_val: u64): PolishClock {
+    fn now_ns(_fallback_ns: u64) -> u64 { now_val }
+}
+
+priv struct MemAsrSubmitState {
+    accept: bool = true
+    submitted: Vec<(u64, u64)> = []
+}
+
+priv fn new_mem_asr_submit(accept: bool) -> std.sync.Shared<std.sync.Mutex<MemAsrSubmitState>> {
+    std.sync.Shared.new_mutex(MemAsrSubmitState { accept })
+}
+
+priv fn release_mem_asr_submit(move st: std.sync.Shared<std.sync.Mutex<MemAsrSubmitState>>) {
+    std.sync.Shared.release_mutex(move st)
+}
+
+priv fn mem_asr_submit_snap(st: std.sync.Shared<std.sync.Mutex<MemAsrSubmitState>>) -> Vec<(u64, u64)> {
+    std.sync.Shared.with_mutex(st) { mut s => s.submitted.clone() }
+}
+
+priv layer MemAsrSubmitIo(move st: std.sync.Shared<std.sync.Mutex<MemAsrSubmitState>>): AsrSubmitIo {
+    defer release_mem_asr_submit(move st)
+    fn submit_offline(_handle: u64, job_id: u64, pcm: [f32]) -> bool {
+        let n = pcm.len()
+        std.sync.Shared.with_mutex(st) { mut s =>
+            if !s.accept { return false }
+            s.submitted.push((job_id, n))
+            true
+        }
+    }
+}

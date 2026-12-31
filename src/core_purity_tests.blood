@@ -1,5 +1,6 @@
 /// Architecture boundary & purity-scanner tests enforcing strict `hex_host` isolation,
-/// `WindowHost` migration, zero sparkle icons in `src/`, and zero semicolon-packed lines.
+/// `WindowHost` migration, zero sparkle icons in `src/`, zero semicolon-packed lines, and
+/// semantic-only colors outside `src/theme.blood`.
 namespace hex
 
 priv fn core_is_ident_byte(b: u8) -> bool {
@@ -420,5 +421,330 @@ test "canon: zero semicolon-packed lines across src, libs, and tools" {
         assert scanned >= 250
         let detail = std.text.join(violations, ", ")
         assert violations.len() <= MAX_PACKED_SEMICOLON_LINES && detail == ""
+    }
+}
+
+priv fn core_is_hex_digit(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn core_is_css_hex_color(txt: str, start: u64, end: u64) -> bool {
+    if end <= start || txt.byte(start) != '#' { return false }
+    let digits = end - start - 1
+    if digits != 3 && digits != 4 && digits != 6 && digits != 8 { return false }
+    for k in (start + 1)..end {
+        if !core_is_hex_digit(txt.byte(k)) { return false }
+    }
+    true
+}
+
+priv fn core_skip_ws_and_comments(txt: str, pos: u64) -> u64 {
+    let n = txt.len()
+    let p = pos
+    while p < n {
+        let b = txt.byte(p)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            p += 1
+        } else if b == '/' && p + 1 < n && txt.byte(p + 1) == '/' {
+            p += 2
+            while p < n && txt.byte(p) != '\n' { p += 1 }
+        } else {
+            break
+        }
+    }
+    p
+}
+
+priv fn core_is_allowed_color_method(member: str) -> bool {
+    member == "clear"
+        || member == "with_alpha"
+        || member == "scale_alpha"
+        || member == "over_srgb"
+        || member == "mix_srgb"
+}
+
+priv fn core_is_allowed_color_var_member(member: str) -> bool {
+    member == "r"
+        || member == "g"
+        || member == "b"
+        || member == "a"
+        || member == "clone"
+        || core_is_allowed_color_method(member)
+}
+
+/// Scans non-comment Blood code (including `${...}` string interpolations) and standalone string /
+/// raw-string literals, returning `"<line>: <reason>"` for any raw color construction outside
+/// `src/theme.blood`:
+///   - raw `Color.*` constructors (`from_rgb`, `srgb`, `rgb`, `rgba`, `hex`, etc.; only semantic
+///     `clear`, `with_alpha`, `scale_alpha`, `over_srgb`, and `mix_srgb` are allowed)
+///   - raw `ui.Color { ... }` / `Color { ... }` struct literals (return types `-> ui.Color {` pass)
+///   - direct `color.*` package calls/types (outside `ui.Color` field/semantic-method reads)
+///   - raw RGB/text/icon byte constructors (`ui.rgb_bytes`, `ui.engine.text_run`,
+///     `ui.engine.icon_run`, `ui.engine.icon_symbol`, `ui.terminal.srgb_to_ui`)
+///   - standalone CSS hex color string literals (`"#RGB"`, `"#RGBA"`, `"#RRGGBB"`, `"#RRGGBBAA"`)
+priv fn core_raw_color_violations(txt: str) -> Vec<str> {
+    let n = txt.len()
+    let i: u64 = 0
+    let line_no: u64 = 1
+    let in_str = false
+    let in_char = false
+    let in_cmt = false
+    let prev_was_arrow = false
+    let interp_braces: Vec<u64> = []
+    let str_hex_start: Vec<u64> = []
+    let hits: Vec<str> = []
+    while i < n {
+        let b = txt.byte(i)
+        if in_cmt {
+            if b == '\n' {
+                in_cmt = false
+                line_no += 1
+            }
+            i += 1
+        } else if in_str {
+            if b == '\\' {
+                if !str_hex_start.is_empty() {
+                    let top = str_hex_start.len() - 1
+                    str_hex_start[top] = std.u64.MAX
+                }
+                if i + 1 < n && txt.byte(i + 1) == '\n' { line_no += 1 }
+                i += 2
+            } else if b == '$' && i + 1 < n && txt.byte(i + 1) == '$' {
+                if !str_hex_start.is_empty() {
+                    let top = str_hex_start.len() - 1
+                    str_hex_start[top] = std.u64.MAX
+                }
+                i += 2
+            } else if b == '$' && i + 1 < n && txt.byte(i + 1) == '{' {
+                if !str_hex_start.is_empty() {
+                    let top = str_hex_start.len() - 1
+                    str_hex_start[top] = std.u64.MAX
+                }
+                interp_braces.push(0u64)
+                in_str = false
+                prev_was_arrow = false
+                i += 2
+            } else if b == '"' {
+                in_str = false
+                let s = str_hex_start.pop() ?? std.u64.MAX
+                if s != std.u64.MAX && core_is_css_hex_color(txt, s, i) {
+                    hits.push("${line_no}: raw CSS hex color literal")
+                }
+                i += 1
+            } else {
+                if b == '\n' { line_no += 1 }
+                i += 1
+            }
+        } else if in_char {
+            if b == '\\' {
+                i += 2
+            } else {
+                if b == '\'' { in_char = false }
+                i += 1
+            }
+        } else if b == '\n' {
+            line_no += 1
+            i += 1
+        } else if b == ' ' || b == '\t' || b == '\r' {
+            i += 1
+        } else if b == '/' && i + 1 < n && txt.byte(i + 1) == '/' {
+            in_cmt = true
+            i += 2
+        } else if b == '"' {
+            in_str = true
+            prev_was_arrow = false
+            str_hex_start.push(i + 1)
+            i += 1
+        } else if b == '\'' {
+            in_char = true
+            prev_was_arrow = false
+            i += 1
+        } else if b == '-' && i + 1 < n && txt.byte(i + 1) == '>' {
+            prev_was_arrow = true
+            i += 2
+        } else if b == '.' {
+            i += 1
+        } else if core_is_ident_byte(b) {
+            if b == 'r' && (i == 0 || !core_is_ident_byte(txt.byte(i - 1))) {
+                let raw_end = core_raw_str_end(txt, i)
+                if raw_end > 0 {
+                    let p = i + 1
+                    while p < n && txt.byte(p) == '#' { p += 1 }
+                    let hashes = p - (i + 1)
+                    let content_start = p + 1
+                    if raw_end >= content_start + 1 + hashes && txt.byte(raw_end - 1 - hashes) == '"' {
+                        let content_end = raw_end - 1 - hashes
+                        if core_is_css_hex_color(txt, content_start, content_end) {
+                            hits.push("${line_no}: raw CSS hex color literal")
+                        }
+                    }
+                    let k = i
+                    while k < raw_end {
+                        if txt.byte(k) == '\n' { line_no += 1 }
+                        k += 1
+                    }
+                    prev_was_arrow = false
+                    i = raw_end
+                    continue
+                }
+            }
+            let j = i
+            while j < n && core_is_ident_byte(txt.byte(j)) { j += 1 }
+            let wlen = j - i
+            let next = core_skip_ws_and_comments(txt, j)
+            if wlen == 5 && std.text.matches_at(txt, i, "Color") {
+                if next < n && txt.byte(next) == '.' {
+                    let m0 = core_skip_ws_and_comments(txt, next + 1)
+                    let m1 = m0
+                    while m1 < n && core_is_ident_byte(txt.byte(m1)) { m1 += 1 }
+                    if m1 > m0 {
+                        let member = txt[m0..m1]
+                        if !core_is_allowed_color_method(member) {
+                            hits.push("${line_no}: raw Color.${member} constructor")
+                        }
+                    }
+                } else if next < n && txt.byte(next) == '{' && !prev_was_arrow {
+                    hits.push("${line_no}: raw ui.Color struct literal")
+                }
+            } else if wlen == 5 && std.text.matches_at(txt, i, "color") && (i == 0 || txt.byte(i - 1) != '.') {
+                if next < n && txt.byte(next) == '.' {
+                    let m0 = core_skip_ws_and_comments(txt, next + 1)
+                    let m1 = m0
+                    while m1 < n && core_is_ident_byte(txt.byte(m1)) { m1 += 1 }
+                    if m1 > m0 {
+                        let member = txt[m0..m1]
+                        if !core_is_allowed_color_var_member(member) {
+                            hits.push("${line_no}: direct color.${member} call")
+                        }
+                    }
+                }
+            } else if wlen == 2 && std.text.matches_at(txt, i, "ui") && (i == 0 || txt.byte(i - 1) != '.') {
+                if core_matches_path(txt, i, "ui.rgb_bytes") {
+                    hits.push("${line_no}: raw ui.rgb_bytes call")
+                } else if core_matches_path(txt, i, "ui.engine.text_run") {
+                    hits.push("${line_no}: direct ui.engine.text_run call")
+                } else if core_matches_path(txt, i, "ui.engine.icon_run") {
+                    hits.push("${line_no}: direct ui.engine.icon_run call")
+                } else if core_matches_path(txt, i, "ui.engine.icon_symbol") {
+                    hits.push("${line_no}: direct ui.engine.icon_symbol call")
+                } else if core_matches_path(txt, i, "ui.terminal.srgb_to_ui") {
+                    hits.push("${line_no}: raw ui.terminal.srgb_to_ui call")
+                }
+            }
+            prev_was_arrow = prev_was_arrow && next < n && txt.byte(next) == '.'
+            i = j
+        } else if b == '{' {
+            if interp_braces.len() > 0 {
+                let top = interp_braces.len() - 1
+                interp_braces[top] += 1
+            }
+            prev_was_arrow = false
+            i += 1
+        } else if b == '}' {
+            prev_was_arrow = false
+            if interp_braces.len() > 0 {
+                let top = interp_braces.len() - 1
+                if interp_braces[top] > 0 {
+                    interp_braces[top] -= 1
+                } else {
+                    interp_braces.truncate(top)
+                    in_str = true
+                }
+            }
+            i += 1
+        } else {
+            prev_was_arrow = false
+            i += 1
+        }
+    }
+    hits
+}
+
+test "semantic colors: zero raw color constructors or literals outside src/theme.blood" {
+    // Negative self-tests: every forbidden raw-color construction pattern must be caught.
+    assert !core_raw_color_violations("let c = ui.Color.from_rgb(0x5a4fee, 1.0)").is_empty()
+    assert !core_raw_color_violations("let c = ui.Color.srgb(255u8, 0u8, 0u8, 1.0)").is_empty()
+    assert !core_raw_color_violations("let c = Color.from_rgb(0xffffff, 1.0)").is_empty()
+    assert !core_raw_color_violations("let c = Color.srgb(10, 20, 30, 1.0)").is_empty()
+    assert !core_raw_color_violations("let c = Color.rgb(10, 20, 30)").is_empty()
+    assert !core_raw_color_violations("let c = Color.rgba(10, 20, 30, 255)").is_empty()
+    assert !core_raw_color_violations("let c = Color.hex(0x112233)").is_empty()
+    assert !core_raw_color_violations("let c = ui.Color { r: 0.5, g: 0.0, b: 1.0, a: 1.0 }").is_empty()
+    assert !core_raw_color_violations("fn f() -> ui.Color { ui.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 } }").is_empty()
+    assert !core_raw_color_violations("let c = Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }").is_empty()
+    assert !core_raw_color_violations("let c = color.from_srgb_u8(128u8)").is_empty()
+    assert !core_raw_color_violations("let c = color.srgb(0.5, 0.5, 0.5)").is_empty()
+    assert !core_raw_color_violations("let c = color.oklch(0.7, 0.1, 279.0)").is_empty()
+    assert !core_raw_color_violations("let c = color.parse(\"red\")").is_empty()
+    assert !core_raw_color_violations("let c = color.Rgb.new(1.0, 0.0, 0.0)").is_empty()
+    assert !core_raw_color_violations("let b = ui.rgb_bytes(0xff0000)").is_empty()
+    assert !core_raw_color_violations("let r = ui.engine.text_run(a, b, 0, 1, 12.0, 0, 0, 255, 0, 0, 255)").is_empty()
+    assert !core_raw_color_violations("let r = ui.engine.icon_run(a, b, 0, 1, 12.0, 0, 0, 255, 0, 0, 255)").is_empty()
+    assert !core_raw_color_violations("let r = ui.engine.icon_symbol(a, b, 0, 1, 12.0, 0, false, 255, 0, 0, 255)").is_empty()
+    assert !core_raw_color_violations("let c = ui.terminal.srgb_to_ui(s, 1.0)").is_empty()
+    assert !core_raw_color_violations("let h = \"#fff\"").is_empty()
+    assert !core_raw_color_violations("let h = \"#0f8a\"").is_empty()
+    assert !core_raw_color_violations("let h = \"#5a4fee\"").is_empty()
+    assert !core_raw_color_violations("let h = \"#5a4fee80\"").is_empty()
+    assert !core_raw_color_violations("let h = r\"#5a4fee\"").is_empty()
+    assert !core_raw_color_violations("let h = r#\"#5a4fee\"#").is_empty()
+    assert !core_raw_color_violations("match x { .A => ui.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 } }").is_empty()
+    assert !core_raw_color_violations(r#"let s = "${ui.Color.from_rgb(0xff0000, 1.0)}""#).is_empty()
+    assert !core_raw_color_violations(r#"let s = "${ui.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }}""#).is_empty()
+    assert !core_raw_color_violations(r#"let s = "${if true { ui.Color.srgb(255u8, 0u8, 0u8, 1.0) } else { pal.accent }}""#).is_empty()
+    assert !core_raw_color_violations(r#"let s = "${color.from_srgb_u8(200u8)}""#).is_empty()
+    assert !core_raw_color_violations(r##"let s = "${foo("#ff00aa")}""##).is_empty()
+    let multi = core_raw_color_violations("let ok = pal.accent\nlet bad = ui.Color.from_rgb(0xff0000, 1.0)\n")
+    assert multi.len() == 1 && multi[0].starts_with("2:")
+
+    // Positive self-tests: semantic operations, return types, comments, and non-color literals pass.
+    assert core_raw_color_violations("fn f(c: ui.Color) -> ui.Color { ui.Color.with_alpha(c, 0.5) }").is_empty()
+    assert core_raw_color_violations("let a = ui.Color.clear()\nlet b = ui.Color.scale_alpha(a, 0.5)").is_empty()
+    assert core_raw_color_violations("let a = ui.Color.over_srgb(bg, fg, 0.4)\nlet b = ui.Color.mix_srgb(bg, fg, 0.4)").is_empty()
+    assert core_raw_color_violations("let a = color_lerp(pal.accent, pal.ink_primary, 0.5)\nlet b = color_with_alpha(a, 1.0)").is_empty()
+    assert core_raw_color_violations("let a = color_from_gpu_f16x4(v)\nlet r = color_text_run(a, b, 0, 1, 12.0, 0, 0, pal.ink_primary)").is_empty()
+    assert core_raw_color_violations("let x = style.color.a\nlet y = color.r + color.with_alpha(0.5).a").is_empty()
+    assert core_raw_color_violations("// ui.Color.from_rgb(0xff0000, 1.0) \"#ff0000\" color.from_srgb_u8(0)").is_empty()
+    assert core_raw_color_violations("let s = \"ui.Color.from_rgb(0xff0000, 1.0) ui.Color { r: 1.0 } color.srgb\"").is_empty()
+    assert core_raw_color_violations("let s = r#\"ui.Color.from_rgb(0xff0000, 1.0)\"#").is_empty()
+    assert core_raw_color_violations(r#"let s = "$${ui.Color.from_rgb(0xff0000, 1.0)}""#).is_empty()
+    assert core_raw_color_violations(r#"let s = "ok ${if true { "ui.Color.from_rgb(0, 1.0)" } else { "ok" }}""#).is_empty()
+    assert core_raw_color_violations("let a = \"#eng\"\nlet b = \"#define FOO\"\nlet c = \"issue #1234\"\nlet d = \"#\"").is_empty()
+
+    provide { std.sys.Host } {
+        let stack: Vec<str> = ["src"]
+        let scanned: u64 = 0
+        let saw_theme = false
+        let violations: Vec<str> = []
+        while !stack.is_empty() {
+            let dir = stack.pop() ?? ""
+            if dir.is_empty() { continue }
+            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+            for e in entries {
+                let path = "${dir}/${e.name}"
+                if e.kind is std.sys.FileKind.Dir {
+                    stack.push(path)
+                    continue
+                }
+                if !(e.kind is std.sys.FileKind.File) || !e.name.ends_with(".blood") { continue }
+                if e.name.ends_with("_tests.blood") { continue }
+                if path == "src/theme.blood" {
+                    saw_theme = true
+                    let theme_txt = std.sys.Fs.read_text(path)?
+                    assert !core_raw_color_violations(theme_txt).is_empty()
+                    continue
+                }
+                scanned += 1
+                let txt = std.sys.Fs.read_text(path)?
+                let hits = core_raw_color_violations(txt)
+                for h in hits {
+                    violations.push("${path}:${h}")
+                }
+            }
+        }
+        assert saw_theme
+        assert scanned >= 200
+        let detail = std.text.join(violations, "; ")
+        assert detail == ""
     }
 }

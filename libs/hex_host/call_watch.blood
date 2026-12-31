@@ -282,11 +282,19 @@ priv fn call_watch_end(move w: CallWatch) {
     std.sync.Shared.release_mutex(move waiting)
 }
 
+/// Non-blocking stop: signals the watcher immediately and joins + frees it once finished.
+/// Returns `1` when retired (or unknown handle) and `0` if the worker is still finishing an OS look.
 @target(os: "linux", os: "windows")
 @export("hex_mac_slack_speakers_stop")
 pub fn call_watch_stop(watch: u64) -> u64 {
-    let .Some(w) = std.hot.try_box_into_inner<CallWatch>(watch) else { return 0 }
-    call_watch_end(move w)
+    if watch == 0 { return 1 }
+    let ready: Option<bool> = std.hot.try_with_box<CallWatch, bool>(watch) { w =>
+        std.sync.Shared.with(w.stop) { f => f.notify_all() }
+        w.thread.is_finished()
+    }
+    let .Some(done) = ready else { return 1 }
+    if !done { return 0 }
+    if std.hot.try_box_into_inner<CallWatch>(watch) is .Some(w) { call_watch_end(move w) }
     1
 }
 

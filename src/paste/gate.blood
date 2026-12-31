@@ -100,3 +100,11 @@ pub fn PasteGate.poll_restore(mut pg: PasteGate, now_ns: u64, current_change_cou
 pub fn PasteGate.has_pending_restore(pg: PasteGate) -> bool {
     pg.pending is .Some
 }
+
+@budget(max_heap_allocs: 0)
+pub fn PasteGate.next_restore_deadline_ns(pg: PasteGate) -> Option<u64> {
+    match pg.pending {
+        .Some(p) => .Some(p.due_ns)
+        .None => .None
+    }
+}

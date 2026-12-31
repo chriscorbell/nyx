@@ -44,10 +44,13 @@ pub struct PolishRuntime {
     priv pace_ms: u64 = 0
     priv card: PolishCard = PolishCard {}
     priv next_id: u64 = 1
-    /// Whole lines on their way to the helper.
+    /// Whether a wake ping (`id: 0`) is queued for the helper.
+    priv wake_pending: bool = false
+    /// Unsent request payload bound to its `job.id`, cleared immediately on cancel or expiry.
+    priv outbox_job_id: Option<u64> = Option<u64>.None
     priv outbox: str = ""
-    /// What the helper sent, up to the last whole line.
-    priv inbox: str = ""
+    /// Byte-framed stdout reader (handles multi-byte UTF-8 split across arbitrary chunks).
+    priv inbox: LineByteFramer = LineByteFramer.new()
     priv job: Option<PolishJob> = Option<PolishJob>.None
     priv failures: u64 = 0
     priv retry_ns: u64 = 0
@@ -59,6 +62,50 @@ pub struct PolishRuntime {
     priv allowed: bool = true
     /// Names and identifiers on the screen when this dictation was made.
     priv screen: Vec<str> = []
+}
+
+@budget(max_heap_allocs: 0)
+pub fn PolishRuntime.is_loading(p: PolishRuntime) -> bool { p.state is .Loading }
+
+@budget(max_heap_allocs: 0)
+pub fn PolishRuntime.has_job(p: PolishRuntime) -> bool { p.job is .Some }
+
+@budget(max_heap_allocs: 0)
+pub fn PolishRuntime.next_deadline_ns(p: PolishRuntime, now_ns: u64) -> Option<u64> {
+    if p.job is .Some(j) { return .Some(j.deadline_ns) }
+    if p.may_run() && p.retry_ns > now_ns { return .Some(p.retry_ns) }
+    .None
+}
+
+pub fn PolishRuntime.clear_job(mut p: PolishRuntime) {
+    p.job = .None
+    p.outbox = ""
+    p.outbox_job_id = .None
+}
+
+/// Takes any pending wake ping and still-active job line to write to the helper stdin.
+/// Drops stale outbox payloads whose job was already canceled or expired.
+pub fn PolishRuntime.take_outbox(mut p: PolishRuntime) -> str {
+    let payload = ""
+    if p.wake_pending {
+        p.wake_pending = false
+        payload.push("${std.json.encode(PolishAsk { id: 0 })}\n")
+    }
+    if p.outbox.len() > 0 {
+        let valid = match (p.outbox_job_id, p.job) {
+            (.Some(oid), .Some(j)) => oid == j.id
+            _ => false
+        }
+        if valid { payload.push(p.outbox) }
+        p.outbox = ""
+        p.outbox_job_id = .None
+    }
+    payload
+}
+
+pub fn PolishRuntime.set_mode(mut p: PolishRuntime, style: DictationStyle, allowed: bool) {
+    p.style = style
+    p.allowed = allowed
 }
 
 /// How a rewrite ended.
@@ -91,7 +138,8 @@ pub fn PolishRuntime.ask(mut p: PolishRuntime, gen: u64, is_stream: bool, move h
     let limit_ms = polish_budget_ms(polish_word_count(heard.text), heard.doubts.len(), p.pace_ms)
     let id = p.next_id
     p.next_id += 1
-    p.outbox.push("${std.json.encode(PolishAsk { id, text: heard.text.clone(), limit_ms, doubts: heard.doubts.clone(), used: heard.used.clone() })}\n")
+    p.outbox = "${std.json.encode(PolishAsk { id, text: heard.text.clone(), limit_ms, doubts: heard.doubts.clone(), used: heard.used.clone() })}\n"
+    p.outbox_job_id = .Some(id)
     p.last_used_ns = now_ns
     p.job = .Some(PolishJob { id, gen, is_stream, heard, simpler: simpler.clone(), asked_ns: now_ns, deadline_ns: now_ns + limit_ms * NS_PER_MS })
 }
@@ -100,17 +148,24 @@ pub fn PolishRuntime.ask(mut p: PolishRuntime, gen: u64, is_stream: bool, move h
 pub fn PolishRuntime.wake(mut p: PolishRuntime, now_ns: u64) {
     if !(p.state is .Ready) || now_ns < p.last_used_ns + POLISH_WAKE_AFTER_NS { return }
     p.last_used_ns = now_ns
-    p.outbox.push("${std.json.encode(PolishAsk { id: 0 })}\n")
+    p.wake_pending = true
 }
 
-/// Takes in what the helper wrote and returns the answer to the waiting dictation, if it came.
+/// Takes in raw bytes the helper wrote and returns the answer to the waiting dictation, if it came.
+pub fn PolishRuntime.receive_bytes(mut p: PolishRuntime, chunk: [u8]) -> Option<PolishSaid> {
+    p.inbox.push_bytes(chunk)
+    p.drain_inbox()
+}
+
+/// Takes in text the helper wrote and returns the answer to the waiting dictation, if it came.
 pub fn PolishRuntime.receive(mut p: PolishRuntime, chunk: str) -> Option<PolishSaid> {
-    p.inbox.push(chunk)
+    p.inbox.push_str(chunk)
+    p.drain_inbox()
+}
+
+pub fn PolishRuntime.drain_inbox(mut p: PolishRuntime) -> Option<PolishSaid> {
     let answer: Option<PolishSaid> = .None
-    let .Some(end) = polish_last_newline(p.inbox) else { return .None }
-    let lines = p.inbox[0..end].clone()
-    p.inbox = p.inbox[(end + 1)..p.inbox.len()].clone()
-    for line in lines.lines() {
+    for line in p.inbox.drain_lines() {
         let said = std.json.decode<PolishSaid>(line) ?? continue
         if said.id == 0 {
             if said.error.len() == 0 {
@@ -148,8 +203,10 @@ priv fn polish_kinds(slips: [PolishSlip]) -> str {
 
 /// Notes that the helper ended, and when to start it again.
 pub fn PolishRuntime.ended(mut p: PolishRuntime, now_ns: u64) {
-    p.inbox = ""
+    p.inbox.clear()
+    p.wake_pending = false
     p.outbox = ""
+    p.outbox_job_id = .None
     p.failures += 1
     p.state = if p.failures >= POLISH_MAX_FAILURES { .Failed } else { .Off }
     p.retry_ns = now_ns + POLISH_RETRY_NS * p.failures
@@ -162,6 +219,10 @@ pub fn PolishRuntime.use_model(mut p: PolishRuntime, path: str) {
     p.failures = 0
     p.retry_ns = 0
     p.state = .Off
+    p.inbox.clear()
+    p.wake_pending = false
+    p.outbox = ""
+    p.outbox_job_id = .None
     p.restart = true
 }
 

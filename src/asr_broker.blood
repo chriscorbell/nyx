@@ -1,0 +1,208 @@
+/// Single owner of monotonic ASR worker tickets, typed job ownership, and model epochs.
+/// Preserves `hex_asr`'s monotonic `cancel(<= cutoff)` contract across Dictation, History, and Meetings.
+namespace hex
+
+@derive(Copy, Eq, Show)
+priv enum AsrOwner {
+    Dictation { take_id: u64 }
+    History { row_id: i64 }
+    Meeting { chunk_seq: u64 }
+}
+
+@derive(Copy, Eq, Show)
+priv struct AsrLease {
+    ticket: u64
+    owner: AsrOwner
+    model_epoch: u64
+}
+
+@derive(Copy, Eq, Show)
+priv struct AsrPreempted {
+    history_ticket: Option<u64> = Option<u64>.None
+    meeting_ticket: Option<u64> = Option<u64>.None
+}
+
+pub struct AsrBroker {
+    priv next_ticket: u64 = 1
+    priv model_epoch: u64 = 1
+    priv dictation: Option<AsrLease> = Option<AsrLease>.None
+    priv history: Option<AsrLease> = Option<AsrLease>.None
+    priv meeting: Option<AsrLease> = Option<AsrLease>.None
+}
+
+pub fn AsrBroker.new() -> AsrBroker {
+    AsrBroker {}
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.model_epoch(b: AsrBroker) -> u64 {
+    b.model_epoch
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.has_dictation(b: AsrBroker) -> bool {
+    b.dictation is .Some
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.has_history(b: AsrBroker) -> bool {
+    b.history is .Some
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.has_meeting(b: AsrBroker) -> bool {
+    b.meeting is .Some
+}
+
+priv fn alloc_ticket(mut b: AsrBroker) -> u64 {
+    let t = b.next_ticket
+    b.next_ticket += 1
+    t
+}
+
+/// Invalidates all active leases across a model swap, reload, or unload so stale completions
+/// from a previous model handle can never advance the new model's state.
+pub fn AsrBroker.on_model_changed(mut b: AsrBroker) {
+    b.model_epoch += 1
+    b.dictation = .None
+    b.history = .None
+    b.meeting = .None
+}
+
+/// Reserves a fresh monotonic worker ticket for `take_id` and returns any lower-priority
+/// history/meeting leases that must be canceled before submitting dictation work.
+pub fn AsrBroker.begin_dictation(mut b: AsrBroker, take_id: u64) -> (u64, AsrPreempted) {
+    let pre = AsrPreempted {
+        history_ticket: match b.history {
+            .Some(l) => .Some(l.ticket)
+            .None => .None
+        },
+        meeting_ticket: match b.meeting {
+            .Some(l) => .Some(l.ticket)
+            .None => .None
+        },
+    }
+    b.history = .None
+    b.meeting = .None
+    let ticket = alloc_ticket(mut b)
+    b.dictation = .Some(AsrLease {
+        ticket,
+        owner: .Dictation { take_id },
+        model_epoch: b.model_epoch,
+    })
+    (ticket, pre)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.dictation_ticket(b: AsrBroker, take_id: u64) -> Option<u64> {
+    let .Some(l) = b.dictation else { return .None }
+    let want = AsrOwner.Dictation { take_id }
+    if l.model_epoch == b.model_epoch && l.owner == want {
+        .Some(l.ticket)
+    } else {
+        .None
+    }
+}
+
+/// Returns the active ticket for `take_id`, allocating one if not yet leased along with any
+/// lower-priority history/meeting leases that callers must cancel.
+pub fn AsrBroker.ensure_dictation_ticket(mut b: AsrBroker, take_id: u64) -> (u64, AsrPreempted) {
+    if b.dictation_ticket(take_id) is .Some(t) { return (t, AsrPreempted {}) }
+    b.begin_dictation(take_id)
+}
+
+/// Retires any existing ticket for `take_id` (returning it for explicit worker cancellation) and
+/// issues a strictly newer monotonic ticket for a fresh decode attempt of the same take.
+pub fn AsrBroker.reissue_dictation_ticket(mut b: AsrBroker, take_id: u64) -> (Option<u64>, u64, AsrPreempted) {
+    let prev = b.release_dictation(take_id)
+    let (next, pre) = b.begin_dictation(take_id)
+    (prev, next, pre)
+}
+
+/// Releases the dictation lease when `take_id` ends or is canceled, returning its worker ticket
+/// for explicit cancellation when present.
+pub fn AsrBroker.release_dictation(mut b: AsrBroker, take_id: u64) -> Option<u64> {
+    let .Some(l) = b.dictation else { return .None }
+    let want = AsrOwner.Dictation { take_id }
+    if l.owner == want {
+        b.dictation = .None
+        return .Some(l.ticket)
+    }
+    .None
+}
+
+/// Clears any dictation lease once the dictation machine has returned to Idle.
+pub fn AsrBroker.clear_dictation(mut b: AsrBroker) {
+    b.dictation = .None
+}
+
+/// Reserves a worker ticket for history re-transcription while dictation and history are idle.
+pub fn AsrBroker.begin_history(mut b: AsrBroker, row_id: i64) -> Option<u64> {
+    if b.dictation is .Some || b.history is .Some { return .None }
+    let ticket = alloc_ticket(mut b)
+    b.history = .Some(AsrLease {
+        ticket,
+        owner: .History { row_id },
+        model_epoch: b.model_epoch,
+    })
+    .Some(ticket)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.history_ticket(b: AsrBroker) -> Option<u64> {
+    let .Some(l) = b.history else { return .None }
+    if l.model_epoch == b.model_epoch { .Some(l.ticket) } else { .None }
+}
+
+pub fn AsrBroker.release_history(mut b: AsrBroker, ticket: u64) -> bool {
+    let .Some(l) = b.history else { return false }
+    if l.ticket == ticket {
+        b.history = .None
+        return true
+    }
+    false
+}
+
+/// Reserves a worker ticket for one meeting chunk while dictation, history, and meeting ASR are idle.
+pub fn AsrBroker.begin_meeting(mut b: AsrBroker, chunk_seq: u64) -> Option<u64> {
+    if b.dictation is .Some || b.history is .Some || b.meeting is .Some { return .None }
+    let ticket = alloc_ticket(mut b)
+    b.meeting = .Some(AsrLease {
+        ticket,
+        owner: .Meeting { chunk_seq },
+        model_epoch: b.model_epoch,
+    })
+    .Some(ticket)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.meeting_ticket(b: AsrBroker) -> Option<u64> {
+    let .Some(l) = b.meeting else { return .None }
+    if l.model_epoch == b.model_epoch { .Some(l.ticket) } else { .None }
+}
+
+pub fn AsrBroker.release_meeting(mut b: AsrBroker, ticket: u64) -> bool {
+    let .Some(l) = b.meeting else { return false }
+    if l.ticket == ticket {
+        b.meeting = .None
+        return true
+    }
+    false
+}
+
+/// Attributes a polled ASR event ticket to its single active owner in the current model epoch.
+/// Returns `.None` for canceled, superseded, or cross-epoch tickets.
+@budget(max_heap_allocs: 0)
+pub fn AsrBroker.route(b: AsrBroker, ticket: u64) -> Option<AsrOwner> {
+    if ticket == 0 { return .None }
+    if b.meeting is .Some(ml) && ml.ticket == ticket && ml.model_epoch == b.model_epoch {
+        return .Some(ml.owner)
+    }
+    if b.history is .Some(hl) && hl.ticket == ticket && hl.model_epoch == b.model_epoch {
+        return .Some(hl.owner)
+    }
+    if b.dictation is .Some(dl) && dl.ticket == ticket && dl.model_epoch == b.model_epoch {
+        return .Some(dl.owner)
+    }
+    .None
+}

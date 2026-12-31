@@ -16,33 +16,33 @@ priv struct VocabEdit {
 }
 
 priv fn vocab_count(st: HistoryUiState) -> u64 {
-    if st.vocab_mode is .Terms { st.vocab_terms.len() } else { st.rules.len() }
+    if st.vocab.mode is .Terms { st.vocab.terms.len() } else { st.vocab.rules.len() }
 }
 
 priv fn vocab_draft(st: HistoryUiState) -> VocabDraft {
-    VocabDraft { spoken: st.vocab_spoken.value.clone(), output: st.vocab_replace.value.clone() }
+    VocabDraft { spoken: st.vocab.spoken.value.clone(), output: st.vocab.replace.value.clone() }
 }
 
 pub fn HistoryUiState.finish_vocab_edit(mut st: HistoryUiState) {
-    let draft = if st.vocab_edit is .Some(e) {
+    let draft = if st.vocab.edit is .Some(e) {
         VocabDraft { spoken: e.draft.spoken.clone(), output: e.draft.output.clone() }
     } else { VocabDraft {} }
     st.blur_fields()
-    st.vocab_edit = .None
-    st.vocab_spoken.set(draft.spoken)
-    st.vocab_replace.set(draft.output)
+    st.vocab.edit = .None
+    st.vocab.spoken.set(draft.spoken)
+    st.vocab.replace.set(draft.output)
     st.focus_vocab(.Spoken)
     st.status_note = ""
 }
 
 pub fn HistoryUiState.switch_vocab(mut st: HistoryUiState, mode: VocabMode) {
-    if st.vocab_mode == mode || !st.leave_vocab_row() { return }
+    if st.vocab.mode == mode || !st.leave_vocab_row() { return }
     let current = vocab_draft(st)
     st.blur_fields()
-    st.vocab_spoken.set(st.other_vocab.spoken)
-    st.vocab_replace.set(st.other_vocab.output)
-    st.other_vocab = move current
-    st.vocab_mode = mode
+    st.vocab.spoken.set(st.vocab.other.spoken)
+    st.vocab.replace.set(st.vocab.other.output)
+    st.vocab.other = move current
+    st.vocab.mode = mode
     st.page_scroll = 0.0
     st.status_note = ""
     st.focus_vocab(.Spoken)
@@ -55,8 +55,8 @@ pub fn HistoryUiState.vocab_warning(mut st: HistoryUiState, message: str) {
 
 /// Moving across unchanged rows is immediate. Never discard modified text.
 pub fn HistoryUiState.leave_vocab_row(mut st: HistoryUiState) -> bool {
-    if st.vocab_edit is .Some(e) {
-        if e.spoken != st.vocab_spoken.value || e.output != st.vocab_replace.value {
+    if st.vocab.edit is .Some(e) {
+        if e.spoken != st.vocab.spoken.value || e.output != st.vocab.replace.value {
             st.vocab_warning("Save or cancel the current edit first.")
             st.reveal_vocab_row()
             return false
@@ -68,9 +68,9 @@ pub fn HistoryUiState.leave_vocab_row(mut st: HistoryUiState) -> bool {
 
 pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, i: u64, field: VocabField) {
     if i >= vocab_count(st) || !st.leave_vocab_row() { return }
-    let terms = st.vocab_mode is .Terms
-    let spoken = if terms { st.vocab_terms[i].term.clone() } else { st.rules[i].find.clone() }
-    let output = if terms { vocab_join_sounds_like(st.vocab_terms[i].sounds_like.view_of()) } else { st.rules[i].replace.clone() }
+    let terms = st.vocab.mode is .Terms
+    let spoken = if terms { st.vocab.terms[i].term.clone() } else { st.vocab.rules[i].find.clone() }
+    let output = if terms { vocab_join_sounds_like(st.vocab.terms[i].sounds_like.view_of()) } else { st.vocab.rules[i].replace.clone() }
     // Do not flatten a multiline expansion in a single-line editor.
     if spoken.contains("\n") || output.contains("\n") || spoken.contains("\r") || output.contains("\r") {
         st.vocab_warning("This entry has multiple lines. Edit it with the command line.")
@@ -78,30 +78,30 @@ pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, i: u64, field: Voca
     }
     let draft = vocab_draft(st)
     st.blur_fields()
-    st.vocab_spoken.set(spoken)
-    st.vocab_replace.set(output)
-    st.vocab_edit = .Some(VocabEdit { index: i, spoken, output, whole_word: terms || st.rules[i].whole_word, draft })
+    st.vocab.spoken.set(spoken)
+    st.vocab.replace.set(output)
+    st.vocab.edit = .Some(VocabEdit { index: i, spoken, output, whole_word: terms || st.vocab.rules[i].whole_word, draft })
     st.status_note = ""
     st.focus_vocab(field)
-    if field is .Spoken { st.vocab_spoken.select_all() } else { st.vocab_replace.select_all() }
+    if field is .Spoken { st.vocab.spoken.select_all() } else { st.vocab.replace.select_all() }
     st.reveal_vocab_row()
 }
 
 priv fn vocab_row_matches(st: HistoryUiState, edit: VocabEdit) -> bool {
     let i = edit.index
     if i >= vocab_count(st) { return false }
-    if st.vocab_mode is .Terms {
-        st.vocab_terms[i].term == edit.spoken && vocab_join_sounds_like(st.vocab_terms[i].sounds_like.view_of()) == edit.output
+    if st.vocab.mode is .Terms {
+        st.vocab.terms[i].term == edit.spoken && vocab_join_sounds_like(st.vocab.terms[i].sounds_like.view_of()) == edit.output
     } else {
-        st.rules[i].find == edit.spoken && st.rules[i].replace == edit.output && st.rules[i].whole_word == edit.whole_word
+        st.vocab.rules[i].find == edit.spoken && st.vocab.rules[i].replace == edit.output && st.vocab.rules[i].whole_word == edit.whole_word
     }
 }
 
 /// A blank replacement removes the phrase.
 pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
-    let key = st.vocab_spoken.value.trim().clone()
+    let key = st.vocab.spoken.value.trim().clone()
     let skip = vocab_count(st)
-    if st.vocab_edit is .Some(edit) {
+    if st.vocab.edit is .Some(edit) {
         if !vocab_row_matches(st, edit) {
             st.vocab_warning("This entry changed elsewhere. Cancel and reopen it.")
             return false
@@ -116,9 +116,9 @@ pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
     let norm = std.text.lower(key)
     for i in 0..vocab_count(st) {
         if i == skip { continue }
-        if std.text.lower(st.rules[i].find) == norm {
+        if std.text.lower(st.vocab.rules[i].find) == norm {
             st.focus_vocab(.Spoken)
-            st.vocab_spoken.select_all()
+            st.vocab.spoken.select_all()
             st.vocab_warning("That phrase is already in use. Edit the existing row or use another phrase.")
             return false
         }
@@ -126,32 +126,25 @@ pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
     true
 }
 
-/// Apply exactly the canonical representation written to SQLite. The draft and
-/// both live copies stay intact if the write fails.
-priv fn persist_rules(rules: Vec<Replacement>, mut st: HistoryUiState, mut machine: DictationMachine, mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
-    let text = serialize_replacements_setting(rules.view_of())
-    let ok = try_set_setting(mut db, "replacements", text)
-    if !ok {
-        st.vocab_warning("Could not save replacements. Try again.")
-        return false
+priv fn commit_replacement(mut vocab: VocabularyStore, mut st: HistoryUiState, mut machine: DictationMachine, asr: u64, mut db: bsqlite.Database) needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
+    if !(st.vocab.mode is .Replacements) || !st.validate_vocab() { return }
+    let find = st.vocab.spoken.value.trim().clone()
+    let replace = st.vocab.replace.value.trim().clone()
+    let edit_idx: Option<u64> = match st.vocab.edit { .Some(e) => .Some(e.index), .None => .None }
+    let expected_rule: Option<Replacement> = match st.vocab.edit {
+        .Some(e) => .Some(Replacement { find: e.spoken.clone(), replace: e.output.clone(), whole_word: e.whole_word })
+        .None => .None
     }
-    machine.set_replacements(parse_replacements_setting(text))
-    st.rules = parse_replacements_setting(text)
-    st.status_note = ""
-    st.dirty = true
-    true
-}
-
-priv fn commit_replacement(mut st: HistoryUiState, mut machine: DictationMachine, mut db: bsqlite.Database) needs { std.sys.Fs } {
-    if !(st.vocab_mode is .Replacements) || !st.validate_vocab() { return }
-    let find = st.vocab_spoken.value.trim().clone()
-    let replace = st.vocab_replace.value.trim().clone()
-    let rules = rules_without(st.rules, .None, "")
-    if st.vocab_edit is .Some(e) {
-        rules[e.index] = Replacement { find, replace, whole_word: e.whole_word }
-    } else {
-        rules.push(Replacement { find, replace })
+    let whole_word: bool = match st.vocab.edit { .Some(e) => e.whole_word, .None => true }
+    match vocab_upsert_rule_direct(mut vocab, edit_idx, expected_rule, find, replace, whole_word, mut machine, mut st, asr, mut db) {
+        .Ok(_) => {
+            st.status_note = ""
+            st.finish_vocab_edit()
+        }
+        .Err(msg) => {
+            let note = if msg.len() > 0 && msg.contains("elsewhere") { msg } else { "Could not save replacements. Try again." }
+            st.vocab_warning(note)
+        }
     }
-    if persist_rules(rules, mut st, mut machine, mut db) { st.finish_vocab_edit() }
 }
 

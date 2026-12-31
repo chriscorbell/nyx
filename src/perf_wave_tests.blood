@@ -31,12 +31,10 @@ test "compute_hotkey_wake_filter filters idle typing and wakes on active/transie
     let b_cmd_shift = HotkeyBinding { cmd: .Any, shift: .Any, key_code: .None }
     let ls = LiveSettings {
         binding: b_cmd_shift,
-        matcher: HotkeyMatcher.new(b_cmd_shift),
-        recorder: HotkeyRecorder.new(),
+        shortcuts: ShortcutRuntime { matcher: HotkeyMatcher.new(b_cmd_shift), recorder: HotkeyRecorder.new() },
         user_streaming: false,
         model_path: "",
         model_label: "",
-        home_dir: "",
     }
     let f_idle = compute_hotkey_wake_filter(ls, false, false)
     assert !f_idle.wake_all
@@ -46,7 +44,7 @@ test "compute_hotkey_wake_filter filters idle typing and wakes on active/transie
     assert compute_hotkey_wake_filter(ls, true, false).wake_all
     assert compute_hotkey_wake_filter(ls, false, true).wake_all
     ls.binding = HotkeyBinding { key_code: .Some(96u16) }
-    ls.matcher = HotkeyMatcher.new(ls.binding)
+    ls.shortcuts.matcher = HotkeyMatcher.new(ls.binding)
     let f_f5 = compute_hotkey_wake_filter(ls, false, false)
     assert f_f5.bare_mod_spec == 0
     assert (f_f5.plain_keys_hi & (1u64 << 32)) != 0
@@ -400,9 +398,9 @@ test "DraftOnly StopRequested aborts immediately and suppresses ReleaseTail feed
     m.set_stream_mode(.DraftOnly)
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
     let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.08, speech: true, quiet: false, sample_count: 1_280, t_ns: 200 * NS_PER_MS })
-    let stop = m.step(.StopRequested { t_ns: 350 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
-    assert !m.stream_started
+    let stop = m.step(.StopRequested { t_ns: 350 * NS_PER_MS, target: .SampleNow })
+    assert m.phase() is .ReleaseTail
+    assert !m.stream_started()
     let (sf, sa, sfin, _) = pw_count_cmds(stop)
     assert sa == 1 && sf == 0 && sfin == 0
     for i in 1..4 {
@@ -418,9 +416,9 @@ test "DraftOnly StopRequested aborts immediately and suppresses ReleaseTail feed
     auth.set_stream_mode(.Authoritative)
     let _ = auth.step(.StartRequested { is_tap_mode: false, app_bundle: "com.test", t_ns: 0 })
     let _ = auth.step(.AudioLevel { peak: 0.2, rms: 0.08, speech: true, quiet: false, sample_count: 1_280, t_ns: 200 * NS_PER_MS })
-    let astop = auth.step(.StopRequested { t_ns: 350 * NS_PER_MS })
-    assert auth.phase is .ReleaseTail
-    assert auth.stream_started
+    let astop = auth.step(.StopRequested { t_ns: 350 * NS_PER_MS, target: .SampleNow })
+    assert auth.phase() is .ReleaseTail
+    assert auth.stream_started()
     let (af, aa, afin, _) = pw_count_cmds(astop)
     assert af == 1 && aa == 0 && afin == 0
     let atail = auth.step(.AudioLevel { peak: 0.02, rms: 0.004, speech: false, quiet: true, sample_count: 640, t_ns: 390 * NS_PER_MS })
@@ -457,141 +455,109 @@ test "DraftOnly flushes once on sustained quiet then suppresses feeds until spee
 
 test "live_pauses_enabled covers DraftOnly and offline while staying off for Authoritative" {
     let single = WarmModelPool.new(44, "/m/parakeet.gguf", .Auto, "auto")
-    let offline_cfg = DictationConfig { streaming_enabled: false, draft_stream_only: false }
-    let draft_cfg = DictationConfig { streaming_enabled: true, draft_stream_only: true }
-    let auth_cfg = DictationConfig { streaming_enabled: true, draft_stream_only: false }
-    assert live_pauses_enabled(draft_cfg, single)
-    assert !live_pauses_enabled(auth_cfg, single)
-    assert live_pauses_enabled(offline_cfg, single)
+    assert live_pauses_enabled(.DraftOnly, single)
+    assert !live_pauses_enabled(.Authoritative, single)
+    assert live_pauses_enabled(.Off, single)
 
     let separate = WarmModelPool.new(11, "/m/cohere.gguf", .Auto, "auto")
-    separate.draft_handle = 29
+    separate.begin_draft_load(29, "/m/parakeet-unified-en-0.6b-Q8_0.gguf")
     assert separate.uses_separate_draft()
-    assert live_pauses_enabled(draft_cfg, separate)
-    assert live_pauses_enabled(offline_cfg, separate)
+    assert live_pauses_enabled(.DraftOnly, separate)
+    assert live_pauses_enabled(.Off, separate)
 
     assert combine_draft_partial("", "hello") == "hello"
     assert combine_draft_partial("First sentence.", "   ") == "First sentence."
     assert combine_draft_partial("First sentence.", "second part") == "First sentence. second part"
 }
 
-priv fn pw_paste(text: str, due_ns: u64) -> PendingPaste {
-    PendingPaste {
-        text: text.clone(),
-        due_ns,
-        target_bundle: "com.test",
-        target_url: "",
-        release_ns: 0,
-    }
-}
-
 test "pending paste queue preserves FIFO order, spaces promotions, and bounds tail size" {
-    let gate = PasteGate.new()
-    let head: Option<PendingPaste> = .None
-    let q: Vec<PendingPaste> = []
-    let p1 = pw_paste("first", 10)
-    let p2 = pw_paste("second", 20)
-    let p3 = pw_paste("third", 50_000_000)
-    enqueue_pending_paste(mut head, mut q, move p1)
-    enqueue_pending_paste(mut head, mut q, move p2)
-    enqueue_pending_paste(mut head, mut q, move p3)
-    assert head is .Some(h0) && h0.text == "first" && h0.due_ns == 10
-    assert q.len() == 2
+    let clip = new_mem_clipboard("orig")
+    defer release_mem_clipboard(move clip)
+    mem_clip_set_frontmost(clip, "com.test")
+    provide { std.sys.Stdio.Null, MemPasteIo(clip.share()) } {
+        let pc = PasteCoordinator.new()
+        let picker = LivePastePickerRuntime {}
+        let ctx = PasteContext { app_modes_enabled: false, paste_mode: .Paste, target_app_name: "", paste_prepare_us: 0 }
+        let _ = pc.enqueue_paste_last("first", .Verified { app_bundle: "com.test" }, 10)
+        let _ = pc.enqueue_paste_last("second", .Verified { app_bundle: "com.test" }, 20)
+        let _ = pc.enqueue_paste_last("third", .Verified { app_bundle: "com.test" }, 50_000_000)
+        assert pc.has_pending_paste() && pc.queue_len() == 2
 
-    // Advancing while head is still populated keeps head intact (preserves defer ordering).
-    advance_pending_paste(mut head, mut q, gate, 100)
-    assert head is .Some(h1) && h1.text == "first"
-    assert q.len() == 2
+        // First executes at 100 ns and schedules second after the 80 ms settle window.
+        let r1 = pc.step_pending(picker, ctx, 100)
+        assert r1 is .Some(.Sent { final_text, .. }) && final_text == "first"
+        assert pc.has_pending_paste() && pc.queue_len() == 1
+        assert pc.step_pending(picker, ctx, 100 + DEFAULT_SETTLE_WINDOW_NS - 1) is .None
 
-    head = .None
-    advance_pending_paste(mut head, mut q, gate, 100)
-    assert head is .Some(h2) && h2.text == "second" && h2.due_ns == 100 + PENDING_PASTE_GAP_NS
-    assert q.len() == 1
+        let t2 = 100 + DEFAULT_SETTLE_WINDOW_NS
+        let r2 = pc.step_pending(picker, ctx, t2)
+        assert r2 is .Some(.Sent { final_text, .. }) && final_text == "second"
+        assert pc.has_pending_paste() && pc.queue_len() == 0
 
-    head = .None
-    advance_pending_paste(mut head, mut q, gate, 100)
-    assert head is .Some(h3) && h3.text == "third" && h3.due_ns == 50_000_000
-    assert q.len() == 0
+        let t3 = t2 + DEFAULT_SETTLE_WINDOW_NS
+        let r3 = pc.step_pending(picker, ctx, t3)
+        assert r3 is .Some(.Sent { final_text, .. }) && final_text == "third"
+        assert !pc.has_pending_paste() && pc.queue_len() == 0
 
-    head = .None
-    advance_pending_paste(mut head, mut q, gate, 200)
-    assert head is .None && q.len() == 0
-
-    let keep = pw_paste("keep", 1)
-    enqueue_pending_paste(mut head, mut q, move keep)
-    for i in 0..10u64 {
-        let item = pw_paste("q${i}", i)
-        enqueue_pending_paste(mut head, mut q, move item)
+        // Bounded tail drops oldest queued items while preserving head.
+        let base = t3 + DEFAULT_SETTLE_WINDOW_NS
+        let _ = pc.enqueue_paste_last("keep", .Verified { app_bundle: "com.test" }, base)
+        for i in 0..10u64 {
+            let _ = pc.enqueue_paste_last("q${i}", .Verified { app_bundle: "com.test" }, base + i)
+        }
+        assert pc.queue_len() == MAX_PENDING_PASTE_QUEUE
+        let rk = pc.step_pending(picker, ctx, base)
+        assert rk is .Some(.Sent { final_text, .. }) && final_text == "keep"
+        let rq2 = pc.step_pending(picker, ctx, base + DEFAULT_SETTLE_WINDOW_NS)
+        assert rq2 is .Some(.Sent { final_text, .. }) && final_text == "q2"
     }
-    assert head is .Some(hk) && hk.text == "keep"
-    assert q.len() == MAX_PENDING_PASTE_QUEUE
-    head = .None
-    advance_pending_paste(mut head, mut q, gate, 0)
-    assert head is .Some(hq) && hq.text == "q2"
-    assert q[q.len() - 1].text == "q9"
 }
 
 test "pending paste promotion respects PasteGate 80 ms settle window" {
-    let gate = PasteGate.new()
-    let t0 = 1_000_000u64
-    let _ = gate.begin_paste(1, t0)
+    let clip = new_mem_clipboard("orig")
+    defer release_mem_clipboard(move clip)
+    mem_clip_set_frontmost(clip, "com.test")
+    provide { std.sys.Stdio.Null, MemPasteIo(clip.share()) } {
+        let pc = PasteCoordinator.new()
+        let picker = LivePastePickerRuntime {}
+        let ctx = PasteContext { app_modes_enabled: false, paste_mode: .Paste, target_app_name: "", paste_prepare_us: 0 }
+        let t0 = 1_000_000u64
+        assert pc.submit_dictation(0, "seed", .Verified { app_bundle: "com.test" }, "", 0, picker, ctx, t0) is .Some(.Sent)
 
-    let head: Option<PendingPaste> = .None
-    let q: Vec<PendingPaste> = []
-    let p1 = pw_paste("first", t0)
-    let p2 = pw_paste("second", t0)
-    let p3 = pw_paste("third", t0)
-    enqueue_pending_paste(mut head, mut q, move p1)
-    enqueue_pending_paste(mut head, mut q, move p2)
-    enqueue_pending_paste(mut head, mut q, move p3)
+        let _ = pc.enqueue_paste_last("first", .Verified { app_bundle: "com.test" }, t0)
+        let _ = pc.enqueue_paste_last("second", .Verified { app_bundle: "com.test" }, t0)
+        let due1 = t0 + DEFAULT_SETTLE_WINDOW_NS
+        assert pc.next_deadline_ns(t0) == .Some(due1)
+        assert pc.step_pending(picker, ctx, due1 - 1) is .None
+        assert pc.step_pending(picker, ctx, due1) is .Some(.Sent { final_text, .. }) && final_text == "first"
 
-    head = .None
-    advance_pending_paste(mut head, mut q, gate, t0)
-    let due2 = t0 + DEFAULT_SETTLE_WINDOW_NS
-    assert head is .Some(h2) && h2.text == "second" && h2.due_ns == due2
-    assert due2 > t0 + PENDING_PASTE_GAP_NS
-    assert gate.wait_ns(t0 + PENDING_PASTE_GAP_NS) > 0
-    assert gate.wait_ns(due2 - 1) > 0
-    assert gate.wait_ns(due2) == 0
-
-    // Cancelling clipboard restore (keep-on-clipboard) still preserves the settle window.
-    gate.cancel_restore()
-    let t1 = t0 + 10_000_000
-    let khead: Option<PendingPaste> = .None
-    let kq: Vec<PendingPaste> = []
-    let pk1 = pw_paste("keep1", t1)
-    let pk2 = pw_paste("keep2", t1)
-    enqueue_pending_paste(mut khead, mut kq, move pk1)
-    enqueue_pending_paste(mut khead, mut kq, move pk2)
-    khead = .None
-    advance_pending_paste(mut khead, mut kq, gate, t1)
-    assert khead is .Some(hk2) && hk2.due_ns == due2
-
-    let _ = gate.begin_paste(2, due2)
-    head = .None
-    advance_pending_paste(mut head, mut q, gate, due2)
-    assert head is .Some(h3) && h3.text == "third" && h3.due_ns == due2 + DEFAULT_SETTLE_WINDOW_NS
+        let due2 = due1 + DEFAULT_SETTLE_WINDOW_NS
+        assert pc.next_deadline_ns(due1) == .Some(due2)
+        assert pc.step_pending(picker, ctx, due2 - 1) is .None
+        assert pc.step_pending(picker, ctx, due2) is .Some(.Sent { final_text, .. }) && final_text == "second"
+        assert !pc.has_pending_paste() && pc.has_pending_restore()
+    }
 }
 
 test "dictation machine: next_deadline_ns tracks ReleaseTail, Finalizing, and Error" {
     let cfg = DictationConfig.default()
-    cfg.streaming_enabled = false
+    cfg.stream_mode = StreamMode.Off
     let m = DictationMachine.new(cfg)
     assert m.next_deadline_ns() is .None
 
     let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "com.app.Edit", t_ns: 0 })
     assert m.next_deadline_ns() is .None
     let _ = m.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 1_600, t_ns: 200 * NS_PER_MS })
-    let _ = m.step(.StopRequested { t_ns: 400 * NS_PER_MS })
-    assert m.phase is .ReleaseTail
+    let _ = m.step(.StopRequested { t_ns: 400 * NS_PER_MS, target: .SampleNow })
+    assert m.phase() is .ReleaseTail
     assert m.next_deadline_ns() == .Some(560 * NS_PER_MS)
 
     let _ = m.step(.Tick { t_ns: 560 * NS_PER_MS })
-    assert m.phase is .Finalizing
+    assert m.phase() is .Finalizing
     assert m.next_deadline_ns() == .Some((560 + cfg.offline_deadline_ms.to_u64()) * NS_PER_MS)
 
     let _ = m.step(.ErrorOccurred { message: "boom", t_ns: 600 * NS_PER_MS })
-    assert m.phase is .Idle
+    assert m.phase() is .Idle
     let err_due = (600 + cfg.error_hold_ms.to_u64()) * NS_PER_MS
     assert m.next_deadline_ns() == .Some(err_due)
 

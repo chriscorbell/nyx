@@ -40,7 +40,7 @@ test "warm model swap: active stays live while staging, promotes on idle, auto-r
     assert m.is_warming() && m.active_handle == 101
 
     assert m.poll_stage(.Ready, "", false) is .Idle
-    assert m.active_handle == 101 && m.staging_ready
+    assert m.active_handle == 101 && m.staging_ready()
 
     let prom = m.poll_stage(.Ready, "", true)
     assert prom == .Promoted { old_handle: 101 }
@@ -165,35 +165,39 @@ test "long chunker splits 95s audio inside natural pauses and joins transcripts 
 }
 
 test "offline watchdog counts from the latest window and still cancels a stalled successor" {
-    let m = DictationMachine.new(DictationConfig { streaming_enabled: false, release_tail_ms: 0 })
+    let m = DictationMachine.new(DictationConfig { stream_mode: .Off, release_tail_ms: 0 })
     let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "", t_ns: 0 })
     let cancel = m.step(.CancelRequested { t_ns: NS_PER_MS })
     assert cancel.len() > 1 && cancel[1] is Command.CancelAsr { gen: 1 }
     let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "", t_ns: 2 * NS_PER_MS })
-    m.heard_signal = true
-    let _ = m.step(.StopRequested { t_ns: 100 * NS_PER_MS })
+    let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.08, speech: true, quiet: false, sample_count: 1_600, t_ns: 50 * NS_PER_MS })
+    let _ = m.step(.StopRequested { t_ns: 100 * NS_PER_MS, target: .SampleNow })
     m.renew_offline_deadline(25_100 * NS_PER_MS)
     let _ = m.step(.Tick { t_ns: 30_100 * NS_PER_MS })
-    assert m.phase is .Finalizing
+    assert m.phase() is .Finalizing
     let timeout = m.step(.Tick { t_ns: 55_100 * NS_PER_MS })
-    assert timeout.len() > 0 && timeout[0] is Command.CancelAsr && m.phase is .Idle
+    assert timeout.len() > 0 && timeout[0] is Command.CancelAsr && m.phase() is .Idle
 }
 
 test "a finished transcript is pasted and saved once, and an empty one changes nothing" {
-    let m = DictationMachine.new(DictationConfig { streaming_enabled: false, release_tail_ms: 0 })
+    let m = DictationMachine.new(DictationConfig { stream_mode: .Off, release_tail_ms: 0 })
     for phrase in ["Best regards", ""] {
         let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "editor", t_ns: NS_PER_MS })
-        m.heard_signal = true
-        let _ = m.step(.StopRequested { t_ns: 300 * NS_PER_MS })
+        let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.08, speech: true, quiet: false, sample_count: 1_600, t_ns: 100 * NS_PER_MS })
+        let _ = m.step(.StopRequested { t_ns: 300 * NS_PER_MS, target: .SampleNow })
         let pending: Option<PendingTranscript> = .None
-        let gen = m.gen
+        let gen = m.take_id()
         let cmds = m.step_until_transcript(.OfflineFinished { gen, text: "Best regards", ok: true, t_ns: 310 * NS_PER_MS }, mut pending)
         let .Some(p) = pending else {
             assert false
             return
         }
         m.commit_transcript(p, phrase, mut cmds)
-        assert m.phase is .Idle && m.last_pasted == "Best regards"
+        assert m.phase() is .Idle && m.last_pasted() == "Best regards"
+        if phrase.len() > 0 {
+            assert m.continuation.last_text == ""
+            m.record_paste_sent(phrase, "editor")
+        }
         assert m.continuation.last_text == "Best regards"
         let pasted = false
         let saved = false
@@ -214,19 +218,19 @@ test "a finished transcript is pasted and saved once, and an empty one changes n
 test "Live Words queues the first take while Parakeet warms without blocking Cohere" {
     let models = WarmModelPool.new(11, "/m/cohere.gguf", .Auto, "auto")
     assert models.live_words_mode() is .Off
-    models.draft_handle = 29
-    assert !models.draft_ready
+    models.begin_draft_load(29, "/m/parakeet-unified-en-0.6b-Q8_0.gguf")
+    assert !models.draft_ready()
     assert models.stream_handle() == 29 && models.uses_separate_draft()
 
     let m = DictationMachine.new(DictationConfig {})
     m.set_stream_mode(models.live_words_mode())
     let start = m.step(.StartRequested { is_tap_mode: false, app_bundle: "notes", t_ns: NS_PER_MS })
-    assert start[1] == Command.BeginStream { gen: m.gen }
-    assert start[2] == Command.FeedStream { gen: m.gen }
-    models.draft_ready = true
-    assert models.stream_handle() == 29 && models.active_handle == 11
-    let _ = m.step(.PartialTranscript { gen: m.gen, text: "first words" })
-    assert m.live_text == "first words"
+    assert start[1] == Command.BeginStream { gen: m.take_id() }
+    assert start[2] == Command.FeedStream { gen: m.take_id() }
+    models.mark_draft_ready()
+    assert models.draft_ready() && models.stream_handle() == 29 && models.active_handle == 11
+    let _ = m.step(.PartialTranscript { gen: m.take_id(), text: "first words" })
+    assert m.live_text() == "first words"
     assert models.take_draft_handle() == 29 && models.stream_handle() == 0
     let single = WarmModelPool.new(44, "/m/parakeet-unified-en-0.6b-Q8_0.gguf", .Auto, "auto")
     assert single.live_words_mode() is .DraftOnly
@@ -236,9 +240,9 @@ test "Live Words queues the first take while Parakeet warms without blocking Coh
 test "Paste Last falls back to the newest saved transcript when none is in memory" {
     // Fresh launch, or the last transcript never reached this session's memory.
     let m = DictationMachine.new(DictationConfig.default())
-    let cmds = m.step(.PasteLastRequested { app_bundle: "com.test.editor", t_ns: 0 })
+    let cmds = m.step(.PasteLastRequested { target: .Verified { app_bundle: "com.test.editor" }, t_ns: 0 })
     assert cmds.len() == 1
-    assert cmds[0] == Command.PasteSaved { gen: m.gen, app_bundle: "com.test.editor" }
+    assert cmds[0] == Command.PasteSaved { gen: m.take_id(), target: .Verified { app_bundle: "com.test.editor" } }
 
     // The host resolves it from history, skipping empty rows, then Paste Last pastes that text.
     let latest: Option<str> = provide { std.sys.Host } {
@@ -253,15 +257,21 @@ test "Paste Last falls back to the newest saved transcript when none is in memor
         }).ok() ?? .None
     }
     assert latest == .Some("Newest note.")
-    m.last_pasted = "Newest note."
-    let again = m.step(.PasteLastRequested { app_bundle: "com.test.editor", t_ns: 1 })
+    m.set_stream_mode(.Off)
+    let _ = m.step(.StartRequested { is_tap_mode: true, app_bundle: "com.test.editor", t_ns: 10 * NS_PER_MS })
+    let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.08, speech: true, quiet: false, sample_count: 1_600, t_ns: 100 * NS_PER_MS })
+    let _ = m.step(.StopRequested { t_ns: 200 * NS_PER_MS, target: .SampleNow })
+    let _ = m.step(.Tick { t_ns: 400 * NS_PER_MS })
+    let _ = m.step(.OfflineFinished { gen: m.take_id(), text: "newest note.", ok: true, t_ns: 450 * NS_PER_MS })
+    let again = m.step(.PasteLastRequested { target: .Verified { app_bundle: "com.test.editor" }, t_ns: 500 * NS_PER_MS })
     assert again.len() == 1
-    assert again[0] == Command.Paste { gen: m.gen, text: "Newest note.", app_bundle: "com.test.editor", remember_last: false }
+    assert again[0] == Command.PasteSaved { gen: m.take_id(), target: .Verified { app_bundle: "com.test.editor" } }
+    assert m.last_pasted() == "Newest note."
 
     // Never paste over an active dictation.
     let busy = DictationMachine.new(DictationConfig.default())
     let _ = busy.step(.StartRequested { is_tap_mode: true, app_bundle: "notes", t_ns: NS_PER_MS })
-    assert busy.step(.PasteLastRequested { app_bundle: "notes", t_ns: 2 * NS_PER_MS }).len() == 0
+    assert busy.step(.PasteLastRequested { target: .Verified { app_bundle: "notes" }, t_ns: 2 * NS_PER_MS }).len() == 0
 }
 
 test "audio_has_speech matches speech_sample_span on short, weak-peak DC-shifted, and long clips" {
