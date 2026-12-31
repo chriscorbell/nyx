@@ -43,7 +43,7 @@ It only uses your internet connection to:
 
 ## What it can't do (yet)
 
-See [roadmap](docs/ROADMAP.md).
+See [ROADMAP.md](docs/ROADMAP.md).
 
 ## Where you can run it
 
@@ -62,4 +62,6 @@ Orphic is written in [Blood](https://github.com/anomalyco/blood). See [Working o
 Orphic was born from the `blood` branch of Anomaly's [Hex](https://github.com/anomalyco/hex), but **is not** affiliated
 with or endorsed by Anomaly.
 
-[MIT](LICENSE). 3PNs in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE) license.
+
+3PNs in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
