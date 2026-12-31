@@ -154,6 +154,13 @@ check_files() {
   unzip -p "$MAC_ZIP" Orphic.app/Contents/Info.plist | grep -A1 CFBundleShortVersionString | grep -qF "<string>$VERSION</string>" || fail "the Mac build is another version"
 }
 
+create_release() {
+  python3 scripts/release-feed.py --version "$VERSION" --out "$TMP/feed" "$MAC_ZIP" "${OTHERS[@]}"
+  cp "$TMP/feed/orphic/desktop/beta.json" "$OUT/update-feed.json"
+  if [ -n "$NOTES" ]; then notes=(--notes-file "$NOTES"); else notes=(--generate-notes); fi
+  gh release create "v$VERSION" "$MAC_ZIP" "${OTHERS[@]}" "$OUT/update-feed.json" -R "$REPO" --target "$COMMIT" --title "Orphic $VERSION" "${notes[@]}"
+}
+
 case "$1" in
   mac) build_mac ;;
   build)
@@ -203,12 +210,15 @@ case "$1" in
     [ "$(unzip -p "$MAC_ZIP" Orphic.app/Contents/Resources/update-feed)" = "$FEED" ] || fail "the Mac build looks for updates somewhere else"
     # This is where stapler puts Apple's answer.
     unzip -l "$MAC_ZIP" Orphic.app/Contents/CodeResources >/dev/null 2>&1 || fail "the Mac build is not notarized"
-    if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then fail "$VERSION is already published"; fi
-
-    python3 scripts/release-feed.py --version "$VERSION" --out "$TMP/feed" "$MAC_ZIP" "${OTHERS[@]}"
-    cp "$TMP/feed/orphic/desktop/beta.json" "$OUT/update-feed.json"
-    if [ -n "$NOTES" ]; then notes=(--notes-file "$NOTES"); else notes=(--generate-notes); fi
-    gh release create "v$VERSION" "$MAC_ZIP" "${OTHERS[@]}" "$OUT/update-feed.json" -R "$REPO" --target "$COMMIT" --title "Orphic $VERSION" "${notes[@]}"
+    if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then
+      # The feed can fail after the release is made. What is on GitHub stays as it is.
+      gh release download "v$VERSION" -R "$REPO" -p update-feed.json -D "$TMP" || fail "the release on GitHub has no feed; see https://github.com/$REPO/releases/tag/v$VERSION"
+      if live_feed && cmp -s "$TMP/live.json" "$TMP/update-feed.json"; then fail "$VERSION is already published"; fi
+      cmp -s "$TMP/update-feed.json" "$OUT/update-feed.json" || fail "the release on GitHub was not made from the files in $OUT"
+      echo "release.sh: $VERSION is on GitHub already, so only the feed is left"
+    else
+      create_release
+    fi
     gh workflow run release-feed.yml -R "$REPO" --ref main >/dev/null
     echo "release.sh: published. Waiting for installed copies to be offered it"
     for _ in $(seq 1 60); do

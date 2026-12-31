@@ -15,7 +15,7 @@ Recording calls has [its own page](MEETINGS.md).
 
 ## Install
 
-Downloads are on the [releases page](https://github.com/chriscorbell/orphic/releases). There are none until the first release is out. Until then, [build it yourself](../CONTRIBUTING.md#build-it).
+Download the file for your computer from the [latest release](https://github.com/chriscorbell/orphic/releases/latest), or [build it yourself](../CONTRIBUTING.md#build-it).
 
 | Your computer | Download |
 |---|---|

@@ -6,7 +6,7 @@ Private voice dictation. Hold a key, talk, let go, and clean text lands in whate
 
 <img src="docs/preview/settings.png" width="700" alt="The settings window of Orphic, with the dictation shortcut, the speech model, the writing model and the microphone">
 
-> **Status:** early development. There are no releases yet.
+**[Download the latest release](https://github.com/chriscorbell/orphic/releases/latest)** for Mac, Windows or Linux.
 
 [How to use Orphic](docs/guide.md) · [Meetings](docs/MEETINGS.md) · [Build it and help](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
 

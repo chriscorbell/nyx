@@ -80,7 +80,8 @@ Both signatures have to match the release that is live, or `build` stops. After 
 is already done. A new commit starts over.
 
 `publish` checks all of that again, creates the GitHub release and starts the `Release feed` workflow, which puts the downloads
-and `beta.json` on GitHub Pages. It's done once the live feed offers all six. It wants a commit that is on `main`.
+and `beta.json` on GitHub Pages. It's done once the live feed offers all six. It wants a commit that is on `main`. If the
+release is on GitHub but the feed didn't follow, the same command starts the feed again.
 
 To rehearse `build`, push a branch with the public half of a throwaway key in `packaging/update-key.pub`, and build from that.
 `publish` refuses it.

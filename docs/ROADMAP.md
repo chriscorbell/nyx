@@ -27,9 +27,9 @@ This plan comes from the maintainer's answers on December 27, 2026. The goals, t
 - **Ask before learning.** Orphic may read the window being typed in and notice fixes made after a paste, to learn names and tech words. It adds a word only after a yes, and nothing it reads leaves the computer.
 - **Measured.** Changes to writing, recognition and summaries are compared on a repeatable benchmark first.
 
-## Before the first release
+## The first release
 
-The first release covers all three platforms and should come as soon as these steps are done.
+[0.2.0](https://github.com/chriscorbell/orphic/releases/tag/v0.2.0) came out on December 30, 2026, for all three platforms. These were its steps.
 
 ### 1. Names and tech words
 
@@ -82,7 +82,7 @@ All of these have to work on both.
 - [x] [User docs](guide.md): setup, tips and answers to common problems.
 - [x] A [contributor guide](../CONTRIBUTING.md) that starts with how to build Orphic.
 
-## After the first release
+## Next
 
 - **Writing:** rewrite finished sentences while someone is still talking, and edit selected text by voice.
 - **Meetings:** names everywhere (Zoom, Google Meet, and Teams while its window is hidden), more accurate transcripts, and better summaries. [Summaries](MEETINGS.md#summaries) score 99 of 108 on [invented meetings](../evals/meetings/README.md) today.
@@ -107,6 +107,5 @@ The script renames Hex to Orphic and leaves out the tests listed in `scripts/dro
 
 ## Risks
 
-- **Windows and Linux decide the date.** They need the most work before the first release, above all names in calls.
 - **The language.** Blood is at 0.0.25 and controlled by others. We pin the compiler and packages by checksum and upgrade on our own schedule. Few people know it, so the contributor guide matters.
 - **Rewriting more can shift meaning.** The benchmark and the meaning check have to get stricter along with it.
