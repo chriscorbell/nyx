@@ -74,14 +74,14 @@ priv fn resolve_path(p: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn default_evals_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var_non_empty("BLOOD_HEX_EVALS_DIR") is .Some(raw) {
+    if std.sys.Env.var_non_empty("ORPHIC_EVALS_DIR") is .Some(raw) {
         let trimmed = raw.trim()
         if !trimmed.is_empty() {
             return resolve_path(expand_home(trimmed))
         }
     }
     let home = home_dir_str()
-    path_join(path_join(path_join(home, ".local"), "share"), "blood-hex-evals")
+    path_join(path_join(path_join(home, ".local"), "share"), "orphic-evals")
 }
 
 /// Resolves the shared Hex annotations directory for `os`, matching Rust Hex:
@@ -126,7 +126,7 @@ priv fn hex_annotations_dir_for(os: std.os.Os) -> str needs { std.sys.Env } {
 }
 
 priv fn default_annotation_roots() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var_non_empty("BLOOD_HEX_ANNOT_ROOTS") is .Some(raw) {
+    if std.sys.Env.var_non_empty("ORPHIC_ANNOT_ROOTS") is .Some(raw) {
         let trimmed = raw.trim()
         if !trimmed.is_empty() {
             let out: Vec<str> = []
@@ -140,7 +140,7 @@ priv fn default_annotation_roots() -> Vec<str> needs { std.sys.Env, std.sys.Fs }
     let home = home_dir_str()
     let out: Vec<str> = []
     if !home.is_empty() {
-        out.push(path_join(path_join(home, ".blood-hex"), "annotations"))
+        out.push(path_join(path_join(home, ".orphic"), "annotations"))
     }
     let hex_dir = hex_annotations_dir_for(std.os.target())
     if !hex_dir.is_empty() { out.push(resolve_path(hex_dir)) }

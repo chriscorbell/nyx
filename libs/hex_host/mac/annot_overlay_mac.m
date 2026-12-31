@@ -1,4 +1,4 @@
-// Live Annotate overlay for Blood Hex: ephemeral ink canvas (hold-Shift / hold-shortcut / pen
+// Live Annotate overlay for Orphic: ephemeral ink canvas (hold-Shift / hold-shortcut / pen
 // toggle drawing, start edge glow, real passthrough clicks) plus the glass island under the menu bar
 // (annot_capsule_view.h) for recording and post-capture result states.
 // open() flags: bit 0 = start click-through, bit 1 = hide canvas from screen recording,

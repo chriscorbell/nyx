@@ -1,6 +1,6 @@
-# Blood Hex
+# Orphic
 
-Native voice dictation and transcription app written in **Blood** (`anomalyco/hex`, `blood` branch; Hex 3 in Rust lives on `dev`). Open pull requests for Blood Hex against `blood`.
+Native voice dictation and transcription app written in **Blood** (`anomalyco/hex`, `blood` branch; Hex 3 in Rust lives on `dev`). Open pull requests for Orphic against `blood`.
 
 ## Quick Start
 
@@ -8,8 +8,8 @@ Native voice dictation and transcription app written in **Blood** (`anomalyco/he
 ./scripts/install-toolchain.sh  # downloads + SHA-256-verifies Blood v0.0.25 and pinned pkg/* from anomalyco/blood
 ./scripts/bootstrap.sh          # links Blood v0.0.25 (bundled std-store), syncs pkg/*, checks transcribe.cpp & signing
 ./scripts/test.sh               # line budget (<=800), optional color-lint (0), workspace tests, blood lint (0), native host suites
-./scripts/build.sh --dev        # compiles staged binary & signs isolated Blood Hex Dev.app on macOS
-./scripts/run.sh                # launches isolated dev build (~/.blood-hex-dev, never disturbs Hex)
+./scripts/build.sh --dev        # compiles staged binary & signs isolated Orphic Dev.app on macOS
+./scripts/run.sh                # launches isolated dev build (~/.orphic-dev, never disturbs Hex)
 ./scripts/ctl.sh state          # headless control socket (state|mode|level|screenshot|transcribe|history|reload-shaders|quit)
 ./scripts/store.sh check        # semantic store inspection (check, test, lint, show, map)
 ```
@@ -40,8 +40,8 @@ On Linux, also run `./scripts/build-transcribe.sh linux-x86_64 --install` (or `l
 
 - **Blood `0.0.25` idioms:** strict ownership (zero `.copy()` — use `move`, views, or `.clone()`), explicit `pub`/`priv` on every def, `.len()` (never field `.len`), zero semicolon-packed lines across `cmd/`, `src/`, `libs/`, and `tools/` (enforced by `src/core_purity_tests.blood`), positional `.Some(x)` / `.None` / `.Ok(x)` / `.Err(e)`, inferred integer literals, char literals (`'\n'`, `'a'`), bare `@prelude` types, and linear handles closed via `defer`.
 - **Keep `.blood/store` warm:** Blood `0.0.25` auto-syncs disk edits on `check`/`test`/`build`; scripts pass `--db` explicitly (default `.blood/store`, overridable via `BLOOD_DB`). Avoid cold reloads unless a layout change forces it.
-- **Persistent macOS codesigning (TCC rule):** never launch an unsigned or ad-hoc `.app` locally — ad-hoc CDHashes force macOS to re-prompt for Microphone, Accessibility, and Input Monitoring on every rebuild. Set `BLOOD_HEX_CODESIGN_ID` (or `BLOOD_HEX_SIGN_IDENTITY` / `CODESIGN_IDENTITY`), or create a local `"Blood Hex Local Dev"` certificate in Keychain; `build.sh` falls back to `"Blood Hex Local Dev"` and then the first available `Developer ID Application:` identity. Pass `--unsigned` only for non-launched CI artifacts. Stage `blood build` outside `.app/Contents/MacOS/` so `.publish.lock` never breaks `codesign`.
-- **Isolated Dev build:** `Blood Hex Dev.app` (`com.kitlangton.blood-hex.dev`, `~/.blood-hex-dev`, separate control socket and hotkey) leaves installed `Hex` (`anomaly.hex`) untouched.
+- **Persistent macOS codesigning (TCC rule):** never launch an unsigned or ad-hoc `.app` locally — ad-hoc CDHashes force macOS to re-prompt for Microphone, Accessibility, and Input Monitoring on every rebuild. Set `ORPHIC_CODESIGN_ID` (or `ORPHIC_SIGN_IDENTITY` / `CODESIGN_IDENTITY`), or create a local `"Orphic Local Dev"` certificate in Keychain; `build.sh` falls back to `"Orphic Local Dev"` and then the first available `Developer ID Application:` identity. Pass `--unsigned` only for non-launched CI artifacts. Stage `blood build` outside `.app/Contents/MacOS/` so `.publish.lock` never breaks `codesign`.
+- **Isolated Dev build:** `Orphic Dev.app` (`com.chriscorbell.orphic.dev`, `~/.orphic-dev`, separate control socket and hotkey) leaves installed `Hex` (`anomaly.hex`) untouched.
 - **Headless debugging & silent audio:** never wake displays, steal focus, or play real audio in tests. Use `--headless-daemon --socket ...` with `scripts/ctl.sh` and `--audio-fixture clip.wav`.
 - **Visual craft & file hygiene:** `<= 800` lines per `.blood`, `.m`, and `.c` file (outside `vendor/`); semantic color tokens only (`color-lint audit src --allow 0`); tie the 120 Hz display link to every active animation/meter flag; keep discrete list selection instant; no sparkle icons anywhere in UI.
 - **Benchmarks & parity:** prove `libs/hex_dsp` changes against `transcribe.cpp` numerically (tolerance tests) and with `scripts/verify-dsp.sh` before wiring replacements.

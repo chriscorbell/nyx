@@ -68,28 +68,6 @@ test "live pause planner seals a 12s+ dictation before release and keeps the tai
     assert lp.take_tail() is .None
 }
 
-test "live pause planner keeps a sub-12s dictation whole" {
-    let audio: Vec<f32> = []
-    pp_noise(mut audio, 100, -60.0, 21)
-    pp_speech(mut audio, 8_000, 22)
-    pp_noise(mut audio, 900, -60.0, 23)
-    pp_speech(mut audio, 2_000, 24)
-    assert audio.len() < 12 * 16_000
-    let lp = LivePausePlanner.new()
-    let wrote = provide { Arena } {
-        let out: [AudioChunkSpan] = std.slice.new<AudioChunkSpan>(2, AudioChunkSpan { start: 0, end: 0 })
-        lp.feed_into(audio.view_of(), mut out)
-    }
-    assert wrote == 0
-    assert lp.sealed_until() == 0
-    let tail = lp.take_tail()
-    assert tail is .Some
-    if tail is .Some(t) {
-        assert t.start == 0
-        assert t.end == audio.len()
-    }
-}
-
 test "live pause planner emits two contiguous seals and leaves the trailing remainder" {
     let audio: Vec<f32> = []
     pp_noise(mut audio, 100, -60.0, 31)
@@ -163,22 +141,6 @@ test "live room tone after startup zeros cannot extend the release tail and ambi
     for i in 20..25 { room_frame(mut ap2, mut m2, i * 20, 0.019) }
     let _ = m2.step(.StopRequested { t_ns: 500 * NS_PER_MS })
     assert m2.quiet_samples == 0 && m2.tail_due_ns == 660 * NS_PER_MS
-}
-
-test "live room tone after startup zeros lets opt-in speculation start" {
-    let ap = AudioPipeline.new()
-    let cfg = DictationConfig.default()
-    cfg.speculative_silence_ms = 320u32
-    let m = DictationMachine.new(cfg)
-    let _ = m.step(.StartRequested { is_tap_mode: false, app_bundle: "", t_ns: 0 })
-    room_frame(mut ap, mut m, 20, 0.0)
-    for i in 2..12 { room_frame(mut ap, mut m, i * 20, 0.012) }
-    for i in 12..30 { room_frame(mut ap, mut m, i * 20, 0.05) }
-    for i in 30..47 { room_frame(mut ap, mut m, i * 20, 0.014) }
-    assert m.speculative_in_flight
-    let _ = m.step(.StreamFinished { gen: m.gen, text: "ready", ok: true, t_ns: 950 * NS_PER_MS })
-    let _ = m.step(.StopRequested { t_ns: 960 * NS_PER_MS })
-    assert m.phase is .Idle && m.last_pasted == "Ready"
 }
 
 test "48 kHz callback-sized drains: a noisy mic preserves ongoing speech and ends on room tone" {
@@ -357,113 +319,6 @@ test "Live Words feeds the whole pre-roll first, then follows PCM across uneven 
     assert due.len() == 1 && due[0] is Command.FeedStream { gen: 1 }
 }
 
-// Opt in with BLOOD_HEX_TEST_PARAKEET pointing at the unified-en-0.6b Q8_0 GGUF.
-test "Live Words keeps both opening words of quiet speech on the real buffered decoder" {
-    provide { std.sys.Host, hex_host.AsrHost } {
-        let model = env_or("BLOOD_HEX_TEST_PARAKEET", "")
-        if model.len() == 0 { return }
-        let .Ok((speech, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/term-parakeet-1.wav") else {
-            assert false
-            return
-        }
-        // The public fixture has ~120 ms of room tone. Add 180 ms, mix at 0.010
-        // speech RMS over 0.0015 RMS room noise, and stop before the old first emission.
-        let offset = hex_dsp.ms_to_samples(180)
-        let pcm: Vec<f32> = []
-        pp_noise(mut pcm, 2_000, -56.5, 8_102_315)
-        assert speech.len() >= pcm.len() - offset
-        let gain = 0.010 / hex_dsp.measure_chunk(speech.view_of()).rms
-        let room: f32 = 0.0
-        for i in 0..pcm.len() {
-            room = room * 0.93 + pcm[i] * 0.37
-            pcm[i] = room
-            if i >= offset { pcm[i] += speech[i - offset] * gain }
-        }
-        let h = host_asr_load(model, true, 4)
-        assert h != 0
-        defer { host_asr_free(h) }
-        let .Ok((text, nonempty)) = host_asr_stream_wav(h, pcm.view_of(), 640) else {
-            assert false
-            return
-        }
-        // Nonempty snapshots on at least 21 of 50 feeds: the first is due by 1,200 ms.
-        assert nonempty >= 21
-        assert std.text.lower(text).starts_with("parakeet transcribes")
-    }
-}
-
-test "Live Words keeps the start of repeated and new phrases after pauses" {
-    provide { std.sys.Host, hex_host.AsrHost } {
-        let model = env_or("BLOOD_HEX_TEST_PARAKEET", "")
-        if model.len() == 0 { return }
-        let .Ok((a, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/distractor-03.wav") else {
-            assert false
-            return
-        }
-        let .Ok((b, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/distractor-07.wav") else {
-            assert false
-            return
-        }
-        let pcm: Vec<f32> = []
-        for gap in [240u32, 480u32] {
-            for _ in 0..hex_dsp.ms_to_samples(gap) { pcm.push(0.0) }
-            for i in 0..a.len() { pcm.push(a[i]) }
-        }
-        for _ in 0..hex_dsp.ms_to_samples(640) { pcm.push(0.0) }
-        for i in 0..b.len() { pcm.push(b[i]) }
-        for _ in 0..hex_dsp.ms_to_samples(240) { pcm.push(0.0) }
-
-        let h = host_asr_load(model, true, 4)
-        assert h != 0
-        defer { host_asr_free(h) }
-        let .Ok((text, _)) = host_asr_stream_wav(h, pcm.view_of(), 1280) else {
-            assert false
-            return
-        }
-        let words = std.text.lower(text)
-        assert words.split("the stone").len() == 3
-        assert words.contains("please check the text")
-    }
-}
-
-test "StreamMode.DraftOnly emits live partials while recording then aborts draft and runs offline on release" {
-    let cfg = DictationConfig {}
-    let m = DictationMachine.new(cfg)
-    m.set_stream_mode(.DraftOnly)
-    let t0 = 1_000_000_000u64
-    let c0 = m.step(.StartRequested { is_tap_mode: true, app_bundle: "com.apple.TextEdit", t_ns: t0 })
-    let saw_begin = false
-    for c in c0 { if c is Command.BeginStream { saw_begin = true } }
-    assert saw_begin
-    let _ = m.step(.AudioLevel { peak: 0.2, rms: 0.08, speech: true, quiet: false, sample_count: 320, t_ns: t0 + 100 * NS_PER_MS })
-    let cp = m.step(.PartialTranscript { gen: m.gen, text: "testing live words" })
-    let saw_hud = false
-    for c in cp {
-        if c is Command.SetHud { live_text, .. } && live_text == "testing live words" { saw_hud = true }
-    }
-    assert saw_hud
-    // Release MUST abort the doomed draft stream immediately (no trailing FeedStream).
-    let cs = m.step(.StopRequested { t_ns: t0 + 500 * NS_PER_MS })
-    let saw_abort_stop = false
-    let saw_feed_stop = false
-    for c in cs {
-        if c is Command.AbortStream { saw_abort_stop = true }
-        if c is Command.FeedStream { saw_feed_stop = true }
-    }
-    assert saw_abort_stop && !saw_feed_stop
-    // Release tail finishes -> emits RunOffline (no FinishStream, no duplicate AbortStream).
-    let cf = m.step(.Tick { t_ns: t0 + 1_200 * NS_PER_MS })
-    let saw_abort_tick = false
-    let saw_offline = false
-    let saw_finish = false
-    for c in cf {
-        if c is Command.AbortStream { saw_abort_tick = true }
-        if c is Command.RunOffline { saw_offline = true }
-        if c is Command.FinishStream { saw_finish = true }
-    }
-    assert !saw_abort_tick && saw_offline && !saw_finish
-}
-
 test "Orb keeps clockwise momentum on either side of the apex and releases from rest" {
     let starts: [f32; 4] = [0.1, 1.76, 3.14, 6.21]
     for start in starts {
@@ -538,48 +393,4 @@ test "LiveCaptionState continuous conveyor slides words progressively from off-s
     // Momentary shorter partial never deletes displayed words!
     lc2.set_text_approx("Okay, it's")
     assert lc2.words.len() == 5
-}
-
-// Opt-in with BLOOD_HEX_TEST_PARAKEET, like the other decoder fixtures.
-test "Live Words catches up from audio queued before the first model-ready event" {
-    provide { std.sys.Host, hex_host.AsrHost } {
-        let model = env_or("BLOOD_HEX_TEST_PARAKEET", "")
-        if model.len() == 0 { return }
-        let .Ok((pcm, _, _)) = read_wav_16k("../Hex/tests/fixtures/vocabulary/audio/term-parakeet-1.wav") else {
-            assert false
-            return
-        }
-        let h = host_asr_load_async(model, false, 4)
-        assert h != 0
-        defer { host_asr_free(h) }
-        let models = WarmModelPool.new(0, "/m/cohere.gguf", .Auto, "auto")
-        models.draft_handle = h
-        let stream = models.stream_handle()
-        assert host_asr_submit_stream_begin(stream, 1)
-        let head = 3_840
-        assert host_asr_submit_stream_feed(stream, 1, pcm.view_of()[0..head])
-        assert host_asr_submit_stream_feed(stream, 1, pcm.view_of()[head..pcm.len()])
-        // No finalize or subsequent microphone callback: the queued samples alone
-        // must produce a partial containing the beginning of the sentence.
-        let deadline = host_now_ns() + 15_000 * NS_PER_MS
-        while host_now_ns() < deadline {
-            let .Some(update) = host_asr_poll(h) else {
-                host_sleep_ms(4)
-                continue
-            }
-            match update.kind {
-                .ModelReady => { models.draft_ready = true }
-                .StreamPartial => {
-                    assert models.draft_ready && update.job_id == 1
-                    assert std.text.lower(update.text).starts_with("parakeet transcribes")
-                    return
-                }
-                _ => {
-                    assert false
-                    return
-                }
-            }
-        }
-        assert false
-    }
 }

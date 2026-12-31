@@ -186,7 +186,7 @@ static bool ao_build_capsule(uint64_t req_seq) {
     hx_win_init_once(); ao_reg_classes();
     float W = AC_SAVED_MAX_W + 2.0f * AC_PAD_X, H = AC_H + AC_PAD_TOP + AC_PAD_BOT;
     HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                             AO_CAP_CLASS, L"Blood Hex Annotate Capsule", WS_POPUP,
+                             AO_CAP_CLASS, L"Orphic Annotate Capsule", WS_POPUP,
                              g_ao.screen_rc.left, g_ao.screen_rc.top, (int)W, (int)H,
                              NULL, NULL, GetModuleHandleW(NULL), NULL);
     if (!h) return false;
@@ -556,7 +556,7 @@ static bool ao_open_on_ui(uint64_t seq, double x, double y, double w, double h, 
     bool pt_mode = (flags & ANNOT_F_PASSTHROUGH) != 0, hide = (flags & ANNOT_F_HIDE_FROM_REC) != 0;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                (pt_mode ? WS_EX_TRANSPARENT : 0u);
-    HWND ch = CreateWindowExW(ex, AO_CVS_CLASS, L"Blood Hex Annotate Canvas", WS_POPUP,
+    HWND ch = CreateWindowExW(ex, AO_CVS_CLASS, L"Orphic Annotate Canvas", WS_POPUP,
                               sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top,
                               NULL, NULL, GetModuleHandleW(NULL), NULL);
     if (!ch) { (void)ao_fail_open_seq(seq); return false; }

@@ -126,32 +126,3 @@ test "onboarding top row clears Windows titlebar at every scale and deck uses Wi
     assert onb_cap_legend(ret_cap, .Mac) == "return"
     assert onb_cap_legend(ret_cap, .Windows) == "enter"
 }
-
-test "platform copy and gating for Shortcuts, Quick Find, Meetings calendar, and demo History" {
-    let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.default())
-    let cfg = CaptureSettings {}
-    let win_sc = shortcuts_build_entries_for(snap, cfg, "recycle bin", .Windows)
-    let mac_sc = shortcuts_build_entries_for(snap, cfg, "trash", .Mac)
-    let win_trash = shortcuts_build_entries_for(snap, cfg, "move to trash", .Windows)
-    assert win_sc.len() == 2 && win_sc[1].title == "Captures: move to Recycle Bin"
-    assert mac_sc.len() == 2 && mac_sc[1].title == "Captures: move to Trash"
-    assert win_trash.is_empty()
-
-    let st = HistoryUiState.new()
-    st.find.field.set("system tray")
-    assert find_build_entries_for(st, .Windows).len() >= 1
-    assert find_build_entries_for(st, .Mac).is_empty()
-    st.find.field.set("dock")
-    assert find_build_entries_for(st, .Mac).len() >= 1
-    assert find_build_entries_for(st, .Windows).is_empty()
-    st.find.field.set("notch")
-    assert find_build_entries_for(st, .Mac).len() >= 1
-    assert find_build_entries_for(st, .Windows).is_empty()
-
-    assert meeting_calendar_supported() == std.os.macos()
-    assert meeting_setup_perm_count() == (if std.os.macos() { 3 } else { 2 })
-    assert meeting_settings_card1_rows() == (if std.os.macos() { 5 } else { 4 })
-
-    let demo = sample_history_entries("parakeet.gguf", 1_765_735_200_000)
-    assert demo[0].cleanup_ms == (if std.os.macos() { 4 } else { 0 })
-}

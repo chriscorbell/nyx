@@ -177,7 +177,7 @@ static bool hx_portal_match_rule(const char *path, char *out, size_t cap) {
 static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
                               const char *handle_tok, int timeout_ms, HxPortalResponse *resp) {
     if (!msg) {
-        fprintf(stderr, "blood-hex: portal: step=%s err=build_failed\n", method);
+        fprintf(stderr, "orphic: portal: step=%s err=build_failed\n", method);
         return false;
     }
     const HxPortalDbus *db = s->db;
@@ -189,7 +189,7 @@ static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
     if (!hx_portal_request_path(s->sender, handle_tok, predicted, sizeof(predicted)) ||
         !hx_portal_match_rule(predicted, rule1, sizeof(rule1))) {
         db->msg_unref(msg);
-        fprintf(stderr, "blood-hex: portal: step=%s err=bad_path\n", method);
+        fprintf(stderr, "orphic: portal: step=%s err=bad_path\n", method);
         return false;
     }
     // Subscribe synchronously before sending so a fast Response cannot be missed.
@@ -201,7 +201,7 @@ static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
     db->err_free(&err);
     if (!sub_ok) {
         db->msg_unref(msg);
-        fprintf(stderr, "blood-hex: portal: step=%s err=%s\n", method, fail_err);
+        fprintf(stderr, "orphic: portal: step=%s err=%s\n", method, fail_err);
         return false;
     }
 
@@ -278,7 +278,7 @@ static bool hx_portal_request(HxPortalSession *s, const char *method, void *msg,
         db->conn_flush(s->conn);
     }
     if (!got && !atomic_load_explicit(&g_stop_flag, memory_order_acquire)) {
-        fprintf(stderr, "blood-hex: portal: step=%s err=%s\n", method,
+        fprintf(stderr, "orphic: portal: step=%s err=%s\n", method,
                 fail_err[0] ? fail_err : "failed");
     }
     return got;
@@ -311,7 +311,7 @@ static HxOpenStatus hx_portal_open_attempt(HxPortalSession *s, uint32_t version,
     }
     if (resp.code != 0 || !resp.has_session_handle ||
         !hx_portal_objpath_valid(resp.session_handle)) {
-        fprintf(stderr, "blood-hex: portal: step=CreateSession code=%u has_session=%d version=%u\n",
+        fprintf(stderr, "orphic: portal: step=CreateSession code=%u has_session=%d version=%u\n",
                 resp.code, resp.has_session_handle ? 1 : 0, version);
         return resp.code == 1u ? HX_OPEN_DENIED : HX_OPEN_ERR;
     }
@@ -336,7 +336,7 @@ static HxOpenStatus hx_portal_open_attempt(HxPortalSession *s, uint32_t version,
         return HX_OPEN_ERR;
     }
     if (resp.code != 0) {
-        fprintf(stderr, "blood-hex: portal: step=SelectDevices code=%u has_restore_tok=%d version=%u\n",
+        fprintf(stderr, "orphic: portal: step=SelectDevices code=%u has_restore_tok=%d version=%u\n",
                 resp.code, restore_tok ? 1 : 0, version);
         hx_portal_close_handle(db, s->conn, sess);
         if (resp.code == 1u) return HX_OPEN_DENIED;
@@ -353,7 +353,7 @@ static HxOpenStatus hx_portal_open_attempt(HxPortalSession *s, uint32_t version,
     }
     if (resp.code != 0 || (resp.has_devices && (resp.devices & HX_PORTAL_DEV_KEYBOARD) == 0u)) {
         fprintf(stderr,
-                "blood-hex: portal: step=Start code=%u has_devices=%d devices=0x%x version=%u\n",
+                "orphic: portal: step=Start code=%u has_devices=%d devices=0x%x version=%u\n",
                 resp.code, resp.has_devices ? 1 : 0, resp.devices, version);
         uint32_t code = resp.code;
         explicit_bzero(resp.restore_token, sizeof(resp.restore_token));
@@ -396,7 +396,7 @@ static HxOpenStatus hx_portal_open_attempt(HxPortalSession *s, uint32_t version,
         (void)snprintf(extra + ep, sizeof(extra) - ep, " token_len=%zu", resp.restore_token_len);
     }
     fprintf(stderr,
-            "blood-hex: portal: session started version=%u has_devices=%d devices=0x%x "
+            "orphic: portal: session started version=%u has_devices=%d devices=0x%x "
             "has_token=%d token_saved=%d keep_open=%d%s\n",
             version, resp.has_devices ? 1 : 0, resp.devices,
             resp.has_restore_token ? 1 : 0, restorable ? 1 : 0, s->keep_open ? 1 : 0, extra);
@@ -414,7 +414,7 @@ static bool hx_portal_session_open(HxPortalSession *s) {
     s->db = db;
     s->conn = hx_portal_open_bus(db);
     if (!s->conn) {
-        fprintf(stderr, "blood-hex: portal: step=open_bus err=no_bus\n");
+        fprintf(stderr, "orphic: portal: step=open_bus err=no_bus\n");
         hx_portal_set_cooldown(HX_PORTAL_ERR_COOLDOWN_NS);
         return false;
     }
@@ -435,7 +435,7 @@ static bool hx_portal_session_open(HxPortalSession *s) {
     char ver_err[128] = { 0 };
     if (!hx_portal_get_u32_prop(db, s->conn, "version", 1000, &version,
                                 ver_err, sizeof(ver_err)) || version == 0) {
-        fprintf(stderr, "blood-hex: portal: step=Get.version err=%s version=%u\n",
+        fprintf(stderr, "orphic: portal: step=Get.version err=%s version=%u\n",
                 ver_err[0] ? ver_err : "bad_reply", version);
         hx_portal_session_teardown(s, false);
         hx_portal_set_cooldown(HX_PORTAL_ERR_COOLDOWN_NS);
@@ -444,7 +444,7 @@ static bool hx_portal_session_open(HxPortalSession *s) {
 
     char tok_path[PATH_MAX];
     char tok[HX_PORTAL_TOKEN_MAX + 1u] = { 0 };
-    bool has_path = hx_portal_token_path_from_env(getenv("BLOOD_HEX_HOME"),
+    bool has_path = hx_portal_token_path_from_env(getenv("ORPHIC_HOME"),
                                                   getenv("XDG_STATE_HOME"),
                                                   getenv("HOME"), tok_path, sizeof(tok_path));
     bool has_tok = (version >= 2u && has_path && hx_portal_token_load(tok_path, tok, sizeof(tok)));
@@ -492,7 +492,7 @@ static bool hx_portal_notify_cb(void *ud, int32_t key, uint32_t state, bool is_r
     if (!reply && !is_recovery) {
         char ename[128];
         hx_portal_copy_err(db, &err, "no_reply", ename, sizeof(ename));
-        fprintf(stderr, "blood-hex: portal: %s failed err=%s\n", ctx->method, ename);
+        fprintf(stderr, "orphic: portal: %s failed err=%s\n", ctx->method, ename);
     }
     db->err_free(&err);
     if (!reply) return false;
@@ -682,7 +682,7 @@ uint64_t hex_mac_linux_portal_paste_available(void) {
         }
     }
     if ((!ok && strcmp(diag, g_probe_last_diag) != 0) || (ok && g_probe_logged_fail)) {
-        fprintf(stderr, "blood-hex: portal: %s\n", diag);
+        fprintf(stderr, "orphic: portal: %s\n", diag);
         g_probe_logged_fail = !ok;
     }
     hx_strlcpy(g_probe_last_diag, diag, sizeof(g_probe_last_diag));

@@ -51,11 +51,11 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
             }
             sync_live_preview_mode(mut app)
             save_setting_quiet(mut db, "model_path", app.settings.model_path)
-            app.history.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.blood_hex_home)
+            app.history.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.orphic_home)
             app.history.status_note = ""
             app.menu.last_refresh_ns = 0
             app.history.dirty = true
-            std.sys.Stdio.eprintln("[blood-hex] model_promoted path=${app.settings.model_label} device=${app.models.active_device.slug()} stream=${caps.supports_streaming} max_ms=${caps.max_audio_ms}")
+            std.sys.Stdio.eprintln("[orphic] model_promoted path=${app.settings.model_label} device=${app.models.active_device.slug()} stream=${caps.supports_streaming} max_ms=${caps.max_audio_ms}")
         }
         SwapOutcome.RetryCpu => {
             let gpu_name = if std.os.macos() { "Metal" } else { "GPU" }
@@ -193,7 +193,7 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
                 dl_mark_started(mut app.downloads, mut app.settings.download, jid, slot, m.bytes)
                 app.history.status_note = "Downloading ${m.display_name}…"
                 app.history.dirty = true
-                std.sys.Stdio.eprintln("[blood-hex] model_download start slot=${slot} file=${m.filename} bytes=${m.bytes}")
+                std.sys.Stdio.eprintln("[orphic] model_download start slot=${slot} file=${m.filename} bytes=${m.bytes}")
             } else {
                 app.settings.download.failed_slot = slot + 1
                 app.history.status_note = "Could not start download for ${m.display_name}"
@@ -225,10 +225,10 @@ priv fn step_model_downloads(mut app: LiveRuntime)
     if dl_finalize(mut app.downloads, mut app.settings.download, st, jid, slot, warming) {
         if st == DL_STATE_DONE {
             if core_download_model(slot) is .Some(m) {
-                std.sys.Stdio.eprintln("[blood-hex] model_download done slot=${slot} file=${m.filename}")
+                std.sys.Stdio.eprintln("[orphic] model_download done slot=${slot} file=${m.filename}")
                 if m.kind == DL_KIND_GGUF {
                     let models_dir = live_hex_models_dir(app.settings)
-                    app.history.models = discover_models_in(app.settings.model_path, models_dir, app.settings.blood_hex_home)
+                    app.history.models = discover_models_in(app.settings.model_path, models_dir, app.settings.orphic_home)
                     app.menu.last_refresh_ns = 0
                     let dest = path_join(models_dir, m.filename)
                     if app.models.active_handle == 0 && !app.models.is_warming() {
@@ -248,11 +248,11 @@ priv fn step_model_downloads(mut app: LiveRuntime)
             }
         } else if st == DL_STATE_CANCELLED {
             app.history.status_note = "Download cancelled"
-            std.sys.Stdio.eprintln("[blood-hex] model_download cancelled slot=${slot}")
+            std.sys.Stdio.eprintln("[orphic] model_download cancelled slot=${slot}")
         } else {
             let reason = if err_msg.len() > 0 { err_msg } else { "Download failed" }
             app.history.status_note = reason.clone()
-            std.sys.Stdio.eprintln("[blood-hex] model_download failed slot=${slot}: ${reason}")
+            std.sys.Stdio.eprintln("[orphic] model_download failed slot=${slot}: ${reason}")
         }
         app.history.dirty = true
     }

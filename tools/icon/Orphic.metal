@@ -109,7 +109,7 @@ float4 shade(float2 p,float small) {
     base+=float3(.102f,.09f,.11f)*exp(sd/.013f)*key;
     return float4(base,1.f);
 }
-kernel void blood_hex(device uchar4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {
+kernel void orphic(device uchar4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {
     if (gid.x>=u.rw || gid.y>=u.rh) return;
     float4 total=0.f;
     int count=u.w<=128?8:4;

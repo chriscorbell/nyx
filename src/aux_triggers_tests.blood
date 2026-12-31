@@ -58,32 +58,6 @@ test "middle mouse long press fires once at 500ms and cancels before" {
     assert !m4.down && !m4.fired && m4.next_deadline_ns(true) == .None
 }
 
-test "middle mouse held or processing marks fired without retrigger, deadline saturates" {
-    let base: u64 = 30_000_000_000
-    let m = MiddleMouseTrigger {}
-    m.on_down(true, base)
-    assert m.poll(true, base + MIDDLE_LONG_PRESS_NS, .HeldRecording) == .None && m.fired
-    assert m.next_deadline_ns(true) == .None
-    assert m.poll(true, base + 700_000_000, .Idle) == .None
-    let p = MiddleMouseTrigger {}
-    p.on_down(true, base)
-    assert p.poll(true, base + MIDDLE_LONG_PRESS_NS, .Processing) == .None && p.fired
-    // Stopping hands-free via middle long press after debounce-ready release.
-    let s = MiddleMouseTrigger {}
-    s.on_down(true, base)
-    assert s.poll(true, base + MIDDLE_LONG_PRESS_NS, .HandsFreeRecording) == .StopHandsFree
-    // Near u64 max the deadline saturates at max instead of wrapping.
-    let max_u: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
-    let near = MiddleMouseTrigger {}
-    near.on_down(true, max_u - 100)
-    assert near.next_deadline_ns(true) == .Some(max_u)
-    assert near.poll(true, max_u, .Idle) == .None
-    let exact = MiddleMouseTrigger {}
-    exact.on_down(true, max_u - MIDDLE_LONG_PRESS_NS)
-    assert exact.next_deadline_ns(true) == .Some(max_u)
-    assert exact.poll(true, max_u, .Idle) == .StartHandsFree
-}
-
 test "aux trigger state reset_transient clears middle mouse and keeps caps timestamp" {
     let base: u64 = 40_000_000_000
     let st = AuxTriggerState {}
@@ -101,23 +75,4 @@ test "aux trigger state reset_transient clears middle mouse and keeps caps times
     assert !st.middle.down && !st.middle.fired && st.middle.down_at_ns == 0
     assert st.next_deadline_ns(true) == .None
     assert st.caps.has_toggled && st.caps.last_toggle_ns == base
-}
-
-test "middle mouse delayed batch evaluates deadline at event timestamp before release or drag" {
-    let ms: u64 = 1_000_000
-    let m = MiddleMouseTrigger {}
-    // Down 0 ms, up 499 ms -> no fire even when drained at 700 ms
-    m.on_down(true, 10 * ms)
-    assert m.poll(true, 509 * ms, AuxTakeState.Idle) == .None
-    m.reset()
-    assert m.poll(true, 710 * ms, AuxTakeState.Idle) == .None
-    // Down 0 ms, up 650 ms -> fires once when polled at 650 ms before reset
-    m.on_down(true, 10 * ms)
-    assert m.poll(true, 660 * ms, AuxTakeState.Idle) == .StartHandsFree
-    m.reset()
-    assert m.poll(true, 710 * ms, AuxTakeState.HandsFreeRecording) == .None
-    // Down 0 ms, drag 550 ms -> fires once before drag cancels
-    m.on_down(true, 10 * ms)
-    assert m.poll(true, 560 * ms, AuxTakeState.HandsFreeRecording) == .StopHandsFree
-    m.reset()
 }

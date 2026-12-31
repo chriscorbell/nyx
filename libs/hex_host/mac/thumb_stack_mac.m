@@ -53,7 +53,7 @@ static dispatch_queue_t thumbLoadQueue(void) {
     static dispatch_queue_t q; static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_queue_attr_t a = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
-        q = dispatch_queue_create("com.bloodhex.thumb.load", a);
+        q = dispatch_queue_create("com.orphic.thumb.load", a);
     });
     return q;
 }
@@ -500,7 +500,7 @@ static NSPanel *makeThumbPanel(ThumbCardView *card) {
 + (instancetype)shared { static ThumbStackManager *s; static dispatch_once_t o; dispatch_once(&o, ^{ s = [self new]; }); return s; }
 - (instancetype)init { if ((self = [super init])) _cards = [NSMutableArray array]; return self; }
 - (NSRect)visibleFrame { NSScreen *s = [NSScreen mainScreen] ?: NSScreen.screens.firstObject; return s ? s.visibleFrame : NSMakeRect(0, 0, 1280, 800); }
-// Preserves Blood Hex CapsuleCorner.code(): 0=TopLeft, 1=TopRight, 2=BottomLeft, 3=BottomRight.
+// Preserves Orphic CapsuleCorner.code(): 0=TopLeft, 1=TopRight, 2=BottomLeft, 3=BottomRight.
 - (NSRect)frameForIndex:(NSUInteger)i {
     NSRect vf = [self visibleFrame];
     BOOL left = (self.corner == 0 || self.corner == 2), top = (self.corner == 0 || self.corner == 1);

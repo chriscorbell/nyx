@@ -1,6 +1,6 @@
 // Included exclusively by test_portal_linux.c.
 // End-to-end mock org.freedesktop.portal.RemoteDesktop server over a caller-supplied
-// private `dbus-daemon --session` (enabled when BLOOD_HEX_TEST_PORTAL_DBUS=1).
+// private `dbus-daemon --session` (enabled when ORPHIC_TEST_PORTAL_DBUS=1).
 #ifndef HEX_TEST_PORTAL_MOCK_DBUS_H
 #define HEX_TEST_PORTAL_MOCK_DBUS_H
 
@@ -335,7 +335,7 @@ static void test_portal_mock_live_dbus(void) {
     char tok_path[PATH_MAX], tok[HX_PORTAL_TOKEN_MAX + 1u];
     snprintf(tok_path, sizeof(tok_path), "%s/remote-desktop-token", home);
 
-    assert(setenv("BLOOD_HEX_HOME", home, 1) == 0);
+    assert(setenv("ORPHIC_HOME", home, 1) == 0);
     assert(setenv("WAYLAND_DISPLAY", "wayland-mock-0", 1) == 0);
     assert(setenv("XDG_SESSION_TYPE", "wayland", 1) == 0);
     assert(setenv("XDG_CURRENT_DESKTOP", "GNOME", 1) == 0);

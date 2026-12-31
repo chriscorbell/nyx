@@ -10,7 +10,7 @@
 #include <mfreadwrite.h>
 #include <mferror.h>
 
-#define CP_CLASS      L"BloodHexCamPip"
+#define CP_CLASS      L"OrphicCamPip"
 #define CP_TITLE      L"HexCameraPiP"
 #define CP_TMR_ENTER  1u
 #define CP_WM_LAYOUT  (WM_APP + 51)

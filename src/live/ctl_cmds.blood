@@ -295,7 +295,7 @@ priv fn ctl_shader_status(app: LiveRuntime) -> (bool, str) needs { ui.WindowHost
 }
 
 priv fn ctl_list_models(app: LiveRuntime) -> str needs { std.sys.Fs } {
-    let list = discover_catalog_models_in(live_hex_models_dir(app.settings), app.settings.blood_hex_home, app.settings.model_path)
+    let list = discover_catalog_models_in(live_hex_models_dir(app.settings), app.settings.orphic_home, app.settings.model_path)
     let out = ""
     for m in list {
         let mark = if m.active { "*" } else { " " }
@@ -306,7 +306,7 @@ priv fn ctl_list_models(app: LiveRuntime) -> str needs { std.sys.Fs } {
 }
 
 priv fn ctl_select_model(mut app: LiveRuntime, query: str) -> str needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
-    let list = discover_catalog_models_in(live_hex_models_dir(app.settings), app.settings.blood_hex_home, app.settings.model_path)
+    let list = discover_catalog_models_in(live_hex_models_dir(app.settings), app.settings.orphic_home, app.settings.model_path)
     match resolve_model_query(query, list.view_of()) {
         .Some(m) => {
             if stage_model_swap(m.path, mut app.models, mut app.settings, mut app.history) {

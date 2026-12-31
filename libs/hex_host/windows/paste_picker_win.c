@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <wctype.h>
 
-#define PP_CLASS L"BloodHexPastePickerWnd"
+#define PP_CLASS L"OrphicPastePickerWnd"
 enum { PP_MAX_ROWS = 128u, PP_MAX_TSV = (4u << 20), PP_MAX_QUERY = 256u };
 static const float PP_W = 700, PP_H = 514, PP_RAD = 8, PP_IN = 8, PP_SH = 52, PP_FH = 32, PP_BH = 430;
 static const float PP_RW = 304, PP_RPX = 10, PP_RH = 68, PP_RGAP = 2, PP_LH = 18, PP_DH = 26, PP_DIG = 18;
@@ -662,7 +662,7 @@ static uint64_t pp_open_on_ui(const uint8_t *data, uint64_t len, uint64_t sel, u
     }
     POINT mp = { 0, 0 }; (void)GetCursorPos(&mp); RECT wa; hg_win_work_area(mp, &wa); g_pp.dark = hx_win_apps_use_dark_theme();
     if (!g_pp_hwnd) {
-        HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PP_CLASS, L"Blood Hex Paste Picker",
+        HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PP_CLASS, L"Orphic Paste Picker",
                                  WS_POPUP, wa.left, wa.top, (int)PP_W, (int)PP_H, NULL, NULL, GetModuleHandleW(NULL), NULL);
         if (!h) { pp_clear_rows(&g_pp); pp_drop(gen); return 0; }
         AcquireSRWLockExclusive(&g_pp_lock);

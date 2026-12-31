@@ -9,7 +9,7 @@
 #include <limits.h>
 #include <stdio.h>
 
-#define SP_CLASS L"BloodHexScreenPickerWnd"
+#define SP_CLASS L"OrphicScreenPickerWnd"
 typedef struct { uint64_t seq, mode, mic, sys, freeze; } SpOpenMsg;
 
 static SRWLOCK g_sp_lock = SRWLOCK_INIT;
@@ -548,7 +548,7 @@ static bool sp_open_ui(uint64_t seq, uint64_t mode, bool mic, bool sys, bool fre
     for (int i = 0; i < g_sp.mon_n; i++) {
         SpMon *m = &g_sp.mons[i];
         HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                                 SP_CLASS, L"Blood Hex Screen Picker", WS_POPUP,
+                                 SP_CLASS, L"Orphic Screen Picker", WS_POPUP,
                                  m->rc.left, m->rc.top, m->rc.right - m->rc.left, m->rc.bottom - m->rc.top,
                                  NULL, NULL, hi, NULL);
         if (!h) { sp_teardown(); return false; }

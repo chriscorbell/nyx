@@ -282,7 +282,7 @@ static void test_synthetic_wic_and_ocr(const wchar_t *dir) {
     HGDIOBJ old_f = SelectObject(mdc, font);
     SetBkMode(mdc, TRANSPARENT);
     SetTextColor(mdc, RGB(0, 0, 0));
-    const wchar_t l1[] = L"Hello Blood Hex 123";
+    const wchar_t l1[] = L"Hello Orphic 123";
     const wchar_t l2[] = L"Second Line 456";
     TextOutW(mdc, 48, 44, l1, (int)wcslen(l1));
     TextOutW(mdc, 48, 140, l2, (int)wcslen(l2));
@@ -316,7 +316,7 @@ static void test_synthetic_wic_and_ocr(const wchar_t *dir) {
     uint64_t n = hx_win_ocr_bgra(dec, dw, dh, text, sizeof(text) - 1, &st);
     text[n] = '\0';
     CHECK(st == 1u && n > 0u);
-    CHECK(strstr((const char *)text, "Hello Blood Hex 123") != NULL);
+    CHECK(strstr((const char *)text, "Hello Orphic 123") != NULL);
     CHECK(strstr((const char *)text, "Second Line 456") != NULL);
     CHECK(strchr((const char *)text, '\n') != NULL);
 
@@ -556,7 +556,7 @@ int main(int argc, char **argv) {
     } else {
         wchar_t tmp[MAX_PATH] = { 0 };
         GetTempPathW(MAX_PATH, tmp);
-        _snwprintf(dir, MAX_PATH * 2, L"%lsblood-hex-cap-test-%lu", tmp, (unsigned long)GetCurrentProcessId());
+        _snwprintf(dir, MAX_PATH * 2, L"%lsorphic-cap-test-%lu", tmp, (unsigned long)GetCurrentProcessId());
     }
     CreateDirectoryW(dir, NULL);
 

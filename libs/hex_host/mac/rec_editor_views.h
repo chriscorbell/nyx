@@ -319,7 +319,7 @@ static inline void re_draw_header(CGContextRef ctx, const RePal *p, const ReLayo
     }
 
     CGFloat avail = fmax(RE_BTN_H, (ly->stacked ? right1 : right2 - 6.0) - hb.origin.x);
-    NSString *fullName = [NSString stringWithFormat:@"%@.mp4", stem.length ? stem : @"Hex Recording"];
+    NSString *fullName = [NSString stringWithFormat:@"%@.mp4", stem.length ? stem : @"Orphic Recording"];
     CGFloat fw = fmin(avail, fmax(RE_BTN_H, ceil(re_measure(fullName, uiComp)) + 14.0));
     CGRect fr = CGRectMake(hb.origin.x, row1Y, fw, RE_BTN_H);
     st->renameRect = CGRectMake(hb.origin.x, row1Y, fmin(avail, fmax(160.0, fw + 16.0)), RE_BTN_H);

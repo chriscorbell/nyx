@@ -45,7 +45,7 @@ static void cleanup_cache_weight_path(NSURL *modelUrl) {
 }
 
 static uint64_t cleanup_bucket_len(uint64_t len) {
-    const char *env = getenv("BLOOD_HEX_CLEANUP_BUCKET");
+    const char *env = getenv("ORPHIC_CLEANUP_BUCKET");
     if (env && strcmp(env, "0") == 0) return len;
     if (len <= 16)  return 16;
     if (len <= 32)  return 32;
@@ -152,11 +152,11 @@ static NSURL *resolve_v3_model_url(NSString *folderPath, BOOL bypassCache, BOOL 
     NSString *pkgPath = [folderPath stringByAppendingPathComponent:@"CleanupTaggerV3.mlpackage"];
     if ([fm fileExistsAtPath:pkgPath]) {
         // Strict read-only rule: never write inside ~/Library/Application Support/hex/.
-        // Cache any compiled fallback strictly inside $BLOOD_HEX_HOME/cache or NSTemporaryDirectory().
-        const char *bhHome = getenv("BLOOD_HEX_HOME");
+        // Cache any compiled fallback strictly inside $ORPHIC_HOME/cache or NSTemporaryDirectory().
+        const char *bhHome = getenv("ORPHIC_HOME");
         NSString *cacheDir = (bhHome && bhHome[0] != '\0')
             ? [[NSString stringWithUTF8String:bhHome] stringByAppendingPathComponent:@"cache"]
-            : [NSTemporaryDirectory() stringByAppendingPathComponent:@"blood-hex-cache"];
+            : [NSTemporaryDirectory() stringByAppendingPathComponent:@"orphic-cache"];
         NSString *key = mlpackage_cache_key(pkgPath);
         NSString *destName = key ? [NSString stringWithFormat:@"CleanupTaggerV3.%@.blood.mlmodelc", key] : nil;
         NSString *destPath = destName ? [cacheDir stringByAppendingPathComponent:destName] : nil;
@@ -183,7 +183,7 @@ static NSURL *resolve_v3_model_url(NSString *folderPath, BOOL bypassCache, BOOL 
         return compiledTmp;
     }
     if (errOut) {
-        *errOut = [NSError errorWithDomain:@"BloodHexCleanup" code:1
+        *errOut = [NSError errorWithDomain:@"OrphicCleanup" code:1
                                   userInfo:@{NSLocalizedDescriptionKey: @"CleanupTaggerV3 model not found in folder"}];
     }
     return nil;
@@ -687,7 +687,7 @@ uint64_t hex_mac_cleanup_submit_v3(uint64_t handle, uint64_t deadline_ns, const 
             uint64_t pred_ms = (t_sema > 0u && t_pred > t_sema) ? (t_pred - t_sema) / 1000000uLL : 0uLL;
             uint64_t copy_ms = (t_pred > 0u && t_done > t_pred) ? (t_done - t_pred) / 1000000uLL : 0uLL;
             fprintf(stderr,
-                    "[blood-hex] cleanup_v3 slow total_ms=%llu queue_ms=%llu pred_ms=%llu copy_ms=%llu len=%llu state=%llu\n",
+                    "[orphic] cleanup_v3 slow total_ms=%llu queue_ms=%llu pred_ms=%llu copy_ms=%llu len=%llu state=%llu\n",
                     (unsigned long long)total_ms, (unsigned long long)queue_ms,
                     (unsigned long long)pred_ms, (unsigned long long)copy_ms,
                     (unsigned long long)job->len, (unsigned long long)final_state);

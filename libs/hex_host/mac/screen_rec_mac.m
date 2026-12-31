@@ -126,7 +126,7 @@ static dispatch_queue_t hex_ctrl_queue(void) {
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_autorelease_frequency(
             DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);
-        q = dispatch_queue_create("com.bloodhex.screenrec.ctrl", attr);
+        q = dispatch_queue_create("com.orphic.screenrec.ctrl", attr);
     });
     return q;
 }
@@ -146,7 +146,7 @@ static void hex_rec_set_error(const char *msg, BOOL force) {
         g_last_error[n] = '\0';
     }
     pthread_mutex_unlock(&g_rec_mu);
-    fprintf(stderr, "[blood-hex] screen_rec: %s\n", msg);
+    fprintf(stderr, "[orphic] screen_rec: %s\n", msg);
 }
 static void hex_rec_set_error_ns(NSString *msg, BOOL force) {
     if (!msg || msg.length == 0u) return;
@@ -329,7 +329,7 @@ static CMSampleBufferRef hex_rec_copy_shifted_buffer(CMSampleBufferRef sbuf, dou
     _lastVideoPTS = kCMTimeInvalid; _lastSysPTS = kCMTimeInvalid; _lastMicPTS = kCMTimeInvalid;
     dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_autorelease_frequency(
         DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);
-    _outputQueue = dispatch_queue_create("com.bloodhex.screenrec.output", attr);
+    _outputQueue = dispatch_queue_create("com.orphic.screenrec.output", attr);
     return self;
 }
 - (void)detachStreamOutputs:(SCStream *)stream {
@@ -437,7 +437,7 @@ static CMSampleBufferRef hex_rec_copy_shifted_buffer(CMSampleBufferRef sbuf, dou
             HexScreenRecorder *keep = self;
             [st stopCaptureWithCompletionHandler:^(NSError *e) {
                 @autoreleasepool {
-                    if (e) fprintf(stderr, "[blood-hex] screen_rec: stopCapture warning: %s\n",
+                    if (e) fprintf(stderr, "[orphic] screen_rec: stopCapture warning: %s\n",
                                    e.localizedDescription.UTF8String ?: "unknown");
                     [keep detachStreamOutputs:st];
                 }
@@ -448,7 +448,7 @@ static CMSampleBufferRef hex_rec_copy_shifted_buffer(CMSampleBufferRef sbuf, dou
     if (error) {
         BOOL cancel = [self isCancelledLockedCheck:NULL isOwner:NULL];
         if (!cancel) hex_rec_fmt_error("Failed to start screen capture", error, NO);
-        else fprintf(stderr, "[blood-hex] screen_rec: startCapture ended during cancel: %s\n",
+        else fprintf(stderr, "[orphic] screen_rec: startCapture ended during cancel: %s\n",
                      error.localizedDescription.UTF8String ?: "unknown");
         [self abortStartupWithFailed:!cancel];
         return;
@@ -511,7 +511,7 @@ static CMSampleBufferRef hex_rec_copy_shifted_buffer(CMSampleBufferRef sbuf, dou
     [stream stopCaptureWithCompletionHandler:^(NSError *stopError) {
         @autoreleasepool {
             if (stopError) {
-                fprintf(stderr, "[blood-hex] screen_rec: stopCapture warning: %s (%s %ld)\n",
+                fprintf(stderr, "[orphic] screen_rec: stopCapture warning: %s (%s %ld)\n",
                         stopError.localizedDescription.UTF8String ?: "unknown",
                         stopError.domain.UTF8String ?: "err", (long)stopError.code);
             }

@@ -304,7 +304,7 @@ static uint64_t open_capture(const char *dev, const char *stream_name, bool is_m
         HxPaBufAttr ba = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, 960u * sizeof(float) };
         int err = 0;
         const char *target = (dev && dev[0]) ? dev : (is_monitor ? "@DEFAULT_MONITOR@" : NULL);
-        a->pa = g_pa.pa_new(NULL, "Blood Hex", HX_PA_STREAM_RECORD, target, stream_name, &ss, NULL, &ba, &err);
+        a->pa = g_pa.pa_new(NULL, "Orphic", HX_PA_STREAM_RECORD, target, stream_name, &ss, NULL, &ba, &err);
         if (a->pa) { a->kind = CAP_PA; opened = true; }
     }
     if (!opened && !is_monitor && have_alsa()) {
@@ -333,7 +333,7 @@ static uint64_t open_capture(const char *dev, const char *stream_name, bool is_m
                 hx_bump_backoff(&g_alsa_retry_ns, &g_alsa_backoff_ns);
                 if (!atomic_exchange_explicit(&g_alsa_warned, true, memory_order_acq_rel)) {
                     const char *msg = g_alsa.strerror_fn ? g_alsa.strerror_fn(rc) : strerror(rc < 0 ? -rc : rc);
-                    fprintf(stderr, "blood-hex: warning: ALSA capture unavailable on '%s': %s\n",
+                    fprintf(stderr, "orphic: warning: ALSA capture unavailable on '%s': %s\n",
                             target, msg ? msg : "unknown error");
                 }
             }
@@ -549,7 +549,7 @@ static void *play_main(void *arg) {
     if (have_pa()) {
         HxPaSampleSpec ss = { HX_PA_SAMPLE_FLOAT32LE, j->rate, 1u };
         int err = 0;
-        void *pa = g_pa.pa_new(NULL, "Blood Hex", HX_PA_STREAM_PLAYBACK, NULL, "Playback", &ss, NULL, NULL, &err);
+        void *pa = g_pa.pa_new(NULL, "Orphic", HX_PA_STREAM_PLAYBACK, NULL, "Playback", &ss, NULL, NULL, &err);
         if (pa) {
             played = true;
             uint64_t off = 0;

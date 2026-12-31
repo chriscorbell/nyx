@@ -1,4 +1,4 @@
-/// Discriminating pure-Blood unit & integration tests for Blood Hex Meetings:
+/// Discriminating pure-Blood unit & integration tests for Orphic Meetings:
 ///   - Speaker sanitization, spoofing defense, and provenance upgrade order
 ///   - Speaker-turn coalescing, < 500 ms tight-seam repair, Markdown, SRT & WebVTT
 ///   - 20 ms dB EchoEnvelope lag/reverb/burst classification & signal+word echo suppression
@@ -272,7 +272,7 @@ test "meetings: MemFs dual-track pipeline, rename, line deletion, retention & st
             mic_full[16_000 * 8 + 12_800 + i] = mic_local[i]
         }
 
-        let rules = parse_replacements_setting("blood hex=>Blood Hex\npara keet=>Parakeet")
+        let rules = parse_replacements_setting("orphic=>Orphic\npara keet=>Parakeet")
         let spec = MeetingPipelineSpec {
             meetings_root: "/mem/meetings",
             export_dir: "/mem/exports",
@@ -298,7 +298,7 @@ test "meetings: MemFs dual-track pipeline, rename, line deletion, retention & st
                 } else if start_ms < 6_000 {
                     .Ok("para keet transcribed the remote track cleanly")
                 } else {
-                    .Ok("blood hex kept dictation latency under one second")
+                    .Ok("orphic kept dictation latency under one second")
                 }
             },
         ) {
@@ -317,7 +317,7 @@ test "meetings: MemFs dual-track pipeline, rename, line deletion, retention & st
         assert loaded.lines[0].start_ms == 500 && loaded.lines[0].end_ms == 6_500
         assert loaded.lines[1].start_ms == 8_800 && loaded.lines[1].end_ms == 12_800
         assert loaded.lines[0].text.contains("Parakeet")
-        assert loaded.lines[1].text.contains("Blood Hex")
+        assert loaded.lines[1].text.contains("Orphic")
         assert !meeting_file_exists("/mem/meetings/1765732000000/final.pending")
         let .Some(old_exp) = loaded.manifest.export_path.clone() else {
             assert false
@@ -368,7 +368,7 @@ test "meetings: MemFs dual-track pipeline, rename, line deletion, retention & st
 
 test "meetings: call detector stability/snooze/auto-stop, control planner, preemption & companion UI" {
     // Helper deduplication, self-exclusion, and native-before-browser priority.
-    let tsv = "101\tcom.brave.Browser.helper\tBrave Helper\n202\tcom.tinyspeck.slackmacgap.helper\tSlack Helper\n203\tcom.tinyspeck.slackmacgap\tSlack\n303\tcom.kitlangton.blood-hex.dev\tBlood Hex Dev\n304\tanomaly.blood-hex\tBlood Hex\n"
+    let tsv = "101\tcom.brave.Browser.helper\tBrave Helper\n202\tcom.tinyspeck.slackmacgap.helper\tSlack Helper\n203\tcom.tinyspeck.slackmacgap\tSlack\n303\tcom.chriscorbell.orphic.dev\tOrphic Dev\n304\tanomaly.blood-hex\tOrphic\n"
     let apps = parse_active_mic_apps_tsv(tsv)
     assert apps.len() == 2
     assert apps[0].canonical_key == "com.tinyspeck.slackmacgap" && !apps[0].is_browser

@@ -550,20 +550,20 @@ static void test_file_drop_ole(void) {
     assert(hex_mac_file_drop_poll(out, 0) == 0);
     assert(hex_mac_file_drop_poll(out, sizeof(out)) == 0);
     assert(hex_mac_file_drop_attach(NULL, 0) == 0);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Blood Hex", 9) == 0);
+    assert(hex_mac_file_drop_attach((const uint8_t *)"Orphic", 6) == 0);
 
-    HWND hud = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Blood Hex HUD", WS_OVERLAPPED,
+    HWND hud = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Orphic HUD", WS_OVERLAPPED,
         0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
     assert(hud != NULL);
     // Must never attach to the HUD window.
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Blood Hex HUD", 13) == 0);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Blood Hex", 9) == 0);
+    assert(hex_mac_file_drop_attach((const uint8_t *)"Orphic HUD", 10) == 0);
+    assert(hex_mac_file_drop_attach((const uint8_t *)"Orphic", 6) == 0);
 
-    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Blood Hex", WS_OVERLAPPED,
+    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Orphic", WS_OVERLAPPED,
         0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
     assert(comp != NULL);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Blood Hex", 9) == 1);
-    assert(hex_mac_file_drop_attach((const uint8_t *)"Blood Hex", 9) == 1); // Idempotent.
+    assert(hex_mac_file_drop_attach((const uint8_t *)"Orphic", 6) == 1);
+    assert(hex_mac_file_drop_attach((const uint8_t *)"Orphic", 6) == 1); // Idempotent.
 
 #ifndef HX_TEST_EXTERNAL_OBJS
     assert(g_med_drop_hwnd == comp && g_med_drop_target != NULL);
@@ -612,7 +612,7 @@ int main(int argc, char **argv) {
     if (!scratch) {
         DWORD tl = GetTempPathA(MAX_PATH, tmp_dir);
         assert(tl > 0 && tl < MAX_PATH - 32);
-        strcat(tmp_dir, "blood-hex-test-uia-media");
+        strcat(tmp_dir, "orphic-test-uia-media");
         scratch = tmp_dir;
     }
     CreateDirectoryA(scratch, NULL);

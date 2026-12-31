@@ -130,11 +130,11 @@ static void set_fake_audio_snap(const AudioDeviceID *ids, uint32_t count, bool o
 
 static void run_audio_route_tests(void) {
     // 1. Own aggregate UID prefixes (matching tap_mac.m and meeting_mac.m) vs external / invalid.
-    assert(hex_audio_uid_is_own_aggregate("com.kitlangton.blood-hex.muffle.1111-2222"));
-    assert(hex_audio_uid_is_own_aggregate("com.kitlangton.blood-hex.meeting-tap.AAAA-BBBB"));
-    assert(!hex_audio_uid_is_own_aggregate("com.kitlangton.blood-hex.muffle"));
-    assert(!hex_audio_uid_is_own_aggregate("com.kitlangton.blood-hex.meeting-tap"));
-    assert(!hex_audio_uid_is_own_aggregate("com.kitlangton.blood-hex.muffle-tap.1111"));
+    assert(hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.muffle.1111-2222"));
+    assert(hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.meeting-tap.AAAA-BBBB"));
+    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.muffle"));
+    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.meeting-tap"));
+    assert(!hex_audio_uid_is_own_aggregate("com.chriscorbell.orphic.muffle-tap.1111"));
     assert(!hex_audio_uid_is_own_aggregate("AppleUSBAudioEngine:Shure:MV7:123"));
     assert(!hex_audio_uid_is_own_aggregate("BuiltInMicrophoneDevice"));
     assert(!hex_audio_uid_is_own_aggregate(""));
@@ -600,7 +600,7 @@ int main(void) {
         atomic_store_explicit(&g_test_now_ns, 40000000000uLL, memory_order_release);
         assert(hex_mac_cleanup_warm_v3() == 0u); // no weight path cached
         pthread_mutex_lock(&g_cleanup_weight_mu);
-        snprintf(g_cleanup_weight_path, sizeof(g_cleanup_weight_path), "/nonexistent/blood-hex/weight.bin");
+        snprintf(g_cleanup_weight_path, sizeof(g_cleanup_weight_path), "/nonexistent/orphic/weight.bin");
         pthread_mutex_unlock(&g_cleanup_weight_mu);
         atomic_store_explicit(&g_test_now_ns, 20000000000uLL, memory_order_release);
         assert(hex_mac_cleanup_warm_v3() == 0u); // fresh (< 30s idle)
@@ -722,17 +722,17 @@ int main(void) {
             g_fake_dl_closes = 0;
             assert(!hex_dsp_load_from_candidates(fc_part, 2u, true, &ops, &tbl, &dl_out));
             assert(dl_out == NULL && tbl.mel_open_options == NULL && g_fake_dl_opens == 1 && g_fake_dl_closes == 1);
-            const char *prev = getenv("BLOOD_HEX_DSP_DYLIB");
+            const char *prev = getenv("ORPHIC_DSP_DYLIB");
             NSString *saved = prev ? [NSString stringWithUTF8String:prev] : nil;
-            setenv("BLOOD_HEX_DSP_DYLIB", "/nonexistent/hex_dsp.dylib", 1);
+            setenv("ORPHIC_DSP_DYLIB", "/nonexistent/hex_dsp.dylib", 1);
             assert(!load_hex_dsp_dylib());
-            setenv("BLOOD_HEX_DSP_DYLIB", "/usr/lib/libSystem.B.dylib", 1);
+            setenv("ORPHIC_DSP_DYLIB", "/usr/lib/libSystem.B.dylib", 1);
             assert(!load_hex_dsp_dylib());
             assert(g_dsp.mel_open_options == NULL);
             blood_parakeet_install_hooks();
             assert(!g_test_mel_hook_installed);
-            if (saved) setenv("BLOOD_HEX_DSP_DYLIB", saved.UTF8String, 1);
-            else unsetenv("BLOOD_HEX_DSP_DYLIB");
+            if (saved) setenv("ORPHIC_DSP_DYLIB", saved.UTF8String, 1);
+            else unsetenv("ORPHIC_DSP_DYLIB");
         }
 
         // Synthetic keystrokes (Cmd+V, Cmd+Z, Return) posted at kCGHIDEventTap must carry

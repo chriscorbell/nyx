@@ -1,14 +1,14 @@
 <img src="docs/preview/icon.png" width="92" alt="Two garnet hexagons around a red glass center">
 
-# Blood Hex
+# Orphic
 
-Hold **Option** to dictate, watch the words appear, then release to paste into the focused app. Blood Hex is the next-generation rewrite of Hex in [Blood](https://github.com/anomalyco/blood), using native GPU rendering (Metal on macOS, D3D12 on Windows, WebGPU/Vulkan on Linux) and [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) for local speech recognition.
+Hold **Option** to dictate, watch the words appear, then release to paste into the focused app. Orphic is the next-generation rewrite of Hex in [Blood](https://github.com/anomalyco/blood), using native GPU rendering (Metal on macOS, D3D12 on Windows, WebGPU/Vulkan on Linux) and [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) for local speech recognition.
 
 > This is the `blood` branch (Hex 4 beta). Looking for Hex 3 (Rust)? See the [`dev` branch](https://github.com/anomalyco/hex/tree/dev).
 
 ## Download the beta
 
-Grab the latest beta builds and release notes at [anoma.ly/hex/blood](https://anoma.ly/hex/blood/) (macOS Apple silicon 15+, Windows x64, and Linux x64/arm64).
+Grab the latest beta builds and release notes at [anoma.ly/hex/blood](https://github.com/chriscorbell/orphic) (macOS Apple silicon 15+, Windows x64, and Linux x64/arm64).
 
 On macOS:
 
@@ -26,7 +26,7 @@ With a modifier-only shortcut like **⌘⇧**, capture starts immediately. The s
 
 In **Appearance** (⌘2), choose **Standard** for neutral keys or **Blood** for a garnet reflection when you press a key. Hover over the shelf to preview an icon, click to choose, or drag across the shelf and release on your favorite (release outside to cancel). **Ruby** is the default, alongside **Classic**, **Garnet**, **Capillary**, and **Eclipse**.
 
-**History** lets you search, copy, and delete dictations, or set how long to keep them. Blood Hex stores its history and recordings separately from Hex 3 in `~/.blood-hex`.
+**History** lets you search, copy, and delete dictations, or set how long to keep them. Orphic stores its history and recordings separately from Hex 3 in `~/.orphic`.
 
 ## Meetings
 
@@ -48,7 +48,7 @@ Only the final text gets pasted. The captions can change as you speak.
 
 ## How it compared in everyday use
 
-![Median post-capture time to paste: Blood Hex 96 ms vs. Hex 105 ms for Parakeet, and 128 vs. 196 ms for Cohere.](docs/preview/matched-models.png)
+![Median post-capture time to paste: Orphic 96 ms vs. Hex 105 ms for Parakeet, and 128 vs. 196 ms for Cohere.](docs/preview/matched-models.png)
 
 Each pair used the same final model and differed by at most 250 ms of audio. The recordings and builds varied. These numbers exclude the release tail.
 
@@ -70,7 +70,7 @@ bash scripts/bootstrap.sh
 
 ### Windows (`x86_64`)
 
-From Git Bash with LLVM Clang (`lld-link`), Visual Studio 2022 Build Tools (`VC.Tools.x86.x64`) + Windows 10/11 SDK, CMake, and the Vulkan SDK (`VULKAN_SDK` set; or set `BLOOD_HEX_TOOLCHAIN_URL` to fetch the pinned prebuilt `transcribe.cpp` bundle):
+From Git Bash with LLVM Clang (`lld-link`), Visual Studio 2022 Build Tools (`VC.Tools.x86.x64`) + Windows 10/11 SDK, CMake, and the Vulkan SDK (`VULKAN_SDK` set; or set `ORPHIC_TOOLCHAIN_URL` to fetch the pinned prebuilt `transcribe.cpp` bundle):
 
 ```sh
 bash scripts/install-toolchain.sh
@@ -83,7 +83,7 @@ PowerShell wrappers (`scripts/install-toolchain.ps1`, `scripts/build.ps1`, `scri
 
 ### macOS (Apple silicon, macOS 15+)
 
-Set `BLOOD_HEX_CODESIGN_ID` to a persistent local code-signing identity (or create a `"Blood Hex Local Dev"` certificate in Keychain) so macOS keeps your TCC permissions across rebuilds. The macOS host links the pinned `transcribe.cpp` sidecar with Parakeet Mel/decoder hooks and pruned `.metallib`s; point `BLOOD_HEX_TOOLCHAIN_URL` (or `BLOOD_HEX_TOOLCHAIN_REPO` + `BLOOD_HEX_TOOLCHAIN_TAG`) at a mirror serving that SHA-256-pinned archive, or install a local build via `./scripts/build-transcribe.sh macos-arm64 --src <dir> --install`:
+Set `ORPHIC_CODESIGN_ID` to a persistent local code-signing identity (or create a `"Orphic Local Dev"` certificate in Keychain) so macOS keeps your TCC permissions across rebuilds. The macOS host links the pinned `transcribe.cpp` sidecar with Parakeet Mel/decoder hooks and pruned `.metallib`s; point `ORPHIC_TOOLCHAIN_URL` (or `ORPHIC_TOOLCHAIN_REPO` + `ORPHIC_TOOLCHAIN_TAG`) at a mirror serving that SHA-256-pinned archive, or install a local build via `./scripts/build-transcribe.sh macos-arm64 --src <dir> --install`:
 
 ```sh
 bash scripts/install-toolchain.sh
@@ -93,7 +93,7 @@ bash scripts/bootstrap.sh
 ./scripts/run.sh
 ```
 
-The isolated dev build stores its data in `~/.blood-hex-dev`. For platform status, Intel Mac builds, and remaining parity notes, see [docs/linux-and-windows.md](docs/linux-and-windows.md).
+The isolated dev build stores its data in `~/.orphic-dev`. For platform status, Intel Mac builds, and remaining parity notes, see [docs/linux-and-windows.md](docs/linux-and-windows.md).
 
 ## License
 

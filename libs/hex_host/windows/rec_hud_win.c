@@ -6,7 +6,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 
-#define RH_CLASS L"BloodHexRecHud"
+#define RH_CLASS L"OrphicRecHud"
 enum {
     RH_RING_CAP = 64u, RH_META_MAX = 65536u, RH_TMR_ANIM = 1u, RH_TMR_CONFIRM = 2u,
     RH_WM_UPD = WM_APP + 100, RH_WM_CLOSE, RH_WM_RECT, RH_WM_DISP, RH_WM_KEY,
@@ -584,7 +584,7 @@ static void rh_apply_on_ui(uint64_t seq, uint64_t kind, uint64_t mode, uint64_t 
     }
     if (!g_rh_hwnd) {
         HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, RH_CLASS,
-                                 L"Blood Hex Recording HUD", WS_POPUP, 0, 0, 160, 44, NULL, NULL, GetModuleHandleW(NULL), NULL);
+                                 L"Orphic Recording HUD", WS_POPUP, 0, 0, 160, 44, NULL, NULL, GetModuleHandleW(NULL), NULL);
         if (!h) return;
         hg_win_apply_layered(h, true); // WDA_EXCLUDEFROMCAPTURE + NonRudeHWND + no DWM transitions
         AcquireSRWLockExclusive(&g_rh_seq_lock);

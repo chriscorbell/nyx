@@ -1,4 +1,4 @@
-// Embedded JavaScriptCore bootstrap for Blood Hex's sandboxed `hex.config.ts` / `hex.config.js` host.
+// Embedded JavaScriptCore bootstrap for Orphic's sandboxed `hex.config.ts` / `hex.config.js` host.
 // Provides `@hex/commands`, `node:util` (`promisify`), config validation, transformation dispatch,
 // and spoken command matching with typed captures (digit, letter, choice, union, text).
 #ifndef HEX_JSC_RUNTIME_JS_H
@@ -337,7 +337,7 @@ static NSString *const kHexJscBootstrapJS = @""
 "  }\n"
 "\n"
 "  function registerAll(config) {\n"
-"    if (!isRecord(config)) throw new Error(\"The config's default export must be a Hex config object\");\n"
+"    if (!isRecord(config)) throw new Error(\"The config's default export must be a Orphic config object\");\n"
 "    const transforms = new Map();\n"
 "    const transformMeta = [];\n"
 "    if (config.transformations !== undefined) {\n"

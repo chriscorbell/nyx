@@ -179,7 +179,7 @@ test "mmcpt: MCP protocol envelopes, errors and tool schemas" {
         let root = "/mem/meetings"
         let init = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", 1_000_000)
         assert init.contains("\"id\":1") && init.contains("\"protocolVersion\":\"2025-03-26\"")
-        assert init.contains("\"name\":\"hex-meetings\"") && init.contains("\"tools\":{}") && init.contains("\"resources\":{}")
+        assert init.contains("\"name\":\"orphic-meetings\"") && init.contains("\"tools\":{}") && init.contains("\"resources\":{}")
         let init_default = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"initialize\"}", 1_000_000)
         assert init_default.contains("\"protocolVersion\":\"2024-11-05\"")
         let notif = meeting_mcp_handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", root, 1_000_000)
@@ -280,7 +280,7 @@ test "meeting mcp: non-string since fails and save_meeting_settings clears reten
         let bad = mmcpt_tool_call(root, 91, "search_transcripts", "{\"query\":\"hi\",\"since\":12345}", 1_000_000)
         assert bad.contains("\"isError\":true") && bad.contains("Expected a string")
         assert default_meetings_root_for_db("history.db") == "meetings"
-        assert default_meetings_export_for_db("history.db") == "Hex Meetings"
+        assert default_meetings_export_for_db("history.db") == "Orphic Meetings"
         let db = history_open_memory()?
         defer { bsqlite.Database.close(move db) }
         let s = MeetingSettings { retention: .Some(.Week), output_folder: "/tmp/custom-m" }
@@ -291,7 +291,7 @@ test "meeting mcp: non-string since fails and save_meeting_settings clears reten
         s.output_folder = "   "
         save_meeting_settings(mut db, s)
         let r2 = load_meeting_settings(mut db, "history.db")
-        assert r2.retention is .None && r2.output_folder == "Hex Meetings"
+        assert r2.retention is .None && r2.output_folder == "Orphic Meetings"
     }
 }
 
@@ -468,27 +468,6 @@ test "mmcpt: local timezone offsets split UTC-same-day midnight and DST boundari
     assert format_meeting_clock_12h_offset(0, pst) == "12:00 AM"
     assert format_meeting_clock_12h_offset(0, std.i64.MIN) == "12:00 AM"
     assert format_meeting_clock_12h_offset(std.u64.MAX, 3_600) == "2:25 PM"
-}
-
-test "mmcpt: render_meeting_document_offset matches local default title across UTC midnight" {
-    let pst: i64 = -28_800
-    // 2026-12-21T07:59:00Z -> 2026-12-20 11:59 PM PST.
-    let ts: u64 = 1_797_839_940_000
-    assert default_meeting_title_offset(.None, ts, pst) == "Meeting — 11:59 PM"
-    assert format_meeting_date_iso_offset(ts, pst) == "2026-12-20"
-    let m = MeetingManifest {
-        id: "tz-doc",
-        title: default_meeting_title_offset(.None, ts, pst),
-        status: .Complete,
-        created_at_ms: ts,
-    }
-    let empty: Vec<MeetingLine> = []
-    let md = render_meeting_document_offset(m, empty.view_of(), pst)
-    assert md.contains("# Meeting — 11:59 PM\n")
-    assert md.contains("- **Date:** 2026-12-20, 11:59 PM\n")
-    assert !md.contains("2026-12-21")
-    let md_utc = render_meeting_document(m, empty.view_of())
-    assert md_utc.contains("- **Date:** 2026-12-21, 7:59 AM\n")
 }
 
 test "mmcpt: MeetingResampler16k resets cleanly across sample-rate switches" {

@@ -80,7 +80,7 @@ if hex_is_windows; then
 elif [ "$(uname -s)" = Linux ]; then
   (
     # Link ggml-vulkan when installed without injecting wgpu-native into test binaries.
-    BLOOD_HEX_NO_WGPU=1
+    ORPHIC_NO_WGPU=1
     setup_linux_wgpu_cc test-cc
     "$BLOOD" --db "$DB" test "${TEST_FILES[@]}"
   )

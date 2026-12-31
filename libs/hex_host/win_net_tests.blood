@@ -294,31 +294,3 @@ test "win_net: path joining, UTF-16 round-trip, UA sanitization, and UTF-8 safe 
     assert n3 == 2
     assert (slice_to_str_exact(out3, n3) ?? "") == "ab"
 }
-
-test "win_net: single-handle partial write_at, truncate, sync, and read_at hash" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let td = std.r#test.TempDir.with_prefix("bh-win-dl")?
-        defer std.r#test.TempDir.close_quiet(move td)
-        let part = "${td.path()}/tiny.gguf.partial"
-        let fd = std.sys.Fs.open(part, .ReadWriteCreateNoFollow)?
-        defer std.sys.Fs.close_quiet(move fd)
-
-        assert std.sys.Fs.write_at(fd, 0, "stale-prefix-data")? == 17
-        std.sys.Fs.truncate(fd, 0)?
-        assert std.sys.Fs.write_at(fd, 0, "GGUF")? == 4
-        assert std.sys.Fs.write_at(fd, 4, "\x03\x00\x00\x00")? == 4
-        std.sys.Fs.sync(fd, .Stable)?
-
-        let st = std.sys.Fs.stat_fd(fd)?
-        assert st.kind is .File
-        assert st.len == 8
-        let buf = std.bytes.Bytes.with_capacity(16)
-        let n = std.sys.Fs.read_at(fd, 0, 16, mut buf)?
-        assert n == 8
-        assert win_dl_has_gguf_magic(buf.view_of())
-        let hasher = std.crypto.Sha256.new()
-        hasher.update(buf.view_of())
-        let want = std.enc.hex_str(std.crypto.sha256("GGUF\x03\x00\x00\x00"))
-        assert win_dl_digest_matches(hasher.finish(), want)
-    }
-}

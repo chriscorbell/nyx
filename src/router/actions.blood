@@ -323,9 +323,9 @@ priv fn ract_finish_delivery(
                 detail: "unreachable",
             })
             if queued {
-                .Err("OpenCode loopback unreachable; queued for retry")
+                .Err("Session unreachable; queued for retry")
             } else {
-                .Err("OpenCode loopback unreachable; failed to save retry record")
+                .Err("Session unreachable; failed to save retry record")
             }
         }
     }
@@ -385,12 +385,12 @@ priv fn router_start_picker_refresh(mut app: LiveRuntime, rdir: str, bundle_dir:
     }
     let ep = router_discover_endpoint()
     if !router_is_loopback_host(ep.host) || !ract_valid_port(ep.port) {
-        return .Err("Invalid OpenCode endpoint")
+        return .Err("Invalid session server address")
     }
     let chost = std.text.lower(ep.host.trim())
     let tok = host_loopback_http_submit("GET", chost, ep.port, "/api/info", ep.auth, "", 1500)
     if tok == 0 {
-        return .Err("Could not reach OpenCode server")
+        return .Err("Could not reach the session server")
     }
     app.router.pending = .Some(RouterPendingOp.PickerProbe {
         token: tok,
@@ -455,7 +455,7 @@ priv fn ract_on_picker_probe(mut app: LiveRuntime, rdir: str, ctx: RouteInput, b
     }
     if !ok {
         let empty: Vec<OpenCodeSession> = []
-        rpa_apply_picker_sessions(mut app, rdir, ctx, empty.view_of(), "OpenCode server not reachable")
+        rpa_apply_picker_sessions(mut app, rdir, ctx, empty.view_of(), "Session server not reachable")
         return
     }
     let ep = router_discover_endpoint()
@@ -463,7 +463,7 @@ priv fn ract_on_picker_probe(mut app: LiveRuntime, rdir: str, ctx: RouteInput, b
     let ftok = host_loopback_http_submit("GET", chost, ep.port, ROUTER_SESSIONS_QUERY_PATH, ep.auth, "", ROUTER_SESSIONS_TIMEOUT_MS)
     if ftok == 0 {
         let empty: Vec<OpenCodeSession> = []
-        rpa_apply_picker_sessions(mut app, rdir, ctx, empty.view_of(), "Could not refresh OpenCode sessions")
+        rpa_apply_picker_sessions(mut app, rdir, ctx, empty.view_of(), "Could not refresh sessions")
         return
     }
     app.router.pending = .Some(RouterPendingOp.PickerFetch {
@@ -488,7 +488,7 @@ priv fn ract_on_picker_fetch(mut app: LiveRuntime, rdir: str, ctx: RouteInput, b
         }
         AsyncHttpPoll.Pending | AsyncHttpPoll.Failed => []
     }
-    rpa_apply_picker_sessions(mut app, rdir, ctx, sessions.view_of(), "No active OpenCode sessions found")
+    rpa_apply_picker_sessions(mut app, rdir, ctx, sessions.view_of(), "No active sessions found")
 }
 
 /// Returns whether an async picker delivery may write shared companion tab UI (`status_note`, `dirty`).
@@ -779,6 +779,6 @@ priv fn cmd_router_cli(args: [str], db_path: str) -> u8
         }
         return 0u8
     }
-    std.sys.Stdio.eprintln("usage: blood-hex router <status|sessions|config|set|decide|send|retries|retry-all|undo|learn|refuse>")
+    std.sys.Stdio.eprintln("usage: orphic router <status|sessions|config|set|decide|send|retries|retry-all|undo|learn|refuse>")
     2u8
 }

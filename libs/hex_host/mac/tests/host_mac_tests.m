@@ -22,8 +22,8 @@ static void recorder_bundles(void) {
     assert(hex_recorder_bundle(@"anomaly.blood-hex"));
     assert(hex_recorder_bundle(@"anomaly.blood-hex.beta"));
     assert(!hex_recorder_bundle(@"anomaly.blood-hex-other"));
-    assert(hex_recorder_bundle(@"com.kitlangton.blood-hex"));
-    assert(hex_recorder_bundle(@"com.kitlangton.blood-hex.dev"));
+    assert(hex_recorder_bundle(@"com.chriscorbell.orphic"));
+    assert(hex_recorder_bundle(@"com.chriscorbell.orphic.dev"));
     assert(!hex_recorder_bundle(@""));
     assert(!hex_recorder_bundle(@"com.apple.Music"));
     assert(!hex_recorder_bundle(nil));
@@ -61,7 +61,7 @@ static void asr_shim_smoke(void) {
     hex_asr_shim_init_logging(1);
     hex_asr_shim_set_worker_qos(0);
     // Keep g_blood_buf_*_ms defaults (1600/80/80) unless explicitly overridden in env.
-    if (!getenv("BLOOD_HEX_BUF_LEFT_MS") && !getenv("BLOOD_HEX_BUF_CHUNK_MS") && !getenv("BLOOD_HEX_BUF_RIGHT_MS")) {
+    if (!getenv("ORPHIC_BUF_LEFT_MS") && !getenv("ORPHIC_BUF_CHUNK_MS") && !getenv("ORPHIC_BUF_RIGHT_MS")) {
         int32_t geom[3] = {0, 0, 0};
         hex_asr_shim_buf_geometry(geom, 3);
         assert(geom[0] == 1600 && geom[1] == 80 && geom[2] == 80);
@@ -77,7 +77,7 @@ static void asr_shim_smoke(void) {
     assert(hex_asr_shim_load(NULL, 0, 0, 2, caps, 6, err, sizeof(err)) == 0);
     assert(caps[0] > 0 && !memcmp(err, "invalid model path", 18));
     assert(hex_asr_shim_load((const uint8_t *)"/a\0b", 4, 0, 2, caps, 6, err, sizeof(err)) == 0);
-    const char *missing = "/nonexistent/blood-hex-missing.gguf";
+    const char *missing = "/nonexistent/orphic-missing.gguf";
     memset(err, 0, sizeof(err));
     assert(hex_asr_shim_load((const uint8_t *)missing, strlen(missing), 0, 2, caps, 6, err, sizeof(err) - 1) == 0);
     assert(caps[0] > 0 && strstr((const char *)err, "transcribe_model_load_file:") != NULL);

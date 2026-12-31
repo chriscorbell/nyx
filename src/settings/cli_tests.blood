@@ -357,27 +357,27 @@ test "Live words width: only long lines scroll and the last word holds its inset
 
 test "default_home_dir_for_exe isolates Release from Dev and CLI" {
     let home = "/Users/example"
-    assert default_home_dir_for_exe(home, "/Applications/Blood Hex.app/Contents/MacOS/blood-hex") == "/Users/example/.blood-hex"
-    assert default_home_dir_for_exe(home, "/Applications/Hex.app/Contents/MacOS/blood-hex") == "/Users/example/.blood-hex"
-    assert default_home_dir_for_exe(home, "/Applications/Hex.app/Contents/MacOS/hex") == "/Users/example/.blood-hex"
-    assert default_home_dir_for_exe(home, "/private/var/folders/x/AppTranslocation/ABC/d/Hex.app/Contents/MacOS/blood-hex") == "/Users/example/.blood-hex"
-    assert default_home_dir_for_exe(home, "/Users/example/.build/Blood Hex Dev.app/Contents/MacOS/blood-hex") == "/Users/example/.blood-hex-dev"
-    assert default_home_dir_for_exe(home, "/Users/example/.build/Hex Dev.app/Contents/MacOS/blood-hex") == "/Users/example/.blood-hex-dev"
-    assert default_home_dir_for_exe(home, "/Users/example/.build/blood-hex") == "/Users/example/.blood-hex-dev"
+    assert default_home_dir_for_exe(home, "/Applications/Orphic.app/Contents/MacOS/orphic") == "/Users/example/.orphic"
+    assert default_home_dir_for_exe(home, "/Applications/Hex.app/Contents/MacOS/orphic") == "/Users/example/.orphic"
+    assert default_home_dir_for_exe(home, "/Applications/Hex.app/Contents/MacOS/hex") == "/Users/example/.orphic"
+    assert default_home_dir_for_exe(home, "/private/var/folders/x/AppTranslocation/ABC/d/Hex.app/Contents/MacOS/orphic") == "/Users/example/.orphic"
+    assert default_home_dir_for_exe(home, "/Users/example/.build/Orphic Dev.app/Contents/MacOS/orphic") == "/Users/example/.orphic-dev"
+    assert default_home_dir_for_exe(home, "/Users/example/.build/Hex Dev.app/Contents/MacOS/orphic") == "/Users/example/.orphic-dev"
+    assert default_home_dir_for_exe(home, "/Users/example/.build/orphic") == "/Users/example/.orphic-dev"
     let whome = "C:\\home\\example"
-    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Roaming\\blood-hex\\versions\\0.1.0\\blood-hex.exe") == "C:\\home\\example\\.blood-hex"
-    assert default_home_dir_for_exe(whome, "C:\\Program Files\\Blood Hex\\blood-hex.exe") == "C:\\home\\example\\.blood-hex"
-    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Local\\Programs\\Blood Hex\\blood-hex.exe") == "C:\\home\\example\\.blood-hex"
-    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Local\\Programs\\BloodHex\\blood-hex.exe") == "C:\\home\\example\\.blood-hex"
-    assert default_home_dir_for_exe(whome, "D:\\src\\blood-hex\\.build\\blood-hex.exe") == "C:\\home\\example\\.blood-hex-dev"
-    assert default_home_dir_for_exe(whome, "D:\\src\\blood-hex\\blood-hex-dev.exe") == "C:\\home\\example\\.blood-hex-dev"
-    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Local\\Programs\\Blood Hex Dev\\blood-hex.exe") == "C:\\home\\example\\.blood-hex-dev"
-    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Roaming\\hex-dev\\versions\\0.1.0\\hex.exe") == "C:\\home\\example\\.blood-hex-dev"
-    assert default_home_dir_for_exe_channel(whome, "D:\\portable\\blood-hex.exe", "release") == "C:\\home\\example\\.blood-hex"
-    assert default_home_dir_for_exe_channel(whome, "C:\\Program Files\\Blood Hex\\blood-hex.exe", "dev") == "C:\\home\\example\\.blood-hex-dev"
+    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Roaming\\orphic\\versions\\0.1.0\\orphic.exe") == "C:\\home\\example\\.orphic"
+    assert default_home_dir_for_exe(whome, "C:\\Program Files\\Orphic\\orphic.exe") == "C:\\home\\example\\.orphic"
+    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Local\\Programs\\Orphic\\orphic.exe") == "C:\\home\\example\\.orphic"
+    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Local\\Programs\\Orphic\\orphic.exe") == "C:\\home\\example\\.orphic"
+    assert default_home_dir_for_exe(whome, "D:\\src\\orphic\\.build\\orphic.exe") == "C:\\home\\example\\.orphic-dev"
+    assert default_home_dir_for_exe(whome, "D:\\src\\orphic\\orphic-dev.exe") == "C:\\home\\example\\.orphic-dev"
+    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Local\\Programs\\Orphic Dev\\orphic.exe") == "C:\\home\\example\\.orphic-dev"
+    assert default_home_dir_for_exe(whome, "C:\\home\\example\\AppData\\Roaming\\hex-dev\\versions\\0.1.0\\hex.exe") == "C:\\home\\example\\.orphic-dev"
+    assert default_home_dir_for_exe_channel(whome, "D:\\portable\\orphic.exe", "release") == "C:\\home\\example\\.orphic"
+    assert default_home_dir_for_exe_channel(whome, "C:\\Program Files\\Orphic\\orphic.exe", "dev") == "C:\\home\\example\\.orphic-dev"
     assert hex_bundle_display_name("anomaly.hex") == "Hex"
-    assert hex_bundle_display_name("com.kitlangton.blood-hex") == "Blood Hex"
-    assert hex_bundle_display_name("") == "Blood Hex"
+    assert hex_bundle_display_name("com.chriscorbell.orphic") == "Orphic"
+    assert hex_bundle_display_name("") == "Orphic"
 }
 
 test "ctl framing separates reply status from free-form text" {
@@ -721,7 +721,7 @@ test "Linux ctl capture, onboarding keyboard, demo history copy, and header/foot
         let from = run.byte_off.to_u64()
         let txt = std.text.from_utf8_slice(tb[from..(from + run.byte_len.to_u64())]) ?? ""
         let r = std.simd.f32x4.to_array(run.rect)
-        if txt.starts_with("blood-hex --setting scope ") {
+        if txt.starts_with("orphic --setting scope ") {
             assert r[2] >= 440.0
             left_end = r[0] + r[2]
         } else if txt.starts_with("240 Hz sim") {

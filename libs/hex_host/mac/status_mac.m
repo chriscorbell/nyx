@@ -75,7 +75,7 @@ static dispatch_queue_t status_thumb_queue(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
-        q = dispatch_queue_create("com.bloodhex.status.thumbs", attr);
+        q = dispatch_queue_create("com.orphic.status.thumbs", attr);
     });
     return q;
 }
@@ -381,7 +381,7 @@ static NSMenuItem *make_item(HexStatusCtrl *ctrl, NSString *title, NSInteger tag
 static NSString *hex_status_app_name(void) {
     NSBundle *b = [NSBundle mainBundle];
     id n = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: [b objectForInfoDictionaryKey:@"CFBundleName"];
-    return ([n isKindOfClass:[NSString class]] && ((NSString *)n).length > 0) ? (NSString *)n : @"Blood Hex";
+    return ([n isKindOfClass:[NSString class]] && ((NSString *)n).length > 0) ? (NSString *)n : @"Orphic";
 }
 
 static NSMenu *build_default_menu(HexStatusCtrl *ctrl) {
@@ -500,14 +500,14 @@ uint64_t hex_mac_status_open(void) {
         ctrl->last_mode = UINT64_MAX;
         ctrl.lastTitle = @"";
         NSStatusItem *item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-        ctrl.idleIcon = load_menubar_icon(@"menubar-idle@2x", @"waveform", @"Hex");
-        ctrl.recordingIcon = load_menubar_icon(@"menubar-recording@2x", @"record.circle.fill", @"Hex is recording");
+        ctrl.idleIcon = load_menubar_icon(@"menubar-idle@2x", @"waveform", @"Orphic");
+        ctrl.recordingIcon = load_menubar_icon(@"menubar-recording@2x", @"record.circle.fill", @"Orphic is recording");
         item.button.font = [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightRegular];
         if (ctrl.idleIcon) {
             item.button.image = ctrl.idleIcon;
             item.button.imagePosition = NSImageLeading;
         } else {
-            item.button.title = @"Hex";
+            item.button.title = @"Orphic";
         }
         item.menu = build_default_menu(ctrl);
         ctrl.item = item;

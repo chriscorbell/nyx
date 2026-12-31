@@ -5,7 +5,7 @@
 #include "shot_editor_toolbar_win.h"
 #include <windowsx.h>
 
-#define SE_CLASS   L"BloodHexShotEditorWnd"
+#define SE_CLASS   L"OrphicShotEditorWnd"
 #define SE_IDI_APP 1 // matches resources/windows/resource.h (IDI_APP)
 
 enum { SE_WM_OPEN = WM_APP + 150, SE_WM_CLOSE };
@@ -483,7 +483,7 @@ static void se_apply_icons(HWND hwnd, float dpi) {
         int s = px[i] > 0 ? px[i] : (i ? 16 : 32);
         ic[i] = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(SE_IDI_APP), IMAGE_ICON, s, s, 0);
         if (!ic[i]) {
-            if (!tried_res) { have_res = hx_win_find_resource(L"windows\\BloodHex.ico", rpath, MAX_PATH); tried_res = true; }
+            if (!tried_res) { have_res = hx_win_find_resource(L"windows\\Orphic.ico", rpath, MAX_PATH); tried_res = true; }
             if (have_res) ic[i] = (HICON)LoadImageW(NULL, rpath, IMAGE_ICON, s, s, LR_LOADFROMFILE);
         }
     }

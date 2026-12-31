@@ -33,9 +33,9 @@ priv struct LiveSettings {
     hex_data_dir: str = ""
     hex_models_dir: str = ""
     temp_dir: str = ""
-    blood_hex_home: str = ""
+    orphic_home: str = ""
     db_path: str = ""
-    app_name: str = "Blood Hex"
+    app_name: str = "Orphic"
     retention: HistoryRetention = HistoryRetention.Forever
     cleanup_available: bool = false
     download: ModelDownloadSnap = ModelDownloadSnap {}
@@ -232,10 +232,10 @@ priv struct LiveStartupFlags {
     use_env_hex_dirs: bool = false
 }
 
-/// Resolves the effective Blood Hex state directory: explicit `BLOOD_HEX_HOME` when set,
+/// Resolves the effective Orphic state directory: explicit `ORPHIC_HOME` when set,
 /// otherwise `db_path`'s parent directory (e.g. `--db <home>/history.sqlite`).
-/// Preserves a non-empty `BLOOD_HEX_HOME` verbatim (matching `resolve_db_path` and `scripts/run.sh`).
-priv fn resolve_blood_hex_home(env_home: str, db_path: str) -> str {
+/// Preserves a non-empty `ORPHIC_HOME` verbatim (matching `resolve_db_path` and `scripts/run.sh`).
+priv fn resolve_orphic_home(env_home: str, db_path: str) -> str {
     if env_home.len() > 0 { return env_home.clone() }
     if db_path.len() > 0 { return path_dirname(db_path) }
     ""
@@ -256,7 +256,7 @@ priv fn load_live_startup_settings(
     let no_model = flags.no_model
     let shader_pending = flags.shader_pending
     let cleanup_available = flags.cleanup_available
-    let blood_hex_home = resolve_blood_hex_home(env_or("BLOOD_HEX_HOME", ""), db_path)
+    let orphic_home = resolve_orphic_home(env_or("ORPHIC_HOME", ""), db_path)
     let hex_data_dir = if flags.use_env_hex_dirs { shared_hex_data_dir_env() } else { shared_hex_data_dir(home_dir) }
     let hex_models_dir = if flags.use_env_hex_dirs { shared_models_dir_env() } else { shared_models_dir(home_dir) }
     let temp_dir = std.sys.temp_dir()
@@ -277,7 +277,7 @@ priv fn load_live_startup_settings(
             true
         } catch { std.sys.IoError { .. } => false }
         if !present {
-            let catalog = discover_catalog_models_in(hex_models_dir, blood_hex_home, model_path)
+            let catalog = discover_catalog_models_in(hex_models_dir, orphic_home, model_path)
             for m in catalog {
                 if m.family is .Parakeet || m.family is .Cohere {
                     model_path = m.path.clone()
@@ -306,7 +306,7 @@ priv fn load_live_startup_settings(
         hex_data_dir,
         hex_models_dir,
         temp_dir,
-        blood_hex_home,
+        orphic_home,
         db_path: db_path.clone(),
         retention: load_retention(mut db, recordings_dir),
         cleanup_available,
@@ -322,7 +322,7 @@ priv fn load_live_startup_settings(
             .Some(v) => MediaPolicy.from_slug(v) ?? MediaPolicy.DoNothing
             .None => MediaPolicy.DoNothing
         },
-        silent_gate: env_or("BLOOD_HEX_SILENT", "") == "1",
+        silent_gate: env_or("ORPHIC_SILENT", "") == "1",
         model_lang: load_text_setting(mut db, "model_lang") ?? "auto",
         compute_device: match load_text_setting(mut db, "compute_device") {
             .Some(v) => ComputeDevice.from_slug(v) ?? ComputeDevice.Auto

@@ -1,17 +1,17 @@
 # Windows PE Packaging Tools
 
 Zero-dependency C11 helpers (only `kernel32.dll` plus the C runtime) used when
-packaging Blood Hex on Windows.
+packaging Orphic on Windows.
 
 ## Build
 
 Compile with Clang (MSVC target) and `lld-link`. Use `-fms-runtime-lib=static`
-(`/MT`) so the shipped `blood-hex.com` has no `VCRUNTIME140.dll` dependency:
+(`/MT`) so the shipped `orphic.com` has no `VCRUNTIME140.dll` dependency:
 
 ```sh
 CFLAGS="-std=c11 -O2 -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -D_CRT_SECURE_NO_WARNINGS -Wall -Wextra -Werror -fuse-ld=lld -fms-runtime-lib=static"
 clang $CFLAGS tools/win/stamp_res.c -o stamp_res.exe
-clang $CFLAGS tools/win/cli_shim.c  -o blood-hex.com
+clang $CFLAGS tools/win/cli_shim.c  -o orphic.com
 ```
 
 ## `stamp_res.c`
@@ -40,8 +40,8 @@ stamp_res.exe --verify <target.exe>
 ## `cli_shim.c`
 
 Console-subsystem companion placed as `<name>.com` beside the
-`/SUBSYSTEM:WINDOWS` `<name>.exe` (for example `blood-hex.com` beside
-`blood-hex.exe`). Because `PATHEXT` resolves `.COM` before `.EXE`, GUI launches
+`/SUBSYSTEM:WINDOWS` `<name>.exe` (for example `orphic.com` beside
+`orphic.exe`). Because `PATHEXT` resolves `.COM` before `.EXE`, GUI launches
 stay free of console flashes while terminal invocations work normally.
 
 - **No arguments:** starts `<name>.exe` without waiting, without inheriting

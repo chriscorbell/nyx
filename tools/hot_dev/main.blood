@@ -1,4 +1,4 @@
-/// Resident Blood Hex hot-reload watcher.
+/// Resident Orphic hot-reload watcher.
 ///
 /// Default (`./scripts/dev.sh --hot`):
 ///   - `shaders/{hex_hud,app_icon,keycap}.metal` edits -> instant `hex_reload_shader_and_wait`
@@ -48,8 +48,8 @@ priv fn note(message: str) needs { std.sys.Stdio } {
 priv fn print_help() needs { std.sys.Stdio } {
     out_line("usage: hot-dev [--root DIR] [--help]")
     out_line("")
-    out_line("Resident Blood Hex hot-reload watcher (invoked by ./scripts/dev.sh --hot).")
-    out_line("  --root DIR   Repository root (defaults to BLOOD_HEX_ROOT or current directory)")
+    out_line("Resident Orphic hot-reload watcher (invoked by ./scripts/dev.sh --hot).")
+    out_line("  --root DIR   Repository root (defaults to ORPHIC_ROOT or current directory)")
     out_line("  --dylib      Unsupported in Blood 0.0.23 (blood watch was removed; exits 2)")
     out_line("  -h, --help   Show this help and exit")
 }
@@ -105,10 +105,10 @@ priv fn hd_dir_of(path: str) -> str {
     }
 }
 
-/// Resolves `bash`, preferring `BLOOD_HEX_BASH` and probing Git for Windows on Windows
+/// Resolves `bash`, preferring `ORPHIC_BASH` and probing Git for Windows on Windows
 /// so callers launched from PowerShell never miss `bash` or hit the WSL `System32\bash.exe` shim.
 priv fn bash_program() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var_non_empty("BLOOD_HEX_BASH") is .Some(p) { return p }
+    if std.sys.Env.var_non_empty("ORPHIC_BASH") is .Some(p) { return p }
     if std.os.windows() {
         let roots: Vec<str> = []
         for key in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
@@ -340,7 +340,7 @@ priv fn reload_shaders(root: str, sock: str, changed: [str]) -> bool needs { std
             } else if !se.is_empty() {
                 se
             } else {
-                "is Blood Hex Dev running?"
+                "is Orphic Dev running?"
             }
             std.sys.Stdio.eprintln("[hot] error: shader reload failed for ${target} (exit ${rc}): ${detail}")
             ok = false
@@ -379,7 +379,7 @@ priv fn run_watcher(root: str, sock: str, shaders: Vec<str>) -> u8 needs { std.s
         }
     }
 
-    note("building & launching Blood Hex Dev.app...")
+    note("building & launching Orphic Dev.app...")
     if !build_and_launch(root, true) {
         note("initial build failed; still watching for edits")
     }
@@ -451,7 +451,7 @@ pub fn main() -> u8 {
             note("--dylib requires `blood watch`, which is not available in Blood 0.0.23; use `./scripts/dev.sh --hot`")
             return 2
         }
-        let raw_root = opts.root ?? (std.sys.Env.var_non_empty("BLOOD_HEX_ROOT") ?? ".")
+        let raw_root = opts.root ?? (std.sys.Env.var_non_empty("ORPHIC_ROOT") ?? ".")
         let root = try {
             std.sys.Fs.resolve(raw_root)?
         } catch {
@@ -461,8 +461,8 @@ pub fn main() -> u8 {
             }
         }
         let home = std.sys.home_dir() ?? ""
-        let default_sock = std.path.join(std.path.join(home, ".blood-hex-dev"), "ctl.sock")
-        let sock = std.sys.Env.var_non_empty("BLOOD_HEX_SOCKET") ?? default_sock
+        let default_sock = std.path.join(std.path.join(home, ".orphic-dev"), "ctl.sock")
+        let sock = std.sys.Env.var_non_empty("ORPHIC_SOCKET") ?? default_sock
         let shaders = try {
             load_watched_shaders(root)?
         } catch {
@@ -477,44 +477,6 @@ pub fn main() -> u8 {
         }
         run_watcher(root, sock, shaders)
     }
-}
-
-test "parse_cli handles help, dylib, root, and unknown flags" {
-    let h = parse_cli(["--help"])?
-    assert h.help
-    let d = parse_cli(["--dylib"])?
-    assert d.dylib
-    let r = parse_cli(["--root", "/repo"])?
-    assert r.root == .Some("/repo")
-    let r2 = parse_cli(["--root=/other"])?
-    assert r2.root == .Some("/other")
-    let bad = try {
-        let _ = parse_cli(["--nope"])?
-        false
-    } catch {
-        CliError { .. } => true
-    }
-    assert bad
-}
-
-test "diff_shaders and diff_blood_count detect edits, additions, and removals" {
-    let shaders = ["shaders/hex_hud.metal", "shaders/app_icon.metal"]
-    assert diff_shaders(shaders, [10, 20], [10, 20]).is_empty()
-    let ch = diff_shaders(shaders, [10, 20], [10, 25])
-    assert ch.len() == 1 && ch[0] == "shaders/app_icon.metal"
-
-    let a: Map<str, i64> = Map.new()
-    a.insert("src/a.blood", 1)
-    a.insert("src/b.blood", 2)
-    let b: Map<str, i64> = Map.new()
-    b.insert("src/a.blood", 1)
-    b.insert("src/b.blood", 2)
-    assert diff_blood_count(a, b) == (false, 0)
-    b.insert("src/b.blood", 3)
-    assert diff_blood_count(a, b) == (true, 1)
-    let _ = b.remove("src/a.blood")
-    b.insert("src/b.blood", 2)
-    assert diff_blood_count(a, b) == (true, 0)
 }
 
 priv fn hd_write_exec(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {

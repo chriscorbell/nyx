@@ -12,8 +12,8 @@ archives := $(addprefix $(vendor)/lib/lib,transcribe.a ggml.a ggml-cpu.a ggml-me
 
 .PHONY: test
 test: $(cache)/host_mac_tests $(cache)/parity_host_tests $(cache)/ax_url_tests $(cache)/glass_kit_tests $(cache)/annot_overlay_tests $(cache)/slack_speakers_tests $(cache)/paste_picker_tests $(cache)/download_host_tests $(cache)/updater_host_tests $(cache)/perf_host_tests $(cache)/jsc_host_tests $(cache)/playback_media_tests
-	BLOOD_HEX_DECODER=blood-i8 $(cache)/host_mac_tests
-	BLOOD_HEX_DECODER=blood-i8 BLOOD_HEX_NO_SME2=1 $(cache)/host_mac_tests
+	ORPHIC_DECODER=blood-i8 $(cache)/host_mac_tests
+	ORPHIC_DECODER=blood-i8 ORPHIC_NO_SME2=1 $(cache)/host_mac_tests
 	$(cache)/parity_host_tests
 	$(cache)/ax_url_tests
 	$(cache)/glass_kit_tests

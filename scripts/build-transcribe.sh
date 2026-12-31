@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build pinned anomalyco/transcribe.cpp static libraries for Blood Hex.
+# Build pinned anomalyco/transcribe.cpp static libraries for Orphic.
 # Outputs headers, static archives (.a on macOS/Linux, .lib on Windows), and transcribe-link.json
 # into --out (default: .build/transcribe-<target>), and optionally copies them into
 # libs/hex_host/vendor/transcribe with --install. Never commits .a/.lib binaries (both .build/

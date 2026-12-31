@@ -358,7 +358,7 @@ typedef struct {
             }
             specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagCopyPrompt, cPr ? kCapIconCheck : kCapIconTerminal, cPr ? "Copied agent prompt" : "Copy agent prompt", NO, NO, cPr, NO }; y += step;
             specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagCopy, cMd ? kCapIconCheck : kCapIconCopy, cMd ? "Copied transcript" : "Copy transcript", NO, NO, cMd, NO }; y += step;
-            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagOpen, kCapIconOpenSquare, "Open in Hex", NO, NO, NO, NO };
+            specs[k++] = (CapRowSpec){ NSMakeRect(rx0, y, rw, kCapRowH), kCapTagOpen, kCapIconOpenSquare, "Open in Orphic", NO, NO, NO, NO };
             for (int i = 0; i < k; i++) {
                 int ord = bottom ? (k - 1 - i) : i;
                 CGFloat ra = _snapshotMode ? 1.0 : (CGFloat)_rowAlpha[ord];
@@ -418,7 +418,7 @@ typedef struct {
         [self pushBtnRight:&rx y:py + kCapPad label:@"Keep recording" primary:NO dark:dark tag:kCapTagKeep ctx:ctx hair:hair addHit:YES];
         CGFloat lw = rx + kCapPad - kCapBodyGap - lx;
         cap_draw_text(cap_call_ended_title(_titleText), NSMakeRect(lx, py + 4.5, lw, 20.0), fMed, cText, -0.04, NSTextAlignmentLeft);
-        NSString *sub = hasCd ? [NSString stringWithFormat:@"Recording stops in %llu s", (unsigned long long)fmax(1.0, ceil(_countdownRem))] : @"Hex is still recording.";
+        NSString *sub = hasCd ? [NSString stringWithFormat:@"Recording stops in %llu s", (unsigned long long)fmax(1.0, ceil(_countdownRem))] : @"Orphic is still recording.";
         cap_draw_text(sub, NSMakeRect(lx, py + 24.5, lw, 12.0), cap_font(11.0, NSFontWeightRegular, hasCd), cFaint, 0.05, NSTextAlignmentLeft);
     } else if (_kind == 2) {
         BOOL onWeb = (_flags & kCapFlagOfferOnWeb) != 0, canAlways = (_flags & kCapFlagOfferCanAlways) != 0;

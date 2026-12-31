@@ -1,6 +1,6 @@
 // Standalone C11 unit tests for the Linux Wayland XDG RemoteDesktop portal bridge
 // (run with ASan + UBSan + LSan; no display or audio required).
-// Set BLOOD_HEX_TEST_PORTAL_DBUS=1 under a private `dbus-daemon --session` to run
+// Set ORPHIC_TEST_PORTAL_DBUS=1 under a private `dbus-daemon --session` to run
 // the end-to-end mock-portal protocol suite as well.
 #include "linux_util.h"
 #include "portal_linux.h"
@@ -123,9 +123,9 @@ static void test_token_valid_and_path(void) {
     assert(hx_portal_token_path_from_env("/tmp/bh/", "/tmp/xdg", "/tmp/h", p, sizeof(p)));
     assert(strcmp(p, "/tmp/bh/remote-desktop-token") == 0);
     assert(hx_portal_token_path_from_env("rel/bh", "/tmp/xdg/", "/tmp/h", p, sizeof(p)));
-    assert(strcmp(p, "/tmp/xdg/blood-hex/remote-desktop-token") == 0);
+    assert(strcmp(p, "/tmp/xdg/orphic/remote-desktop-token") == 0);
     assert(hx_portal_token_path_from_env("", "rel/xdg", "/tmp/h///", p, sizeof(p)));
-    assert(strcmp(p, "/tmp/h/.local/state/blood-hex/remote-desktop-token") == 0);
+    assert(strcmp(p, "/tmp/h/.local/state/orphic/remote-desktop-token") == 0);
     assert(!hx_portal_token_path_from_env(NULL, NULL, NULL, p, sizeof(p)));
     assert(!hx_portal_token_path_from_env("", "", "rel", p, sizeof(p)));
     assert(!hx_portal_token_path_from_env("/tmp/bh", NULL, NULL, p, 10));
@@ -136,7 +136,7 @@ static void test_token_save_load_clear(void) {
     assert(mkdtemp(root) != NULL);
 
     char sub[256], tok_path[512], out[HX_PORTAL_TOKEN_MAX + 1u];
-    snprintf(sub, sizeof(sub), "%s/nested/blood-hex", root);
+    snprintf(sub, sizeof(sub), "%s/nested/orphic", root);
     snprintf(tok_path, sizeof(tok_path), "%s/remote-desktop-token", sub);
 
     // Round-trip + 0700 parent dir + 0600 file mode even under permissive umask.
@@ -596,14 +596,14 @@ static void test_fail_closed_env(bool test_invalid_in_parent) {
     assert_invalid_addr_child("not-a-valid-dbus-address");
     if (test_invalid_in_parent) {
         assert(setenv("DBUS_SESSION_BUS_ADDRESS",
-                      "unix:path=/nonexistent/blood-hex-portal-99999", 1) == 0);
+                      "unix:path=/nonexistent/orphic-portal-99999", 1) == 0);
         t0 = test_mono_ms();
         assert(hex_mac_linux_portal_paste_available() == 0);
         assert(hex_mac_linux_portal_chord(1, 0, 47, 0x0076) == 0);
         assert(test_mono_ms() - t0 < 500uLL);
         hx_portal_test_shutdown();
     } else {
-        assert_invalid_addr_child("unix:path=/nonexistent/blood-hex-portal-99999");
+        assert_invalid_addr_child("unix:path=/nonexistent/orphic-portal-99999");
     }
 
     restore_env("WAYLAND_DISPLAY", saved_wd);
@@ -615,7 +615,7 @@ static void test_fail_closed_env(bool test_invalid_in_parent) {
 #include "test_portal_mock_dbus.h"
 
 int main(void) {
-    const char *run_dbus = getenv("BLOOD_HEX_TEST_PORTAL_DBUS");
+    const char *run_dbus = getenv("ORPHIC_TEST_PORTAL_DBUS");
     bool live = (run_dbus && strcmp(run_dbus, "1") == 0);
 
     test_sender_and_paths();

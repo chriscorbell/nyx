@@ -84,7 +84,7 @@ typedef enum {
         _st.expQualityIdx = 3; _st.expMicOn = YES; _st.expSysOn = YES;
         _micIdx = -1; _sysIdx = -1;
         re_populate_resolutions(&_st);
-        _stem = @"Hex Recording"; _sendQuery = @"";
+        _stem = @"Orphic Recording"; _sendQuery = @"";
         _frames = @[]; _micPeaks = @[]; _sysPeaks = @[]; _sendItems = @[];
 
         _stageView = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -168,7 +168,7 @@ typedef enum {
     [self teardownMedia];
     uint64_t seq = _mediaGen;
     self.filePath = path;
-    NSString *base = path.lastPathComponent ?: @"Hex Recording.mp4";
+    NSString *base = path.lastPathComponent ?: @"Orphic Recording.mp4";
     self.stem = [base.pathExtension.lowercaseString isEqualToString:@"mp4"] ? base.stringByDeletingPathExtension : base;
     self.statusNote = nil; _frames = @[]; _micPeaks = @[]; _sysPeaks = @[]; _lastFilmCount = 0;
     _st.fileBytes = bytes; _st.playheadSec = 0; _st.trimStartSec = 0; _st.trimEndSec = 0; _st.durationSec = 0;
@@ -274,7 +274,7 @@ typedef enum {
     _st.renaming = YES; _st.openPop = RE_POP_NONE; [self dismissSendField];
     NSTextField *tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
     tf.bordered = NO; tf.drawsBackground = NO; tf.focusRingType = NSFocusRingTypeNone; tf.font = re_font(12.5, NSFontWeightRegular, NO);
-    tf.textColor = re_col(re_palette([self isDarkEffective]).textBase); tf.stringValue = _stem ?: @"Hex Recording";
+    tf.textColor = re_col(re_palette([self isDarkEffective]).textBase); tf.stringValue = _stem ?: @"Orphic Recording";
     tf.delegate = self; tf.cell.wraps = NO; tf.cell.scrollable = YES;
     self.renameField = tf; [self addSubview:tf]; [self syncStageAndFields];
     [self.window makeFirstResponder:tf]; [tf selectText:nil]; [self redrawAll];
@@ -347,7 +347,7 @@ typedef enum {
     }
     if (!_asset || _st.exporting) return;
     NSURL *tmp = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
-    NSURL *dst = [tmp URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", _stem.length ? _stem : @"Hex Recording"]];
+    NSURL *dst = [tmp URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.mp4", _stem.length ? _stem : @"Orphic Recording"]];
     uint64_t mgen = _mediaGen, egen = ++_exportGen;
     _st.exporting = YES; _st.exportProgress = 0; self.statusNote = @"Copying…"; [self redrawAll];
     __weak typeof(self) ws = self;
@@ -376,7 +376,7 @@ typedef enum {
 - (void)promptAndExport {
     if (!_asset || _st.exporting) return;
     NSSavePanel *sp = [NSSavePanel savePanel]; sp.allowedContentTypes = @[UTTypeMPEG4Movie];
-    sp.nameFieldStringValue = [NSString stringWithFormat:@"%@.mp4", _stem.length ? _stem : @"Hex Recording"];
+    sp.nameFieldStringValue = [NSString stringWithFormat:@"%@.mp4", _stem.length ? _stem : @"Orphic Recording"];
     if (_filePath.length) sp.directoryURL = [NSURL fileURLWithPath:_filePath.stringByDeletingLastPathComponent];
     uint64_t mgen = _mediaGen;
     __weak typeof(self) ws = self;
@@ -765,7 +765,7 @@ NSView *hex_snap_rec_editor(NSString *scene, BOOL dark) {
     v->_st.fileBytes = 1230000; v->_st.hasMic = YES; v->_st.hasSys = YES;
     v->_st.micOn = YES; v->_st.sysOn = YES; v->_st.micPct = 100; v->_st.sysPct = 100;
     v->_st.expMicOn = YES; v->_st.expSysOn = YES; v->_st.expQualityIdx = 3;
-    v.stem = @"Hex Recording 2026-12-18 at 16.19.04";
+    v.stem = @"Orphic Recording 2026-12-18 at 16.19.04";
     re_populate_resolutions(&v->_st);
 
     v.micPeaks = re_snap_peaks(0); v.sysPeaks = re_snap_peaks(1);
@@ -787,7 +787,7 @@ NSView *hex_snap_rec_editor(NSString *scene, BOOL dark) {
     else if ([sc isEqualToString:@"export"]) v->_st.openPop = RE_POP_EXPORT;
     else if ([sc isEqualToString:@"send_to"]) {
         v->_st.openPop = RE_POP_SEND;
-        v.sendItems = @[ @{@"id":@"f0",@"name":@"Hex editor",@"folder":@"hex"}, @{@"id":@"f1",@"name":@"Fix the picker crosshair",@"folder":@"hex"},
+        v.sendItems = @[ @{@"id":@"f0",@"name":@"Orphic editor",@"folder":@"hex"}, @{@"id":@"f1",@"name":@"Fix the picker crosshair",@"folder":@"hex"},
                          @{@"id":@"f2",@"name":@"Review audio levels",@"folder":@"hex"}, @{@"id":@"f3",@"name":@"Timeline interactions",@"folder":@"design"},
                          @{@"id":@"f4",@"name":@"Release notes",@"folder":@"desktop"} ];
     }

@@ -1,6 +1,6 @@
 # Meetings on Mac
 
-Open **Meetings…** in the Blood Hex menu bar. Allow **Microphone** for your side and **System audio** for the other side. **Record Now** starts a single recording. **Enable Meetings** also lets Blood Hex detect calls. It asks before recording by default. You can change that choice per app.
+Open **Meetings…** in the Orphic menu bar. Allow **Microphone** for your side and **System audio** for the other side. **Record Now** starts a single recording. **Enable Meetings** also lets Orphic detect calls. It asks before recording by default. You can change that choice per app.
 
 While recording, choose **Stop Meeting Recording** in the menu bar or Stop in Meetings. You can dictate during a call. Dictation takes priority on the recognizer while both meeting tracks continue recording.
 
@@ -8,7 +8,7 @@ While recording, choose **Stop Meeting Recording** in the menu bar or Stop in Me
 
 Search in Meetings, open a result, then copy the Markdown or reveal the files in Finder. **You** comes from the microphone. **Them** covers the system mix, including other apps playing audio. The recorder doesn't identify individual remote speakers.
 
-The library lives next to the history database. Development builds use `~/.blood-hex-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Blood Hex writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Hex Meetings/` by default.
+The library lives next to the history database. Development builds use `~/.orphic-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Orphic writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Orphic Meetings/` by default.
 
 The default retention is **7 days**. On library refresh, expired completed recordings and their Markdown exports move to the Trash. Set retention to **Forever** to keep them. Interrupted recordings stay in the library. You can transcribe their saved WAVs into a new entry.
 
@@ -21,12 +21,12 @@ Run these from a built checkout. `meeting start` and `meeting stop` talk to the 
 ./scripts/ctl.sh meeting start Design review
 ./scripts/ctl.sh meeting stop "$id"
 
-.build/blood-hex --meetings list --json
-.build/blood-hex --meetings show latest --from 01:00 --to 02:30
-.build/blood-hex --meetings show latest --vtt
-.build/blood-hex --meetings search "release date"
-.build/blood-hex --meetings transcribe-tracks --system system.wav --mic microphone.wav
-.build/blood-hex --meetings import recording.wav --title "Design review"
+.build/orphic --meetings list --json
+.build/orphic --meetings show latest --from 01:00 --to 02:30
+.build/orphic --meetings show latest --vtt
+.build/orphic --meetings search "release date"
+.build/orphic --meetings transcribe-tracks --system system.wav --mic microphone.wav
+.build/orphic --meetings import recording.wav --title "Design review"
 ```
 
 Use `--db PATH` for another library. `--no-model` is for synthetic tests only. It substitutes fixture labels for recognized speech.

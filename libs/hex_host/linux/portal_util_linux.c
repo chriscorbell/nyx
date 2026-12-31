@@ -196,10 +196,10 @@ bool hx_portal_token_path_from_env(const char *bh_home, const char *xdg_state,
         return hx_portal_join_token_path(bh_home, "remote-desktop-token", out, out_cap);
     }
     if (xdg_state && xdg_state[0] == '/') {
-        return hx_portal_join_token_path(xdg_state, "blood-hex/remote-desktop-token", out, out_cap);
+        return hx_portal_join_token_path(xdg_state, "orphic/remote-desktop-token", out, out_cap);
     }
     if (home && home[0] == '/') {
-        return hx_portal_join_token_path(home, ".local/state/blood-hex/remote-desktop-token",
+        return hx_portal_join_token_path(home, ".local/state/orphic/remote-desktop-token",
                                          out, out_cap);
     }
     return false;

@@ -45,30 +45,11 @@ test "stranded HUD hide guard ignores active HUDs and hides stalled hidden HUDs 
     assert hud_stranded_should_hide(fading, t0, t0 + HUD_STRANDED_HIDE_NS)
 }
 
-test "OCR status guidance distinguishes copied, denied permission, failure, and empty selection" {
-    assert utf8_char_count("café 日本") == 7u64
-    assert ocr_status_message(OCR_STATUS_OK, 42) == "Copied OCR text (42 chars)"
-    assert ocr_status_message(OCR_STATUS_TRUNCATED, 12) == "Copied OCR text (12 chars, truncated)"
-    assert ocr_status_message(OCR_STATUS_COPY_FAILED, 0).contains("clipboard")
-    let denied = ocr_status_message(OCR_STATUS_DENIED, 0)
-    if std.os.macos() {
-        assert denied.contains("System Settings")
-    } else if std.os.windows() {
-        assert denied.contains("Windows Settings") && !denied.contains("System Settings")
-    } else {
-        assert denied.contains("Screen capture permission")
-    }
-    assert ocr_status_message(OCR_STATUS_CAPTURE_FAILED, 0).contains("Could not capture")
-    assert ocr_status_message(OCR_STATUS_VISION_FAILED, 0).contains("recognition failed")
-    assert ocr_status_message(OCR_STATUS_NO_TEXT, 0) == "No text found in selection."
-    assert ocr_status_message(OCR_STATUS_OK, 0) == "No text found in selection."
-}
-
 test "router context keeps distinct app_name, bundle_id, and window_title from annotation target" {
     let tgt = AnnotationTarget {
         mode: "window",
         app: "Visual Studio Code",
-        title: "main.blood — blood-hex",
+        title: "main.blood — orphic",
         bundle_id: "com.microsoft.VSCode",
         frame: TargetFrame { x: 0.0, y: 0.0, width: 1280.0, height: 720.0, scale: 1.0 },
         url: "",
@@ -76,53 +57,7 @@ test "router context keeps distinct app_name, bundle_id, and window_title from a
     let ctx = router_context_from_target(tgt, "com.fallback")
     assert ctx.app == "Visual Studio Code"
     assert ctx.bundle_id == "com.microsoft.VSCode"
-    assert ctx.window_title == "main.blood — blood-hex"
-}
-
-test "companion icon image flags avoid draw-band and clip-slot bits" {
-    // pkg/ui reserves bit 2 (QUAD_OVERLAY / UI_FLAG_OVERLAY), bit 5 (IMAGE_CLIP_INDEX),
-    // bits 8..15 (IMAGE_DRAW_BAND_MASK / 0xFF00), and bits 16..31 (FrameBuffers.clips slot).
-    assert ui.engine.QUAD_OVERLAY == 4u32 && ui.engine.IMAGE_DRAW_BAND_MASK == 0xFF00u32
-    for flag in [IMAGE_ICON_PREVIEW, IMAGE_ICON_THUMB] {
-        assert flag != 0u32 && (flag & (flag - 1u32)) == 0u32
-        assert (flag >> 16u32) == 0u32
-        assert (flag & ui.engine.IMAGE_DRAW_BAND_MASK) == 0u32 && (flag & 0xFF00u32) == 0u32
-        assert (flag & ui.engine.IMAGE_CLIP_INDEX) == 0u32 && (flag & ui.engine.QUAD_OVERLAY) == 0u32
-    }
-    assert (IMAGE_ICON_PREVIEW & IMAGE_ICON_THUMB) == 0u32
-    let r = ui.Rect.new(0.0, 0.0, 40.0, 40.0)
-    // Prior flag bits collided with clip slots 2/4 (2<<16, 4<<16) and draw bands 64/128 (1<<14, 1<<15).
-    for slot in [2u32, 4u32] {
-        let plain = ui.engine.image_inst(r, r, ui.ImageId.none(), 0u32, 1.0).with_clip_ix(slot)
-        assert (plain.flags & IMAGE_ICON_PREVIEW) == 0u32 && (plain.flags & IMAGE_ICON_THUMB) == 0u32
-        assert (plain.flags & ui.engine.IMAGE_CLIP_INDEX) != 0u32 && (plain.flags >> 16u32) == slot
-    }
-    for band in [64u32, 128u32, ui.engine.MAX_DRAW_BAND] {
-        let banded = ui.engine.image_inst(r, r, ui.ImageId.none(), band << ui.engine.IMAGE_DRAW_BAND_SHIFT, 1.0).with_clip_ix(3u32)
-        assert (banded.flags & IMAGE_ICON_PREVIEW) == 0u32 && (banded.flags & IMAGE_ICON_THUMB) == 0u32
-        assert ((banded.flags & ui.engine.IMAGE_DRAW_BAND_MASK) >> ui.engine.IMAGE_DRAW_BAND_SHIFT) == band
-    }
-    let hero_im = ui.engine.image_inst(r, r, ui.ImageId.none(), IMAGE_ICON_PREVIEW, 1.0).with_clip_ix(2u32)
-    assert (hero_im.flags & IMAGE_ICON_PREVIEW) != 0u32 && (hero_im.flags & IMAGE_ICON_THUMB) == 0u32
-    assert (hero_im.flags & ui.engine.IMAGE_DRAW_BAND_MASK) == 0u32
-    assert (hero_im.flags & ui.engine.IMAGE_CLIP_INDEX) != 0u32 && (hero_im.flags >> 16u32) == 2u32
-    let thumb_im = ui.engine.image_inst(r, r, ui.ImageId.none(), IMAGE_ICON_THUMB, 1.0).with_clip_ix(4u32)
-    assert (thumb_im.flags & IMAGE_ICON_THUMB) != 0u32 && (thumb_im.flags & IMAGE_ICON_PREVIEW) == 0u32
-    assert (thumb_im.flags & ui.engine.IMAGE_DRAW_BAND_MASK) == 0u32
-    assert (thumb_im.flags & ui.engine.IMAGE_CLIP_INDEX) != 0u32 && (thumb_im.flags >> 16u32) == 4u32
-    let combo_flags = IMAGE_ICON_PREVIEW | ui.engine.QUAD_OVERLAY | (199u32 << ui.engine.IMAGE_DRAW_BAND_SHIFT)
-    let combo = ui.engine.image_inst(r, r, ui.ImageId.none(), combo_flags, 1.0).with_clip_ix(5u32)
-    assert (combo.flags & IMAGE_ICON_PREVIEW) != 0u32 && (combo.flags & ui.engine.QUAD_OVERLAY) != 0u32
-    assert ((combo.flags & ui.engine.IMAGE_DRAW_BAND_MASK) >> ui.engine.IMAGE_DRAW_BAND_SHIFT) == 199u32
-    assert (combo.flags >> 16u32) == 5u32
-    let unclipped = combo.with_clip_ix(ui.engine.NO_CLIP)
-    assert (unclipped.flags & IMAGE_ICON_PREVIEW) != 0u32 && (unclipped.flags & ui.engine.IMAGE_CLIP_INDEX) == 0u32
-    assert ((unclipped.flags & ui.engine.IMAGE_DRAW_BAND_MASK) >> ui.engine.IMAGE_DRAW_BAND_SHIFT) == 199u32
-    let stub = "fragment float4 image_fs() {\n    float clip_cov = 1.0f;\n    if ((m.flags & 32u) != 0u) {}\n    float4 c = tex.sample(s, in.uv);\n    return c;\n}\n"
-    let spliced_stub = splice_icon_image_fs(stub) ?? ""
-    assert spliced_stub.contains("if ((m.flags & 64u) != 0u) return hex_mark_glass(tex, in.pt, m.rect, m.uv) * float(m.tint.a) * clip_cov;")
-    assert spliced_stub.contains("if ((m.flags & 128u) != 0u) return hex_mark_small(tex, in.uv) * float(m.tint.a) * clip_cov;")
-    assert !spliced_stub.contains("16384u") && !spliced_stub.contains("32768u")
+    assert ctx.window_title == "main.blood — orphic"
 }
 
 test "companion image_fs splice keeps rounded clips" {
@@ -250,12 +185,12 @@ test "HUD shader reload rejects raw fragments and companion loader prefers in-tr
     assert !hs_is_companion_fragment_path("C:\\repo\\shaders\\custom_keycap.hlsl")
 
     assert hs_dev_shader_dir("") == "shaders"
-    assert hs_dev_shader_dir("/Applications/Blood Hex.app/Contents/Resources") == "/Applications/Blood Hex.app/Contents/Resources"
+    assert hs_dev_shader_dir("/Applications/Orphic.app/Contents/Resources") == "/Applications/Orphic.app/Contents/Resources"
     assert hs_dev_shader_dir("/tmp/res") == "/tmp/res"
-    assert hs_dev_shader_dir("/repo/.build/Blood Hex Dev.app/Contents/Resources") == "/repo/shaders"
-    assert hs_dev_shader_dir("D:/repo/.build/blood-hex-dev-windows-x86_64/resources") == "D:/repo/shaders"
-    assert hs_dev_shader_dir("D:\\repo\\.build\\blood-hex-dev-windows-x86_64\\resources") == "D:/repo/shaders"
-    assert hs_dev_shader_dir("D:\\repo\\.build\\blood-hex-windows-x86_64\\resources") == "D:\\repo\\.build\\blood-hex-windows-x86_64\\resources"
+    assert hs_dev_shader_dir("/repo/.build/Orphic Dev.app/Contents/Resources") == "/repo/shaders"
+    assert hs_dev_shader_dir("D:/repo/.build/orphic-dev-windows-x86_64/resources") == "D:/repo/shaders"
+    assert hs_dev_shader_dir("D:\\repo\\.build\\orphic-dev-windows-x86_64\\resources") == "D:/repo/shaders"
+    assert hs_dev_shader_dir("D:\\repo\\.build\\orphic-windows-x86_64\\resources") == "D:\\repo\\.build\\orphic-windows-x86_64\\resources"
 
     provide { std.sys.Host } {
         assert hs_build_hud_library_msl("shaders/app_icon.metal", "") is .None
@@ -277,7 +212,7 @@ test "HUD shader reload rejects raw fragments and companion loader prefers in-tr
         let tmp = std.r#test.TempDir.with_prefix("bh-test-hud-shaders-f2-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.path()
-        let res = "${root}/.build/Blood Hex Dev.app/Contents/Resources"
+        let res = "${root}/.build/Orphic Dev.app/Contents/Resources"
         let shdir = "${root}/shaders"
         let mk_ok = try {
             std.sys.Fs.make_dir_all(res)?

@@ -1,4 +1,4 @@
-/// Synthetic, zero-network unit tests for the 3-track Blood Hex Annotate eval
+/// Synthetic, zero-network unit tests for the 3-track Orphic Annotate eval
 /// suite (ports all 17 tests from `evals.test.ts` plus pure-Blood `pkg/image`
 /// and private-storage/routing-loader checks).
 namespace annotate_evals
@@ -53,7 +53,7 @@ priv fn create_synthetic_corpus(scratch: str) -> str needs { std.sys.Fs } fails 
     let root = std.path.join(scratch, "corpus")
     std.sys.Fs.make_dir_all(root)?
 
-    // 1. Synthetic Blood Hex bundle (no words, 1 unbound mark, frames-clean)
+    // 1. Synthetic Orphic bundle (no words, 1 unbound mark, frames-clean)
     let bh = std.path.join(root, "syn-blood-001.hexannotation")
     std.sys.Fs.make_dir_all(std.path.join(bh, "frames"))?
     std.sys.Fs.make_dir_all(std.path.join(bh, "frames-clean"))?
@@ -66,7 +66,7 @@ priv fn create_synthetic_corpus(scratch: str) -> str needs { std.sys.Fs } fails 
     write_str(std.path.join(bh, "recording.mp4"), "ftypfake")?
     write_str(
         std.path.join(bh, "summary.md"),
-        "[hex-annotate syn-blood-001]\nOpen contact-sheet.png and frames/ in that folder before changing anything.\n- m1 sketch\n",
+        "[orphic-annotate syn-blood-001]\nOpen contact-sheet.png and frames/ in that folder before changing anything.\n- m1 sketch\n",
     )?
     write_str(
         std.path.join(bh, "annotation.json"),
@@ -80,7 +80,7 @@ priv fn create_synthetic_corpus(scratch: str) -> str needs { std.sys.Fs } fails 
     std.sys.Fs.write(std.path.join(rh, "frames/frame-01.png"), make_solid_png(64, 48, [200, 200, 200, 255]))?
     write_str(std.path.join(rh, "audio.wav"), "RIFFfake")?
     write_str(std.path.join(rh, "recording.mp4"), "ftypfake")?
-    write_str(std.path.join(rh, "summary.md"), "[hex-annotate syn-rust-001]\nOpen contact-sheet.png and frames/ first.\n")?
+    write_str(std.path.join(rh, "summary.md"), "[orphic-annotate syn-rust-001]\nOpen contact-sheet.png and frames/ first.\n")?
     write_str(
         std.path.join(rh, "annotation.json"),
         r#"{"formatVersion":1,"annotation":{"id":"syn-rust-001","createdAtMs":1700000010000,"durationMs":10000,"contactSheet":"contact-sheet.png","target":{"app":"FakeEditor","mode":"display","windowTitle":"Demo"},"transcript":{"text":"look at this button","segments":[{"t0":500,"t1":2000,"text":"look at this button"}],"words":[{"t0":500,"t1":800,"text":"look"},{"t0":850,"t1":1000,"text":"at"},{"t0":1050,"t1":1300,"text":"this"},{"t0":1350,"t1":1800,"text":"button"}]},"marks":[{"id":"m1","t0":1200,"t1":1600,"frame":"frames/frame-01.png","shape":"circle"}],"keyframes":[{"index":0,"t":1200,"file":"frames/frame-01.png","markId":"m1","said":"look at this button"}],"events":[]}}"#,
@@ -676,8 +676,8 @@ test "redacts Windows USERPROFILE and POSIX HOME paths in display_path" {
     let win_home = "C:\\Users\\example"
     assert redact_home_in(.Windows, "C:\\Users\\example", win_home) == "~"
     assert redact_home_in(.Windows, "C:\\Users\\example\\", win_home) == "~"
-    assert redact_home_in(.Windows, "C:\\Users\\example\\.local\\share\\blood-hex-evals\\manifest.json", win_home)
-        == "~/.local/share/blood-hex-evals/manifest.json"
+    assert redact_home_in(.Windows, "C:\\Users\\example\\.local\\share\\orphic-evals\\manifest.json", win_home)
+        == "~/.local/share/orphic-evals/manifest.json"
     assert redact_home_in(.Windows, "c:/users/EXAMPLE/AppData\\Local/hex/manifest.json", "C:\\Users\\example\\")
         == "~/AppData/Local/hex/manifest.json"
     assert redact_home_in(.Windows, "\\\\?\\C:\\Users\\example\\out\\report.json", win_home) == "~/out/report.json"
@@ -700,8 +700,8 @@ test "redacts Windows USERPROFILE and POSIX HOME paths in display_path" {
         ("HOME", "D:\\msys\\home\\example"),
     ])?
     provide { std.sys.Env.Fixed(move win_env) } {
-        assert display_path("C:\\Users\\example\\.local\\share\\blood-hex-evals/manifest.json")
-            == "~/.local/share/blood-hex-evals/manifest.json"
+        assert display_path("C:\\Users\\example\\.local\\share\\orphic-evals/manifest.json")
+            == "~/.local/share/orphic-evals/manifest.json"
         assert display_path("c:\\users\\EXAMPLE\\report.json") == "~/report.json"
         assert display_path("D:\\msys\\home\\example\\report.json") == "~/report.json"
         assert display_path("E:\\other\\report.json") == "E:\\other\\report.json"
@@ -758,7 +758,7 @@ test "resolves cross-platform annotation roots, home expansion, and basenames" {
             assert resolve_path("C:\\Users\\example\\a/b/../c") == "C:\\Users\\example\\a\\c"
             assert resolve_path("\\\\server\\share\\a\\b") == "\\\\server\\share\\a\\b"
             assert default_annotation_roots() == [
-                "C:\\Users\\example\\.blood-hex\\annotations",
+                "C:\\Users\\example\\.orphic\\annotations",
                 "C:\\Users\\example\\AppData\\Local\\hex\\annotations",
             ]
         }

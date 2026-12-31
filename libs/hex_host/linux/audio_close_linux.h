@@ -59,7 +59,7 @@ static inline bool hx_audio_join_or_detach(pthread_t th, atomic_bool *exited,
 
 static inline void hx_audio_stop_thread(pthread_t th, atomic_bool *exited) {
     if (!hx_audio_join_or_detach(th, exited, HX_AUDIO_CLOSE_TIMEOUT_MS)) {
-        fprintf(stderr, "blood-hex: warning: audio capture thread did not stop within 500 ms; detaching\n");
+        fprintf(stderr, "orphic: warning: audio capture thread did not stop within 500 ms; detaching\n");
     }
 }
 

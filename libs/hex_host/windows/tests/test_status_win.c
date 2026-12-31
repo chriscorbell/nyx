@@ -405,12 +405,12 @@ static void test_lifecycle_ring_and_app_icon(void) {
     for (uint64_t mode = 0; mode <= 6; mode++) CHECK(hex_mac_status_set_mode(h, mode) == 1);
     CHECK(hex_mac_status_set_visible(h, 0) == 0);
     CHECK(hex_mac_status_set_title(h, (const uint8_t *)" 01:23 ", 7) == 1);
-    CHECK(wcscmp(st->last_tip, L"Blood Hex - 01:23") == 0);
+    CHECK(wcscmp(st->last_tip, L"Orphic - 01:23") == 0);
     const char *menu = "H\tReady\nI\t1\t0\t1\t\t\tGo\n";
     CHECK(hex_mac_status_set_menu(h, (const uint8_t *)menu, strlen(menu)) == 1);
-    CHECK(wcscmp(st->last_tip, L"Blood Hex - 01:23\nReady") == 0);
+    CHECK(wcscmp(st->last_tip, L"Orphic - 01:23\nReady") == 0);
     CHECK(hex_mac_status_set_title(h, NULL, 0) == 1);
-    CHECK(wcscmp(st->last_tip, L"Blood Hex\nReady") == 0);
+    CHECK(wcscmp(st->last_tip, L"Orphic\nReady") == 0);
     const uint8_t bad_nul[4] = { 'S', 0, '\n', 0 };
     const uint8_t bad_utf8[3] = { 'H', '\t', 0xFF };
     CHECK(hex_mac_status_set_menu(h, bad_nul, 3) == 0);
@@ -432,7 +432,7 @@ static void test_lifecycle_ring_and_app_icon(void) {
 
     // Dynamic app icon on hidden Companion window (PNG fallback via WIC).
     register_fake_blood_ui_class();
-    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Blood Hex", WS_OVERLAPPEDWINDOW,
+    HWND comp = CreateWindowExW(0, HX_BLOOD_UI_CLASS, L"Orphic", WS_OVERLAPPEDWINDOW,
                                 0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
     CHECK(comp != NULL);
     CHECK(hex_mac_status_set_icon(h, (const uint8_t *)"../ruby", 7) == 0);

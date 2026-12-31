@@ -1,5 +1,5 @@
 // SHA-256 config-hash trust scanning and default-denied native I/O (execFile/exec/fetch)
-// for Blood Hex's JavaScriptCore scripting host. Mirrors Rust Hex's trust.rs.
+// for Orphic's JavaScriptCore scripting host. Mirrors Rust Hex's trust.rs.
 #ifndef HEX_JSC_TRUST_IO_H
 #define HEX_JSC_TRUST_IO_H
 

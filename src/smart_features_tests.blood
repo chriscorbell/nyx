@@ -68,7 +68,7 @@ test "sustained trailing speech extends ReleaseTail while single key-up clicks d
 }
 
 test "screen vocabulary extracts identifiers and snaps multi-word and 1-edit ASR misses" {
-    let ctx = "blood-hex — dot_scope.blood\nfn DotScope.motion_pose(sc: DotScope) -> HudMotionPose\nWarmModelManager hex_dsp Parakeet hex-v4"
+    let ctx = "orphic — dot_scope.blood\nfn DotScope.motion_pose(sc: DotScope) -> HudMotionPose\nWarmModelManager hex_dsp Parakeet hex-v4"
     let terms = extract_screen_terms(ctx)
     assert terms.len() >= 5
     let snapped = apply_screen_vocab(" check dot scope and warm model manager in hex dsp on parakit.", terms.view_of())
@@ -94,13 +94,13 @@ test "Bluetooth HFP guard skips AirPods default in favor of Studio or Built-in m
 
 test "correction watch detects clean 1-2 word user edits and ignores unrelated rewrites" {
     let existing: Vec<Replacement> = [Replacement { find: "known", replace: "Known", whole_word: true }]
-    // User edited "blood hacks" -> "Blood Hex" in place.
+    // User edited "blood hacks" -> "Orphic" in place.
     let hit = detect_single_correction(
         "I am testing blood hacks right now",
-        "Some earlier line. I am testing Blood Hex right now",
+        "Some earlier line. I am testing Orphic right now",
         existing.view_of(),
     )
-    assert hit is .Some(("blood hacks", "Blood Hex"))
+    assert hit is .Some(("blood hacks", "Orphic"))
     // Single-word edit: "dotscope" -> "DotScope".
     let hit2 = detect_single_correction(
         "open dotscope please",
@@ -219,11 +219,11 @@ test "Cmd+Shift smart click/drag cancel: drag & non-field same-app click cancel;
 }
 
 test "hex_import parses modern Hex vocabulary array and CamelCase spoken splits" {
-    let raw = "{\"vocabulary\": [\"OpenCode\", \"Dax\", {\"term\": \"BloodHex\", \"sounds_like\": [\"blood hacks\"]}]}"
+    let raw = "{\"vocabulary\": [\"OpenCode\", \"Dax\", {\"term\": \"Orphic\", \"sounds_like\": [\"blood hacks\"]}]}"
     let prev = parse_hex_settings_json(raw)
     assert prev.replacements.len() >= 5
     let out = process_transcript("tell dax about open code and blood hacks", prev.replacements.view_of(), ContinuationState.new(), 0, "")
-    assert out == "Tell Dax about OpenCode and BloodHex"
+    assert out == "Tell Dax about OpenCode and Orphic"
     let screen: Vec<str> = ["Dax", "DotScope"]
     let tsv = build_asr_vocab_tsv(prev.replacements.view_of(), screen.view_of())
     assert tsv.contains("OpenCode\t0\topen code")

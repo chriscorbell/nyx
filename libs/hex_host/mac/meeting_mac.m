@@ -1,4 +1,4 @@
-// Thin macOS host bridges for Blood Hex Meetings:
+// Thin macOS host bridges for Orphic Meetings:
 //   - Passive unmuted CoreAudio Process Tap (`CATapDescription`) -> lock-free SPSC mono f32 ring
 //   - System Audio TCC preflight query (never prompts automatically)
 //   - Active microphone process enumeration (`kAudioProcessPropertyIsRunningInput`)
@@ -166,7 +166,7 @@ uint64_t hex_mac_sys_audio_open(void) {
 
         CATapDescription *desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excluded];
         if (!desc) return 0;
-        desc.name = @"Blood Hex Meeting System Audio";
+        desc.name = @"Orphic Meeting System Audio";
         desc.privateTap = YES;
         desc.muteBehavior = CATapUnmuted;
 #if defined(__MAC_26_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_26_0
@@ -212,13 +212,13 @@ uint64_t hex_mac_sys_audio_open(void) {
             destroy_sys_tap(t);
             return 0;
         }
-        NSString *agg_uid = [NSString stringWithFormat:@"com.kitlangton.blood-hex.meeting-tap.%@", [[NSUUID UUID] UUIDString]];
+        NSString *agg_uid = [NSString stringWithFormat:@"com.chriscorbell.orphic.meeting-tap.%@", [[NSUUID UUID] UUIDString]];
         NSDictionary *sub_tap = @{
             @kAudioSubTapUIDKey: tap_uid,
             @kAudioSubTapDriftCompensationKey: @YES,
         };
         NSDictionary *agg_desc = @{
-            @kAudioAggregateDeviceNameKey: @"Blood Hex Meeting Audio",
+            @kAudioAggregateDeviceNameKey: @"Orphic Meeting Audio",
             @kAudioAggregateDeviceUIDKey: agg_uid,
             @kAudioAggregateDeviceIsPrivateKey: @YES,
             @kAudioAggregateDeviceTapAutoStartKey: @YES,
@@ -533,7 +533,7 @@ static dispatch_queue_t hex_bp_queue(void) {
     static dispatch_queue_t q = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        q = dispatch_queue_create("com.kitlangton.blood-hex.browser-probe", DISPATCH_QUEUE_SERIAL);
+        q = dispatch_queue_create("com.chriscorbell.orphic.browser-probe", DISPATCH_QUEUE_SERIAL);
     });
     return q;
 }

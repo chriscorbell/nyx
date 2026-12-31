@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Download, SHA-256-verify, and unpack the Blood Hex toolchain
+# Download, SHA-256-verify, and unpack the Orphic toolchain
 # (macOS arm64, Linux x86_64, Linux arm64, Windows x86_64):
 #   - pinned Blood 0.0.25 compiler + bundled std-store from public anomalyco/blood (v0.0.25)
 #   - pinned upstream pkg/{abi,objc,ui,bsqlite,verify,color,gpu,motion,image} from public anomalyco/blood
 #     (427981f4d5a53da52eaa1f70b75170bd23c2de46), verified against pinned SHA-256 tree digests
 #     (no GH_TOKEN required)
 #   - (on macOS arm64 and Windows x86_64) pinned transcribe.cpp sidecar static libs, downloaded
-#     and SHA-256-verified from BLOOD_HEX_TOOLCHAIN_URL or BLOOD_HEX_TOOLCHAIN_REPO
-#     (+ BLOOD_HEX_TOOLCHAIN_TAG, default blood-toolchain) when set; on Windows, falls back to
+#     and SHA-256-verified from ORPHIC_TOOLCHAIN_URL or ORPHIC_TOOLCHAIN_REPO
+#     (+ ORPHIC_TOOLCHAIN_TAG, default blood-toolchain) when set; on Windows, falls back to
 #     building from public anomalyco/transcribe.cpp via scripts/build-transcribe.sh when
-#     VULKAN_SDK and cmake are available (skip with BLOOD_HEX_SKIP_TRANSCRIBE=1)
+#     VULKAN_SDK and cmake are available (skip with ORPHIC_SKIP_TRANSCRIBE=1)
 #   - (on Linux) pinned wgpu-native v29.0.1.1 headers + lib from gfx-rs/wgpu-native (skip with
-#     BLOOD_HEX_SKIP_WGPU=1) into .toolchain/wgpu-native-v29.0.1.1/
+#     ORPHIC_SKIP_WGPU=1) into .toolchain/wgpu-native-v29.0.1.1/
 # into .toolchain/live-427981f4d/ and (on macOS arm64 and Windows x86_64) libs/hex_host/vendor/transcribe/.
 # The `release` auto-updater package is vendored directly in vendor/release/.
 #
@@ -32,10 +32,10 @@ PKG_TREE_SHA256="516c06b1cfc0a5f11f258635ce57ca7149e19fb54e765d656862b1b0674edd4
 IMAGE_TREE_SHA256="f5ef9da59a269d359372a3abb02f248a8407bb8b24c973d566622fd36af3b20d"
 
 # Prebuilt transcribe.cpp tarball source (defaults to the public anomalyco/transcribe.cpp release).
-# Override with BLOOD_HEX_TOOLCHAIN_URL (base URL) or BLOOD_HEX_TOOLCHAIN_REPO + BLOOD_HEX_TOOLCHAIN_TAG.
-TOOLCHAIN_URL="${BLOOD_HEX_TOOLCHAIN_URL:-https://github.com/anomalyco/transcribe.cpp/releases/download/hex-prebuilt-20261226}"
-TOOLCHAIN_REPO="${BLOOD_HEX_TOOLCHAIN_REPO:-}"
-TOOLCHAIN_TAG="${BLOOD_HEX_TOOLCHAIN_TAG:-blood-toolchain}"
+# Override with ORPHIC_TOOLCHAIN_URL (base URL) or ORPHIC_TOOLCHAIN_REPO + ORPHIC_TOOLCHAIN_TAG.
+TOOLCHAIN_URL="${ORPHIC_TOOLCHAIN_URL:-https://github.com/anomalyco/transcribe.cpp/releases/download/hex-prebuilt-20261226}"
+TOOLCHAIN_REPO="${ORPHIC_TOOLCHAIN_REPO:-}"
+TOOLCHAIN_TAG="${ORPHIC_TOOLCHAIN_TAG:-blood-toolchain}"
 
 TRANSCRIBE_REV="7547c1c"
 # Reachable public anomalyco/transcribe.cpp commit for Linux/Windows source builds.
@@ -208,7 +208,7 @@ download_toolchain_asset() {
   local out="$dest_dir/$asset"
   if [[ -n "$TOOLCHAIN_URL" ]]; then
     command -v curl >/dev/null 2>&1 || {
-      printf 'install-toolchain.sh: curl is required to fetch %s from BLOOD_HEX_TOOLCHAIN_URL.\n' "$asset" >&2
+      printf 'install-toolchain.sh: curl is required to fetch %s from ORPHIC_TOOLCHAIN_URL.\n' "$asset" >&2
       exit 1
     }
     local base="${TOOLCHAIN_URL%/}"
@@ -384,8 +384,8 @@ install_transcribe_pkg() {
       fi
     fi
   fi
-  if [[ "${BLOOD_HEX_SKIP_TRANSCRIBE:-0}" == "1" ]]; then
-    printf 'install-toolchain.sh: skipping transcribe.cpp install (BLOOD_HEX_SKIP_TRANSCRIBE=1).\n' >&2
+  if [[ "${ORPHIC_SKIP_TRANSCRIBE:-0}" == "1" ]]; then
+    printf 'install-toolchain.sh: skipping transcribe.cpp install (ORPHIC_SKIP_TRANSCRIBE=1).\n' >&2
     return 0
   fi
   if [[ -z "$TOOLCHAIN_URL" && -z "$TOOLCHAIN_REPO" ]]; then
@@ -398,16 +398,16 @@ install_transcribe_pkg() {
       printf 'install-toolchain.sh: no prebuilt transcribe.cpp source configured for windows-x86_64.\n' >&2
       printf '  Either install CMake + the Vulkan SDK (set VULKAN_SDK) and run:\n' >&2
       printf '    ./scripts/build-transcribe.sh windows-x86_64 --vulkan --install\n' >&2
-      printf '  or set BLOOD_HEX_TOOLCHAIN_URL (or BLOOD_HEX_TOOLCHAIN_REPO + BLOOD_HEX_TOOLCHAIN_TAG) for %s,\n' "$tc_tar" >&2
-      printf '  or pass BLOOD_HEX_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
+      printf '  or set ORPHIC_TOOLCHAIN_URL (or ORPHIC_TOOLCHAIN_REPO + ORPHIC_TOOLCHAIN_TAG) for %s,\n' "$tc_tar" >&2
+      printf '  or pass ORPHIC_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
       exit 1
     fi
     printf 'install-toolchain.sh: no prebuilt transcribe.cpp source configured for macos-arm64.\n' >&2
     printf '  The macOS build requires %s (Parakeet Mel/decoder hooks + pruned .metallibs, SHA-256 %s).\n' "$tc_tar" "$tc_sha" >&2
-    printf '  Set BLOOD_HEX_TOOLCHAIN_URL (or BLOOD_HEX_TOOLCHAIN_REPO + BLOOD_HEX_TOOLCHAIN_TAG),\n' >&2
+    printf '  Set ORPHIC_TOOLCHAIN_URL (or ORPHIC_TOOLCHAIN_REPO + ORPHIC_TOOLCHAIN_TAG),\n' >&2
     printf '  build from a transcribe.cpp checkout containing those hooks via:\n' >&2
     printf '    ./scripts/build-transcribe.sh macos-arm64 --src <dir> --install\n' >&2
-    printf '  or pass BLOOD_HEX_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
+    printf '  or pass ORPHIC_SKIP_TRANSCRIBE=1 to install only the Blood toolchain.\n' >&2
     exit 1
   fi
   # Unpack in a subshell with an EXIT trap (safe under bash 3.2 set -u) and never mutate $DEST,
@@ -441,7 +441,7 @@ install_wgpu_native() {
   if [[ "$HOST_OS" != "Linux" || -z "$WGPU_ZIP_NAME" ]]; then
     return 0
   fi
-  if [[ "${BLOOD_HEX_SKIP_WGPU:-0}" == "1" ]]; then
+  if [[ "${ORPHIC_SKIP_WGPU:-0}" == "1" ]]; then
     return 0
   fi
   local wgpu_dest="$ROOT/.toolchain/wgpu-native-${WGPU_VER}"
@@ -507,7 +507,7 @@ fi
 
 TMP_BASE="$(resolve_tmp_base)"
 mkdir -p "$TMP_BASE" "$DEST"
-TMP_DL="$(mktemp -d "$TMP_BASE/blood-hex-tc.XXXXXX")"
+TMP_DL="$(mktemp -d "$TMP_BASE/orphic-tc.XXXXXX")"
 trap 'rm_tree_writable "$TMP_DL"; rm_tree_writable "$COMPILER_DIR.new"' EXIT
 
 TAR_PATH="$TMP_DL/$TAR_NAME"
@@ -554,4 +554,4 @@ mv -f "$STAMP.tmp" "$STAMP"
 install_pkg_bundle
 install_transcribe_pkg
 install_wgpu_native
-printf 'Installed Blood Hex toolchain (Blood %s, pkg %s) into %s\n' "$BLOOD_VER" "$REV" "$DEST" >&2
+printf 'Installed Orphic toolchain (Blood %s, pkg %s) into %s\n' "$BLOOD_VER" "$REV" "$DEST" >&2

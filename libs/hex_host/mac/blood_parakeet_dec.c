@@ -503,13 +503,13 @@ static int blood_parakeet_decode_hook(
 }
 
 transcribe_parakeet_decode_hook_fn blood_decoder_configure(const char **name) {
-    const char *conf_env = getenv("BLOOD_HEX_CONFIDENCE");
+    const char *conf_env = getenv("ORPHIC_CONFIDENCE");
     g_blood_conf_enabled = (conf_env && strcmp(conf_env, "1") == 0);
-    const char *it_env = getenv("BLOOD_HEX_I8_THREADS");
+    const char *it_env = getenv("ORPHIC_I8_THREADS");
     if (it_env && it_env[0] != '\0') { int v = atoi(it_env); if (v >= 1 && v <= 8) g_blood_i8_threads = v; }
-    const char *prof_env = getenv("BLOOD_HEX_DEC_PROFILE");
+    const char *prof_env = getenv("ORPHIC_DEC_PROFILE");
     g_blood_dec_profile = (prof_env && strcmp(prof_env, "1") == 0);
-    const char *dec_env = getenv("BLOOD_HEX_DECODER");
+    const char *dec_env = getenv("ORPHIC_DECODER");
     if (dec_env && strcmp(dec_env, "cpp") == 0) g_blood_dec_mode = HEX_DEC_MODE_CPP;
     else if (dec_env && strcmp(dec_env, "blood-simd") == 0) g_blood_dec_mode = HEX_DEC_MODE_BLOOD_SIMD;
     else if (dec_env && strcmp(dec_env, "blood-amx") == 0) g_blood_dec_mode = HEX_DEC_MODE_BLOOD_AMX;

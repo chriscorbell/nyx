@@ -617,7 +617,7 @@ static void run_evdev_loop(HexHotkey *h) {
         if (hx_evdev_should_warn_perm(n, scan.seen, scan.perm_denied) &&
             !atomic_exchange_explicit(&g_evdev_perm_warned, true, memory_order_acq_rel)) {
             fprintf(stderr,
-                    "blood-hex: warning: cannot open /dev/input/event* (permission denied); "
+                    "orphic: warning: cannot open /dev/input/event* (permission denied); "
                     "global hotkeys are disabled on Wayland unless your user is in the 'input' group\n");
         }
         return;

@@ -290,8 +290,8 @@ test "meetings: streaming WAV reader matches wav_parse and feeds transcribe_meet
 }
 
 test "meetings: canonicalize_call_provider maps Linux pactl binaries and excludes self" {
-    assert canonicalize_call_provider("blood-hex", "Blood Hex") is .None
-    assert canonicalize_call_provider("blood-hex-dev", "Blood Hex Dev") is .None
+    assert canonicalize_call_provider("orphic", "Orphic") is .None
+    assert canonicalize_call_provider("orphic-dev", "Orphic Dev") is .None
     assert canonicalize_call_provider("hex", "Hex") is .None
     assert canonicalize_linux_bin_provider("brave") == .Some(("com.brave.Browser", "Brave", true))
     assert canonicalize_linux_bin_provider("google-chrome") == .Some(("com.google.Chrome", "Chrome", true))
@@ -300,7 +300,7 @@ test "meetings: canonicalize_call_provider maps Linux pactl binaries and exclude
     assert canonicalize_linux_bin_provider("zen") == .Some(("app.zen-browser.zen", "Zen", true))
     assert canonicalize_linux_bin_provider("teams-for-linux") == .Some(("com.microsoft.teams2", "Microsoft Teams", false))
     assert canonicalize_linux_bin_provider("discord") == .Some(("com.hnc.Discord", "Discord", false))
-    let tsv = "11\tbrave\tBrave input\n12\tdiscord\tWEBRTC VoiceEngine\n13\tblood-hex\tBlood Hex\n14\tteams-for-linux\tTeams\n"
+    let tsv = "11\tbrave\tBrave input\n12\tdiscord\tWEBRTC VoiceEngine\n13\torphic\tOrphic\n14\tteams-for-linux\tTeams\n"
     let apps = parse_active_mic_apps_tsv(tsv)
     if std.os.linux() {
         assert canonicalize_call_provider("brave", "Brave input") == .Some(("com.brave.Browser", "Brave", true))

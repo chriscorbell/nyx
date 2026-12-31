@@ -9,7 +9,7 @@
 #include <limits.h>
 #include <stdio.h>
 
-#define TS_CLASS L"BloodHexThumbCardWnd"
+#define TS_CLASS L"OrphicThumbCardWnd"
 enum {
     TS_MAX_CARDS = 6, TS_RING_N = 32, TS_PATH_CAP = 4096u,
     TS_MAX_BYTES = 256u * 1024u * 1024u, TS_MAX_DIM = 16384u, TS_THUMB_MAX = 480u,
@@ -602,7 +602,7 @@ static void ts_push_ui(TsPushMsg *m) {
     g_ts_corner = m->corner & 3u;
 
     HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                             TS_CLASS, L"Blood Hex Capture Preview", WS_POPUP,
+                             TS_CLASS, L"Orphic Capture Preview", WS_POPUP,
                              g_ts_wa.left, g_ts_wa.top, 240, 180, NULL, NULL, GetModuleHandleW(NULL), NULL);
     TsCard *c = h ? (TsCard *)calloc(1, sizeof(*c)) : NULL;
     if (!h || !c) { if (h) DestroyWindow(h); free(c); free(m->u8); free(m->w); free(m); return; }

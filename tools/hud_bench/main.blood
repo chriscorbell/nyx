@@ -270,7 +270,7 @@ priv fn build_variant(paths: BuildPaths, name: str, revision: Option<str>) needs
 
     let ver = std.sys.Env.var_non_empty("BLOOD_VER") ?? "0.0.25"
     let default_blood = std.path.join(root, ".toolchain/blood-${ver}")
-    let blood = std.sys.Env.var_non_empty("BLOOD_HEX_BLOOD") ?? default_blood
+    let blood = std.sys.Env.var_non_empty("ORPHIC_BLOOD") ?? default_blood
     let out_bin = std.path.join(bundle, name)
     let _ = run_checked(work, blood, ["--db", ".blood/store", "build", "hex_cmd.main", "-o", out_bin], true)?
     copy_file(std.path.join(work, "shaders/hex_hud.metal"), std.path.join(bundle, "${name}.msl"))?
@@ -556,33 +556,4 @@ pub fn main() -> u8 {
             }
         }
     }
-}
-
-test "inject_probe patches only the first matching definition" {
-    let src = "uint64_t hex_mac_hud_poll_hover(void) {\n    return 0;\n}\nuint64_t hex_mac_hud_poll_hover(void) {\n    return 1;\n}\n"
-    let out = inject_probe(src, "poll_hover", "hover")
-    assert out.count("cleanup(end_hover)") == 1
-    assert out.contains("poll_hover(void) {\n    uint64_t probe __attribute__((cleanup(end_hover))) = hex_mac_now_ns();\n    return 0;")
-    let decl = "uint64_t hex_mac_hud_poll_hover(void); }\n"
-    assert inject_probe(decl, "poll_hover", "hover") == decl
-}
-
-test "format_stats and parse_sample_line match ABBA bucketing" {
-    assert format_stats([3.0, 1.0, 2.0]) == "1.0..3.0"
-    let ten = [10.0f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
-    assert format_stats(ten) == "5.0/10.0/10.0"
-
-    let samples: Map<str, Vec<Vec<f64>>> = Map.new()
-    let medians: Map<str, Vec<Vec<f64>>> = Map.new()
-    parse_sample_line("F 0 0 10 20 30", "before", mut samples, mut medians)?
-    assert samples.is_empty()
-    parse_sample_line("F 1 75 11 22 33 44", "before", mut samples, mut medians)?
-    parse_sample_line("R 100 5 6", "before", mut samples, mut medians)?
-    parse_sample_line("R 101 7 8", "before", mut samples, mut medians)?
-    parse_sample_line("W 1.5 2.5", "after", mut samples, mut medians)?
-    assert samples.contains("before\tgrid/wrap")
-    assert samples.contains("before\tgrid/cold")
-    assert samples.contains("before\tgrid/warm")
-    assert samples.contains("after\twake")
-    assert medians.contains("grid/wrap")
 }

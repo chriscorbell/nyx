@@ -22,7 +22,7 @@ HexBloodDecScratch *scratch_for(const float *embed) {
 HexBloodDecMode g_blood_dec_mode = HEX_DEC_MODE_BLOOD_I8; // Matches blood_decoder_configure's default.
 bool g_blood_conf_enabled = false;
 bool g_blood_dec_profile = false;
-int g_blood_i8_threads = 0; // 0: automatic, overridden by BLOOD_HEX_I8_THREADS
+int g_blood_i8_threads = 0; // 0: automatic, overridden by ORPHIC_I8_THREADS
 
 static void reset_wx0_cache(HexBloodDecScratch *sc) {
     for (int i = 0; i < WX0_CACHE_SLOTS; ++i) sc->wx0_cache_tag[i] = -1;

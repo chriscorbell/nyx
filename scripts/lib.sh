@@ -1,4 +1,4 @@
-# Shared shell helpers for Blood Hex scripts (sourced; expects ROOT to be set).
+# Shared shell helpers for Orphic scripts (sourced; expects ROOT to be set).
 hex_is_windows() {
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) return 0 ;;
@@ -7,8 +7,8 @@ hex_is_windows() {
 }
 
 BLOOD_VER="${BLOOD_VER:-0.0.25}"
-if [ -n "${BLOOD_HEX_BLOOD:-}" ]; then
-  BLOOD="$BLOOD_HEX_BLOOD"
+if [ -n "${ORPHIC_BLOOD:-}" ]; then
+  BLOOD="$ORPHIC_BLOOD"
 elif [ -s "$ROOT/.toolchain/blood-$BLOOD_VER.path" ]; then
   # Pointer file keeps blood.exe beside ../share/blood/std-store on Windows (no ln -sfn copy).
   BLOOD="$(head -n 1 "$ROOT/.toolchain/blood-$BLOOD_VER.path" | tr -d '\r')"
@@ -57,7 +57,7 @@ verify_entitlements() {
     fi
   done
   if printf '%s' "$sealed" | plutil -extract 'com\.apple\.security\.app-sandbox' raw -o - - >/dev/null 2>&1; then
-    echo "$caller: $app is sandboxed; Blood Hex captures audio and pastes, so it must not be" >&2
+    echo "$caller: $app is sandboxed; Orphic captures audio and pastes, so it must not be" >&2
     return 1
   fi
 }
@@ -156,13 +156,13 @@ hex_reload_shader_and_wait() {
   local timeout_ms deadline_ms rem_ms rem_s last="" err_file raw err
   timeout_ms="$(awk -v t="$timeout_s" 'BEGIN { printf "%d", t * 1000 }')"
   deadline_ms=$(( $(hex_now_ms) + timeout_ms ))
-  err_file="$(mktemp "${TMPDIR:-/tmp}/blood-hex-shader.XXXXXX")"
+  err_file="$(mktemp "${TMPDIR:-/tmp}/orphic-shader.XXXXXX")"
 
   while true; do
     rem_ms=$(( deadline_ms - $(hex_now_ms) ))
     [ "$rem_ms" -gt 0 ] || break
     rem_s=$(( (rem_ms + 999) / 1000 ))
-    raw="$(BLOOD_HEX_CTL_TIMEOUT="$rem_s" "$ROOT/scripts/ctl.sh" --socket "$sock" shader-status 2>"$err_file" || true)"
+    raw="$(ORPHIC_CTL_TIMEOUT="$rem_s" "$ROOT/scripts/ctl.sh" --socket "$sock" shader-status 2>"$err_file" || true)"
     err="$(cat "$err_file")"
     raw="${raw#"${raw%%[![:space:]]*}"}"
     raw="${raw%"${raw##*[![:space:]]}"}"
@@ -265,7 +265,7 @@ pick_linux_clang() {
     fi
   done
   if command -v clang >/dev/null 2>&1; then
-    echo "${0##*/}: warning — clang $(clang -dumpversion 2>/dev/null || echo unknown) is older than 19; pkg/ui/linux wgpu shaders require Clang 19+ for C23 #embed (set BLOOD_HEX_NO_WGPU=1 for a headless-test-only build)." >&2
+    echo "${0##*/}: warning — clang $(clang -dumpversion 2>/dev/null || echo unknown) is older than 19; pkg/ui/linux wgpu shaders require Clang 19+ for C23 #embed (set ORPHIC_NO_WGPU=1 for a headless-test-only build)." >&2
     command -v clang
     return 0
   fi
@@ -318,7 +318,7 @@ setup_linux_wgpu_cc() {
   local caller="${0##*/}"
   local wgpu_ver="" wgpu_prefix="" use_wgpu=0 has_ggml_vulkan=0
   local real_cc wrapper tmp_wrapper q_cc q_prefix
-  if [ "${BLOOD_HEX_NO_WGPU:-0}" != "1" ]; then
+  if [ "${ORPHIC_NO_WGPU:-0}" != "1" ]; then
     wgpu_ver="$(bash "$ROOT/scripts/install-toolchain.sh" --print-wgpu-version)"
     wgpu_prefix="$ROOT/.toolchain/wgpu-native-${wgpu_ver}"
     if [ -d "$wgpu_prefix/include/webgpu" ]; then

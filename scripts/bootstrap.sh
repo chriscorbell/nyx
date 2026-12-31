@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap Blood Hex (Blood 0.0.25; macOS, Linux, Windows Git Bash):
+# Bootstrap Orphic (Blood 0.0.25; macOS, Linux, Windows Git Bash):
 #   1. Links pinned Blood 0.0.25 compiler into .toolchain/blood-0.0.25 (or writes .path on Windows
 #      so blood.exe stays beside its bundled ../share/blood/std-store/sysroot.k2)
 #   2. Removes any legacy ./std directory (0.0.25 ships bundled std-store beside the compiler binary)
@@ -42,8 +42,8 @@ if hex_is_windows; then
   fi
   if [ -z "$RESOLVED_BLOOD" ]; then
     CAND_COMPILER=""
-    if [ -n "${BLOOD_HEX_COMPILER:-}" ]; then
-      CAND_COMPILER="$(cygpath -u "$BLOOD_HEX_COMPILER")"
+    if [ -n "${ORPHIC_COMPILER:-}" ]; then
+      CAND_COMPILER="$(cygpath -u "$ORPHIC_COMPILER")"
     fi
     LOCAL_APP_BLOOD=""
     if [ -n "${LOCALAPPDATA:-}" ]; then
@@ -60,7 +60,7 @@ if hex_is_windows; then
     elif [ -x "$HOME/.local/opt/blood-${BLOOD_VER}/bin/blood.exe" ]; then
       RESOLVED_BLOOD="$HOME/.local/opt/blood-${BLOOD_VER}/bin/blood.exe"
     else
-      echo "bootstrap.sh: missing Blood ${BLOOD_VER} (run bash scripts/install-toolchain.sh, install into %LOCALAPPDATA%\\Programs\\Blood\\bin\\blood.exe or .toolchain/live-${BLOOD_PKG_REF:0:9}/blood/bin/blood.exe, or set BLOOD_HEX_COMPILER)." >&2
+      echo "bootstrap.sh: missing Blood ${BLOOD_VER} (run bash scripts/install-toolchain.sh, install into %LOCALAPPDATA%\\Programs\\Blood\\bin\\blood.exe or .toolchain/live-${BLOOD_PKG_REF:0:9}/blood/bin/blood.exe, or set ORPHIC_COMPILER)." >&2
       exit 1
     fi
     BLOOD_DIR="$(cd "$(dirname "$RESOLVED_BLOOD")" && pwd)"
@@ -75,8 +75,8 @@ if hex_is_windows; then
   BLOOD="$RESOLVED_BLOOD"
 else
   if [ ! -x "$BLOOD_LINK" ]; then
-    if [ -n "${BLOOD_HEX_COMPILER:-}" ] && [ -x "$BLOOD_HEX_COMPILER" ]; then
-      ln -sfn "$BLOOD_HEX_COMPILER" "$BLOOD_LINK"
+    if [ -n "${ORPHIC_COMPILER:-}" ] && [ -x "$ORPHIC_COMPILER" ]; then
+      ln -sfn "$ORPHIC_COMPILER" "$BLOOD_LINK"
     elif [ -x "$LIVE_TC_DIR/bin/blood" ]; then
       ln -sfn "$LIVE_TC_DIR/bin/blood" "$BLOOD_LINK"
     elif [ -x "$HOME/.local/opt/blood-${BLOOD_VER}/blood" ]; then
@@ -86,7 +86,7 @@ else
     elif [ -x "$HOME/.local/bin/blood-${BLOOD_VER}" ]; then
       ln -sfn "$HOME/.local/bin/blood-${BLOOD_VER}" "$BLOOD_LINK"
     else
-      echo "bootstrap.sh: missing Blood ${BLOOD_VER} (run bash scripts/install-toolchain.sh, or install into ~/.local/opt/blood-${BLOOD_VER}/blood, ~/.local/share/blood/${BLOOD_VER}/blood, .toolchain/live-${BLOOD_PKG_REF:0:9}/bin/blood, or set BLOOD_HEX_COMPILER)." >&2
+      echo "bootstrap.sh: missing Blood ${BLOOD_VER} (run bash scripts/install-toolchain.sh, or install into ~/.local/opt/blood-${BLOOD_VER}/blood, ~/.local/share/blood/${BLOOD_VER}/blood, .toolchain/live-${BLOOD_PKG_REF:0:9}/bin/blood, or set ORPHIC_COMPILER)." >&2
       exit 1
     fi
   fi
@@ -248,14 +248,14 @@ fi
 
 # 5. Check persistent codesign identity (TCC grants must survive rebuilds)
 if [ "$(uname -s)" = "Darwin" ]; then
-  SIGN_ID="${BLOOD_HEX_CODESIGN_ID:-${BLOOD_HEX_SIGN_IDENTITY:-${CODESIGN_IDENTITY:-}}}"
+  SIGN_ID="${ORPHIC_CODESIGN_ID:-${ORPHIC_SIGN_IDENTITY:-${CODESIGN_IDENTITY:-}}}"
   IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
   if [ -n "$SIGN_ID" ] && grep -Fq "$SIGN_ID" <<< "$IDENTITIES"; then
     echo "bootstrap.sh: persistent codesign identity present ($SIGN_ID)."
-  elif [ -z "$SIGN_ID" ] && grep -Eq '("Blood Hex Local Dev"|"Developer ID Application:)' <<< "$IDENTITIES"; then
+  elif [ -z "$SIGN_ID" ] && grep -Eq '("Orphic Local Dev"|"Developer ID Application:)' <<< "$IDENTITIES"; then
     echo "bootstrap.sh: persistent codesign identity present."
   else
-    echo "bootstrap.sh: warning — no persistent codesign identity found (set BLOOD_HEX_CODESIGN_ID or create a \"Blood Hex Local Dev\" certificate before launching .app locally)." >&2
+    echo "bootstrap.sh: warning — no persistent codesign identity found (set ORPHIC_CODESIGN_ID or create a \"Orphic Local Dev\" certificate before launching .app locally)." >&2
   fi
 fi
 

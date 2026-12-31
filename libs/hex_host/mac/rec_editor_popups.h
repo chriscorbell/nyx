@@ -357,7 +357,7 @@ static inline void re_draw_export_sheet(CGContextRef ctx, const RePal *p, const 
     NSString *det = [NSString stringWithFormat:@"MP4 · %.2fs · %.0f fps · %@", kept, st->fps > 0 ? st->fps : 60.0, aud];
     re_text(ctx, det, CGRectMake(sx, y, sw2, 21.0), re_font(12.0, NSFontWeightRegular, NO), p->textMuted, NSTextAlignmentLeft, YES);
     y += 23.0;
-    NSString *fn = [NSString stringWithFormat:@"%@.mp4", stem.length ? stem : @"Hex Recording"];
+    NSString *fn = [NSString stringWithFormat:@"%@.mp4", stem.length ? stem : @"Orphic Recording"];
     re_text(ctx, fn, CGRectMake(sx, y, sw2, 21.0), sf, p->textBase, NSTextAlignmentLeft, YES);
     y += 21.0;
     if (st->exporting) {

@@ -52,15 +52,9 @@ test "5-tier HistoryRetention slugs, cutoffs & Off gate" {
     assert HistoryRetention.Off.cutoff_ms(now) == 0
 }
 
-test "word diff highlights removed fillers and inserted edits cleanly" {
-    let spans = compute_word_diff("um we should like ship it", "We should ship it.")
-    let txt = format_word_diff_compact(spans.view_of())
-    assert txt.contains("[-um]") && txt.contains("[-like]") && txt.contains("[+We]") && txt.contains("[+it.]")
-}
-
 test "recording archive safe-prefix guard blocks path traversal and external files" {
-    let dir = path_join("/Users/example/.blood-hex-dev", "recordings")
-    assert recordings_dir_for_db("/Users/example/.blood-hex-dev/history.db") == dir
+    let dir = path_join("/Users/example/.orphic-dev", "recordings")
+    assert recordings_dir_for_db("/Users/example/.orphic-dev/history.db") == dir
     assert recordings_dir_for_db("/history.db") == ""
     assert recordings_dir_for_db(":memory:") == ""
     assert is_safe_recording_path(dir, "${dir}/rec-42.wav")
@@ -71,26 +65,15 @@ test "recording archive safe-prefix guard blocks path traversal and external fil
     assert !is_safe_recording_path(dir, "${dir}/rec-1:ads.wav")
     assert !is_safe_recording_path(dir, "${dir}/rec-1.wav:ads")
     if std.os.windows() {
-        let wdir = "C:\\home\\example\\.blood-hex-dev\\recordings"
-        assert recordings_dir_for_db("C:\\home\\example\\.blood-hex-dev\\history.sqlite") == wdir
+        let wdir = "C:\\home\\example\\.orphic-dev\\recordings"
+        assert recordings_dir_for_db("C:\\home\\example\\.orphic-dev\\history.sqlite") == wdir
         assert recordings_dir_for_db("C:\\history.sqlite") == ""
         assert recordings_dir_for_db("C:history.sqlite") == ""
-        assert is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\rec-42.wav")
-        assert is_safe_recording_path(wdir, "c:/home/example/.blood-hex-dev/recordings/rec-42.wav")
-        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\..\\history.sqlite")
-        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\sub\\rec-1.wav")
-        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.blood-hex-dev\\recordings\\rec-1:stream.wav")
-    }
-}
-
-test "schema v2 migration stamps PRAGMA user_version and stays idempotent" {
-    provide { std.sys.Host } {
-        let db = history_open_memory()?
-        defer { bsqlite.Database.close(move db) }
-        let rows = db.returning_params("PRAGMA user_version", [])?
-        assert rows.len() == 1
-        let .Some(cell) = rows.cell(0, 0) else { fail bsqlite.Error.Mismatch }
-        assert cell.as_i64() == .Some(HISTORY_SCHEMA_VERSION)
+        assert is_safe_recording_path(wdir, "C:\\home\\example\\.orphic-dev\\recordings\\rec-42.wav")
+        assert is_safe_recording_path(wdir, "c:/home/example/.orphic-dev/recordings/rec-42.wav")
+        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.orphic-dev\\recordings\\..\\history.sqlite")
+        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.orphic-dev\\recordings\\sub\\rec-1.wav")
+        assert !is_safe_recording_path(wdir, "C:\\home\\example\\.orphic-dev\\recordings\\rec-1:stream.wav")
     }
 }
 

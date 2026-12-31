@@ -1,5 +1,5 @@
 /*
- * hex_dsp.h — Standalone pure-Blood C11 ABI for Blood Hex speech/audio core (`caps: []`, 0 unsafe).
+ * hex_dsp.h — Standalone pure-Blood C11 ABI for Orphic speech/audio core (`caps: []`, 0 unsafe).
  *
  * Compiler-proved zero filesystem, network, env, or process access. Drop-in usable from Rust Hex,
  * C/C++, Swift, or Bun FFI with no Blood toolchain or runtime required on the user's machine.

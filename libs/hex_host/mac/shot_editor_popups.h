@@ -368,7 +368,7 @@ static inline void se_snap_populate(NSString *sc, SeState *st, NSMutableArray<Se
         ]];
         st->hasCrop = YES; st->crop = CGRectMake(160, 120, 1180, 720); st->tool = SE_TOOL_ARROW; st->canUndo = YES;
         st->popup = SE_POPUP_SEND; st->sendSelected = 0; *outQuery = @"hex";
-        *outRows = @[ [SeSendRow row:@"Hex editor" folder:@"hex" action:SE_SEND_ACT_SESSION], [SeSendRow row:@"Fix the picker crosshair" folder:@"hex" action:SE_SEND_ACT_SESSION] ];
+        *outRows = @[ [SeSendRow row:@"Orphic editor" folder:@"hex" action:SE_SEND_ACT_SESSION], [SeSendRow row:@"Fix the picker crosshair" folder:@"hex" action:SE_SEND_ACT_SESSION] ];
     }
 }
 #endif

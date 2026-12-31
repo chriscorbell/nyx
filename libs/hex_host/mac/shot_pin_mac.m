@@ -32,7 +32,7 @@ static dispatch_queue_t pinDecodeQueue(void) {
     static dispatch_queue_t q; static dispatch_once_t o;
     dispatch_once(&o, ^{
         dispatch_queue_attr_t a = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INITIATED, 0);
-        q = dispatch_queue_create("com.bloodhex.pin.decode", a);
+        q = dispatch_queue_create("com.orphic.pin.decode", a);
     });
     return q;
 }

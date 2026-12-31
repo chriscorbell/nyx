@@ -616,7 +616,7 @@ priv fn init_live_scripting(home_dir: str, db_path: str, override_dir: str) -> S
     if rt.last_fp != 0 {
         let ok = scripting_reload(mut rt)
         if !ok && rt.status.last_error.len() > 0 {
-            std.sys.Stdio.eprintln("[blood-hex:script] ${rt.status.last_error}")
+            std.sys.Stdio.eprintln("[orphic:script] ${rt.status.last_error}")
         }
     }
     rt
@@ -641,9 +641,9 @@ priv fn scripting_poll_tick(mut rt: ScriptingRuntime, now_ns: u64)
             rt.last_fp = fp
             let ok = scripting_reload(mut rt)
             if ok {
-                std.sys.Stdio.eprintln("[blood-hex:script] reloaded (gen ${rt.status.generation})")
+                std.sys.Stdio.eprintln("[orphic:script] reloaded (gen ${rt.status.generation})")
             } else if rt.status.last_error.len() > 0 {
-                std.sys.Stdio.eprintln("[blood-hex:script] reload failed (kept last good): ${rt.status.last_error}")
+                std.sys.Stdio.eprintln("[orphic:script] reload failed (kept last good): ${rt.status.last_error}")
             }
         }
     } else {
@@ -676,7 +676,7 @@ priv fn scripting_apply_transform(rt: ScriptingRuntime, transform_spec: str, tex
         match host_jsc_transform(id, cur, ctx_json, tmo) {
             .Ok(next) => { cur = next }
             .Err(err) => {
-                std.sys.Stdio.eprintln("[blood-hex:script] transform '${id}' failed: ${err}")
+                std.sys.Stdio.eprintln("[orphic:script] transform '${id}' failed: ${err}")
             }
         }
     }

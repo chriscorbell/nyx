@@ -175,7 +175,7 @@ static void jsc_install_console(JSContext *ctx) {
         for (JSValue *v in [JSContext currentArguments]) [parts addObject:[v toString] ?: @""];
         NSString *msg = [prefix stringByAppendingString:[parts componentsJoinedByString:@" "]];
         if (msg.length > 512) msg = [msg substringToIndex:512];
-        fprintf(stderr, "[blood-hex:script] %s\n", msg.UTF8String ?: "");
+        fprintf(stderr, "[orphic:script] %s\n", msg.UTF8String ?: "");
     };
     ctx[@"console"] = @{
         @"log": ^{ emit(@""); }, @"info": ^{ emit(@""); }, @"debug": ^{ emit(@""); },
@@ -225,7 +225,7 @@ uint64_t hex_mac_jsc_load_bundle(const uint8_t *bundle_json, uint64_t bundle_len
 
         HexJscWorker *cand = [[HexJscWorker alloc] init];
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
-        cand.queue = dispatch_queue_create("com.kitlangton.blood-hex.jsc", attr);
+        cand.queue = dispatch_queue_create("com.chriscorbell.orphic.jsc", attr);
         cand.entryName = entryStr;
         cand.permissions = perms;
 

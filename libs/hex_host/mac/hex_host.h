@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-// Magic kCGEventSourceUserData marker stamped on every synthetic event posted by Blood Hex
+// Magic kCGEventSourceUserData marker stamped on every synthetic event posted by Orphic
 // (Cmd+V paste, Return, Cmd+Z undo, paced typing, and 0x44 chord-breaker) so the CGEventTap
 // ignores our own synthetic input. Posted at kCGHIDEventTap (not kCGAnnotatedSessionEventTap)
 // so keystrokes reach keyboard-focused nonactivating NSPanels such as launcher windows.
@@ -287,7 +287,7 @@ uint64_t hex_mac_rec_hud_get_rect(double *out_xywh, uint64_t cap);
 uint64_t hex_mac_rec_hud_set_display(uint64_t did);
 uint64_t hex_mac_rec_hud_close(void);
 
-// ---- Hex Annotation overlay & CoreGraphics/AVFoundation media renderer ----
+// ---- Orphic Annotation overlay & CoreGraphics/AVFoundation media renderer ----
 uint64_t hex_mac_annot_overlay_open(double x, double y, double w, double h, uint64_t start_passthrough);
 uint64_t hex_mac_annot_overlay_update(uint64_t elapsed_ms, float mic_level);
 uint64_t hex_mac_annot_overlay_poll_action(void);

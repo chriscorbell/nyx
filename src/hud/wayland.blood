@@ -121,7 +121,7 @@ priv fn open_hud_surface(w: u32, h: u32, anchor_pref: Option<HudAnchor>, output:
         let w0 = ui.Window.open_layer(
             w.to_f32(),
             h.to_f32(),
-            "Blood Hex HUD",
+            "Orphic HUD",
             ui.tokens.Theme.Dark,
             mode,
             hud_wayland_options(anchor_pref, output),
@@ -129,7 +129,7 @@ priv fn open_hud_surface(w: u32, h: u32, anchor_pref: Option<HudAnchor>, output:
         let is_layer = w0.is_open() && w0.uses_layer_shell()
         return (move w0, is_layer)
     }
-    (ui.Window.open(w.to_f32(), h.to_f32(), "Blood Hex HUD", ui.tokens.Theme.Dark, mode), false)
+    (ui.Window.open(w.to_f32(), h.to_f32(), "Orphic HUD", ui.tokens.Theme.Dark, mode), false)
 }
 
 /// Recreates the HUD's Wayland layer surface when its vertical anchor or focused output changed,
@@ -171,7 +171,7 @@ priv fn sync_hud_wayland_layer(mut app: LiveRuntime, mut st: LiveLoopState, reso
         let (new_hud, is_layer) = open_hud_surface(app.hud.w, app.hud.h, app.hud.anchor_pref, want_output)
         if !new_hud.is_open() {
             app.hud.layer_retry_after_ns = hud_wayland_next_retry_ns(now_ns)
-            std.sys.Stdio.eprintln("[blood-hex] warning: failed to reopen Wayland HUD layer surface")
+            std.sys.Stdio.eprintln("[orphic] warning: failed to reopen Wayland HUD layer surface")
             return
         }
         app.hud.layer_retry_after_ns = 0
@@ -201,7 +201,7 @@ priv fn sync_hud_wayland_layer(mut app: LiveRuntime, mut st: LiveLoopState, reso
             app.hud.layer_retry_after_ns = 0
         } else {
             app.hud.layer_retry_after_ns = hud_wayland_next_retry_ns(now_ns)
-            std.sys.Stdio.eprintln("[blood-hex] warning: failed to show Wayland HUD layer surface")
+            std.sys.Stdio.eprintln("[orphic] warning: failed to show Wayland HUD layer surface")
         }
     }
 }

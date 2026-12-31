@@ -1,4 +1,4 @@
-// Blood Hex custom WGSL optics (wgpu-native v29 port of shaders/hex_hud.metal / hex_hud.hlsl):
+// Orphic custom WGSL optics (wgpu-native v29 port of shaders/hex_hud.metal / hex_hud.hlsl):
 //   - QUAD_SIRI_CAUSTIC (6): unused legacy lab kind; discarded so it never falls through to a rect.
 //   - QUAD_INSET_GLASS  (7): Liquid Glass rim and orb optics.
 //       shadow = (alpha, strength, material, voice)

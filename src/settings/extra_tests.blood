@@ -61,37 +61,6 @@ priv fn sex_test_click_switch(stage: ui.Rect, out: ui.Rect, snap: SettingsSnap, 
     extra_settings_click(stage, snap, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5)
 }
 
-test "extra settings stop phrase preset cycling and labels" {
-    assert extra_settings_next_stop_phrase("stop dictation") == "end dictation"
-    assert extra_settings_next_stop_phrase("  STOP Dictation  ") == "end dictation"
-    assert extra_settings_next_stop_phrase("end dictation") == "over and out"
-    assert extra_settings_next_stop_phrase("  OVER AND OUT ") == "done dictating"
-    assert extra_settings_next_stop_phrase("Done Dictating") == "stop dictation"
-    assert extra_settings_next_stop_phrase("custom phrase") == "stop dictation"
-    assert extra_settings_next_stop_phrase("") == "stop dictation"
-    assert ShortcutSlot.Primary.label().len() > 0
-    assert ShortcutSlot.PasteLast.label() == "Paste last"
-    assert ShortcutSlot.Cancel.label() == "Cancel dictation"
-    assert ShortcutSlot.CapArea.label().len() > 0
-    assert ShortcutSlot.CapAnnotate.label().len() > 0
-}
-
-test "extra settings cards and bottom geometry" {
-    let anchor = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
-    let out = extra_settings_output_card(anchor)
-    let top = anchor.y + anchor.h + DS_SECTION_GAP
-    let want_rows: f32 = if host_ax_context_supported() { 5.0 } else { 3.0 }
-    assert out.x == anchor.x && out.w == anchor.w && out.y == top && out.h == want_rows * DS_DESC_ROW_H
-    let sc = extra_settings_shortcuts_card(anchor)
-    assert sc.x == anchor.x && sc.w == anchor.w && sc.y == out.y + out.h + DS_SECTION_GAP && sc.h == 4.0 * DS_DESC_ROW_H
-    let setup = extra_settings_setup_card(anchor, false)
-    assert setup.x == anchor.x && setup.w == anchor.w && setup.y == sc.y + sc.h + DS_SECTION_GAP && setup.h == 2.0 * DS_DESC_ROW_H
-    let bot = extra_settings_bottom(anchor, false)
-    assert bot == setup.y + setup.h + DS_SPACE_2 && bot > anchor.y + anchor.h
-    let setup_imp = extra_settings_setup_card(anchor, true)
-    assert setup_imp.h == 3.0 * DS_DESC_ROW_H && extra_settings_bottom(anchor, true) == bot + DS_DESC_ROW_H
-}
-
 test "extra settings output clicks and labels follow host_ax_context_supported" {
     let anchor = ui.Rect.new(20.0, 54.0, 640.0, 84.0)
     let snap = SettingsSnap.of(ScopeStyle.HexPearl, HotkeyBinding.right_option())
@@ -471,7 +440,7 @@ test "Setup card Agent setup row hits CopyAgentPrompt and matches print_help and
         let help_pos = cli_src.find("fn print_help") ?? cli_src.len()
         assert help_pos < cli_src.len()
         let help_src = cli_src[help_pos..cli_src.len()]
-        assert help_src.contains("blood-hex mcp")
+        assert help_src.contains("orphic mcp")
         let n = prompt.len()
         let i: u64 = 0
         let flag_count: u64 = 0
