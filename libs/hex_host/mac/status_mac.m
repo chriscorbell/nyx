@@ -172,7 +172,7 @@ uint64_t hex_mac_status_set_icon(uint64_t handle, const uint8_t *name, uint64_t 
         if (!image.isValid) return 0;
         NSBundle *b = [NSBundle mainBundle];
         BOOL isDefaultRuby = (len == 4 && memcmp(name, "ruby", 4) == 0);
-        // The default icon is the bundle's own, which has the dark face a Mac icon needs. ruby.png is the bare ball.
+        // The default icon is the bundle's own, which has the margin and shape a Mac icon needs. ruby.png fills its image.
         // The idle menu bar item stays the crisp monochrome Orphic mark.
         NSApp.applicationIconImage = (isDefaultRuby && [b.bundlePath hasSuffix:@".app"]) ? nil : image;
         return 1;
@@ -218,7 +218,7 @@ uint64_t hex_mac_status_set_mode(uint64_t handle, uint64_t mode) {
         if (mode == 5u) {
             NSImage *sym = [NSImage imageWithSystemSymbolName:@"phone.fill" accessibilityDescription:@"Call detected"];
             if (sym) { sym.template = YES; btn.image = sym; }
-            btn.contentTintColor = NSColor.controlAccentColor;
+            btn.contentTintColor = nil;
             return 1u;
         }
         if (mode == 3u) {

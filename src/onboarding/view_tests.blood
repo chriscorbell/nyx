@@ -456,12 +456,11 @@ test "guide: a settled page draws no more frames" {
     assert resting == ""
 }
 
-test "guide: its fonts, photo and shaders are all there" {
+test "guide: its fonts and shaders are all there" {
     provide { std.sys.Host } {
         assert ONB_ADVANCES.len() == ONB_FONT_COUNT * ONB_GLYPHS && ONB_KERNED.len() == ONB_KERNS.len()
         for i in 1..ONB_KERNED.len() { assert ONB_KERNED[i - 1] < ONB_KERNED[i] }
         for i in 0..ONB_FONT_COUNT { assert std.sys.Fs.exists("resources/icons/geist/${ONB_FONT_FILES[i]}.ttf")? }
-        assert std.sys.Fs.exists("resources/icons/jay.png")?
 
         let guide = hud_msl_text("resources/icons/onboarding/guide.metal") ?? ""
         let base = hud_msl_text("pkg/ui/mac/shaders.metal.inc") ?? ""

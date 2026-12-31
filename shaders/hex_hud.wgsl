@@ -105,8 +105,8 @@ fn control_light(q: vec2<f32>, h: f32, depth: f32, band: f32, action: vec4<f32>)
     let gleam = (vec2<f32>(0.030) + 0.085 * focus) * tail + glint * vec2<f32>(0.32, 0.24);
     let spill = 0.022 * tail + 0.085 * glint;
     let light = action.x * (gleam * band + spill * exp(-max(0.0, depth) / 5.1));
-    let blush = mix(vec3<f32>(0.94, 0.96, 1.0), vec3<f32>(1.0, 0.48, 0.51), focus.x);
-    return blush * light.x + vec3<f32>(0.86, 0.94, 1.0) * light.y;
+    let blush = mix(vec3<f32>(0.96, 0.96, 0.96), vec3<f32>(1.0, 0.48, 0.51), focus.x);
+    return blush * light.x + vec3<f32>(0.93, 0.93, 0.93) * light.y;
 }
 
 // Walk the stadium clockwise in radii from three o'clock. Only the source moves on this
@@ -260,8 +260,8 @@ fn orb_wrap_optics(
     hot  = hot + 0.42 * orb_fill + 0.36 * dock_inner;
     cool = cool + 0.66 * orb_fill + 0.74 * dock_inner;
 
-    var pearl = vec3<f32>(1.00, 0.996, 0.99);
-    var ice   = vec3<f32>(0.78, 0.90, 1.00);
+    var pearl = vec3<f32>(1.00, 1.00, 1.00);
+    var ice   = vec3<f32>(0.88, 0.88, 0.88);
     if (is_warm) {
         pearl = vec3<f32>(1.00, 0.956, 0.855);
         ice   = vec3<f32>(0.42, 0.90, 0.94);
@@ -278,7 +278,7 @@ fn orb_wrap_optics(
         emission = rim_spectrum(mat, depth / z, q, energy, syl, dock, cap_tail, lip, hot, cool, pearl, ice);
     }
 
-    let glint = select(vec3<f32>(0.97, 0.98, 1.0), vec3<f32>(1.0, 0.19, 0.23), mat >= 48);
+    let glint = select(vec3<f32>(0.98, 0.98, 0.98), vec3<f32>(1.0, 0.19, 0.23), mat >= 48);
     if (mat >= 48) {
         let edge = lip * (0.065 + 0.095 * orb_fade);
         spec = spec + edge;
@@ -600,19 +600,18 @@ fn glyph_fs(in: GlyphVOut) -> @location(0) vec4<f32> {
         var kx = 0.11;
         var ky = 0.24;
         var bow = 2.0;
-        var ior = 0.10;
         var fade_l_w = 24.0;
         var fade_r_w = 13.0;
         if (lens_mode == 7u) {
-            w_l = 50.0; w_r = 36.0; kx = 0.30; ky = 0.74; bow = 7.2; ior = 0.28; fade_l_w = 22.0; fade_r_w = 5.5;
+            w_l = 50.0; w_r = 36.0; kx = 0.30; ky = 0.74; bow = 7.2; fade_l_w = 22.0; fade_r_w = 5.5;
         } else if (lens_mode == 6u) {
-            w_l = 46.0; w_r = 32.0; kx = 0.23; ky = 0.54; bow = 5.0; ior = 0.22; fade_l_w = 24.0; fade_r_w = 7.5;
+            w_l = 46.0; w_r = 32.0; kx = 0.23; ky = 0.54; bow = 5.0; fade_l_w = 24.0; fade_r_w = 7.5;
         } else if (lens_mode == 2u || lens_mode == 5u) {
-            w_l = 44.0; w_r = 26.0; kx = 0.16; ky = 0.36; bow = 3.0; ior = 0.16; fade_l_w = 26.0; fade_r_w = 14.0;
+            w_l = 44.0; w_r = 26.0; kx = 0.16; ky = 0.36; bow = 3.0; fade_l_w = 26.0; fade_r_w = 14.0;
         } else if (lens_mode == 3u) {
-            w_l = 28.0; w_r = 20.0; kx = 0.06; ky = 0.12; bow = 0.8; ior = 0.05; fade_l_w = 20.0; fade_r_w = 12.0;
+            w_l = 28.0; w_r = 20.0; kx = 0.06; ky = 0.12; bow = 0.8; fade_l_w = 20.0; fade_r_w = 12.0;
         } else if (lens_mode == 4u) {
-            kx = 0.13; ky = 0.30; bow = 2.4; ior = 0.0;
+            kx = 0.13; ky = 0.30; bow = 2.4;
         }
 
         // As the rim recedes by up to 34 pt (HUD_WING), letters fade beside the controls.
@@ -638,32 +637,13 @@ fn glyph_fs(in: GlyphVOut) -> @location(0) vec4<f32> {
 
             let uv0 = in.uv - in.cell * texel;
             let base_c = in.cell - in.frac;
-            let spread = ior * u_lens;
-            let c_r = base_c + disp * (1.0 + spread) * px_per_pt;
-            let c_g = base_c + disp * px_per_pt;
-            let c_b = base_c + disp * (1.0 - spread) * px_per_pt;
-            let cov_r = hex_sample_glyph_safe(uv0, dims, c_r, in.size);
-            let cov_g = hex_sample_glyph_safe(uv0, dims, c_g, in.size);
-            let cov_b = hex_sample_glyph_safe(uv0, dims, c_b, in.size);
+            let cov = hex_sample_glyph_safe(uv0, dims, base_c + disp * px_per_pt, in.size);
+            if (cov <= 0.002) { discard; return vec4<f32>(0.0); }
 
-            let max_c = max(cov_r, max(cov_g, cov_b));
-            if (max_c <= 0.002) { discard; return vec4<f32>(0.0); }
-
-            let brgb = pow(max(vec3<f32>(cov_r, cov_g, cov_b), vec3<f32>(0.0)), vec3<f32>(0.85));
-            let ba = pow(max(max_c, 0.0), 0.85);
+            let ink = pow(max(cov, 0.0), 0.85);
             let col = in.color;
             let left_dim = 1.0 - 0.56 * ul * ul;
-            var lit_rgb = col.rgb;
-            if (lens_mode == 5u && ur > 0.001) {
-                var rim_tint: vec3<f32>;
-                if (ny < 0.0) {
-                    rim_tint = mix(vec3<f32>(0.68, 0.94, 1.00), vec3<f32>(1.00, 0.76, 0.66), clamp(-ny * 1.3, 0.0, 1.0));
-                } else {
-                    rim_tint = mix(vec3<f32>(0.68, 0.94, 1.00), vec3<f32>(0.80, 0.72, 1.00), clamp(ny * 1.3, 0.0, 1.0));
-                }
-                lit_rgb = mix(lit_rgb, rim_tint, 0.48 * ur * ur);
-            }
-            return vec4<f32>(lit_rgb * brgb * left_dim, col.a * ba) * (edge_fade * coverage_scale);
+            return vec4<f32>(col.rgb * ink * left_dim, col.a * ink) * (edge_fade * coverage_scale);
         }
     }
 

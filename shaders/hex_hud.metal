@@ -177,8 +177,8 @@ static inline float3 control_light(float2 q, float h, float depth, float band, f
     float2 gleam = (.030f + .085f * focus) * tail + glint * float2(.32f, .24f);
     float2 spill = .022f * tail + .085f * glint;
     float2 light = action.x * (gleam * band + spill * exp(-max(0.f, depth) / 5.1f));
-    float3 blush = mix(float3(.94f,.96f,1.f), float3(1.f,.48f,.51f), focus.x);
-    return blush * light.x + float3(.86f,.94f,1.f) * light.y;
+    float3 blush = mix(float3(.96f,.96f,.96f), float3(1.f,.48f,.51f), focus.x);
+    return blush * light.x + float3(.93f,.93f,.93f) * light.y;
 }
 
 // Returns premultiplied (emission rgb, alpha) for the glass wall: directional catchlights at the
@@ -792,9 +792,9 @@ static inline float4 orb_wrap_optics(float2 p, float2 half_sz, float depth, floa
     cool += 0.66 * orb_fill + 0.74 * dock_inner;
 
     float3 pearl = is_warm ? float3(1.00, 0.956, 0.855)
-                           : (is_cool ? float3(0.95, 0.985, 1.00) : float3(1.00, 0.996, 0.99));
+                           : (is_cool ? float3(0.95, 0.985, 1.00) : float3(1.00, 1.00, 1.00));
     float3 ice   = is_warm ? float3(0.42, 0.90, 0.94)
-                           : (is_cool ? float3(0.54, 0.82, 1.00) : float3(0.78, 0.90, 1.00));
+                           : (is_cool ? float3(0.54, 0.82, 1.00) : float3(0.88, 0.88, 0.88));
     float3 emission = pearl * hot + ice * cool;
     if (mat >= 46) {
         // The red studies light the orb too. Keep any extra bounce inside
@@ -807,7 +807,7 @@ static inline float4 orb_wrap_optics(float2 p, float2 half_sz, float depth, floa
     }
     // Tint the existing glancing reflection, including the initial orbit.
     // The traveling head stays brighter than the wine-colored glass.
-    float3 glint = mat >= 48 ? float3(1,.19,.23) : float3(.97,.98,1);
+    float3 glint = mat >= 48 ? float3(1,.19,.23) : float3(.98,.98,.98);
     if (mat >= 48) {
         float edge = lip * (.065f + .095f*orb_fade);
         spec += edge;
@@ -1062,7 +1062,7 @@ vertex GlyphVOut glyph_vs(
     float2 uv0 = float2(g.uv_pos);
     float2 uvs = float2(g.uv_size);
     // Margin on clipped glyphs so the continuous loupe field (up to ~7.6 pt horizontal, ~3 pt vertical
-    // displacement at 2x) and channel IOR spread can pull neighbouring letterforms into this quad.
+    // displacement at 2x) can pull neighbouring letterforms into this quad.
 #ifdef HEX_UI_CLIP_RECT
     float2 pad = ((g.clip_ix & 0xFFFFu) < 16384u) ? float2(24.0f, 12.0f) : float2(0.0f, 0.0f);
 #else
@@ -1166,8 +1166,8 @@ fragment float4 glyph_fs(
         float dl = do_left  ? ((in.pt.x - c_rect.x) - wall_inset) : 1000.0f;
         float dr = do_right ? (((c_rect.x + c_rect.z) - in.pt.x) - wall_inset) : 1000.0f;
 
-        // Lens reach W, field strength k (magnification at wall = 1 / (1 - 2k)), vertical stretch ky,
-        // curved-wall arc bow, and per-channel glass IOR chromatic spread.
+        // Lens reach W, field strength k (magnification at wall = 1 / (1 - 2k)), vertical stretch ky
+        // and curved-wall arc bow.
         bool is_drop  = (lens_mode == 2 || lens_mode == 5);
         bool is_rich  = (lens_mode == 6);
         bool is_hyper = (lens_mode == 7);
@@ -1176,7 +1176,6 @@ fragment float4 glyph_fs(
         float kx    = is_hyper ? 0.30f : (is_rich ? 0.23f : (is_drop ? 0.16f : ((lens_mode == 3) ? 0.06f : ((lens_mode == 4) ? 0.13f : 0.11f))));
         float ky    = is_hyper ? 0.74f : (is_rich ? 0.54f : (is_drop ? 0.36f : ((lens_mode == 3) ? 0.12f : ((lens_mode == 4) ? 0.30f : 0.24f))));
         float bow   = is_hyper ? 7.2f  : (is_rich ? 5.0f  : (is_drop ? 3.0f  : ((lens_mode == 3) ? 0.8f  : ((lens_mode == 4) ? 2.4f  : 2.0f))));
-        float ior   = (lens_mode == 4) ? 0.0f : (is_hyper ? 0.28f : (is_rich ? 0.22f : (is_drop ? 0.16f : ((lens_mode == 3) ? 0.05f : 0.10f))));
         // For Rich/Hyper right loupes, reveal entering letters sharply right at the curved border (5.5-7.5 pt)
         // so you actually SEE the dramatic convex glass bend & magnification right inside the glowing rim!
         float fade_l_w = is_hyper ? 22.0f : (is_rich ? 24.0f : (is_drop ? 26.0f : ((lens_mode == 3) ? 20.0f : 24.0f)));
@@ -1205,30 +1204,14 @@ fragment float4 glyph_fs(
 
             float2 uv0 = in.uv - in.cell * texel;
             float2 base_c = in.cell - in.frac;
-            float spread = ior * u_lens;
-            float2 cR = base_c + D * (1.0f + spread) * px_per_pt;
-            float2 cG = base_c + D * px_per_pt;
-            float2 cB = base_c + D * (1.0f - spread) * px_per_pt;
-            float cov_r = hex_sample_glyph_safe(atlas, uv0, texel, cR, in.size);
-            float cov_g = hex_sample_glyph_safe(atlas, uv0, texel, cG, in.size);
-            float cov_b = hex_sample_glyph_safe(atlas, uv0, texel, cB, in.size);
+            float cov = hex_sample_glyph_safe(atlas, uv0, texel, base_c + D * px_per_pt, in.size);
+            if (cov <= 0.002f) discard_fragment();
 
-            float max_c = max(cov_r, max(cov_g, cov_b));
-            if (max_c <= 0.002f) discard_fragment();
-
-            float3 brgb = pow(float3(cov_r, cov_g, cov_b), float3(0.85f));
-            float ba = pow(max_c, 0.85f);
+            float ink = pow(cov, 0.85f);
             float4 col = float4(in.color);
-            // Smooth optical darkening on the left exit rim + optional chromatic rim-light wrap on entry (mode 5)!
+            // Smooth optical darkening on the left exit rim.
             float left_dim = 1.0f - 0.56f * ul * ul;
-            float3 lit_rgb = col.rgb;
-            if (lens_mode == 5 && ur > 0.001f) {
-                float3 rim_tint = ny < 0.0f
-                    ? mix(float3(0.68f, 0.94f, 1.00f), float3(1.00f, 0.76f, 0.66f), saturate(-ny * 1.3f))
-                    : mix(float3(0.68f, 0.94f, 1.00f), float3(0.80f, 0.72f, 1.00f), saturate(ny * 1.3f));
-                lit_rgb = mix(lit_rgb, rim_tint, 0.48f * ur * ur);
-            }
-            return float4(lit_rgb * brgb * left_dim, col.a * ba) * (edge_fade * coverage_scale);
+            return float4(col.rgb * ink * left_dim, col.a * ink) * (edge_fade * coverage_scale);
         }
     }
     // Stock crisp glyph path (100% bit-exact for all non-lens UI text & mid-pill words!)

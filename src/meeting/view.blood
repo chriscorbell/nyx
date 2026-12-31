@@ -104,17 +104,13 @@ priv fn meeting_is_finalizing(state: MeetingMenuState, meeting_id: str) -> bool 
 
 priv fn meeting_subview_labels() -> Vec<str> { ["Recordings", "Settings"] }
 
-priv fn meeting_app_is_zoom(app: Option<str>) -> bool {
-    if app is .Some(a) { std.text.lower(a).contains("zoom") } else { false }
-}
-
-priv fn meeting_draw_source_tile(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, radius: f32, app: Option<str>, tone: MeetingTileTone, pal: Palette) {
+priv fn meeting_draw_source_tile(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, r: ui.Rect, clip: ui.Rect, radius: f32, tone: MeetingTileTone, pal: Palette) {
     let fill = match tone {
-        MeetingTileTone.Selected => if meeting_app_is_zoom(app) { pal.tile_blue } else { pal.accent }
+        MeetingTileTone.Selected => pal.accent
         MeetingTileTone.Muted => pal.tile_gray
     }
     let glyph = match tone {
-        MeetingTileTone.Selected => pal.knob
+        MeetingTileTone.Selected => pal.primary_ink
         MeetingTileTone.Muted => pal.page_bg
     }
     fill_rect(mut fb, r, clip, radius, fill)
@@ -519,7 +515,7 @@ priv fn draw_meetings_row(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
     else if hot { fill_rect(mut fb, row, clip, MEETING_ROW_RADIUS, pal.row_hover) }
     let tile_r = ui.Rect.new(row.x + MEETING_ROW_PX, row.y + 9.0, MEETING_TILE_SIZE, MEETING_TILE_SIZE)
     let tone = if sel { MeetingTileTone.Selected } else { MeetingTileTone.Muted }
-    meeting_draw_source_tile(mut fb, mut tb, tile_r, clip, MEETING_TILE_RADIUS, m.manifest.app, tone, pal)
+    meeting_draw_source_tile(mut fb, mut tb, tile_r, clip, MEETING_TILE_RADIUS, tone, pal)
 
     let tx = tile_r.x + MEETING_TILE_SIZE + MEETING_TILE_GAP
     let right = row.x + row.w - MEETING_ROW_PX

@@ -1,5 +1,6 @@
-/// Every color Orphic draws with: the steps of Vercel's Geist (https://vercel.com/geist/colors) and the
-/// indigo of Orphic's own logo. Views name `Palette` and `OnbColors` fields only;
+/// Every color Orphic draws with: the steps of Vercel's Geist (https://vercel.com/geist/colors). The app is
+/// gray, like its icon. Red and amber mean that something is wrong, recording or about to be deleted, and
+/// History's Diff has red and green. Views name `Palette` and `OnbColors` fields only;
 /// `src/core_purity_tests.blood` rejects raw color constructors and literals outside this file.
 namespace hex
 
@@ -54,8 +55,9 @@ priv struct Palette {
     control_well: ui.Color
     control_thumb: ui.Color
     switch_off: ui.Color
-    /// Off knobs are a soft light gray, on knobs pure white.
+    /// The knob of a switch that is off. One that is on has the color of `primary_ink`.
     knob_off: ui.Color
+    /// White, for words on red.
     knob: ui.Color
     /// What a switch darkens toward while it is pressed.
     key_rim: ui.Color
@@ -80,7 +82,6 @@ priv struct Palette {
     label_tertiary: ui.Color
     status_ok: ui.Color
     tile_gray: ui.Color
-    tile_blue: ui.Color
     /// Pointer feedback: inset hover pills inside cards and over the sidebar material, and
     /// opaque hover / press fills for small push buttons.
     row_hover: ui.Color
@@ -135,7 +136,8 @@ priv struct Palette {
     // Linear emission under the Smoked Whisper Obsidian lens.
     pure_pearl: ui.Color
 
-    // The waveform's dots: pearl while listening, agent while working on the text, coral for an error
+    // The waveform's dots: bright pearl while listening, a muted gray while working on the text, coral for
+    // an error
     pearl_base: ui.Color
     pearl_core: ui.Color
     agent_base: ui.Color
@@ -167,22 +169,6 @@ priv fn geist_step(light: bool, on_light: u32, on_dark: u32) -> ui.Color {
     ui.Color.from_rgb(if light { on_light } else { on_dark }, 1.0)
 }
 
-/// Orphic's accent, the indigo the logo's crystal ball is mostly made of, in the steps Geist gives its own
-/// accent. All keep the logo's hue (279 degrees in OKLCH); as text they reach 6:1 on the page.
-priv const INDIGO: u32 = 0x5a4fee
-/// Words, on a light page and on a dark one.
-priv const INDIGO_INK_LIGHT: u32 = 0x4f41e1
-priv const INDIGO_INK_DARK: u32 = 0x909afe
-/// A tint to lie behind words, its border, and selected text.
-priv const INDIGO_TINT_LIGHT: u32 = 0xedeffe
-priv const INDIGO_TINT_DARK: u32 = 0x181a3f
-priv const INDIGO_RIM_LIGHT: u32 = 0xd6dcfe
-priv const INDIGO_RIM_DARK: u32 = 0x2a2a6e
-priv const INDIGO_SELECT_DARK: u32 = 0x393796
-/// The waveform's dots while Orphic works on the text, and the brightest of them.
-priv const INDIGO_DOT: u32 = 0x7b82fd
-priv const INDIGO_DOT_BRIGHT: u32 = 0xc6cdfe
-
 @budget(max_heap_allocs: 0)
 pub fn Palette.dark() -> Palette { Palette.of(false) }
 
@@ -191,8 +177,8 @@ pub fn Palette.light() -> Palette { Palette.of(true) }
 
 /// The colors of a light or a dark window. Geist gives each step of a scale a job: 1 to 3 fill
 /// components at rest, hovered and pressed, 4 is every border, 7 and 8 are solid fills, 9 is secondary
-/// text and 10 primary text. The page is Background 2 and cards are Background 1. The voice pill's
-/// colors are the same in both.
+/// text and 10 primary text, which is also the accent: what is switched on is as strong as words. The page
+/// is Background 2 and cards are Background 1. The voice pill's colors are the same in both.
 @budget(max_heap_allocs: 0)
 pub fn Palette.of(light: bool) -> Palette {
     let page = geist_step(light, 0xfafafa, 0x000000)
@@ -204,7 +190,6 @@ pub fn Palette.of(light: bool) -> Palette {
     let secondary = geist_step(light, 0x4d4d4d, 0xa1a1a1)
     let tertiary = geist_step(light, 0x666666, 0x888888)
     let danger = geist_step(light, 0xd8001b, 0xff6166)
-    let accent = ui.Color.from_rgb(INDIGO, 1.0)
     let white = ui.Color.from_rgb(0xffffff, 1.0)
     Palette {
         window_bg: page
@@ -217,7 +202,7 @@ pub fn Palette.of(light: bool) -> Palette {
         group_bg: card
         group_border: gray_4
         row_sep: gray_4
-        accent
+        accent: gray_10
         list_sel: gray_2
         control_well: card
         control_thumb: gray_1
@@ -232,16 +217,15 @@ pub fn Palette.of(light: bool) -> Palette {
         primary_ink: card
         focus_rim: geist_step(light, 0xa8a8a8, 0x878787)
         focus_ring: geist_step(light, 0xdbdbdb, 0x333333)
-        link: geist_step(light, INDIGO_INK_LIGHT, INDIGO_INK_DARK)
-        field_sel: geist_step(light, INDIGO_RIM_LIGHT, INDIGO_SELECT_DARK)
-        accent_soft: geist_step(light, INDIGO_TINT_LIGHT, INDIGO_TINT_DARK)
-        accent_soft_rim: geist_step(light, INDIGO_RIM_LIGHT, INDIGO_RIM_DARK)
+        link: gray_10
+        field_sel: geist_step(light, 0xd4d4d4, 0x454545)
+        accent_soft: gray_1
+        accent_soft_rim: geist_step(light, 0xe6e6e6, 0x2e2e2e)
         label_primary: gray_10
         label_secondary: secondary
         label_tertiary: tertiary
-        status_ok: geist_step(light, 0x28a948, 0x45a557)
+        status_ok: gray_10
         tile_gray: geist_step(light, 0x8f8f8f, 0x8f8f8f)
-        tile_blue: accent
         row_hover: gray_1
         button_hover: gray_1
         button_press: gray_2
@@ -282,14 +266,14 @@ pub fn Palette.of(light: bool) -> Palette {
 
         pearl_base: ui.Color.from_rgb(0xd4d4d4, 1.0)
         pearl_core: ui.Color.from_rgb(0xf5f5f5, 1.0)
-        agent_base: ui.Color.from_rgb(INDIGO_DOT, 1.0)
-        agent_core: ui.Color.from_rgb(INDIGO_DOT_BRIGHT, 1.0)
+        agent_base: ui.Color.from_rgb(0x6e6e6e, 1.0)
+        agent_core: ui.Color.from_rgb(0xa1a1a1, 1.0)
         coral_base: ui.Color.from_rgb(0xff614f, 1.0)
         coral_core: ui.Color.from_rgb(0xffa899, 1.0)
         ember_base: ui.Color.from_rgb(0xee945a, 1.0)
         ember_core: ui.Color.from_rgb(0xfff4e6, 1.0)
         ember_glow: ui.Color.from_rgb(0xf28e52, 0.55)
-        agent_glow: ui.Color.from_rgb(INDIGO, 0.60)
+        agent_glow: ui.Color.from_rgb(0x8f8f8f, 0.40)
         coral_glow: ui.Color.from_rgb(0xff5e4e, 0.52)
         silk_counter: ui.Color.from_rgb(0xbbbbbb, 0.72)
         horizon_axis: ui.Color.from_rgb(0xd4d4d4, 0.22)
@@ -504,9 +488,9 @@ pub fn OnbColors.of(light: bool) -> OnbColors {
         text_accent: p.link
         accent_soft: p.accent_soft
         accent_soft_rim: p.accent_soft_rim
-        success_bg: p.diff_added_fill
-        success: p.diff_added_ink
-        success_border: geist_step(light, 0xb9f5bc, 0x0c451b)
+        success_bg: p.accent_soft
+        success: p.status_ok
+        success_border: p.accent_soft_rim
         warning_bg: p.warning_surface
         warning: p.warning
         danger_bg: p.diff_removed_fill
@@ -514,21 +498,21 @@ pub fn OnbColors.of(light: bool) -> OnbColors {
         danger_border: geist_step(light, 0xffd7d6, 0x671e21)
         focus: p.focus_rim
         text_strong: p.label_primary
-        ember_top: geist_step(light, INDIGO, 0xededed)
-        ember_high: p.link
-        ember: p.accent
-        ember_low: geist_step(light, 0xbec6ff, 0x2c2a79)
-        messages_top: ui.Color.from_rgb(0x12c905, 1.0)
-        messages_bottom: ui.Color.from_rgb(0x00bd00, 1.0)
-        slack: ui.Color.from_rgb(0x2f1e31, 1.0)
+        ember_top: geist_step(light, 0x171717, 0xffffff)
+        ember_high: p.accent
+        ember: p.label_secondary
+        ember_low: geist_step(light, 0xc9c9c9, 0x454545)
+        messages_top: ui.Color.from_rgb(0x5c5c5c, 1.0)
+        messages_bottom: ui.Color.from_rgb(0x454545, 1.0)
+        slack: ui.Color.from_rgb(0x2e2e2e, 1.0)
     }
 }
 
-/// The hues of the guide's people, bubbles and fireworks.
+/// The shades of the guide's people, confetti and fireworks, from the one that stands out most.
 @derive(Copy, Eq, Show)
-pub enum OnbTint { Cobalt, Lilac, Amber, Mint, Coral, Blue, Yuzu, Cyan }
+pub enum OnbTint { Ink, Slate, Stone, Mist }
 
-/// A hue as it is worn: behind a face's initial, as that initial, and at full strength.
+/// A shade as it is worn: behind a face's initial, as that initial, and at full strength.
 @derive(Copy)
 priv struct OnbHue {
     fill: ui.Color
@@ -544,13 +528,9 @@ priv fn onb_hue(fill: u32, ink: u32, pure: u32) -> OnbHue {
 @budget(max_heap_allocs: 0)
 pub fn OnbTint.hue(t: OnbTint, dark: bool) -> OnbHue {
     match t {
-        .Cobalt => if dark { onb_hue(0x18409b, 0x89b5ff, 0x034cff) } else { onb_hue(0xc8e0ff, 0x1251ec, 0x034cff) }
-        .Lilac => if dark { onb_hue(0x573859, 0xdca2e0, 0xedb2f1) } else { onb_hue(0xf5cff7, 0x95429c, 0xa753ae) }
-        .Amber => if dark { onb_hue(0x573300, 0xf1a10d, 0xffb224) } else { onb_hue(0xffe3a2, 0xad5700, 0xffb224) }
-        .Mint => if dark { onb_hue(0x2d572b, 0x9dde99, 0xc8ffc4) } else { onb_hue(0xadf2a8, 0x318430, 0x9ff29a) }
-        .Coral => if dark { onb_hue(0x63332d, 0xe2a8a0, 0xffd6d0) } else { onb_hue(0xffcdc5, 0x9c665f, 0xaf7871) }
-        .Blue => if dark { onb_hue(0x0c3768, 0x51a8ff, 0x0091ff) } else { onb_hue(0xcde6fd, 0x0069db, 0x0091ff) }
-        .Yuzu => if dark { onb_hue(0x4a4a21, 0xdbdda0, 0xfdffca) } else { onb_hue(0xe9eb9a, 0x7c7c2c, 0xdcde8d) }
-        .Cyan => if dark { onb_hue(0x0c3768, 0x51a8ff, 0x0091ff) } else { onb_hue(0xcde6fd, 0x0069db, 0x0091ff) }
+        .Ink => if dark { onb_hue(0x454545, 0xededed, 0xffffff) } else { onb_hue(0xd4d4d4, 0x171717, 0x171717) }
+        .Slate => if dark { onb_hue(0x3a3a3a, 0xc9c9c9, 0xb4b4b4) } else { onb_hue(0xdbdbdb, 0x333333, 0x4d4d4d) }
+        .Stone => if dark { onb_hue(0x2e2e2e, 0xb4b4b4, 0x7d7d7d) } else { onb_hue(0xe6e6e6, 0x4d4d4d, 0x8f8f8f) }
+        .Mist => if dark { onb_hue(0x292929, 0xa1a1a1, 0x5c5c5c) } else { onb_hue(0xebebeb, 0x666666, 0xc9c9c9) }
     }
 }

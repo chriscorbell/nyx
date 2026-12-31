@@ -355,7 +355,7 @@ static bool update_glass(NSView *root, unsigned index, float x, float y, float w
     bool style_changed = create || slot->style != style;
     bool tint_changed = create || !hex_alpha_eq(slot->tint, tint_alpha, 0.001f);
     if (style_changed || tint_changed) {
-        NSColor *tint = tint_alpha > 0 ? [NSColor colorWithSRGBRed:10./255. green:10./255. blue:16./255. alpha:tint_alpha] : nil;
+        NSColor *tint = tint_alpha > 0 ? [NSColor colorWithSRGBRed:10./255. green:10./255. blue:10./255. alpha:tint_alpha] : nil;
         if (create) {
             NSView *metal = root.subviews.lastObject;
             if (!metal) return false;

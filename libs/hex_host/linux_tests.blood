@@ -487,6 +487,24 @@ priv fn linux_test_push_png_chunk(mut out: std.bytes.Bytes, tag: str, payload: [
     out.push_u32_be(std.hash.crc32(body.view_of()))
 }
 
+/// A square 8-bit PNG of PNG color type `color`, from its filtered rows.
+priv fn linux_test_png(side: u32, color: u8, scan: [u8]) -> Vec<u8> {
+    let png = std.bytes.Bytes.new()
+    let sig: [u8; 8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    png.push_bytes(sig)
+    let ihdr = std.bytes.Bytes.new()
+    ihdr.push_u32_be(side)
+    ihdr.push_u32_be(side)
+    let tail: [u8; 5] = [8u8, color, 0u8, 0u8, 0u8]
+    ihdr.push_bytes(tail)
+    linux_test_push_png_chunk(mut png, "IHDR", ihdr.view_of())
+    let z = std.compress.deflate.deflate_zlib(scan)
+    linux_test_push_png_chunk(mut png, "IDAT", z.view_of())
+    let empty: [u8] = []
+    linux_test_push_png_chunk(mut png, "IEND", empty)
+    std.bytes.Bytes.into_vec(move png)
+}
+
 test "linux host: icon_rgba rejects bad slugs/bounds/symlinks and decodes PNGs to straight RGBA8" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         provide { std.mem.Arena } {
@@ -512,50 +530,36 @@ test "linux host: icon_rgba rejects bad slugs/bounds/symlinks and decodes PNGs t
             let mid: u64 = (32 * 64 + 32) * 4
             assert buf64[mid + 3] == 255u8
 
-            // Native 512x512 fast path for ruby.png: white bars in an indigo ball, transparent corner.
+            // Native 512x512 fast path for ruby.png: white bars on a black tile, transparent corner.
             let buf512: [u8] = std.slice.new<u8>(512 * 512 * 4, 0u8)
             assert linux_icon_rgba_from_dir("resources/icons", "ruby", 512, mut buf512) == 1
             assert buf512[3] == 0u8
             let mid512: u64 = (256 * 512 + 256) * 4
             assert buf512[mid512 + 3] == 255u8
-            let glass512: u64 = (272 * 512 + 192) * 4
-            assert buf512[glass512 + 2] > buf512[glass512] + 30u8 && buf512[glass512] > buf512[glass512 + 1]
-            let bar512: u64 = (208 * 512 + 256) * 4
+            let tile512: u64 = (80 * 512 + 256) * 4
+            assert buf512[tile512] < 20u8 && buf512[tile512 + 1] < 20u8 && buf512[tile512 + 2] < 20u8
+            let bar512: u64 = (256 * 512 + 224) * 4
             assert buf512[bar512] > 200u8 && buf512[bar512 + 1] > 200u8 && buf512[bar512 + 2] > 200u8
-
-            // RGB8 (color type 2) icon decodes with opaque alpha 255.
-            assert linux_icon_rgba_from_dir("resources/icons", "jay", 64, mut buf64) == 1
-            assert buf64[3] == 255u8
 
             // Synthetic 2x2 RGBA8 PNG (filter 0 + filter 1): one opaque red pixel and three
             // transparent green pixels must downsample to 1x1 pure red (no green fringe!) at a=64.
             let td = std.r#test.TempDir.with_prefix("bh-lin-icon")?
             defer std.r#test.TempDir.close_quiet(move td)
             let dir = td.path()
-            let png = std.bytes.Bytes.new()
-            let sig: [u8; 8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
-            png.push_bytes(sig)
-            let ihdr = std.bytes.Bytes.new()
-            ihdr.push_u32_be(2u32)
-            ihdr.push_u32_be(2u32)
-            let ihdr_tail: [u8; 5] = [8u8, 6u8, 0u8, 0u8, 0u8]
-            ihdr.push_bytes(ihdr_tail)
-            linux_test_push_png_chunk(mut png, "IHDR", ihdr.view_of())
-            let scan: [u8; 18] = [
-                0u8, 200u8, 0u8, 0u8, 255u8, 0u8, 255u8, 0u8, 0u8,
-                1u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            ]
-            let z = std.compress.deflate.deflate_zlib(scan)
-            linux_test_push_png_chunk(mut png, "IDAT", z.view_of())
-            let empty: [u8] = []
-            linux_test_push_png_chunk(mut png, "IEND", empty)
-            let png_vec = std.bytes.Bytes.into_vec(move png)
+            let scan: [u8; 18] = [0u8, 200u8, 0u8, 0u8, 255u8, 0u8, 255u8, 0u8, 0u8, 1u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+            let png_vec = linux_test_png(2u32, 6u8, scan)
             let alpha_path = "${dir}/alpha.png"
             std.sys.Fs.write(alpha_path, png_vec)?
 
             let px1: [u8] = std.slice.new<u8>(4, 0u8)
             assert linux_icon_rgba_from_dir(dir, "alpha", 1, mut px1) == 1
             assert px1[0] == 200u8 && px1[1] == 0u8 && px1[2] == 0u8 && px1[3] == 64u8
+
+            // RGB8 (color type 2) decodes with opaque alpha 255.
+            let rgb_scan: [u8; 4] = [0u8, 10u8, 20u8, 30u8]
+            std.sys.Fs.write("${dir}/plain.png", linux_test_png(1u32, 2u8, rgb_scan))?
+            assert linux_icon_rgba_from_dir(dir, "plain", 1, mut px1) == 1
+            assert px1[0] == 10u8 && px1[1] == 20u8 && px1[2] == 30u8 && px1[3] == 255u8
 
             // Upscale 2x2 -> 4x4 preserves straight-alpha red without green bleed.
             let px4: [u8] = std.slice.new<u8>(4 * 4 * 4, 0u8)

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Draw every Orphic icon: a crystal ball on a low stand, with a voice in it on the app icon.
+"""Draw every Orphic icon: a voice in three leaning bars that ends in a dot, white on black.
 
     python3 tools/icon/render.py    # needs rsvg-convert (librsvg)
     blood run win_icons.main        # then rebuild the Windows .ico files
 
-Writes `resources/AppIcon.icon` and `resources/Orphic.icns` (macOS, on a dark face), the app icon for
-Windows and Linux (the ball alone, filling the image), two menu bar templates and two Linux tray icons
-in `resources/icons/`, the README's `docs/preview/icon.png`, and `tools/icon/small.png`, a bolder
-drawing that `win_icons` uses up to 32 px. The app draws the one-color mark itself in `src/onboarding/orb.blood` (setup) and `libs/hex_host/windows/status_win.c` (tray), so
-change those when that mark changes.
+Writes `resources/AppIcon.icon` and `resources/Orphic.icns` (macOS), the app icon for Windows and Linux
+(the same black tile, filling the image), two menu bar templates and two Linux tray icons in
+`resources/icons/`, the README's `docs/preview/icon.png`, and `tools/icon/small.png`, a bolder drawing that
+`win_icons` uses up to 32 px. The app draws the mark itself in `src/onboarding/mark.blood` (setup) and
+`libs/hex_host/windows/status_win.c` (tray), so change those when the mark changes.
 """
 import json
 import math
@@ -21,121 +21,64 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RES = ROOT / "resources"
 
-# The one-color mark on the 18 pt menu bar grid, where the ball is an outline until Orphic listens. The
-# ball is its center and radius. The stand is its center x, top, bottom, half-width at each, how far
-# the sides bow in, how rounded the corners are, and the radius around the ball's center that is cut
-# from its top.
-BAR_BALL = (9, 7.4, 6.8)
-BAR_STAND = (9, 13.2, 17.3, 4.3, 6.0, 0.9, 0.1, 7.55)
-BAR_LINE = 1.05
+# The mark, measured in widths of its bars, which all lean by the same angle. Every bar is its middle's
+# distance from the middle of the mark and its length. The last one is the dot. The mark sits a touch
+# right of its own middle, because its weight is on the left.
+LEAN = 15
+MARK = ((-2.298, 2), (-0.61, 5), (1.078, 3), (2.635, 1))
+# How wide the whole mark is.
+SPAN = 6.063
+# What is drawn at 32 px and less is wider by this and has a bigger dot.
+SMALL, SMALL_DOT = 1.12, 1.12
 
-# The width of the macOS face on a 1024 px canvas.
+# The width of the macOS face on a 1024 px canvas, and of the mark on a 1024 px face.
 FACE = 824
+MARK_WIDTH = 693
 
-# On the 1024 px face, the ball and the three bars of a voice in it: each bar's left edge and height.
-BALL = (512, 430, 322)
-VOICE = ((345, 172), (471, 305), (597, 172))
-VOICE_WIDTH = 82
-# The box around the ball and its stand: left, top and side. It fills an icon that has no face.
-BOX = (512 - 797 / 2, 108, 797)
-# The small drawing is laid out in pixels of a 16 px icon, so its bars are two pixels wide and one apart.
-# With no face a pixel is this many units. The macOS face is smaller than its icon, so there it is more.
-DOT = 1024 / 16
-FACE_DOT = DOT * 1024 / FACE
+BLACK, WHITE, EDGE = "#0a0a0a", "#fafafa", "#2e2e2e"
 
-# The face from top to bottom.
-FACE_TOP, FACE_BOTTOM = "#312e3c", "#121017"
-FACE_FROM, FACE_TO = 0.22, 0.78
-# The ball from the light gathered low in it to its edge, the line around it, and the bars.
-GLASS = (
-    (0, "#d0ffff"), (0.11, "#51e0ff"), (0.31, "#5a68ff"), (0.5, "#5a3ae0"),
-    (0.72, "#3f2db4"), (0.86, "#5a49d8"), (0.96, "#8b80ff"), (1, "#c3d4ff"),
-)
-EDGE = ((0, "#a9a4ff"), (0.33, "#7b74f0"), (0.55, "#6a60e0"), (1, "#9a90ff"))
-INK = ((0, "#ffffff"), (0.5, "#f2ffff"), (1, "#c8ffff"))
-# The stand's body, the collar under the ball and the band around its foot, from left to right.
-BODY = (
-    (0, "#4a3dba"), (0.11, "#7a6cf0"), (0.21, "#a59eff"), (0.32, "#7466ea"),
-    (0.6, "#5043c0"), (0.78, "#4336aa"), (0.96, "#7467e8"), (1, "#5a4cd0"),
-)
-COLLAR = (
-    (0, "#171343"), (0.12, "#554acd"), (0.23, "#b2bcff"), (0.3, "#7667ff"),
-    (0.54, "#372793"), (0.77, "#251476"), (0.96, "#766afa"), (1, "#2c1f92"),
-)
-BAND = (
-    (0, "#35228b"), (0.14, "#7c7dff"), (0.23, "#b2eeff"), (0.42, "#624af6"),
-    (0.71, "#3428a5"), (0.97, "#958ffa"), (1, "#473aaa"),
-)
+# The menu bar's 18 pt grid. The mark stands alone until Orphic listens, then it is cut out of a solid
+# tile: the mark's width in both, and the tile's side and corner.
+BAR_IDLE, BAR_LIT = 16, 12
+BAR_TILE, BAR_CORNER = 16.6, 4.4
 
 # What a tray that doesn't recolor icons shows. Most of those are dark.
 TRAY_INK = "#dfdfdf"
 
 
-def disc(x, y, radius):
-    return f"M{x - radius:g} {y:g}a{radius:g} {radius:g} 0 1 1 {2 * radius:g} 0a{radius:g} {radius:g} 0 1 1 {-2 * radius:g} 0Z"
-
-
-def glare(x, y, radius):
-    """The highlight near the top left of a ball, a tilted ellipse."""
-    k = radius / 94
-    return x - 36 * k, y - 42 * k, 27 * k, 15 * k, -42
-
-
-def oval(x, y, a, b, degrees):
-    turn = math.radians(degrees)
-    dx, dy = a * math.cos(turn), a * math.sin(turn)
-    arc = f"A{a:.4g} {b:.4g} {degrees:g} 1 1"
-    return f"M{x - dx:.4f} {y - dy:.4f}{arc} {x + dx:.4f} {y + dy:.4f}{arc} {x - dx:.4f} {y - dy:.4f}Z"
-
-
-def stand(ball_y, x, top, bottom, upper, lower, bow, corner, cut):
-    """A low stand with bowed sides and rounded corners, its top cut to a ball `cut` in radius."""
-    # Each side is a quadratic curve from the top corner to the foot.
-    curve = ((upper, top), ((upper + lower) / 2 - 2 * bow, (top + bottom) / 2), (lower, bottom))
-
-    def side(t, u):
-        """The curve's control point between `t` and `u`. With `t` == `u` it is the point there."""
-        weights = (1 - t) * (1 - u), t + u - 2 * t * u, t * u
-        return tuple(sum(w * point[axis] for w, point in zip(weights, curve)) for axis in (0, 1))
-
-    def trim(end, along):
-        """How far a corner's rounding reaches along its two edges, one level and one toward the curve's middle."""
-        dx, dy = curve[1][0] - end[0], curve[1][1] - end[1]
-        return corner / math.tan(math.acos(dx * along / math.hypot(dx, dy)) / 2), 2 * math.hypot(dx, dy)
-
-    def spot(sign, px, py):
-        return f"{x + sign * px:.3f} {py:.3f}"
-
-    foot, speed = trim(curve[2], -1)
-    end = 1 - foot / speed
-    rim = math.sqrt(cut**2 - (top - ball_y) ** 2)
-    if rim < upper:
-        shoulder, speed = trim(curve[0], -1)
-        start = shoulder / speed
-        turn = f"A{corner:g} {corner:g} 0 0 "
-        left = f"M{spot(-1, rim, top)}H{x - upper + shoulder:.3f}{turn}0 {spot(-1, *side(start, start))}"
-        right = f"{turn}0 {spot(1, upper - shoulder, top)}H{x + rim:.3f}A{cut:g} {cut:g} 0 0 1 {spot(-1, rim, top)}Z"
-    else:
-        # The ball reaches past the top corners, so each side starts where it meets the ball.
-        low, start = 0, 1
-        for _ in range(40):
-            middle = (low + start) / 2
-            px, py = side(middle, middle)
-            low, start = (low, middle) if math.hypot(px, py - ball_y) > cut else (middle, start)
-        left = f"M{spot(-1, *side(start, start))}"
-        right = f"A{cut:g} {cut:g} 0 0 1 {spot(-1, *side(start, start))}Z"
-    turn = f"A{corner:g} {corner:g} 0 0 0 "
-    return (
-        f"{left}Q{spot(-1, *side(start, end))} {spot(-1, *side(end, end))}{turn}{spot(-1, lower - foot, bottom)}"
-        f"H{x + lower - foot:.3f}{turn}{spot(1, *side(end, end))}Q{spot(1, *side(start, end))} {spot(1, *side(start, start))}{right}"
-    )
+def mark(x, y, width, dot=1):
+    """The mark's outline, `width` wide with its middle at (`x`, `y`)."""
+    unit = width / SPAN
+    lean_x, lean_y = math.sin(math.radians(LEAN)), math.cos(math.radians(LEAN))
+    out = []
+    for middle, length in MARK:
+        r = unit / 2 * (dot if length == 1 else 1)
+        reach = (length - 1) * unit / 2
+        at = x + middle * unit
+        foot = at - reach * lean_x, y + reach * lean_y
+        tip = at + reach * lean_x, y - reach * lean_y
+        side = r * lean_y, r * lean_x
+        arc = f"A{r:.4g} {r:.4g} 0 0 1"
+        out.append(
+            f"M{foot[0] - side[0]:.3f} {foot[1] - side[1]:.3f}L{tip[0] - side[0]:.3f} {tip[1] - side[1]:.3f}"
+            f"{arc} {tip[0] + side[0]:.3f} {tip[1] + side[1]:.3f}L{foot[0] + side[0]:.3f} {foot[1] + side[1]:.3f}"
+            f"{arc} {foot[0] - side[0]:.3f} {foot[1] - side[1]:.3f}Z"
+        )
+    return "".join(out)
 
 
 def bar_mark(lit):
-    """The one-color mark on the menu bar grid: a ring around the glare, or a full ball with the glare cut out."""
-    x, y, radius = BAR_BALL
-    ring = "" if lit else disc(x, y, radius - BAR_LINE)
-    return disc(x, y, radius) + ring + oval(*glare(*BAR_BALL)) + stand(y, *BAR_STAND)
+    """The one-color mark on the menu bar grid."""
+    if not lit:
+        return mark(9, 9, BAR_IDLE)
+    r, side = BAR_CORNER, BAR_TILE - 2 * BAR_CORNER
+    edge = 9 - BAR_TILE / 2
+    arc = f"a{r:g} {r:g} 0 0 1 "
+    tile = (
+        f"M{edge + r:g} {edge:g}h{side:g}{arc}{r:g} {r:g}v{side:g}{arc}{-r:g} {r:g}"
+        f"h{-side:g}{arc}{-r:g} {-r:g}v{-side:g}{arc}{r:g} {-r:g}Z"
+    )
+    return tile + mark(9, 9, BAR_LIT)
 
 
 def tile(side):
@@ -164,110 +107,43 @@ def svg(size, body, view=None):
 
 
 def stops(*items):
-    return "".join(f'<stop offset="{at:g}" stop-color="{color}"/>' for at, color in items)
+    return "".join(f'<stop offset="{at:g}" stop-color="#fff" stop-opacity="{glow:g}"/>' for at, glow in items)
 
 
-def blur(name, amount):
-    return f'<filter id="{name}" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="{amount:g}"/></filter>'
-
-
-def across(name, items):
-    return f'<linearGradient id="{name}" x1="0" y1="0" x2="1" y2="0">{stops(*items)}</linearGradient>'
-
-
-def down(name, items):
-    return f'<linearGradient id="{name}" x1="0" y1="0" x2="0" y2="1">{stops(*items)}</linearGradient>'
-
-
-def ball_paint():
-    """The colors both drawings of the ball use. The dome is the sky's light in the top of the glass."""
-    return f"""
-<radialGradient id="glass" cx=".62" cy=".91" r=".85">{stops(*GLASS)}</radialGradient>
-{down("edge", EDGE)}{down("ink", INK)}
-<linearGradient id="dome" x1=".3" y1="0" x2=".5" y2="1"><stop stop-color="#fcfdff" stop-opacity=".85"/><stop offset=".27" stop-color="#afbcff" stop-opacity=".7"/><stop offset=".71" stop-color="#786fff" stop-opacity="0"/></linearGradient>"""
-
-
-def voice(ball, bars, width):
-    return "".join(
-        f'<rect x="{x:g}" y="{ball[1] - height / 2:g}" width="{width:g}" height="{height:g}" rx="{width / 2:g}" fill="url(#ink)"/>'
-        for x, height in bars
-    )
-
-
-def ball_layer():
-    """The glass ball on the 1024 px canvas, with the voice in it."""
-    x, y, radius = BALL
-    return f"""
-<defs>{ball_paint()}</defs>
-<path d="{disc(x, y, radius)}" fill="url(#edge)"/>
-<path d="{disc(x, y, radius - 6)}" fill="url(#glass)"/>
-<path d="M223 406C230 244 348 129 510 129C637 129 747 210 789 333C700 227 396 491 223 406Z" fill="url(#dome)"/>
-<path d="M255 326C275 251 364 172 449 166C490 163 478 204 444 215C371 237 327 274 295 337C278 368 246 360 255 326Z" fill="#fff" opacity=".94"/>
-<path d="{oval(235, 407, 13, 22, 9)}" fill="#fff" opacity=".88"/>
-<path d="M380 689C540 754 739 628 791 482C762 675 559 806 380 689Z" fill="#cff" opacity=".63"/>
-{voice(BALL, VOICE, VOICE_WIDTH)}"""
-
-
-def stand_layer():
-    """The polished stand, with the dark hollow the ball sits in."""
-    body = "M323 699H701C687 786 776 796 776 850Q776 898 512 898Q248 898 248 850C248 796 337 786 323 699Z"
-    return f"""
-<defs>
-{across("body", BODY)}{across("collar", COLLAR)}{across("band", BAND)}
-<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0f0744"/><stop offset=".52" stop-color="#0f0744" stop-opacity=".35"/><stop offset="1" stop-color="#261974" stop-opacity="0"/></linearGradient>
-</defs>
-<path d="{body}" fill="url(#body)"/>
-<path d="{body}" fill="url(#shade)" opacity=".35"/>
-<path d="M248 850C248 886 776 886 776 850V865Q776 905 512 905Q248 905 248 865Z" fill="#2c2280"/>
-<path d="M252 831C294 874 730 874 772 831Q776 840 776 850C771 896 253 896 248 850Q248 840 252 831Z" fill="url(#band)"/>
-<path d="M284 696H740V720C740 804 284 804 284 720Z" fill="url(#collar)"/>
-<path d="{oval(512, 696, 228, 65, 0)}" fill="#1e145a"/>
-<path d="{oval(512, 703, 213, 54, 0)}" fill="#0e083d"/>"""
-
-
-def small_layers(dot, radius, foot):
-    """The icon for 32 px and less: a bigger ball with thicker bars, a plain stand and no fine highlights.
-
-    `dot` is one pixel of a 16 px icon, and the ball's `radius` and the `foot` below the middle are in those.
-    """
-    ball = x, y, r = 512, 512 - dot, radius * dot
-    foot = 512 + foot * dot
-    bars = ((x - 4 * dot, 4 * dot), (x - dot, 8 * dot), (x + 2 * dot, 4 * dot))
-    return f"""
-<defs>{ball_paint()}{down("plain", ((0, "#6a5df0"), (1, "#a59eff")))}</defs>
-<path d="M{x - 3.2 * dot:g} {y + 4 * dot:g}H{x + 3.2 * dot:g}L{x + 4.4 * dot:g} {foot - 40:g}Q{x + 4.5 * dot:g} {foot:g} {x + 4 * dot:g} {foot:g}H{x - 4 * dot:g}Q{x - 4.5 * dot:g} {foot:g} {x - 4.4 * dot:g} {foot - 40:g}Z" fill="url(#plain)"/>
-<path d="{disc(*ball)}" fill="url(#edge)"/>
-<path d="{disc(x, y, r - 12)}" fill="url(#glass)"/>
-{voice(ball, bars, 2 * dot)}"""
-
-
-def bare_icon(size, small=False):
-    """The ball and its stand alone, as big as the image allows."""
+def mark_layer(small=False):
+    """The white mark on a 1024 px face."""
     if small:
-        return svg(size, small_layers(DOT, 6.5, 8), 1024)
-    left, top, side = BOX
-    return svg(size, f'<g transform="scale({1024 / side:g}) translate({-left:g} {-top:g})">{stand_layer()}{ball_layer()}</g>', 1024)
+        return f'<path d="{mark(512, 512, MARK_WIDTH * SMALL, SMALL_DOT)}" fill="{WHITE}"/>'
+    return f'<path d="{mark(512, 512, MARK_WIDTH)}" fill="{WHITE}"/>'
+
+
+def tile_icon(size, small=False):
+    """The black tile as big as the image allows, with an edge that shows on a dark taskbar."""
+    face = tile(1024)
+    edge = "" if small else f'<path d="{face}" fill="none" stroke="{EDGE}" stroke-width="16"/>'
+    return svg(size, f'''
+<defs><clipPath id="cut"><path d="{face}"/></clipPath></defs>
+<g clip-path="url(#cut)"><path d="{face}" fill="{BLACK}"/>{edge}{mark_layer(small)}</g>''', 1024)
 
 
 def app_icon(size, small=False):
     """A finished icon with the transparent margin and soft shadow macOS expects of a loose image."""
     inset, k = (1024 - FACE) / 2, FACE / 1024
     face = tile(1024)
-    return svg(size, f"""
+    return svg(size, f'''
 <defs>
-<linearGradient id="face" x1="{FACE_FROM:g}" y1="0" x2="{FACE_TO:g}" y2="1">{stops((0, FACE_TOP), (1, FACE_BOTTOM))}</linearGradient>
-<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".3" stop-color="#fff" stop-opacity=".1"/><stop offset=".7" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".26"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">{stops((0, 0.3), (0.3, 0.12), (0.7, 0.08), (1, 0.18))}</linearGradient>
 <clipPath id="cut"><path d="{face}"/></clipPath>
-{blur("soft", 17)}
+<filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="17"/></filter>
 </defs>
 <g transform="translate({inset:g} {inset:g}) scale({k:g})">
 <path d="{face}" transform="translate(0 15)" fill-opacity=".3" filter="url(#soft)"/>
 <g clip-path="url(#cut)">
-<path d="{face}" fill="url(#face)"/>
-{small_layers(FACE_DOT, 5.2, 6.1) if small else stand_layer() + ball_layer()}
+<path d="{face}" fill="{BLACK}"/>
+{mark_layer(small)}
 <path d="{face}" fill="none" stroke="url(#rim)" stroke-width="9"/>
 </g>
-</g>""", 1024)
+</g>''', 1024)
 
 
 def tray_icon(lit):
@@ -365,21 +241,13 @@ def icns(source, small):
 
 
 def icon_document():
-    def stop(color):
-        return "srgb:" + ",".join([f"{int(color[i : i + 2], 16) / 255:.5f}" for i in (1, 3, 5)] + ["1.00000"])
-
-    # The light is drawn into the layers, front to back, so the system adds only its own rim to the face.
+    black = ",".join([f"{int(BLACK[i : i + 2], 16) / 255:.5f}" for i in (1, 3, 5)] + ["1.00000"])
+    # The mark is flat, so the system adds only its own rim to the face.
     return {
-        "fill": {
-            "linear-gradient": [stop(FACE_TOP), stop(FACE_BOTTOM)],
-            "orientation": {"start": {"x": FACE_FROM, "y": 0}, "stop": {"x": FACE_TO, "y": 1}},
-        },
+        "fill": {"solid": f"srgb:{black}"},
         "groups": [
             {
-                "layers": [
-                    {"glass": False, "image-name": "Ball.png", "name": "Ball"},
-                    {"glass": False, "image-name": "Stand.png", "name": "Stand"},
-                ],
+                "layers": [{"glass": False, "image-name": "Mark.png", "name": "Mark"}],
                 "shadow": {"kind": "neutral", "opacity": 0},
                 "translucency": {"enabled": False, "value": 0.5},
             }
@@ -395,17 +263,16 @@ def write(path, data):
 
 
 def main():
-    write(RES / "AppIcon.icon/Assets/Ball.png", png(svg(1024, ball_layer()), 1024))
-    write(RES / "AppIcon.icon/Assets/Stand.png", png(svg(1024, stand_layer()), 1024))
+    write(RES / "AppIcon.icon/Assets/Mark.png", png(svg(1024, mark_layer()), 1024))
     write(RES / "AppIcon.icon/icon.json", json.dumps(icon_document(), indent=2) + "\n")
     write(RES / "Orphic.icns", icns(app_icon(1024), app_icon(1024, small=True)))
     # The native hosts, the Windows installer and the Linux package know this icon by that name.
-    write(RES / "icons/ruby.png", png(bare_icon(512), 512))
+    write(RES / "icons/ruby.png", png(tile_icon(512), 512))
     for state, name, lit in (("idle", "orphic", False), ("recording", "orphic-active", True)):
         template = svg(36, f'<path fill-rule="evenodd" d="{bar_mark(lit)}"/>', 18)
         write(RES / f"icons/menubar-{state}@2x.png", png(template, 36))
         write(RES / f"icons/tray/{name}-symbolic.svg", tray_icon(lit))
-    write(ROOT / "tools/icon/small.png", png(bare_icon(512, small=True), 512))
+    write(ROOT / "tools/icon/small.png", png(tile_icon(512, small=True), 512))
     write(ROOT / "docs/preview/icon.png", png(app_icon(256), 256))
     return 0
 
