@@ -146,7 +146,7 @@ pub fn MeetingUiState.expire_copied(mut ms: MeetingUiState, now_ns: u64) -> bool
 pub fn MeetingUiState.set_items(mut ms: MeetingUiState, move rows: Vec<LoadedMeeting>) {
     // A new call inserts a row at the top and a retention sweep can remove
     // rows. Keep a confirmation, rename or detail bound to the same ID.
-    let searching = ms.search.value.trim().len() > 0
+    let searching = std.text.trim_view(ms.search.value).len() > 0
     let selected = if searching {
         if ms.selected_idx < ms.search_hits.len() {
             let hit_id = ms.search_hits[ms.selected_idx].meeting_id.clone()
@@ -210,7 +210,7 @@ pub fn MeetingUiState.set_items(mut ms: MeetingUiState, move rows: Vec<LoadedMee
 }
 
 priv fn meeting_ui_active_index(ms: MeetingUiState) -> Option<u64> {
-    if ms.search.value.trim().len() > 0 {
+    if std.text.trim_view(ms.search.value).len() > 0 {
         if ms.selected_idx >= ms.search_hits.len() { return .None }
         let hit_id = ms.search_hits[ms.selected_idx].meeting_id
         for mi in 0..ms.items.len() {
@@ -271,9 +271,9 @@ priv fn sync_meeting_detail_turns_for(mut ms: MeetingUiState, show: bool) {
 }
 
 priv fn meeting_active_item_index(st: HistoryUiState) -> Option<u64> {
-    if st.meetings.search.value.trim().len() > 0 {
+    if std.text.trim_view(st.meetings.search.value).len() > 0 {
         if st.meetings.selected_idx >= st.meetings.search_hits.len() { return .None }
-        let hit_id = st.meetings.search_hits[st.meetings.selected_idx].meeting_id.clone()
+        let hit_id = st.meetings.search_hits[st.meetings.selected_idx].meeting_id
         for mi in 0..st.meetings.items.len() {
             if st.meetings.items[mi].manifest.id == hit_id { return .Some(mi) }
         }
@@ -477,7 +477,7 @@ priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f3
     if meeting_hit_list_row(st, x, y) is .Some(idx) {
         // Split: a click only selects (the reading pane is beside the list), like History.
         let split = meeting_split_active(st)
-        if st.meetings.search.value.trim().len() > 0 {
+        if std.text.trim_view(st.meetings.search.value).len() > 0 {
             if idx >= st.meetings.search_hits.len() { return .None }
             let hit_id = st.meetings.search_hits[idx].meeting_id.clone()
             for mi in 0..st.meetings.items.len() {
@@ -613,7 +613,7 @@ priv fn meetings_key(mut st: HistoryUiState, code: i32, has_cmd: bool, held: boo
         return .None
     }
     if code == 13i32 && n_rows > 0 {
-        if st.meetings.search.value.trim().len() > 0 {
+        if std.text.trim_view(st.meetings.search.value).len() > 0 {
             if st.meetings.selected_idx >= st.meetings.search_hits.len() { return .None }
             let hit_id = st.meetings.search_hits[st.meetings.selected_idx].meeting_id.clone()
             for mi in 0..st.meetings.items.len() {
@@ -695,7 +695,7 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             st.dirty = true
         }
         MeetingUiAction.SearchChanged => {
-            if st.meetings.search.value.trim().len() > 0 {
+            if std.text.trim_view(st.meetings.search.value).len() > 0 {
                 st.meetings.search_hits = meeting_search_library(st.meetings.items.view_of(), st.meetings.search.value, .None, true, 40)
             } else {
                 st.meetings.search_hits = []
@@ -708,7 +708,7 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
         }
         MeetingUiAction.SelectMeeting { index, open_detail } => {
             if index < st.meetings.items.len() {
-                let searching = st.meetings.search.value.trim().len() > 0
+                let searching = std.text.trim_view(st.meetings.search.value).len() > 0
                 let row = index
                 if searching {
                     let keep_row = match meeting_active_item_index(st) {

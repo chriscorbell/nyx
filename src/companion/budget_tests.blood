@@ -1,0 +1,20 @@
+/// Functions that promise not to allocate have to keep the promise for text too long to be stored in
+/// place. Breaking it stops the app.
+namespace hex
+
+test "counting, parsing and moving through meetings don't allocate for a long search" {
+    let st = HistoryUiState.new()
+    st.tab = .Meetings
+    let words = "what did we decide about the launch budget"
+    st.meetings.search.value = "  ${words} and who signs it off  "
+    assert meeting_visible_row_count(st) == 0
+    assert !meeting_row_starts_day(st, 0)
+    assert meeting_active_item_index(st) is .None
+    assert meeting_ui_active_index(st.meetings) is .None
+
+    let pad = "                                "
+    assert parse_i64_checked("${pad}-42${pad}") == .Some(-42i64)
+    assert parse_f32_checked("${pad}3.5${pad}") is .Some
+    assert blood_capsule_enabled_for(true, "${pad}1${pad}")
+    assert !blood_capsule_enabled_for(true, "${pad}false${pad}")
+}
