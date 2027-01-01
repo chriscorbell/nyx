@@ -239,6 +239,7 @@ static void *capture_thread(void *arg) {
         }
     }
     atomic_store_explicit(&a->exited, true, memory_order_release);
+    if (atomic_load_explicit(&a->route_dirty, memory_order_relaxed)) hex_mac_wake_ui();
     audio_release(a);
     return NULL;
 }

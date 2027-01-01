@@ -12,12 +12,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
 
 // ---- Clocks, sleep & coalesced UI wakeup ----
-
-static atomic_uint_fast64_t g_wake_seq = 0;
 
 uint64_t hex_mac_now_ns(void) {
     struct timespec ts = { 0, 0 };
@@ -47,20 +46,33 @@ void hex_mac_sleep_ms(uint64_t ms) {
     while (nanosleep(&req, &rem) != 0 && errno == EINTR) req = rem;
 }
 
+// The window being waited on watches this eventfd (`src/host/ui_wake.blood`), so a write from any
+// thread ends the wait. The count stays until `hex_mac_linux_wake_take`, so a wake between two
+// waits isn't lost.
+static atomic_int g_wake_fd = -1;
+
+uint64_t hex_mac_linux_wake_fd(void) {
+    int fd = atomic_load_explicit(&g_wake_fd, memory_order_acquire);
+    if (fd >= 0) return (uint64_t)fd;
+    int made = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (made < 0) return 0;
+    int none = -1;
+    if (atomic_compare_exchange_strong(&g_wake_fd, &none, made)) return (uint64_t)made;
+    close(made);
+    return (uint64_t)none;
+}
+
 void hex_mac_wake_ui(void) {
-    // pkg/ui's Linux shell polls its own internal wake pipe on a short cadence;
-    // record a monotonic wake counter and invoke an optional exported hook if linked.
-    (void)atomic_fetch_add_explicit(&g_wake_seq, 1u, memory_order_release);
-    typedef void (*wake_fn_t)(void);
-    static atomic_uintptr_t cached = 0;
-    static atomic_bool probed = false;
-    if (!atomic_load_explicit(&probed, memory_order_acquire)) {
-        void *sym = dlsym(RTLD_DEFAULT, "blood_linux_wake_ui");
-        atomic_store_explicit(&cached, (uintptr_t)sym, memory_order_release);
-        atomic_store_explicit(&probed, true, memory_order_release);
-    }
-    uintptr_t fn = atomic_load_explicit(&cached, memory_order_acquire);
-    if (fn) ((wake_fn_t)fn)();
+    const uint64_t one = 1;
+    int fd = atomic_load_explicit(&g_wake_fd, memory_order_acquire);
+    // A full counter is as good as a write: the wait ends either way.
+    if (fd >= 0 && write(fd, &one, sizeof(one)) < 0) return;
+}
+
+uint64_t hex_mac_linux_wake_take(void) {
+    uint64_t n = 0;
+    int fd = atomic_load_explicit(&g_wake_fd, memory_order_acquire);
+    return fd >= 0 && read(fd, &n, sizeof(n)) == (ssize_t)sizeof(n) ? n : 0;
 }
 
 // ---- Process-lifetime anchor for libs/hex_host/linux_*.blood (matches asr_shim.c) ----

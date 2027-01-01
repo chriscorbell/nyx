@@ -39,11 +39,18 @@ priv fn companion_live_resize(target_host: u64, ev: ui.engine.HostEvent, raw: u6
     1u64
 }
 
-/// Polls the HUD shell (blocking up to `wait_ms`) and companion shell (non-blocking) with the
-/// live-resize callback active across both AppKit pumps, using distinct event buffers.
+/// Whether the loop waits on the settings window instead of the pill. On Linux each has its own
+/// connection, so input for the other one waits. macOS and Windows have one queue for both.
+@budget(max_heap_allocs: 0)
+priv fn waits_on_settings(comp_open: bool, hud_visible: bool) -> bool { std.os.linux() && comp_open && !hud_visible }
+
+/// Polls the HUD shell and companion shell with the live-resize callback active across both AppKit
+/// pumps, using distinct event buffers. One of them blocks up to `wait_ms`: the companion if
+/// `wait_on_comp`, otherwise the HUD.
 priv fn poll_hud_and_companion_live(
     hud_handle: u64,
     wait_ms: u64,
+    wait_on_comp: bool,
     mut hud_evs: [ui.engine.HostEvent],
     mut comp_evs: [ui.engine.HostEvent],
     mut sh: ui.Window,
@@ -72,8 +79,8 @@ priv fn poll_hud_and_companion_live(
         resized: false,
     })
     let cb = CompanionResizeSym.cb()
-    let n_hud = ui.poll_live(hud_handle, wait_ms, mut hud_evs, cb, box_id)
-    let n_comp = ui.poll_live(comp_handle, 0u64, mut comp_evs, cb, box_id)
+    let n_hud = ui.poll_live(hud_handle, if wait_on_comp { 0u64 } else { wait_ms }, mut hud_evs, cb, box_id)
+    let n_comp = ui.poll_live(comp_handle, if wait_on_comp && n_hud == 0u64 { wait_ms } else { 0u64 }, mut comp_evs, cb, box_id)
     let CompanionResizeState {
         sh: out_sh,
         st: out_st,

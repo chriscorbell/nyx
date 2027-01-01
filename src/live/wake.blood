@@ -40,13 +40,14 @@ priv fn WakeCollector.at(mut c: WakeCollector, deadline_ns: Option<u64>) {
     c.wait_ms = clamp_wait_deadline_ms(c.wait_ms, c.now_ns, .Some(dl))
 }
 
-/// Computes the exact event-loop poll timeout across all 16 registered timer/cadence sources.
+/// Computes the exact event-loop poll timeout across all 17 registered timer/cadence sources.
 /// Pure function (`needs {}`): unit-testable across every registered source without OS windows or clocks.
 priv fn collect_live_wake_plan(
     app: LiveRuntime,
     anim_live: bool,
     ctl_busy: bool,
     comp_open: bool,
+    has_ui_wake: bool,
     now_ns: u64,
 ) -> WakePlan {
     let is_act = app.machine.is_active()
@@ -103,8 +104,7 @@ priv fn collect_live_wake_plan(
         ctl_busy: !fast && ctl_busy,
         bg_poll,
         mic_open: app.audio.handle != 0,
-        // pkg/ui/linux does not export blood_linux_wake_ui yet; keep Linux capped at 64 ms.
-        has_ui_wake: !std.os.linux(),
+        has_ui_wake,
     })
 
     let w = WakeCollector.new(now_ns, base_wait)
@@ -130,6 +130,8 @@ priv fn collect_live_wake_plan(
     // 8. LiveMeetingRuntime (recording meter cadence, call-ended, offer, saved toast, decode timeout, publish retry, calendar poll, Blood capsule)
     if app.meetings.menu_state is .Recording { w.cap_ms(32) }
     w.at(meeting_next_deadline_ns(app.meetings, app.history.meetings))
+    // On Linux a click on the capsule can't end another window's wait.
+    if std.os.linux() && meeting_capsule_is_open(app.meetings) { w.cap_ms(64) }
     // 9. Companion deferred tab scan
     if app.history_open && companion_needs_tab_scan(app.history) { w.cap_ms(0) }
     // 10. ShortcutPauseMachine
@@ -158,6 +160,8 @@ priv fn collect_live_wake_plan(
     }
     // 16. The name of the icon button under the pointer in the open settings window
     if app.history_open { w.at(app.history.tip.next_deadline_ns()) }
+    // 17. A Linux settings frame that waits its turn, or that the desktop turned down
+    if std.os.linux() && comp_open && app.history.dirty { w.cap_ms(64) }
 
     WakePlan {
         wait_ms: w.wait_ms,

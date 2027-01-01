@@ -28,93 +28,95 @@ test "wake registry: idle app emits no overdue deadlines and every timed subsyst
 
         let t0: u64 = 1_000_000 * NS_PER_MS
         let base = wake_idle_app(mut db, tmp.path())
-        let idle = collect_live_wake_plan(base, false, false, false, t0)
+        let idle = collect_live_wake_plan(base, false, false, false, true, t0)
         assert idle.earliest_deadline_ns is .None
         assert !idle.fast && !idle.bg_poll
-        assert idle.wait_ms >= 64
+        assert idle.wait_ms == 1000
+        // Where a wake can't end the wait, the wait stays short.
+        assert collect_live_wake_plan(base, false, false, false, false, t0).wait_ms == 64
 
         // 1. Audio reopen deadline
         let a_app = wake_idle_app(mut db, tmp.path())
         a_app.settings.keep_mic_open = true
         a_app.audio.reopen_after_ns = t0 + 12 * NS_PER_MS
-        let a_plan = collect_live_wake_plan(a_app, false, false, false, t0)
+        let a_plan = collect_live_wake_plan(a_app, false, false, false, true, t0)
         assert a_plan.earliest_deadline_ns == .Some(t0 + 12 * NS_PER_MS) && a_plan.wait_ms == 12
 
         // 2. DictationMachine deadline (Error hold / ReleaseTail)
         let d_app = wake_idle_app(mut db, tmp.path())
         let _ = d_app.machine.step(.ErrorOccurred { message: "err", t_ns: t0 - 2_980 * NS_PER_MS })
-        let d_plan = collect_live_wake_plan(d_app, false, false, false, t0)
+        let d_plan = collect_live_wake_plan(d_app, false, false, false, true, t0)
         assert d_plan.earliest_deadline_ns is .Some && d_plan.wait_ms <= 25
 
         // 3. MediaHead & MediaEngageGate deadlines
         let mg_app = wake_idle_app(mut db, tmp.path())
         mg_app.media_gate.arm(false, t0 - MEDIA_SILENT_HOLD_FALLBACK_NS + 22 * NS_PER_MS, 0.01f32)
-        let mg_plan = collect_live_wake_plan(mg_app, false, false, false, t0)
+        let mg_plan = collect_live_wake_plan(mg_app, false, false, false, true, t0)
         assert mg_plan.earliest_deadline_ns == .Some(t0 + 22 * NS_PER_MS) && mg_plan.wait_ms == 22
 
         let mh_app = wake_idle_app(mut db, tmp.path())
         mh_app.media_head.resume_ns = t0 + 17 * NS_PER_MS
-        let mh_plan = collect_live_wake_plan(mh_app, false, false, false, t0)
+        let mh_plan = collect_live_wake_plan(mh_app, false, false, false, true, t0)
         assert mh_plan.earliest_deadline_ns == .Some(t0 + 17 * NS_PER_MS) && mh_plan.wait_ms == 17
 
         // 4. PasteCoordinator deadline
         let p_app = wake_idle_app(mut db, tmp.path())
         let _ = p_app.paste.enqueue_paste_last("hi", .Verified { app_bundle: "com.app" }, t0 + 15 * NS_PER_MS)
-        let p_plan = collect_live_wake_plan(p_app, false, false, false, t0)
+        let p_plan = collect_live_wake_plan(p_app, false, false, false, true, t0)
         assert p_plan.earliest_deadline_ns == .Some(t0 + 15 * NS_PER_MS)
 
         // 5. PastePicker gesture deadline
         let pg_app = wake_idle_app(mut db, tmp.path())
         pg_app.paste_picker.gesture.held = true
         pg_app.paste_picker.gesture.press_ns = t0 - PASTE_PICKER_HOLD_NS + 14 * NS_PER_MS
-        let pg_plan = collect_live_wake_plan(pg_app, false, false, false, t0)
+        let pg_plan = collect_live_wake_plan(pg_app, false, false, false, true, t0)
         assert pg_plan.earliest_deadline_ns == .Some(t0 + 14 * NS_PER_MS)
 
         // 6. LiveDesktop (Linux portal retry active when idle, suppressed during dictation to avoid 0 ms spin!)
         let dk_app = wake_idle_app(mut db, tmp.path())
         dk_app.settings.shortcuts.desktop.ask_at_ns = .Some(t0 + 19 * NS_PER_MS)
-        let dk_plan = collect_live_wake_plan(dk_app, false, false, false, t0)
+        let dk_plan = collect_live_wake_plan(dk_app, false, false, false, true, t0)
         assert dk_plan.earliest_deadline_ns == .Some(t0 + 19 * NS_PER_MS) && dk_plan.wait_ms == 19
         // Overdue ask_at_ns while dictating MUST be suppressed (not clamping wait_ms to 0!).
         dk_app.settings.shortcuts.desktop.ask_at_ns = .Some(t0 - 50 * NS_PER_MS)
         let _ = dk_app.machine.step(.StartRequested { is_tap_mode: true, app_bundle: "com.app", t_ns: t0 })
-        let dk_dict = collect_live_wake_plan(dk_app, false, false, false, t0)
+        let dk_dict = collect_live_wake_plan(dk_app, false, false, false, true, t0)
         assert dk_dict.earliest_deadline_ns is .None && dk_dict.wait_ms > 0
 
         // 7. LiveMeetingRuntime deadlines (publish retry, call-ended, offer, saved toast, decode timeout, calendar poll)
         let m_app = wake_idle_app(mut db, tmp.path())
         m_app.meetings.menu_state = .Publishing { id: "m1", error: .Some("disk") }
         m_app.meetings.pub_retry.retry_ns = t0 + 25 * NS_PER_MS
-        let m_plan = collect_live_wake_plan(m_app, false, false, false, t0)
+        let m_plan = collect_live_wake_plan(m_app, false, false, false, true, t0)
         assert m_plan.earliest_deadline_ns == .Some(t0 + 25 * NS_PER_MS) && m_plan.wait_ms == 25
 
         let mce_app = wake_idle_app(mut db, tmp.path())
         mce_app.meetings.menu_state = .Recording { id: "m2", title: "Sync", started_at_ms: 0, app: .None, warning: .None }
         mce_app.meetings.call_ended = .Countdown { app_label: "Zoom", deadline_ns: t0 + 11 * NS_PER_MS }
-        let mce_plan = collect_live_wake_plan(mce_app, false, false, false, t0)
+        let mce_plan = collect_live_wake_plan(mce_app, false, false, false, true, t0)
         assert mce_plan.earliest_deadline_ns == .Some(t0 + 11 * NS_PER_MS) && mce_plan.wait_ms == 11
 
         let mof_app = wake_idle_app(mut db, tmp.path())
         mof_app.meetings.offer.active = .Some(MeetingCandidate { provider_key: "zoom", app_label: "Zoom", bundle_id: "us.zoom.xos", is_browser: false })
         mof_app.meetings.offer.expires_ns = t0 + 26 * NS_PER_MS
-        let mof_plan = collect_live_wake_plan(mof_app, false, false, false, t0)
+        let mof_plan = collect_live_wake_plan(mof_app, false, false, false, true, t0)
         assert mof_plan.earliest_deadline_ns == .Some(t0 + 26 * NS_PER_MS) && mof_plan.wait_ms == 26
 
         let mst_app = wake_idle_app(mut db, tmp.path())
         mst_app.meetings.cap.saved_toast_until_ns = t0 + 28 * NS_PER_MS
-        let mst_plan = collect_live_wake_plan(mst_app, false, false, false, t0)
+        let mst_plan = collect_live_wake_plan(mst_app, false, false, false, true, t0)
         assert mst_plan.earliest_deadline_ns == .Some(t0 + 28 * NS_PER_MS) && mst_plan.wait_ms == 28
 
         let md_app = wake_idle_app(mut db, tmp.path())
         md_app.meetings.in_flight = .Some(7)
         md_app.meetings.decode_deadline = t0 + 21 * NS_PER_MS
-        let md_plan = collect_live_wake_plan(md_app, false, false, false, t0)
+        let md_plan = collect_live_wake_plan(md_app, false, false, false, true, t0)
         assert md_plan.earliest_deadline_ns == .Some(t0 + 21 * NS_PER_MS) && md_plan.wait_ms == 21
 
         let mc_app = wake_idle_app(mut db, tmp.path())
         mc_app.meetings.settings.enabled = true
         mc_app.meetings.cal.next_poll_ns = t0 + 23 * NS_PER_MS
-        let mc_plan = collect_live_wake_plan(mc_app, false, false, false, t0)
+        let mc_plan = collect_live_wake_plan(mc_app, false, false, false, true, t0)
         assert mc_plan.earliest_deadline_ns == .Some(t0 + 23 * NS_PER_MS) && mc_plan.wait_ms == 23
 
         // 8. Companion deferred tab scan
@@ -123,30 +125,30 @@ test "wake registry: idle app emits no overdue deadlines and every timed subsyst
         tab_app.history.tab = .Meetings
         tab_app.history.meetings.needs_refresh = true
         tab_app.history.dirty = false
-        let tab_plan = collect_live_wake_plan(tab_app, false, false, true, t0)
+        let tab_plan = collect_live_wake_plan(tab_app, false, false, true, true, t0)
         assert tab_plan.wait_ms == 0
 
         // 9. ShortcutPauseMachine deadline
         let sp_app = wake_idle_app(mut db, tmp.path())
         let _ = sp_app.settings.shortcuts.pause.pause()
         let _ = sp_app.settings.shortcuts.pause.resume(t0 - SHORTCUT_PAUSE_NEUTRAL_NS + 16 * NS_PER_MS, true)
-        let sp_plan = collect_live_wake_plan(sp_app, false, false, false, t0)
+        let sp_plan = collect_live_wake_plan(sp_app, false, false, false, true, t0)
         assert sp_plan.earliest_deadline_ns == .Some(t0 + 16 * NS_PER_MS) && sp_plan.wait_ms == 16
 
         // 10. AuxTriggerState deadline
         let ax_app = wake_idle_app(mut db, tmp.path())
         ax_app.settings.middle_mouse_dictation = true
         ax_app.settings.shortcuts.aux.middle.on_down(true, t0 - MIDDLE_LONG_PRESS_NS + 13 * NS_PER_MS)
-        let ax_plan = collect_live_wake_plan(ax_app, false, false, false, t0)
+        let ax_plan = collect_live_wake_plan(ax_app, false, false, false, true, t0)
         assert ax_plan.earliest_deadline_ns == .Some(t0 + 13 * NS_PER_MS) && ax_plan.wait_ms == 13
 
         // 11. FixWatch active vs suspended (must NOT spin at 0 ms when suspended!)
         let f_app = wake_idle_app(mut db, tmp.path())
         f_app.fixes.start("keel and", "com.app", t0 - FIX_FIRST_LOOK_NS - 1_000)
-        let f_active = collect_live_wake_plan(f_app, false, false, false, t0)
+        let f_active = collect_live_wake_plan(f_app, false, false, false, true, t0)
         assert f_active.wait_ms == 0
         f_app.settings.ask_words_enabled = false
-        let f_susp = collect_live_wake_plan(f_app, false, false, false, t0)
+        let f_susp = collect_live_wake_plan(f_app, false, false, false, true, t0)
         assert f_susp.earliest_deadline_ns is .None && f_susp.wait_ms >= 64
 
         // 12. WordAsk visible toast cadence (and FixWatch suppressed while WordAsk is visible!)
@@ -156,37 +158,45 @@ test "wake registry: idle app emits no overdue deadlines and every timed subsyst
             fix: WordFix { wrong: "keel", right: "Keel" },
             until_ns: t0 + 5_000 * NS_PER_MS,
         }
-        let wa_plan = collect_live_wake_plan(wa_app, false, false, false, t0)
+        let wa_plan = collect_live_wake_plan(wa_app, false, false, false, true, t0)
         assert wa_plan.earliest_deadline_ns is .None && wa_plan.wait_ms > 0 && wa_plan.wait_ms <= 16
 
         // 13. UpdaterRuntime deadlines (HandedOver AND scheduled check when idle vs suppressed when quitting)
         let u_app = wake_idle_app(mut db, tmp.path())
         u_app.updater.state = .HandedOver { start_ns: t0 - UPDATER_SETUP_TIMEOUT_NS + 18 * NS_PER_MS }
-        let u_plan = collect_live_wake_plan(u_app, false, false, false, t0)
+        let u_plan = collect_live_wake_plan(u_app, false, false, false, true, t0)
         assert u_plan.earliest_deadline_ns == .Some(t0 + 18 * NS_PER_MS) && u_plan.wait_ms == 18
 
         let uc_app = wake_idle_app(mut db, tmp.path())
         uc_app.updater.state = .Idle
         uc_app.updater.next_check_ns = t0 + 27 * NS_PER_MS
-        let uc_plan = collect_live_wake_plan(uc_app, false, false, false, t0)
+        let uc_plan = collect_live_wake_plan(uc_app, false, false, false, true, t0)
         assert uc_plan.earliest_deadline_ns == .Some(t0 + 27 * NS_PER_MS) && uc_plan.wait_ms == 27
         uc_app.quit_requested = true
-        let uc_quit = collect_live_wake_plan(uc_app, false, false, false, t0)
+        let uc_quit = collect_live_wake_plan(uc_app, false, false, false, true, t0)
         assert uc_quit.earliest_deadline_ns is .None
 
         // 14. History retranscribe decode timeout deadline
         let hr_app = wake_idle_app(mut db, tmp.path())
         hr_app.retranscribe = .Some(HistoryDecode { row_id: 1, ticket: 9, ctl: 0, framed: .Raw, deadline_ns: t0 + 29 * NS_PER_MS })
-        let hr_plan = collect_live_wake_plan(hr_app, false, false, false, t0)
+        let hr_plan = collect_live_wake_plan(hr_app, false, false, false, true, t0)
         assert hr_plan.earliest_deadline_ns == .Some(t0 + 29 * NS_PER_MS) && hr_plan.wait_ms == 29
 
         // 15. A button's name waiting to show wakes the app once, and only while the window is open
         let t_app = wake_idle_app(mut db, tmp.path())
         t_app.history.tip.phase = .Waiting { show_at_ns: t0 + 21 * NS_PER_MS }
-        assert collect_live_wake_plan(t_app, false, false, false, t0).earliest_deadline_ns is .None
+        assert collect_live_wake_plan(t_app, false, false, false, true, t0).earliest_deadline_ns is .None
         t_app.history_open = true
-        assert collect_live_wake_plan(t_app, false, false, true, t0).earliest_deadline_ns == .Some(t0 + 21 * NS_PER_MS)
+        assert collect_live_wake_plan(t_app, false, false, true, true, t0).earliest_deadline_ns == .Some(t0 + 21 * NS_PER_MS)
         t_app.history.tip.phase = .Shown
-        assert collect_live_wake_plan(t_app, false, false, true, t0).earliest_deadline_ns is .None
+        assert collect_live_wake_plan(t_app, false, false, true, true, t0).earliest_deadline_ns is .None
+
+        // 16. A settings frame that waits its turn on Linux
+        t_app.history.env.window_active = false
+        t_app.history.dirty = true
+        let owed = collect_live_wake_plan(t_app, false, false, true, true, t0).wait_ms
+        t_app.history.dirty = false
+        let drawn = collect_live_wake_plan(t_app, false, false, true, true, t0).wait_ms
+        assert drawn == 1000 && owed == (if std.os.linux() { 64 } else { 1000 })
     }
 }

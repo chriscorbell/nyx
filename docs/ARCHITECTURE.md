@@ -23,7 +23,7 @@ Orphic runs as a single-threaded event-loop desktop application with bounded off
 `run_live_app` in `src/live/app.blood` drives a deterministic 7-stage tick defined in `src/live/stages.blood`:
 
 1. **`stage_sync_hotkey_tap`** — Reconciles hotkey listener liveness, deferred preview-mode sync, and Escape-swallow policy.
-2. **`stage_poll_windows`** — Computes the single poll timeout via `collect_live_wake_plan` (`src/live/wake.blood`), blocks on OS window events up to `wait_ms`, checks shader-reload completion, and dispatches raw companion window events.
+2. **`stage_poll_windows`** — Computes the single poll timeout via `collect_live_wake_plan` (`src/live/wake.blood`), blocks on OS window events up to `wait_ms`, checks shader-reload completion, and dispatches raw companion window events. On Linux every window waits on its own connection, so the loop waits on Settings while it's open and the pill isn't showing, and `UiWake` (`src/host/ui_wake.blood`) lets any thread end that wait.
 3. **`stage_step_audio_and_inputs`** — Polls staged model swaps, drains microphone and meeting audio, processes companion/status-menu/control-socket/HUD actions, and decodes global hotkeys.
 4. **`stage_step_background`** — Drains ASR events (`AsrBroker`), acknowledged audio archive completions (`AudioArchiveCoordinator`), cleanup tagger completions (`FinishingPipeline`), and steps Meetings, Blood Capsule, Paste Picker, Downloads, and Updater (passing the real pending `events` batch so admission sees same-tick dictation starts).
 5. **`stage_step_dictation`** — Advances pause pre-decode, runs `DictationMachine` commands, executes settled pastes and clipboard restores (`PasteCoordinator`), and steps `FixWatch` / `WordAsk`.

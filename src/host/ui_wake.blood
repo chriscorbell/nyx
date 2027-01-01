@@ -1,0 +1,29 @@
+/// Ending the event loop's wait from another thread on Linux. Every window there waits on its own
+/// connection, so the one being waited on also has to watch the file `hex_host.WakeHost.wake_ui` writes to.
+/// On macOS and Windows a wake reaches the thread whichever window it waits on.
+namespace hex
+
+@derive(Copy)
+pub struct UiWake {
+    /// The window that watches, and its watch. 0 is none.
+    priv host: u64 = 0
+    priv watch: u64 = 0
+}
+
+/// Gets `host` ready to be waited on. False means a wake won't end the wait, so it has to be short.
+pub fn UiWake.follow(mut w: UiWake, host: u64) -> bool needs { ui.WindowHost, hex_host.HotkeyHost } {
+    if !std.os.linux() { return true }
+    if w.watch != 0 && w.host == host { return true }
+    if w.watch != 0 { let _ = ui.WindowHost.unwatch_fd(w.watch) }
+    let fd = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_WAKE_FD)
+    w.host = host
+    w.watch = if host == 0 || fd == 0 { 0 } else { ui.WindowHost.watch_fd(host, fd.to_i32(), 0u32) }
+    w.watch != 0
+}
+
+/// Call after the wait and before looking at anything a wake may be about: a later wake ends the next wait.
+pub fn UiWake.take(mut w: UiWake) needs { ui.WindowHost, hex_host.HotkeyHost } {
+    if w.watch == 0 { return }
+    let _ = hex_host.HotkeyHost.desktop_act(hex_host.DESKTOP_WAKE_TAKE)
+    if ui.WindowHost.rearm_fd(w.watch) == 0 { w.watch = 0 }
+}

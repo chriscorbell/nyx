@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <math.h>
+#include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,6 +96,8 @@ uint64_t    hx_evdev_mods_or(const uint32_t *dev_mods, size_t n);
 bool        hx_evdev_has_rdev(const int *fds, const dev_t *rdevs, size_t n, dev_t rdev);
 int         hx_evdev_watch_open(const char *dir);
 uint64_t    hx_hotkey_start_with_fds(const int *fds, size_t n);
+uint64_t    hex_mac_linux_wake_fd(void);
+uint64_t    hex_mac_linux_wake_take(void);
 const char *hx_sni_mode_icon(uint64_t mode);
 const char *hx_sni_mode_title(uint64_t mode);
 
@@ -105,7 +109,6 @@ static void test_clocks_and_anchor(void) {
     assert(hex_mac_epoch_ms() > 1700000000000uLL);
     int64_t tz = hex_mac_local_tz_offset_secs(1700000000LL);
     assert(tz >= -86400 && tz <= 86400);
-    hex_mac_wake_ui();
 
     hex_mac_linux_anchor_lock();
     assert(hex_mac_linux_anchor_get() == 0);
@@ -113,6 +116,29 @@ static void test_clocks_and_anchor(void) {
     assert(hex_mac_linux_anchor_get() == 42u);
     hex_mac_linux_anchor_set(0u);
     hex_mac_linux_anchor_unlock();
+}
+
+static void *wake_many(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 250; i++) hex_mac_wake_ui();
+    return NULL;
+}
+
+// A wake makes the file readable until it's taken, however many threads asked and whoever waits.
+static void test_wake(void) {
+    hex_mac_wake_ui(); // Nothing watches yet.
+    assert(hex_mac_linux_wake_take() == 0);
+    int fd = (int)hex_mac_linux_wake_fd();
+    assert(fd > 0 && hex_mac_linux_wake_fd() == (uint64_t)fd);
+    struct pollfd pf = { .fd = fd, .events = POLLIN };
+    assert(poll(&pf, 1, 0) == 0);
+
+    pthread_t th[4];
+    for (int i = 0; i < 4; i++) assert(pthread_create(&th[i], NULL, wake_many, NULL) == 0);
+    assert(poll(&pf, 1, 2000) == 1);
+    for (int i = 0; i < 4; i++) assert(pthread_join(th[i], NULL) == 0);
+    assert(hex_mac_linux_wake_take() == 1000u);
+    assert(hex_mac_linux_wake_take() == 0 && poll(&pf, 1, 0) == 0);
 }
 
 static void test_keycodes(void) {
@@ -699,6 +725,7 @@ static void test_title_bar_without_x11(void) {
 #include "test_kde_linux.h"
 int main(void) {
     test_clocks_and_anchor();
+    test_wake();
     test_wayland_output_index_headless();
     test_x11_display_and_scale();
     test_kde_active_window_headless();

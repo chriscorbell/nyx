@@ -1,0 +1,53 @@
+/// A wake from another thread ends the event loop's wait on Linux, once, and never leaves it spinning.
+namespace hex
+
+priv fn uw_wait_ms(host: u64, wait_ms: u64) -> u64 needs { ui.WindowHost, hex_host.AsrHost } {
+    provide { Arena } {
+        let evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(4, zero_host_event())
+        let from = host_now_ns()
+        let _ = ui.WindowHost.poll(host, wait_ms, mut evs)
+        (host_now_ns() - from) / NS_PER_MS
+    }
+}
+
+test "a wake ends the wait on the window the loop follows, and the next wait is a full one" {
+    provide { ui.WindowHost, hex_host.AsrHost, hex_host.HotkeyHost, hex_host.WakeHost } {
+        let w = UiWake {}
+        if !std.os.linux() {
+            assert w.follow(0)
+            return
+        }
+        // No window to watch with: the loop has to keep its waits short.
+        assert !w.follow(0)
+        let a = ui.Window.open(64.0, 64.0, "Orphic Wake", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        let b = ui.Window.open(64.0, 64.0, "Orphic Wake 2", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        defer { b.close() }
+        defer { a.close() }
+        let (ha, hb) = (a.host_handle(), b.host_handle())
+        // Test builds have no renderer to open these with, unless `BLOOD_CC` is `.build/wgpu-cc`.
+        // `test_linux_host.c` covers the file itself either way.
+        if ha == 0 || hb == 0 { return }
+        // A posted event turns the scripted test window into one that really waits.
+        assert ui.WindowHost.post_event(ha, 1, 0, 0, 0) == 1 && ui.WindowHost.post_event(hb, 1, 0, 0, 0) == 1
+        let _ = uw_wait_ms(ha, 0)
+        let _ = uw_wait_ms(hb, 0)
+
+        assert w.follow(ha) && w.follow(ha)
+        w.take()
+        assert uw_wait_ms(ha, 60) >= 50
+        // Written before the wait starts, and twice: one short wait, then a full one again.
+        hex_host.WakeHost.wake_ui()
+        hex_host.WakeHost.wake_ui()
+        assert uw_wait_ms(ha, 1_500) < 500
+        w.take()
+        assert uw_wait_ms(ha, 60) >= 50
+        // The loop moves to the other window when Settings opens, and back when the pill shows.
+        assert w.follow(hb)
+        w.take()
+        hex_host.WakeHost.wake_ui()
+        assert uw_wait_ms(ha, 60) >= 50
+        assert uw_wait_ms(hb, 1_500) < 500
+        w.take()
+        assert uw_wait_ms(hb, 60) >= 50
+    }
+}
