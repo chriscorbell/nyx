@@ -371,7 +371,7 @@ test "the Teams app doesn't keep a Teams call in Chrome going, and Chrome doesn'
         assert det.observe(quiet.view_of(), settings, true, 29_000) is .CallEnded
 
         // Once that recording is over, the other one is a call of its own, while this one stays quiet.
-        det.clear_recording_watch(30_000)
+        det.clear_recording_watch()
         for s in 31..40u64 { assert det.observe(call.view_of(), settings, false, s * 1_000) is .None }
         assert det.observe(other_talks.view_of(), settings, false, 40_000) is .None
         assert det.observe(other_talks.view_of(), settings, false, 42_000) is .AutoRecord
@@ -436,10 +436,10 @@ test "saying no to two calls at once keeps both quiet, each until it has been go
     let det = MeetingDetector.new()
     assert det.observe(both.view_of(), asks, false, 1_000) is .None
     assert det.observe(both.view_of(), asks, false, 3_000) is .Offer { candidate, .. } && candidate.browser == ""
-    det.dismiss_offer(3_500)
+    det.dismiss_offer()
     assert det.observe(both.view_of(), asks, false, 4_000) is .None
     assert det.observe(both.view_of(), asks, false, 6_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
-    det.dismiss_offer(6_500)
+    det.dismiss_offer()
     for s in 7..200u64 { assert det.observe(both.view_of(), asks, false, s * 1_000) is .None }
 
     // Chrome is gone for just under a minute, which changes nothing, and then for a whole one.
@@ -448,7 +448,7 @@ test "saying no to two calls at once keeps both quiet, each until it has been go
     for s in 270..331u64 { assert det.observe(own.view_of(), asks, false, s * 1_000) is .None }
     assert det.observe(both.view_of(), asks, false, 331_000) is .None
     assert det.observe(both.view_of(), asks, false, 333_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
-    det.dismiss_offer(333_500)
+    det.dismiss_offer()
     assert det.snoozed.len() == 2
     for s in 334..396u64 { assert det.observe(quiet.view_of(), asks, false, s * 1_000) is .None }
     assert det.snoozed.len() == 0
@@ -456,9 +456,36 @@ test "saying no to two calls at once keeps both quiet, each until it has been go
     // Saying no again to the same call takes no more room, and there is a limit to how many it keeps.
     for i in 0..40u64 {
         det.begin_recording_watch(in_chrome("site-${i / 2}.example.com"), "A call", 400_000)
-        det.clear_recording_watch(400_000)
+        det.clear_recording_watch()
     }
     assert det.snoozed.len() == DETECT_MAX_SNOOZED && det.snoozed[0].call.key == "site-4.example.com"
+}
+
+test "a call that was turned down stays quiet over a sleep, even when the first look after it misses it" {
+    let asks = MeetingSettings { enabled: true }
+    let call: Vec<ActiveMicApp> = [teams_talks(false)]
+    let quiet: Vec<ActiveMicApp> = []
+    // Turned down, or stopped recording, right before the lid closes for an hour.
+    for stopped in [false, true] {
+        let det = MeetingDetector.new()
+        assert det.observe(call.view_of(), asks, false, 1_000) is .None
+        assert det.observe(call.view_of(), asks, false, 3_000) is .Offer
+        if stopped {
+            det.begin_recording_watch(CallSource { key: TEAMS_BUNDLE_ID }, "Microsoft Teams", 3_000)
+            det.clear_recording_watch()
+        } else {
+            det.dismiss_offer()
+        }
+        assert det.observe(quiet.view_of(), asks, false, 3_600_000) is .None
+        for s in 3_601..3_700u64 { assert det.observe(call.view_of(), asks, false, s * 1_000) is .None }
+
+        // Gone for good this time. The minute starts at the first look that says so.
+        for s in 3_700..3_760u64 { assert det.observe(quiet.view_of(), asks, false, s * 1_000) is .None }
+        assert det.snoozed.len() == 1
+        assert det.observe(quiet.view_of(), asks, false, 3_760_000) is .None
+        assert det.observe(call.view_of(), asks, false, 3_761_000) is .None
+        assert det.observe(call.view_of(), asks, false, 3_763_000) is .Offer
+    }
 }
 
 test "an offer for a Teams call in Chrome goes away when the call moves to the Teams app" {

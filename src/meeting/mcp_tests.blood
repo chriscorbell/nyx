@@ -580,9 +580,9 @@ test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
     meeting_set_offer(mut rt, cand, t0_ns)
     assert rt.offer.active is .Some
     assert rt.offer.expires_ns == t0_ns + 20_000_000_000
-    assert !meeting_expire_offer(mut rt, 10_000, t0_ns + 19_999_999_999)
+    assert !meeting_expire_offer(mut rt, t0_ns + 19_999_999_999)
     assert rt.offer.active is .Some
-    assert meeting_expire_offer(mut rt, 30_000, t0_ns + 20_000_000_000)
+    assert meeting_expire_offer(mut rt, t0_ns + 20_000_000_000)
     assert rt.offer.active is .None && rt.offer.expires_ns == 0
     assert rt.detector.active_offer_id == 0 && rt.detector.snoozed.len() == 1 && rt.detector.snoozed[0].call == cand.source()
 

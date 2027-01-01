@@ -423,7 +423,7 @@ priv enum MeetingDetectEvent {
 @derive(Eq, Show)
 priv struct SnoozedCall {
     call: CallSource
-    /// When that will be. `.None` while it's on the microphone.
+    /// When that will be, from the first look that finds it gone. `.None` until then.
     until_ms: Option<u64>
 }
 
@@ -466,8 +466,8 @@ pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, call: CallS
     d.rec_keep_recording = false
 }
 
-pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_ms: u64) {
-    d.snooze(d.rec_watch.clone(), snooze_at_ms)
+pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector) {
+    d.snooze(d.rec_watch.clone())
     d.rec_watch = CallSource {}
     d.rec_watch_label = ""
     d.rec_absent_since_ms = 0
@@ -476,17 +476,17 @@ pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_m
     d.rec_keep_recording = false
 }
 
-pub fn MeetingDetector.dismiss_offer(mut d: MeetingDetector, now_ms: u64) {
-    d.snooze(d.active_offer.clone(), now_ms)
+pub fn MeetingDetector.dismiss_offer(mut d: MeetingDetector) {
+    d.snooze(d.active_offer.clone())
     d.active_offer_id = 0
     d.active_offer = CallSource {}
 }
 
-priv fn MeetingDetector.snooze(mut d: MeetingDetector, call: CallSource, now_ms: u64) {
+priv fn MeetingDetector.snooze(mut d: MeetingDetector, call: CallSource) {
     if call.key.len() == 0 { return }
     d.snoozed.retain({ s => s.call != call })
     if d.snoozed.len() >= DETECT_MAX_SNOOZED { let _ = d.snoozed.remove(0) ?? return }
-    d.snoozed.push(SnoozedCall { call: call.clone(), until_ms: .Some(now_ms + DETECT_ABSENT_RESET_MS) })
+    d.snoozed.push(SnoozedCall { call: call.clone(), until_ms: .None })
 }
 
 priv fn MeetingDetector.is_snoozed(d: MeetingDetector, app: ActiveMicApp) -> bool {
