@@ -3,16 +3,78 @@
 #ifndef HEX_TEST_TRAY_LINUX_H
 #define HEX_TEST_TRAY_LINUX_H
 
-static bool sni_dbus_call(const char *dest, const char *method, const char *a1, const char *a2,
-                          char *out, size_t cap) {
+static bool sni_dbus_call_at(const char *dest, const char *path, const char *method, const char *a1, const char *a2,
+                             char *out, size_t cap) {
     char dest_arg[128];
     snprintf(dest_arg, sizeof(dest_arg), "--dest=%s", dest);
     char *argv[10] = {
         "dbus-send", "--session", "--print-reply", dest_arg,
-        "/StatusNotifierItem", (char *)method, (char *)a1, (char *)a2, NULL, NULL
+        (char *)path, (char *)method, (char *)a1, (char *)a2, NULL, NULL
     };
     ssize_t n = hx_spawn_capture(argv, out, cap, 2000);
     return n > 0;
+}
+
+static bool sni_dbus_call(const char *dest, const char *method, const char *a1, const char *a2,
+                          char *out, size_t cap) {
+    return sni_dbus_call_at(dest, "/StatusNotifierItem", method, a1, a2, out, cap);
+}
+
+// The name of the error a call gets back, or "" when it's answered.
+static void sni_error_of(void *lib, void *obs, const char *dest, const char *path, const char *iface,
+                         const char *member, const char *arg, char out[96]) {
+    void (*err_init)(HxDbusErr *) = dlsym(lib, "dbus_error_init");
+    void (*err_free)(HxDbusErr *) = dlsym(lib, "dbus_error_free");
+    void *(*msg_call)(const char *, const char *, const char *, const char *) = dlsym(lib, "dbus_message_new_method_call");
+    uint32_t (*msg_append)(void *, int, ...) = dlsym(lib, "dbus_message_append_args");
+    void *(*ask)(void *, void *, int, HxDbusErr *) = dlsym(lib, "dbus_connection_send_with_reply_and_block");
+    void (*msg_unref)(void *) = dlsym(lib, "dbus_message_unref");
+    assert(err_init && err_free && msg_call && msg_append && ask && msg_unref);
+    void *call = msg_call(dest, path, iface, member);
+    assert(call != NULL && (!arg || msg_append(call, 's', &arg, 0)));
+    HxDbusErr err;
+    err_init(&err);
+    void *reply = ask(obs, call, 2000, &err);
+    snprintf(out, 96, "%s", reply || !err.name ? "" : err.name);
+    if (reply) msg_unref(reply);
+    msg_unref(call);
+    err_free(&err);
+}
+
+// The icon is at one path and its menu at another. Anywhere else there's nothing, so a tray that
+// tries other paths first goes on to the right one, and a click sent there does nothing.
+static void check_tray_paths(void *lib, void *obs, uint64_t tray, const char *dest) {
+    static const char item[] = "org.kde.StatusNotifierItem", props[] = "org.freedesktop.DBus.Properties";
+    static const char intro[] = "org.freedesktop.DBus.Introspectable";
+    static const char *const empty[] = { "/org/ayatana/NotificationItem", "/any/other/path", "/" };
+    static const char unknown[] = "org.freedesktop.DBus.Error.UnknownObject";
+    char buf[8192], name[96];
+    for (size_t i = 0; i < sizeof(empty) / sizeof(empty[0]); i++) {
+        sni_error_of(lib, obs, dest, empty[i], props, "GetAll", item, name);
+        assert(strcmp(name, unknown) == 0);
+        sni_error_of(lib, obs, dest, empty[i], props, "Get", item, name);
+        assert(strcmp(name, unknown) == 0);
+        sni_error_of(lib, obs, dest, empty[i], item, "Activate", NULL, name);
+        assert(strcmp(name, unknown) == 0);
+        sni_error_of(lib, obs, dest, empty[i], item, "ContextMenu", NULL, name);
+        assert(strcmp(name, unknown) == 0);
+        sni_error_of(lib, obs, dest, empty[i], intro, "Introspect", NULL, name);
+        assert(strcmp(name, strcmp(empty[i], "/") == 0 ? "" : unknown) == 0);
+    }
+    // The menu isn't an icon either, and says what it is.
+    sni_error_of(lib, obs, dest, "/MenuBar", item, "Activate", NULL, name);
+    assert(strcmp(name, "org.freedesktop.DBus.Error.UnknownMethod") == 0);
+    assert(hex_mac_status_poll(tray) == 0);
+    assert(sni_dbus_call_at(dest, "/MenuBar", "org.freedesktop.DBus.Introspectable.Introspect", NULL, NULL, buf, sizeof(buf)));
+    assert(strstr(buf, "com.canonical.dbusmenu") && !strstr(buf, item));
+    assert(sni_dbus_call_at(dest, "/MenuBar", "org.freedesktop.DBus.Properties.GetAll",
+                            "string:com.canonical.dbusmenu", NULL, buf, sizeof(buf)));
+    assert(strstr(buf, "\"Version\"") && strstr(buf, "\"normal\""));
+    assert(sni_dbus_call_at(dest, "/", "org.freedesktop.DBus.Introspectable.Introspect", NULL, NULL, buf, sizeof(buf)));
+    assert(strstr(buf, "StatusNotifierItem") && strstr(buf, "MenuBar") && !strstr(buf, "NewIcon"));
+    assert(sni_dbus_call_at(dest, "/any/other/path", "org.freedesktop.DBus.Peer.Ping", NULL, NULL, buf, sizeof(buf)));
+    sni_error_of(lib, obs, dest, "/StatusNotifierItem", item, "Activate", NULL, name);
+    assert(name[0] == '\0' && hex_mac_status_poll(tray) == 3u);
 }
 
 static bool menu_dbus_call(const char *dest, const char *method, const char *a1, const char *a2, const char *a3,
@@ -149,6 +211,7 @@ static void test_sni_mode_mapping_and_dbus(void) {
     assert(sni_dbus_call(dest, "org.freedesktop.DBus.Properties.Get",
                          "string:org.kde.StatusNotifierItem", "string:IconName", buf, sizeof(buf)));
     assert(strstr(buf, "\"orphic-symbolic\"") != NULL);
+    check_tray_paths(lib, obs, tray, dest);
 
     int new_icon = 0, new_title = 0;
     // 0 -> 1 (Listening): both IconName and Title change.

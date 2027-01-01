@@ -2,6 +2,7 @@
 // Pure-Blood Linux host modules (paste, net/SHA-256, runtime/files/autostart, UI/JSC/stubs) are
 // covered by libs/hex_host/linux_tests.blood.
 #include "linux_util.h"
+#include "tray_linux.h"
 #include "transcribe.h"
 #include "transcribe/parakeet.h"
 #include <assert.h>
