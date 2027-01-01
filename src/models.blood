@@ -20,6 +20,8 @@ priv struct AudioDevice {
     is_default: bool
     is_bluetooth: bool = false
     is_builtin: bool = false
+    is_virtual: bool = false
+    is_continuity: bool = false
 }
 
 /// True when `path` is a filesystem root (excluding `"."`) for the host OS.
@@ -401,7 +403,19 @@ priv fn discover_models_with_home(active_path: str, home_dir: str, orphic_home: 
     discover_models_in(active_path, hex_models, orphic_home)
 }
 
-/// Parses `uid\tname\tdefault[\tbt\tbuiltin]\n` lines returned by `host_audio_list_inputs()`.
+/// Whether column `n` of a tab-separated line, counted from 0, starts with a 1. A missing one doesn't.
+@budget(max_heap_allocs: 0)
+priv fn audio_device_flag(line: str, n: u64) -> bool {
+    let col: u64 = 0
+    for k in 0..line.len() {
+        if line.byte(k) != '\t' { continue }
+        col += 1
+        if col == n { return k + 1 < line.len() && line.byte(k + 1) == '1' }
+    }
+    false
+}
+
+/// Parses `uid\tname\tdefault[\tbt\tbuiltin[\tvirtual\tcontinuity]]\n` lines returned by `host_audio_list_inputs()`.
 priv fn parse_audio_devices(raw: str) -> Vec<AudioDevice> {
     let out: Vec<AudioDevice> = []
     let start: u64 = 0
@@ -411,30 +425,26 @@ priv fn parse_audio_devices(raw: str) -> Vec<AudioDevice> {
                 let line = raw[start..i]
                 let t1: Option<u64> = .None
                 let t2: Option<u64> = .None
-                let t3: Option<u64> = .None
-                let t4: Option<u64> = .None
                 for k in 0..line.len() {
                     if line.byte(k) == '\t' {
                         if t1 is .None { t1 = .Some(k) }
                         else if t2 is .None { t2 = .Some(k) }
-                        else if t3 is .None { t3 = .Some(k) }
-                        else if t4 is .None { t4 = .Some(k) }
                     }
                 }
                 if t1 is .Some(a) && t2 is .Some(b) && a > 0 && b > a + 1 {
                     let uid: str = line[0..a].clone()
                     let name: str = line[(a + 1)..b].clone()
-                    let is_def = b + 1 < line.len() && line.byte(b + 1) == '1'
-                    let is_bt = match t3 {
-                        .Some(c) => c + 1 < line.len() && line.byte(c + 1) == '1'
-                        .None => false
-                    }
-                    let is_bi = match t4 {
-                        .Some(d) => d + 1 < line.len() && line.byte(d + 1) == '1'
-                        .None => false
-                    }
-                    if is_def || !is_virtual_loopback_mic(name) {
-                        out.push(AudioDevice { uid, name, is_default: is_def, is_bluetooth: is_bt, is_builtin: is_bi })
+                    let is_default = audio_device_flag(line, 2)
+                    if is_default || !is_virtual_loopback_mic(name) {
+                        out.push(AudioDevice {
+                            uid,
+                            name,
+                            is_default,
+                            is_bluetooth: audio_device_flag(line, 3),
+                            is_builtin: audio_device_flag(line, 4),
+                            is_virtual: audio_device_flag(line, 5),
+                            is_continuity: audio_device_flag(line, 6),
+                        })
                     }
                 }
             }
@@ -444,10 +454,16 @@ priv fn parse_audio_devices(raw: str) -> Vec<AudioDevice> {
     out
 }
 
+/// True when an input must never be chosen on its own as a stand-in: virtual, aggregate and loopback
+/// devices, and an iPhone's microphone. Picking one, or making it the system's default, still works.
+priv fn audio_skip_auto_pick(d: AudioDevice) -> bool {
+    d.is_virtual || d.is_continuity || is_virtual_loopback_mic(d.name)
+}
+
 /// Resolves the input device UID when the user selected System Default (`""`).
 /// When `avoid_bt_hfp` is enabled and the system default input is a Bluetooth headset/AirPods,
-/// returns the best non-Bluetooth, non-virtual mic (preferring external/Studio mic, then Built-in)
-/// so macOS never drops music playback to 8 kHz HFP phone-call audio.
+/// returns the best non-Bluetooth, non-virtual, non-iPhone mic (preferring external/Studio mic, then
+/// Built-in) so macOS never drops music playback to 8 kHz HFP phone-call audio.
 priv fn pick_hfp_safe_mic_uid(devices: [AudioDevice], avoid_bt_hfp: bool) -> str {
     if !avoid_bt_hfp || devices.len() == 0 { return "" }
     let def_is_bt = false
@@ -458,10 +474,10 @@ priv fn pick_hfp_safe_mic_uid(devices: [AudioDevice], avoid_bt_hfp: bool) -> str
         }
     }
     if !def_is_bt { return "" }
-    // Prefer wired/USB/Studio microphones first, then Built-in Microphone, skipping virtual loopbacks.
+    // Prefer wired/USB/Studio microphones first, then Built-in Microphone, skipping virtual and iPhone inputs.
     let builtin_uid = ""
     for d in devices {
-        if d.is_bluetooth || is_virtual_loopback_mic(d.name) { continue }
+        if d.is_bluetooth || audio_skip_auto_pick(d) { continue }
         if !d.is_builtin { return d.uid.clone() }
         if builtin_uid.len() == 0 { builtin_uid = d.uid.clone() }
     }
