@@ -444,6 +444,10 @@ static void meeting_tap_and_mic_tsv(void) {
     // Partial row that doesn't fit leaves offset untouched.
     uint64_t p2 = hex_format_mic_app_row(buf, p, p + 8, 99, "com.tinyspeck.slackmacgap", 25, "Slack", 5);
     assert(p2 == p);
+    // An app that only plays sound is tagged, and the tag has to fit too.
+    uint64_t tagged = hex_format_mic_app_row_tag(buf, 0, sizeof(buf), 7, "us.zoom.xos", 11, "zoom", 4, "out");
+    assert(tagged == 23 && !memcmp(buf, "7\tus.zoom.xos\tzoom\tout\n", 23));
+    assert(hex_format_mic_app_row_tag(buf, 0, 22, 7, "us.zoom.xos", 11, "zoom", 4, "out") == 0);
     // Planar stereo + interleaved NaN scrubbing downmix.
     const float l[4] = {0.4f, NAN, -0.6f, INFINITY};
     const float r[4] = {0.2f, 0.5f, 0.2f, -0.4f};

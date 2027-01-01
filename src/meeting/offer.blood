@@ -308,8 +308,12 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
     let has_browser = false
     for app in mut apps {
         if !app.is_browser { continue }
-        has_browser = true
         let raw_bundle = app.canonical_key.clone()
+        if !app.on_mic {
+            if is_rec { meeting_hold_browser_call(mut rt.browser_page, raw_bundle, rt.detector.rec_watch_key, mut app) }
+            continue
+        }
+        has_browser = true
         let raw_tsv = host_browser_call_pages_tsv(raw_bundle)
         let (url, title) = meeting_recall_browser_page(mut rt.browser_page, raw_bundle, raw_tsv, now_ms)
         if meeting_extract_url_host(url) is .Some(host) {
@@ -363,7 +367,7 @@ priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveM
 
 priv fn first_known_call(apps: [ActiveMicApp]) -> Option<ActiveMicApp> {
     for a in apps {
-        if !a.is_browser { return .Some(a.clone()) }
+        if a.on_mic && !a.is_browser { return .Some(a.clone()) }
     }
     .None
 }

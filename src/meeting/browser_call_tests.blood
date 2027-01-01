@@ -101,3 +101,39 @@ test "a recorded call in a browser goes on while another tab is in front" {
     assert det.observe(quiet.view_of(), settings, true, 10_000) is .None
     assert det.observe(quiet.view_of(), settings, true, 13_100) is .CallEnded
 }
+
+test "an app that only plays sound keeps a muted call going, and never starts one" {
+    let mixed = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\tout\n11\tcom.google.Chrome.helper\tChrome\tout_locked\n12\tcom.tinyspeck.slackmacgap\tSlack\tout_locked\n13\tus.zoom.xos.helper\tZoom\n")
+    // Zoom's helper has the microphone. Chrome's sound means nothing while the screen is locked.
+    assert mixed.len() == 2
+    assert mixed[0].canonical_key == "us.zoom.xos" && mixed[0].on_mic && mixed[0].display_name == "Zoom"
+    assert mixed[1].canonical_key == SLACK_BUNDLE_ID && !mixed[1].on_mic
+    assert call_with_names("", mixed.view_of()) is .None
+    let page = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
+    assert page.len() == 1 && page[0].canonical_key == "com.google.Chrome" && !page[0].on_mic
+
+    let playing = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\tout\n")
+    let talking = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\n")
+    let quiet: Vec<ActiveMicApp> = []
+    assert first_known_call(playing.view_of()) is .None && first_known_call(talking.view_of()) is .Some
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let det = MeetingDetector.new()
+    for s in 1..9u64 {
+        assert det.observe(playing.view_of(), settings, false, s * 1_000) is .None
+    }
+
+    // A recording whose call was never on the microphone has no end to wait for.
+    det.begin_recording_watch("us.zoom.xos", "Zoom")
+    assert det.observe(playing.view_of(), settings, true, 10_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 11_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 16_000) is .None
+
+    // Muted for 40 seconds: still in the call.
+    assert det.observe(talking.view_of(), settings, true, 20_000) is .None
+    for s in 1..9u64 {
+        assert det.observe(playing.view_of(), settings, true, 20_000 + s * 5_000) is .None
+    }
+    assert det.observe(quiet.view_of(), settings, true, 61_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 64_500) is .CallEnded
+    assert det.observe(playing.view_of(), settings, true, 66_000) is .CallReturned
+}
