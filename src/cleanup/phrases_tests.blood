@@ -6,14 +6,11 @@ test "restarts: what was said again is kept once" {
         ("Okay so the sink is leaking again.", "The sink is leaking again."),
         ("Alright, so the header is too tall on phones.", "The header is too tall on phones."),
         ("Okay so npm ci fails on the runner.", "npm ci fails on the runner."),
-        ("Okay so the plan is, we do the roof first, and don't touch the porch.", "The plan is, we do the roof first, and don't touch the porch."),
         ("What I want you to do is, I want you to rename the file.", "I want you to rename the file."),
         ("It works, but what I want Dana to do is, I want Dana to test it.", "It works, but I want Dana to test it."),
         ("What I won't do is, I won't sign it.", "I won't sign it."),
         ("What we need is, we need a copy by Tuesday.", "We need a copy by Tuesday."),
-        ("We could just, we could write a note instead.", "We could write a note instead."),
-        ("We could just, we could just, we could write a note.", "We could write a note."),
-        ("It's fine, and we really, we should go.", "It's fine, and we really, we should go."),
+        ("What we need is, what we need is, we need a copy.", "What we need is, we need a copy."),
     ] {
         assert without_restarts(said) == want
     }
@@ -30,6 +27,10 @@ test "restarts: names, numbers, dates, promises and \"not\" are never cut" {
         "What we need by Friday is, we need it by Monday.",
         "What we paid 20 people to do is, we paid 30 people to wait.",
         "I could just, I couldn't write it down.",
+        "He is not just, he is not kind.",
+        "She was never really just, she was never really fair.",
+        "We could just, we could write a note instead.",
+        "He really, he really hates it.",
         "Alice could just, Bob could write a note.",
         "If you like, if you want, we can go.",
         "We need a plan, we need a budget.",
@@ -64,6 +65,12 @@ test "restarts: answers and hedges stay" {
         "Okay, so I'll sign the lease on Friday.",
         "Okay so we won't go to the beach.",
         "Okay. So we're moving it to Friday.",
+        "Okay, so tomorrow, I'll sign the lease.",
+        "Okay, so Friday is the day. I'll sign the lease.",
+        "Okay, so Friday, at the office, with Dana, we sign, and I won't be late.",
+        "Okay, so I'm going to sign the lease tomorrow.",
+        "Okay so Friday works for me and Kim.",
+        "Okay so the plan is, we do the roof first, and don't touch the porch.",
         "Okay so if it rains, I'll drive you there.",
         "Okay so for the party, we can't bring the dog.",
         "Alright. So, the header is too tall.",
@@ -93,6 +100,6 @@ test "restarts: answers and hedges stay" {
 }
 
 test "restarts: a long stutter" {
-    let said = "We could just, ".repeat(20_000)
-    assert without_restarts("${said}we could write.") == "We could write."
+    let said = "What we need is, we need it. ".repeat(20_000)
+    assert without_restarts(said) == "We need it. ".repeat(20_000).trim()
 }

@@ -1,14 +1,14 @@
-/// Wind-ups and false starts that take several words: "Okay so", "what I want you to do is, I want you to" and
-/// "we could just, we could". Cleanup v3 leaves these in. A start goes only when the speaker says every word of it
-/// again right after, apart from the "do" or "just" it broke off at, so no name, number, "not" or promise can go
-/// with it. What could be an answer, what someone else said and hedges such as "maybe" stay. Pure text.
+/// Wind-ups and false starts that take several words: "Okay so" and "what I want you to do is, I want you to".
+/// Cleanup v3 leaves these in. A start goes only when the speaker says every word of it again right after, apart
+/// from a "do" at its end, so no name, number, "not" or promise can go with it. What could be an answer, what
+/// someone else said and hedges such as "maybe" stay. Pure text.
 namespace hex
 
 priv const PHRASE_PRONOUNS: str = "|i|we|you|they|he|she|"
 /// What can come before a clause without a pause.
 priv const PHRASE_JOINS: str = "|and|but|so|because|or|then|"
 /// Words that make "okay" a yes: "Okay so I'll sign it."
-priv const PHRASE_AGREES: str = "|yes|yeah|yep|no|not|never|will|won't|shall|can|can't|cannot|must|let's|agree|agreed|accept|approve|approved|confirm|confirmed|promise|deal|sure|fine|done|"
+priv const PHRASE_AGREES: str = "|yes|yeah|yep|no|not|never|will|won't|shall|can|can't|cannot|must|let's|agree|agreed|accept|approve|approved|confirm|confirmed|promise|deal|sure|fine|good|great|perfect|done|ready|works|going|gonna|"
 
 priv fn phrase_low(words: [SignWord], i: u64) -> str { if i < words.len() { words[i].low() } else { "" } }
 
@@ -45,31 +45,19 @@ priv fn what_restart(words: [SignWord], i: u64) -> u64 {
     if end > i + 2 && phrase_same(words, i + 1, pause + 1, end - i - 1) { pause + 1 - i } else { 0 }
 }
 
-/// "We could just, we could write": the first try ends on a word that leads nowhere.
-priv fn cut_restart(words: [SignWord], i: u64) -> u64 {
-    if !phrase_starts(words, i) || in_table(PHRASE_JOINS, phrase_low(words, i)) { return 0 }
-    let pause = phrase_pause(words, i, 5) ?? return 0
-    if pause < i + 2 || !(words[pause].low() is "just" | "really") { return 0 }
-    if phrase_same(words, i, pause + 1, pause - i) && words[pause + pause - i].trail.len() == 0 { pause + 1 - i } else { 0 }
-}
-
-/// Words that start a clause the next one depends on.
-priv const PHRASE_CONDITIONS: str = "|if|when|once|since|because|as|after|before|until|unless|while|for|by|on|in|at|then|"
-
 /// How many words only get a dictation going: the two of "Okay so". "Okay." is an answer, and so is "okay" before
-/// a yes, a no or a promise. "So" alone may mean "therefore".
+/// a yes, a no or a promise, in that sentence or the next one. "So" alone may mean "therefore".
 priv fn wind_up(words: [SignWord]) -> u64 {
     if !(phrase_low(words, 0) is "okay" | "ok" | "alright") || phrase_low(words, 1) != "so" || words.len() < 6 || words[0].lead.len() > 0 { return 0 }
     if !(words[0].trail is "" | ",") || !(words[1].trail is "" | ",") { return 0 }
     // "So be it", "so far", "so, so sorry".
     if phrase_low(words, 2) is "so" | "be" | "far" | "long" | "much" | "many" { return 0 }
-    // The promise comes after the first pause in "okay so if it rains, I'll drive".
-    let pauses: u64 = if in_table(PHRASE_CONDITIONS, phrase_low(words, 2)) { 2 } else { 1 }
+    let sentences: u64 = 0
     for w in words[2..] {
         let low = w.low().replace("’", "'")
         if in_table(PHRASE_AGREES, low) || low.ends_with("'ll") || low.ends_with("n't") { return 0 }
-        if w.trail.len() > 0 { pauses -= 1 }
-        if pauses == 0 || sign_ends_sentence(w.trail) { break }
+        if sign_ends_sentence(w.trail) { sentences += 1 }
+        if sentences == 2 { break }
     }
     2
 }
@@ -83,7 +71,6 @@ priv fn line_without_restarts(line: str) -> str {
     let cut = i > 0
     while i < words.len() {
         let n = what_restart(words, i)
-        if n == 0 { n = cut_restart(words, i) }
         if n > 0 {
             cut = true
             i += n
