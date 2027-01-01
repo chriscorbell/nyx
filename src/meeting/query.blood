@@ -217,6 +217,7 @@ priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std
 }
 
 /// Deletes selected transcript lines by `MeetingLineKey` and republishes `transcript.ndjson` + `transcript.md`.
+/// A summary from an older version goes too: it may repeat what the deleted lines said.
 priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], offset_secs: i64) -> Result<u64, str> needs { std.sys.Fs } {
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
@@ -235,6 +236,7 @@ priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], off
     }
     if removed.len() > 0 {
         let m = loaded.manifest
+        m.old_notes = MeetingOldNotes {}
         let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
         if m.export_path is .Some(ep) && ep.len() > 0 {
             let eff_off = meeting_effective_tz_offset(m, offset_secs)

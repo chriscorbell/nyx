@@ -45,6 +45,8 @@ In real Teams calls, names were right in Chrome on Linux, in the Teams app on Wi
 
 The library lives next to the history database. Development builds use `~/.orphic-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Orphic writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Orphic Meetings/` by default.
 
+Orphic 0.2 and 0.3 also wrote summaries. They stay in `manifest.json` and in the Markdown copy as they were, also when you rename the meeting or a speaker. Deleting lines from a transcript deletes its summary too, because it may repeat what they said.
+
 The default retention is **7 days**. On library refresh, expired completed recordings and their Markdown exports move to the Trash or Recycle Bin. Set retention to **Forever** to keep them. Interrupted recordings stay in the library. You can transcribe their saved WAVs into a new entry.
 
 ## Local commands

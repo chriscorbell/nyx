@@ -239,6 +239,7 @@ priv fn serialize_meeting_manifest_json(m: MeetingManifest) -> str {
         }
         s.push("]")
     }
+    s.push(m.old_notes.json())
     s.push("}\n")
     s
 }
@@ -339,6 +340,7 @@ priv fn parse_meeting_manifest_json(text: str) -> Result<MeetingManifest, str> {
         audio_removed_at_ms: meeting_json_u64(root, "audio_removed_at_ms"),
         imported: meeting_json_bool(root, "imported") ?? false,
         speakers,
+        old_notes: MeetingOldNotes.read(root),
     })
 }
 
@@ -454,7 +456,8 @@ priv fn sanitize_export_filename(title: str) -> str {
     if s.len() == 0 { "Meeting" } else { s }
 }
 
-/// Exports the full speaker-turn Markdown file into `export_dir`, updating `manifest.export_path`.
+/// Exports the full speaker-turn Markdown file into `export_dir`, updating `manifest.export_path`. A summary from
+/// an older version moves along from the last export.
 priv fn export_meeting_markdown(
     export_dir: str,
     mut manifest: MeetingManifest,
@@ -476,7 +479,8 @@ priv fn export_meeting_markdown(
         "${date_s}-${manifest.id}"
     }
     let out_path = "${export_dir}/${stem}.md"
-    let doc = render_meeting_document_offset(manifest, lines, eff_off)
+    let old_notes = if manifest.old_notes.is_empty() { "" } else { old_notes_markdown(meeting_read_text(manifest.export_path ?? out_path)) }
+    let doc = render_meeting_document_offset(manifest, lines, eff_off, old_notes)
     let _ = meeting_write_text_atomic(out_path, doc)?
     manifest.export_path = .Some(out_path.clone())
     manifest.export_error = .None

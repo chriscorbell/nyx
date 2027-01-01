@@ -39,21 +39,91 @@ test "meetings: NeverOffer policy survives subsequent Settings toggles and SQLit
     }
 }
 
+/// What version 0.3 wrote for a meeting with a summary: fields of `manifest.json`, and a part of the exported file.
+/// Someone has ticked the task since.
+priv const OLD_MEETING_NOTES: str = r#","notes":{"title":"New office","summary":"They picked a place. Dana checks the \"lease\".","points":[{"kind":"decision","text":"Take the office on Pine Street","start_ms":1000},{"kind":"task","text":"Check the lease","start_ms":5000,"who":"Dana"},{"kind":"fact","text":"Rent is $4,200 a month","start_ms":9000,"topic":1,"quoted":true}]},"notes_error":"took too long","chapters":[{"title":"Location","summary":"","start_ms":1000},{"title":"Rent","summary":"","start_ms":9000}]"#
+priv const OLD_MEETING_SUMMARY: str = "\n## Summary\n\nThey picked a place. Dana checks the \"lease\".\n\n## To do\n\n- [x] **Dana:** Check the lease (00:05)\n\n## Decided\n\n- Take the office on Pine Street (00:01)\n\n## Key points\n\n### Rent\n\n- \u{201c}Rent is $4,200 a month\u{201d} (00:09)\n\n## Transcript\n"
+
+priv fn old_meeting_json(source: str, export_path: str) -> str {
+    let start = r#"{"schema_version":1,"id":"m-old","title":"Zoom, Dec 31","status":"complete","created_at_ms":1767139200000,"created_tz_offset_secs":0,"duration_ms":60000,"app":"Zoom","provisional_title":"Zoom""#
+    "${start},\"title_source\":\"${source}\",\"export_path\":\"${export_path}\",\"speakers\":[{\"id\":\"s1\",\"name\":\"Dana\",\"from\":\"call_app\"}]${OLD_MEETING_NOTES}}\n"
+}
+
 test "meetings: a recording summarized by an older version keeps the title its summary gave it" {
-    let old = "{\"schema\":1,\"id\":\"m-old\",\"title\":\"Meeting, Dec 30\",\"created_at_ms\":1000,\"status\":\"complete\",\"title_source\":\"SOURCE\",\"provisional_title\":\"Zoom\","
-    let notes = "\"notes\":{\"title\":\"New office\",\"summary\":\"They picked a place.\",\"items\":[]},\"notes_error\":\"late\",\"chapters\":[{\"title\":\"Rent\",\"start_ms\":0}]}"
-    for (source, want) in [("default", "New office"), ("user", "Meeting, Dec 30")] {
-        let .Ok(m) = parse_meeting_manifest_json("${old.replace("SOURCE", source)}${notes}") else {
+    for (source, want) in [("call", "New office"), ("user", "Zoom, Dec 31")] {
+        let .Ok(m) = parse_meeting_manifest_json(old_meeting_json(source, "")) else {
             assert false
             return
         }
         assert m.status is .Complete && meeting_display_title(m) == want
-        // The name is still there once the manifest was written again without the summary.
-        let .Ok(again) = parse_meeting_manifest_json(serialize_meeting_manifest_json(m)) else {
+        m.old_notes = MeetingOldNotes {}
+        let .Ok(without) = parse_meeting_manifest_json(serialize_meeting_manifest_json(m)) else {
             assert false
             return
         }
-        assert meeting_display_title(again) == want
+        assert without.old_notes.is_empty() && meeting_display_title(without) == want
+    }
+}
+
+test "meetings: a summary from an older version outlives new names, and goes when lines are deleted" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let dir = "/mem/old/m-old"
+        let first = "/mem/out/2025-12-31 - New office (m-old).md"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all("/mem/out")?
+        std.sys.write_text("${dir}/manifest.json", old_meeting_json("call", first))?
+        let lines = [
+            MeetingLine.new(.Microphone, 1_000, 3_000, "Let's take the office on Pine Street."),
+            MeetingLine { source: .System, start_ms: 5_000, end_ms: 7_000, text: "I will check the lease.", speaker: SpeakerId.parse("s1") },
+            MeetingLine { source: .System, start_ms: 9_000, end_ms: 12_000, text: "Rent is $4,200 a month.", speaker: SpeakerId.parse("s1") },
+        ]
+        let ndjson = ""
+        for l in lines { ndjson.push("${serialize_meeting_line_json(l)}\n") }
+        std.sys.write_text("${dir}/transcript.ndjson", ndjson)?
+        std.sys.write_text(first, "# New office\n\n- **Date:** 2025-12-31, 12:00 AM\n- **Duration:** 01:00\n- **App:** Zoom\n${OLD_MEETING_SUMMARY}\n**You** · 00:01\nLet's take the office on Pine Street.\n\n**Dana** · 00:05\nI will check the lease. Rent is $4,200 a month.\n\n")?
+
+        // The speaker's new name only goes into the transcript. The notes stay as they were written.
+        assert meeting_set_speaker_in_dir(dir, "s1", "Dana Reyes", true, 0) is .Ok
+        assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+        let named = meeting_read_text(first)
+        assert named.starts_with("# New office\n") && named.contains(OLD_MEETING_SUMMARY) && named.contains("**Dana Reyes** · 00:05")
+
+        // The meeting's new name also moves the exported file.
+        let .Ok(renamed) = meeting_rename_in_dir(dir, "Our new home", true) else {
+            assert false
+            return
+        }
+        let second = renamed.export_path ?? ""
+        assert second != first && !meeting_file_exists(first)
+        assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+        let moved = meeting_read_text(second)
+        assert moved.starts_with("# Our new home\n") && moved.contains(OLD_MEETING_SUMMARY)
+        assert moved.split("## Summary").len() == 2 && moved.split("## Transcript").len() == 2
+
+        // Without the exported file the notes are still in the manifest.
+        std.sys.Fs.remove(second)?
+        assert meeting_rename_in_dir(dir, "New home", true) is .Ok(m) && meeting_file_exists(m.export_path ?? "")
+        assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+        let third = "/mem/out/2025-12-31 - New home (m-old).md"
+        std.sys.write_text(third, moved)?
+
+        assert meeting_delete_lines_in_dir(dir, [MeetingLineKey.of(lines[2])]) == .Ok(1)
+        for again in [false, true] {
+            // Nothing brings them back later.
+            if again { assert meeting_rename_in_dir(dir, "New home", true) is .Ok }
+            let manifest = meeting_read_text("${dir}/manifest.json")
+            assert !manifest.contains("\"notes") && !manifest.contains("\"chapters\"") && !manifest.contains("4,200")
+            let doc = meeting_read_text(third)
+            assert doc.contains("I will check the lease.") && !doc.contains("4,200")
+            for heading in OLD_NOTES_HEADINGS { assert !doc.contains(heading) }
+        }
+    }
+}
+
+test "meetings: only the part between an old summary's first heading and the transcript is kept" {
+    assert old_notes_markdown("# A\r\n\r\n## To do\r\n\r\n- [x] Call\r\n\r\n## Transcript\r\n\r\n## Summary\r\n") == "\n## To do\r\n\r\n- [x] Call\n"
+    for doc in ["", "# A\n\n## Transcript\n\n## Summary\n", "# A\n\n## Summary\n\nNo transcript after it.\n", "# A\n\n## Summaries\n\n## Transcript\n"] {
+        assert old_notes_markdown(doc) == ""
     }
 }
 

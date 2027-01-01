@@ -1,0 +1,63 @@
+/// The summary of a meeting from versions 0.2 and 0.3, when Orphic still wrote them. Nothing reads or shows it
+/// anymore, but it belongs to the user: it stays in `manifest.json` and in the exported Markdown as it was, until
+/// lines are deleted from the transcript it was made from. Zero `hex_host` imports.
+namespace hex
+
+/// What the exported Markdown called its parts.
+priv const OLD_NOTES_HEADINGS: [str; 4] = ["## Summary", "## To do", "## Decided", "## Key points"]
+
+/// The fields of `manifest.json`, each as the JSON it was found as, or empty.
+@derive(Eq, Show)
+pub struct MeetingOldNotes {
+    priv notes: str = ""
+    priv notes_error: str = ""
+    priv chapters: str = ""
+}
+
+pub fn MeetingOldNotes.read(manifest: std.json.Value) -> MeetingOldNotes {
+    MeetingOldNotes {
+        notes: old_notes_field(manifest, "notes"),
+        notes_error: old_notes_field(manifest, "notes_error"),
+        chapters: old_notes_field(manifest, "chapters"),
+    }
+}
+
+priv fn old_notes_field(manifest: std.json.Value, key: str) -> str {
+    let value = meeting_json_get(manifest, key)
+    if value is std.json.Value.Null { "" } else { std.json.encode(value) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MeetingOldNotes.is_empty(n: MeetingOldNotes) -> bool {
+    n.notes.len() == 0 && n.notes_error.len() == 0 && n.chapters.len() == 0
+}
+
+/// The fields again, to go on after another one in `manifest.json`.
+pub fn MeetingOldNotes.json(n: MeetingOldNotes) -> str {
+    let s = ""
+    if n.notes.len() > 0 { s.push(",\"notes\":${n.notes}") }
+    if n.notes_error.len() > 0 { s.push(",\"notes_error\":${n.notes_error}") }
+    if n.chapters.len() > 0 { s.push(",\"chapters\":${n.chapters}") }
+    s
+}
+
+/// The summary in an exported meeting, with whatever the user changed in it: everything from its first heading
+/// to the transcript. Empty when `doc` has none.
+priv fn old_notes_markdown(doc: str) -> str {
+    let start: Option<u64> = .None
+    let at: u64 = 0
+    while at < doc.len() {
+        let end = at
+        while end < doc.len() && doc.byte(end) != '\n' { end += 1 }
+        let line = doc[at..end].trim()
+        if line == "## Transcript" {
+            return match start {
+                .Some(s) => "\n${doc[s..at].trim()}\n"
+                .None => ""
+            }
+        }
+        if start is .None && list_has(OLD_NOTES_HEADINGS, line) { start = .Some(at) }
+        at = end + 1
+    }
+    ""
+}
