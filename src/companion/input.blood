@@ -109,6 +109,8 @@ pub struct HistoryRowState {
 pub struct GeneralUiState {
     priv picker: GeneralPicker = GeneralPicker.Closed
     priv models: Vec<InstalledModel> = []
+    /// The model whose row asks whether to move it to the Trash.
+    priv removing: str = ""
     priv mics: Vec<AudioDevice> = []
     priv mic_uid: str = ""
     /// Cached read-only presence of classic Hex `settings.json` or `history.json` (never stat in draw).
@@ -222,6 +224,7 @@ priv enum HistoryUiAction {
     /// A picker opened: rescan models and input devices.
     RefreshDevices
     SelectModel { path: str }
+    RemoveModel { path: str }
     ModelDownload { act: ModelDownloadAction }
     UpdaterAction
     SelectMic { uid: str }
@@ -280,6 +283,7 @@ priv fn set_tab(mut st: HistoryUiState, tab: WindowTab) -> HistoryUiAction {
         st.meetings.trash_confirm = false
         st.page_scroll = 0.0
         st.list.clear_confirm = false
+        st.general.removing = ""
     }
     st.tab = tab
     if tab is .Vocabulary { st.reveal_vocab_row() }
@@ -312,10 +316,15 @@ priv fn track_pointer(mut st: HistoryUiState, a: i32, b: i32, down: bool) {
     st.dirty = true
 }
 
-/// Esc unwinds the General pane: recording first, then an open picker, then the window.
+/// Esc unwinds the General pane: recording first, then a question, an open picker and the window.
 priv fn general_key(mut st: HistoryUiState, snap: SettingsSnap, code: i32) -> HistoryUiAction {
     if code != 27i32 { return .None }
     if snap.recording_hotkey { return .CancelRecordHotkey }
+    if st.general.removing.len() > 0 {
+        st.general.removing = ""
+        st.dirty = true
+        return .None
+    }
     if !(st.general.picker is .Closed) {
         st.general.picker = .Closed
         st.dirty = true

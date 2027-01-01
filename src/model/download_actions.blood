@@ -69,7 +69,7 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
             let _ = host_asr_set_language(asr, app.settings.model_lang)
             sync_live_preview_mode(mut app)
             save_setting_quiet(mut db, "model_path", app.settings.model_path)
-            app.history.general.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.paths.orphic_home)
+            refresh_models(mut app.history, app.settings, app.models)
             app.history.status_note = ""
             app.menu.last_refresh_ns = 0
             app.history.dirty = true
@@ -259,7 +259,7 @@ priv fn step_model_downloads(mut app: LiveRuntime)
                 if core_download_model(slot) is .Some(m) {
                     std.sys.Stdio.eprintln("[orphic] model_download done slot=${slot} file=${m.filename}")
                     if m.kind == DL_KIND_GGUF {
-                        app.history.general.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.paths.orphic_home)
+                        refresh_models(mut app.history, app.settings, app.models)
                         app.menu.last_refresh_ns = 0
                         let dest = path_join(own_models_dir(app.settings.paths.orphic_home), m.filename)
                         if app.models.active_handle == 0 && !app.models.is_warming() {
