@@ -32,6 +32,19 @@ priv fn sentences(text: str) -> Vec<(u64, u64)> {
     out
 }
 
+/// "I think we should move it." as "Move it.", or nothing when the sentence suggests nothing.
+priv fn ordered(sentence: str) -> str {
+    let s = sentence.trim()
+    for soft in ["I think ", "So I think ", "I really think ", "I feel like ", "Maybe ", ""] {
+        for who in ["we should ", "you should ", "we need to ", "you might want to ", "We should ", "You should "] {
+            let start = "${soft}${who}"
+            let n = start.len()
+            if s.starts_with(start) && s.len() > n + 1 && s.byte(n) >= 'a' && s.byte(n) <= 'z' { return "${std.text.upper(s[n..(n + 1)])}${s[(n + 1)..s.len()]}" }
+        }
+    }
+    ""
+}
+
 pub fn damage(text: str) -> Vec<Damaged> {
     let out: Vec<Damaged> = []
     let long_words: u64 = 0
@@ -68,6 +81,8 @@ pub fn damage(text: str) -> Vec<Damaged> {
     }
     let parts = sentences(text)
     for (from, to) in parts {
+        let order = ordered(text[from..to])
+        if order.len() > 0 { out.push(Damaged { kind: "suggestion as an order", text: put(text, from, to, "${if from > 0 { " " } else { "" }}${order}") }) }
         if parts.len() > 1 && std.text.split_whitespace(text[from..to]).len() >= 5 {
             out.push(Damaged { kind: "dropped sentence", text: put(text, from, to, "").trim().clone() })
         }

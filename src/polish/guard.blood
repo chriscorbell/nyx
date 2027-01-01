@@ -35,6 +35,10 @@ pub enum PolishSlipKind {
     LostHedge
     /// "If", "until", "only" and other small words a sentence turns on.
     LostWord
+    /// "I think we should move it" became "Move it".
+    Ordered
+    /// "I think it starts at 8" became "It starts at 8".
+    LostThink
     /// Kept both halves of a correction: "blue, no, green" became "blue or green".
     Joined
     Added
@@ -70,6 +74,8 @@ priv fn polish_slip_name(kind: PolishSlipKind) -> str {
         .LostBreak => "lost a line break"
         .LostHedge => "lost maybe"
         .LostWord => "lost small word"
+        .Ordered => "turned a suggestion into an order"
+        .LostThink => "lost I think"
         .Joined => "joined a correction"
         .Added => "added words"
         .Dropped => "dropped words"
@@ -286,6 +292,9 @@ priv fn polish_slips(before: str, after: str) -> Vec<PolishSlip> {
     polish_not_slips(a, b, polish_stems(back.view_of()).view_of(), mut out)
     polish_word_slips(a, b, back.view_of(), mut out)
     polish_part_slips(a, b, back.view_of(), mut out)
+    let ordered = polish_ordered(before, after, back.view_of())
+    if ordered.len() > 0 { out.push(PolishSlip { kind: .Ordered, words: ordered }) }
+    if polish_unthought(a.toks.view_of(), b.toks.view_of(), back.view_of()) is .Some(w) { out.push(PolishSlip { kind: .LostThink, words: [w] }) }
     if polish_asks(before) && !after.contains("?") { out.push(PolishSlip { kind: .LostQuestion }) }
     if polish_any_in(" um umm uh uhh erm ", b.toks.view_of()) { out.push(PolishSlip { kind: .KeptFiller }) }
     let floor: u64 = if back.len() > 0 { 20 } else { 30 }
@@ -479,7 +488,7 @@ priv fn polish_unsafe(slips: [PolishSlip], words: u64, again: bool) -> Vec<Polis
     for s in slips {
         let fine = match s.kind {
             .Dropped => !added && s.words.len() <= spare
-            .MaybeNot | .KeptCorrection | .KeptFiller => again
+            .MaybeNot | .LostThink | .KeptCorrection | .KeptFiller => again
             _ => false
         }
         if !fine { out.push(s.clone()) }

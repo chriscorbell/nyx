@@ -20,8 +20,8 @@ still saying what they meant. Every dictation is invented, and nothing leaves th
 | `most` | A rambling dictation got short enough |
 | `exact`, `shape` | `3 PM`, `$45,000`, lists, paragraphs and email layout, where they belong and nowhere else |
 
-There are 149 short dictations and 42 rambling ones. Rules and prompts may be tuned on the 140 numbered up to 50. The
-other 51 are fresh: nothing should be tuned on them. Once someone has, renumber those and write new ones.
+There are 169 short dictations and 42 rambling ones. Rules and prompts may be tuned on the 152 numbered up to 50. The
+other 59 are fresh: nothing should be tuned on them. Once someone has, renumber those and write new ones.
 
 ## Run it
 
@@ -90,6 +90,24 @@ of 140 good texts, which costs a second try, and lets this much through:
 | A dropped "only", "if" or "before" | 8 of 36 |
 
 So it catches most changes of meaning, not all.
+
+### Suggestions, December 31, 2026
+
+"So I think we should, um, move the meeting to Friday" came out as "Move the meeting to Friday", because small models
+cut "I think we should" as if it were wind-up. The check now asks for a second try when a suggestion became an order or
+an "I think" went missing (`src/polish/suggest.blood`), and pastes the simpler text if it is still an order after that.
+The 20 `suggest` dictations cover it. They came after the tables above, which don't count them.
+
+| | Right before | Right now |
+|---|---:|---:|
+| Qwen3.5 4B, 12 for tuning | 9 | 12 |
+| Qwen3.5 4B, 8 fresh | 7 | 8 |
+| Qwen3.5 2B, 12 for tuning | 9 | 11 |
+| Qwen3.5 2B, 8 fresh | 8 | 8 |
+
+With `--check`, 1 of 10 suggestions made into orders gets through, where it was 4. That one is "We should call the plumber.
+So please call him today", which says both. The one the 2B still gets wrong is "10am" instead of "10 AM". No more good texts are stopped than before. The other dictations came out
+the same, and the median time didn't change.
 
 ### Other models
 
