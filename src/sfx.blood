@@ -362,7 +362,7 @@ pub struct CaptureCues {
 
 @budget(max_heap_allocs: 0)
 pub fn CaptureCues.start(matcher: HotkeyMatcher, tap: bool, now_ns: u64) -> CaptureCues {
-    let explicit = tap || matcher.locked_hands_free
+    let explicit = tap || matcher.locked_hands_free || matcher.pending_double_tap
     let modifier_hold = !explicit && matcher.binding.key_code is .None
     let delay = if explicit { 0u64 } else if modifier_hold { MODIFIER_CUE_HOLD_NS } else { START_CUE_CHORD_GRACE_NS }
     CaptureCues { due_ns: .Some(now_ns + delay), modifier_hold }
