@@ -23,10 +23,12 @@ test "lists: bullets that were said, and what follows \"the following\"" {
         ("For the trip we need the following: a tent, two lamps, and a map.", "For the trip we need the following:\n\n- A tent\n- Two lamps\n- A map"),
         ("Please do the following, pull the latest changes, rebase the branch, and run the tests. Then tell me.", "Please do the following:\n\n- Pull the latest changes\n- Rebase the branch\n- Run the tests\n\nThen tell me."),
         ("Bullet point, longer cable. Next bullet, smaller box.", "- Longer cable\n- Smaller box"),
-        ("Shopping list, eggs, butter, two lemons and flour.", "Shopping list:\n\n- Eggs\n- Butter\n- Two lemons\n- Flour"),
+        ("Shopping list, eggs, butter, two lemons and flour.", "Shopping list:\n\n- Eggs\n- Butter\n- Two lemons and flour"),
+        ("Please do the following: sweep, mop, and do the dishes.", "Please do the following:\n\n- Sweep\n- Mop\n- Do the dishes"),
+        ("Packing list, no knives, no lighters, and no batteries.", "Packing list:\n\n- No knives\n- No lighters\n- No batteries"),
+        ("Groceries: eggs, milk, and mac and cheese.", "Groceries:\n\n- Eggs\n- Milk\n- Mac and cheese"),
         ("Packing list: passport, charger, and a book. Did I miss anything?", "Packing list:\n\n- Passport\n- Charger\n- A book\n\nDid I miss anything?"),
-        ("Bring the following: a tent, two lamps and a map.", "Bring the following:\n\n- A tent\n- Two lamps\n- A map"),
-        ("The colors are as follows. Red, green, or blue.", "The colors are as follows:\n\n- Red\n- Green\n- Blue"),
+        ("The colors are as follows. Red, green, and blue.", "The colors are as follows:\n\n- Red\n- Green\n- Blue"),
     ] {
         assert laid_out(said) == want
     }
@@ -55,9 +57,54 @@ test "lists: ordinary sentences stay one line" {
         "Add a bullet point about the cable, and make the last bullet point shorter.",
         "We're on version 1. Version 2. Comes later.",
         "It starts at 1. We have 2. That leaves 3.",
+        "I ordered 1. Jane ordered 2. Sam ordered 3. Please send the bill.",
+        "I ordered one. Jane ordered two. Sam ordered three. Please send the bill.",
+        "How many pears? 1. How many apples? 2. How many plums? 3. Great, thanks.",
+        "How many pears? One, I think. How many apples? Two, maybe. How many plums? Three, tops.",
+        "Chapter 1. Jane leaves. Chapter 2. Sam returns. Chapter 3. Nobody does.",
+        "Please send the following: a passport, a license, or a birth certificate.",
+        "Bring one of the following: cash, a card or a check.",
+        "The colors are as follows. Red, green, or blue.",
+        "Bring the following: either a tent, a tarp, and rope, or a van.",
+        "Bring the following: a tent, two lamps and a map.",
+        "Groceries, rent, gas, and power are going up.",
+        "Packing list, no knives, lighters, and batteries.",
+        "Please do the following: don't call Alice, Bob, and Carol.",
+        "Guest list, Alice, Bob, not Carol, and Dave.",
+        "Supplies, tools, labor, and permits cost extra.",
+        "Shopping list, calendar, notes, and reminders are synced.",
+        "Note the following: Bob, Sue, and Tom are leaving.",
         "",
     ] {
         assert laid_out(same) == same
+    }
+}
+
+test "lists: commands, paths and code keep their letters" {
+    for (said, want) in [
+        ("First, npm ci. Second, git status. Third, npm test.", "1. npm ci\n2. git status\n3. npm test"),
+        ("Please run the following: npm ci, git status, and make build.", "Please run the following:\n\n- npm ci\n- git status\n- make build"),
+        ("Please run the following: make build, make test, and make install.", "Please run the following:\n\n- make build\n- make test\n- make install"),
+        ("Edit the following: src/main.rs, useState, and ~/notes.txt. git status shows them.", "Edit the following:\n\n- src/main.rs\n- useState\n- ~/notes.txt\n\ngit status shows them."),
+        ("Please do the following: make dinner, set the table, and call Dana.", "Please do the following:\n\n- Make dinner\n- Set the table\n- Call Dana"),
+    ] {
+        assert laid_out(said) == want
+        // The rules for capitals that come after don't undo it.
+        assert process_transcript(want, [], ContinuationState.new(), 0, "") == want
+    }
+}
+
+test "lists: one after another, as many as there are" {
+    assert laid_out("Shopping list, eggs, butter, and milk. To-do list, mow, sweep, and mop. That's all.") == "Shopping list:\n\n- Eggs\n- Butter\n- Milk\n\nTo-do list:\n\n- Mow\n- Sweep\n- Mop\n\nThat's all."
+    for (said, want) in [
+        ("Shopping list, eggs, butter, and milk. ", "Shopping list:\n\n- Eggs\n- Butter\n- Milk\n\n"),
+        ("Step 1, open it. Step 2, close it. Step 3, go. ", "1. Open it\n2. Close it\n3. Go\n\n"),
+    ] {
+        assert laid_out(said.repeat(20_000)) == want.repeat(20_000).trim()
+    }
+    for same in ["Step 1, open it. ", "Step 1, a, step 2, b, ", "Bullet and. ", "The following: a, "] {
+        let said = same.repeat(20_000)
+        assert laid_out(said) == said
     }
 }
 
@@ -72,6 +119,8 @@ test "emails: a greeting and a sign-off get lines of their own" {
         ("To whom it may concern, I lived here from May to June. Sincerely, June Park.", "To whom it may concern,\n\nI lived here from May to June.\n\nSincerely,\nJune Park"),
         ("Hi Dana, dinner is at our place on Saturday at 7. See you then, Sam.", "Hi Dana,\n\nDinner is at our place on Saturday at 7.\n\nSee you then,\nSam"),
         ("Subject line, water on Friday. Hi all, the water is off until noon.", "Subject: Water on Friday\n\nHi all,\n\nThe water is off until noon."),
+        ("Hi Dana, can you send me the signed lease before Friday at noon? Thanks, Alex!", "Hi Dana,\n\nCan you send me the signed lease before Friday at noon?\n\nThanks,\nAlex!"),
+        ("Hi Dana, was the signed lease you sent before Friday from you or him? Thanks, Alex?", "Hi Dana,\n\nWas the signed lease you sent before Friday from you or him?\n\nThanks,\nAlex?"),
         ("Hi Dana, I need two things before Friday. First, the signed lease. Second, a copy of the key. Thanks, Sam.", "Hi Dana,\n\nI need two things before Friday:\n\n1. The signed lease.\n2. A copy of the key.\n\nThanks,\nSam"),
     ] {
         assert laid_out(said) == want

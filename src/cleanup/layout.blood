@@ -13,7 +13,13 @@ priv const MAIL_GREETED: str = "|team|everyone|everybody|all|folks|there|both|hi
 priv const MAIL_CLOSINGS: str = "|best|regards|best regards|kind regards|warm regards|warmest regards|best wishes|all the best|all my best|sincerely|yours truly|yours sincerely|sincerely yours|yours|cheers|warmly|respectfully|cordially|with love|"
 priv const MAIL_SIGN_OFFS: str = "|thanks|many thanks|thanks again|thanks so much|thanks a lot|thanks in advance|thank you|thank you again|thank you so much|thank you in advance|thank you for your time|take care|talk soon|speak soon|see you soon|see you then|see you there|looking forward to it|love|"
 /// What a list that is only named starts with: "Shopping list, eggs, butter, and milk."
-priv const LIST_TITLES: str = "|shopping list|grocery list|packing list|to-do list|to do list|todo list|guest list|ingredients|groceries|supplies|agenda|attendees|errands|"
+priv const LIST_TITLES: str = "|shopping list|grocery list|packing list|to-do list|to do list|todo list|guest list|"
+/// The same for single words, which need a colon or a period: "Groceries, rent, and gas" is no title and two things.
+priv const LIST_TITLE_WORDS: str = "|ingredients|groceries|supplies|agenda|attendees|errands|"
+/// Words that say something about what came before them: "… and the lamp are in the car" ends no list.
+priv const LIST_SAYS: str = "|is|are|was|were|am|be|been|isn't|aren't|wasn't|weren't|has|have|had|hasn't|haven't|do|does|did|don't|doesn't|didn't|will|won't|would|wouldn't|can|can't|cannot|could|couldn't|should|shouldn't|must|may|might|all|both|"
+/// Words that say the items of a list are commands to run.
+priv const LIST_COMMANDS: str = "|run|type|execute|command|commands|terminal|shell|"
 
 @derive(Copy, Eq)
 priv enum ListKind {
@@ -59,8 +65,8 @@ priv fn list_mark_at(words: [SignWord], i: u64) -> Option<ListMark> {
     let low = w.low()
     let paused = w.trail is "," | ":" | "." | ")"
     if paused && is_digits(low) && w.trail is "." | ")" {
-        let capital = i + 1 < words.len() && std.text.is_ascii_upper(first_byte(words[i + 1].core))
-        if !laid_starts(words, i) && !capital && !after_joiner(words, i) { return .None }
+        // "I ordered 1. Jane ordered 2." counts things, and "How many pears? 1." answers.
+        if !(laid_starts(words, i) || after_joiner(words, i)) || (i > 0 && words[i - 1].trail.contains("?")) { return .None }
         return .Some(ListMark { kind: .Digit, number: parse_small(low)? })
     }
     // "Next bullet, a lighter case."
@@ -81,6 +87,7 @@ priv fn list_mark_at(words: [SignWord], i: u64) -> Option<ListMark> {
     }
     if !(w.trail is "," | ":") { return .None }
     if cardinal_word(low).is_some() || (is_digits(low) && w.trail == ",") {
+        if i > 0 && words[i - 1].trail.contains("?") { return .None }
         // "One, paint the fence. Two, mow the lawn."
         return .Some(ListMark { kind: .Count, number: list_number(w) })
     }
@@ -111,10 +118,10 @@ priv fn is_list_item(words: [SignWord], item: TextSpan) -> bool {
     words[item.start].core.len() > 0
 }
 
-/// Whether one of the words from the start of the sentence that ends before `to` is in `table`.
+/// Whether one of the last words of the sentence that ends before `to` is in `table`.
 priv fn lead_says(words: [SignWord], to: u64, table: str) -> bool {
     let i = to
-    while i > 0 {
+    while i > 0 && to - i < 40 {
         i -= 1
         if i + 1 < to && laid_ends(words[i]) { return false }
         if in_table(table, words[i].low()) { return true }
@@ -133,21 +140,24 @@ priv fn marked_list(words: [SignWord], from: u64) -> Option<SpokenList> {
     let i = start
     while i < words.len() && !last {
         let next = list_mark_at(words, i) ?? ListMark { kind: mark.kind, number: 99 }
+        // Another "first" starts another list.
+        if next.kind == mark.kind && next.number == 1 { break }
         let follows = next.number == items.len() + 2 || (next.number == 0 && !bullets && items.len() > 0)
         if next.kind != mark.kind || !(follows || (bullets && next.number == 0)) {
             i += 1
             continue
         }
-        items.push(TextSpan { start, end: if after_joiner(words, i) { i - 1 } else { i } })
+        let item = TextSpan { start, end: if after_joiner(words, i) { i - 1 } else { i } }
+        if !is_list_item(words, item) { return .None }
+        items.push(item)
         last = next.number == 0 && !bullets
         start = i + next.words
         i = start
     }
+    if items.len() == 0 || (items.len() == 1 && !bullets && !lead_says(words, from, "|two|couple|both|")) { return .None }
     let end = laid_sentence_end(words, start)
+    if !is_list_item(words, TextSpan { start, end }) { return .None }
     items.push(TextSpan { start, end })
-    for item in items { if !is_list_item(words, item) { return .None } }
-    let least: u64 = if bullets || lead_says(words, from, "|two|couple|both|") { 2 } else { 3 }
-    if items.len() < least { return .None }
     .Some(SpokenList { from, items, end, bullets })
 }
 
@@ -158,7 +168,8 @@ priv fn titled_list(words: [SignWord], at: u64) -> Option<SpokenList> {
         if n > at + 1 { return .None }
         let from = at + 1 - n
         if from > 0 && !laid_ends(words[from - 1]) { continue }
-        if in_table(LIST_TITLES, std.text.lower(laid_text(words, from, at + 1, ""))) { return comma_items(words, at + 1, true) }
+        let title = std.text.lower(laid_text(words, from, at + 1, ""))
+        if in_table(LIST_TITLES, title) || (words[at].trail != "," && in_table(LIST_TITLE_WORDS, title)) { return comma_items(words, at + 1, true) }
     }
     .None
 }
@@ -176,36 +187,40 @@ priv fn following_list(words: [SignWord], at: u64) -> Option<SpokenList> {
     comma_items(words, at + 1, false)
 }
 
+/// Whether an item says "no" or "not" and the one after it doesn't. "No knives, lighters, and batteries" means it
+/// for all three, and only the first line would say so.
+priv fn says_no_for_more(words: [SignWord], items: [TextSpan]) -> bool {
+    let before = false
+    for item in items {
+        let no = words[item.start..item.end].any(|w| in_table("|no|not|never|without|nothing|none|cannot|", w.low()) || w.low().ends_with("n't") || w.low().ends_with("n’t"))
+        if before && !no { return true }
+        before = no
+    }
+    false
+}
+
 /// The sentence from `from` on as a list of at least three things with commas between them. Unless it's `titled`,
-/// "and" or "or" has to come before the last one, with a comma or without.
+/// "and" has to come before the last one. Things to choose from stay a sentence, because "or" is what says so.
 priv fn comma_items(words: [SignWord], from: u64, titled: bool) -> Option<SpokenList> {
-    let end = laid_sentence_end(words, from)
     let items: Vec<TextSpan> = []
     let start = from
-    let closed = titled
-    for i in from..end {
-        if words[i].lead.len() > 0 { return .None }
-        if i + 1 < end && !words[i].trail.contains(",") { continue }
-        if i + 1 == end {
-            let joined = i
-            while joined > start && !(words[joined].low() is "and" | "or") { joined -= 1 }
-            if joined > start {
-                if !is_list_item(words, TextSpan { start, end: joined }) { return .None }
-                items.push(TextSpan { start, end: joined })
-                start = joined
-            }
-            if words[start].low() is "and" | "or" {
-                closed = true
-                start += 1
-            }
-        }
+    for i in from..words.len() {
+        // Nobody says a list this long in one sentence.
+        if i - start > 12 || items.len() > 60 || words[i].lead.len() > 0 || words[i].low() is "or" | "nor" | "either" | "neither" { return .None }
+        let last = laid_ends(words[i]) || i + 1 == words.len()
+        if !last && !words[i].trail.contains(",") { continue }
+        let closed = last && words[start].low() == "and"
+        if closed { start += 1 }
         let item = TextSpan { start, end: i + 1 }
-        if !is_list_item(words, item) || item.end - item.start > 12 { return .None }
+        if !is_list_item(words, item) { return .None }
         items.push(item)
+        if last {
+            for k in (start + 1)..item.end { if in_table(LIST_SAYS, words[k].low()) { return .None } }
+            return if (closed || titled) && items.len() > 2 && !says_no_for_more(words, items.view_of()) { .Some(SpokenList { from, items, end: item.end, bullets: true }) } else { .None }
+        }
         start = i + 1
     }
-    if !closed || items.len() < 3 { return .None }
-    .Some(SpokenList { from, items, end, bullets: true })
+    .None
 }
 
 /// Words `from..to` as text, with `trail` in place of what came after the last one.
@@ -239,28 +254,45 @@ priv fn list_lead(words: [SignWord], to: u64) -> str {
     laid_text(words, 0, to, if announces { laid_trail(trail, ":") } else { trail.clone() })
 }
 
-/// The words with the lists among them laid out, or `.None` when there are none.
-priv fn laid_lists(words: [SignWord]) -> Option<str> {
+/// The first list among the words.
+priv fn next_list(words: [SignWord]) -> Option<SpokenList> {
     for i in 0..words.len() {
         let list = marked_list(words, i) ?? following_list(words, i) ?? titled_list(words, i) ?? continue
-        let out = if list.from > 0 { "${list_lead(words, list.from)}\n\n" } else { "" }
-        // Items of a word or two have no period, like the ones with bullets.
-        let short = list.bullets || list.items.all(|item| item.end - item.start < 3)
-        for k in 0..list.items.len() {
-            let item = list.items[k]
-            let text = laid_text(words, item.start, item.end, laid_trail(words[item.end - 1].trail, if short { "" } else { "." }))
-            if k > 0 { out.push("\n") }
-            out.push(if list.bullets { "- " } else { "${k + 1}. " })
-            out.push(capitalize_ascii_first(text))
-        }
-        if list.end < words.len() {
-            let rest = words[list.end..]
-            out.push("\n\n")
-            out.push(capitalize_ascii_first(laid_lists(rest) ?? laid_text(rest, 0, rest.len(), rest[rest.len() - 1].trail)))
-        }
-        return .Some(out)
+        return .Some(list)
     }
     .None
+}
+
+/// Whether the items are commands, going by what announces them or by one that can't be anything else.
+priv fn lists_commands(words: [SignWord], list: SpokenList) -> bool {
+    lead_says(words, list.from, LIST_COMMANDS) || list.items.any(|item| word_in(COMMAND_NAMES, words[item.start].core))
+}
+
+/// The words with the lists among them laid out, or `.None` when there are none.
+priv fn laid_lists(words: [SignWord]) -> Option<str> {
+    let out = ""
+    let at: u64 = 0
+    while next_list(words[at..]) is .Some(list) {
+        let rest = words[at..]
+        if at > 0 { out.push("\n\n") }
+        if list.from > 0 { out.push("${capitalize_ascii_first(list_lead(rest, list.from))}\n\n") }
+        // Items of a word or two have no period, like the ones with bullets.
+        let short = list.bullets || list.items.all(|item| item.end - item.start < 3)
+        let commands = lists_commands(rest, list)
+        for k in 0..list.items.len() {
+            let item = list.items[k]
+            let text = laid_text(rest, item.start, item.end, laid_trail(rest[item.end - 1].trail, if short { "" } else { "." }))
+            if k > 0 { out.push("\n") }
+            out.push(if list.bullets { "- " } else { "${k + 1}. " })
+            out.push(if commands && word_in(SIGN_TOOLS, rest[item.start].core) { text } else { capitalize_ascii_first(text) })
+        }
+        at += list.end
+        if at == words.len() { return .Some(out) }
+    }
+    if at == 0 { return .None }
+    let rest = words[at..]
+    out.push("\n\n${capitalize_ascii_first(laid_text(rest, 0, rest.len(), rest[rest.len() - 1].trail))}")
+    .Some(out)
 }
 
 /// Whether `w` could be part of a name: it has a capital, and isn't "I" or a day. People are called June, though.
@@ -335,7 +367,7 @@ priv fn laid_mail(words: [SignWord]) -> Option<str> {
     out.push("\n\n")
     let trail = body[body.len() - 1].trail
     out.push(capitalize_ascii_first(laid_lists(body) ?? laid_text(body, 0, body.len(), if trail == "," { "." } else { trail.clone() })))
-    if signed { out.push("\n\n${capitalize_ascii_first(laid_text(mail, bye, name, ","))}\n${laid_text(mail, name, mail.len(), "")}") }
+    if signed { out.push("\n\n${capitalize_ascii_first(laid_text(mail, bye, name, ","))}\n${laid_text(mail, name, mail.len(), laid_trail(mail[mail.len() - 1].trail, ""))}") }
     .Some(out)
 }
 
