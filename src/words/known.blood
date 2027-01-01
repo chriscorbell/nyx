@@ -112,22 +112,22 @@ priv fn known_digits(text: str) -> str {
     out
 }
 
-/// The digits of `seg` with the numbers said as words: "2" in "tarn wick two".
+/// The numbers that are said as words in `seg`, as digits: "2" in "tarn wick two".
 priv fn known_said_digits(seg: [HeardWord]) -> str {
     let numbers = std.text.split_whitespace(SAID_NUMBERS)
     let out = ""
     for w in seg {
         let low = std.text.lower(w.text)
-        if index_of_str(numbers.view_of(), low) is .Some(n) { std.text.push_u64(mut out, n) } else { out.push(known_digits(low)) }
+        if index_of_str(numbers.view_of(), low) is .Some(n) { std.text.push_u64(mut out, n) }
     }
     out
 }
 
-/// Whether `t` has the digits that were heard in `seg`. Only the user's own words may bring more, and ones that say
-/// their number, such as "auth zero" for Auth0.
+/// Whether `t` has the digits that were heard in `seg`. When there are none, a number said as a word counts. Only the
+/// user's own words may bring more, and ones that say their number, such as "auth zero" for Auth0.
 priv fn KnownTerm.has_digits_of(t: KnownTerm, seg: [HeardWord], digits: str) -> bool {
     let want = known_digits(t.text)
-    want == digits || (seg.len() > 1 && (((t.source == .User || t.alias) && digits.is_empty()) || want == known_said_digits(seg)))
+    want == digits || (seg.len() > 1 && digits.is_empty() && (t.source == .User || t.alias || want == known_said_digits(seg)))
 }
 
 priv fn known_word_byte(b: u8) -> bool { std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b >= 0x80u8 }
