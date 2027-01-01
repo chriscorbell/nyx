@@ -104,6 +104,20 @@ test "history_detail_click routes copy, delete, play, and ignores outside clicks
     assert history_detail_click(st, dr.x - 10.0, dr.y + 10.0) is .None
 }
 
+test "holding the delete shortcut down deletes one dictation, not the list" {
+    provide { ui.WindowHost } {
+        let st = HistoryUiState.new()
+        st.tab = .History
+        st.entries = sample_history_entries("p", 1_765_735_200_000)
+        let snap = tip_test_snap()
+        assert st.entries.len() > 1
+        assert companion_dispatch(mut st, 0, snap, delete_key_press(1)) == .DeleteSelected
+        for _ in 0..30 { assert companion_dispatch(mut st, 0, snap, delete_key_press(1 | ui.engine.MOD_REPEAT)) == .None }
+        // Let go and pressed again, it takes the next one.
+        assert companion_dispatch(mut st, 0, snap, delete_key_press(1)) == .DeleteSelected
+    }
+}
+
 test "Diff mode keeps row titles clean, badges edits, and lays out styled inline spans" {
     let e = TranscriptEntry { id: 7, created_ms: 1, raw_text: "um let's ship it friday", final_text: "Let's ship it Friday.", app_bundle: "com.apple.iCal", model_name: "p", duration_ms: 100, asr_ms: 10, word_count: 4, detail_loaded: true }
     assert hist_row_source_text(HistoryViewMode.Diff, e) == "Let's ship it Friday."

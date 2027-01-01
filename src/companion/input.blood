@@ -476,6 +476,7 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
     }
     let has_cmd = (ev.mods & 1u32) != 0u32
     let cmd_only = ev.mods == 1u32
+    let held = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
     if ev.kind == ui.engine.EV_KEY {
         let code = ev.a
         if snap.recording_hotkey { return general_key(mut st, snap, code) }
@@ -492,8 +493,8 @@ priv fn companion_dispatch(mut st: HistoryUiState, host: u64, snap: SettingsSnap
         }
         return match st.tab {
             WindowTab.AppIcon => appearance_key(code)
-            WindowTab.Meetings => meetings_key(mut st, code, has_cmd, (ev.mods & ui.engine.MOD_REPEAT) != 0u32)
-            WindowTab.History => history_key(mut st, code, has_cmd)
+            WindowTab.Meetings => meetings_key(mut st, code, has_cmd, held)
+            WindowTab.History => history_key(mut st, code, has_cmd, held)
             WindowTab.Vocabulary => vocab_key(mut st, code)
             WindowTab.General => general_key(mut st, snap, code)
             WindowTab.Modes => {

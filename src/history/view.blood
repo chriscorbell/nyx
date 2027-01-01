@@ -429,11 +429,12 @@ test "empty split history ignores hidden controls until Cmd+F reveals search" {
         assert companion_dispatch(mut st, 0, snap, click) == .None && !history_show_controls(st)
         let find = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 'f', b: 0, t_ns: 0 }
         assert companion_dispatch(mut st, 0, snap, find) == .None && st.search_focus && history_show_controls(st)
-        assert history_key(mut st, 27, false) == .None && !history_show_controls(st)
+        assert history_key(mut st, 27, false, false) == .None && !history_show_controls(st)
     }
 }
 
-priv fn history_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> HistoryUiAction {
+/// `held` is the keyboard repeating a key that is still down.
+priv fn history_key(mut st: HistoryUiState, code: i32, has_cmd: bool, held: bool) -> HistoryUiAction {
     // Up/Down/Home/End/Page keys move the selection in `companion_apply_nav` before this runs.
     let has_rows = st.entries.len() > 0
     if code == 13i32 || (has_cmd && (code == 99i32 || code == 67i32)) { // Enter or Cmd+C
@@ -461,11 +462,8 @@ priv fn history_key(mut st: HistoryUiState, code: i32, has_cmd: bool) -> History
         }
         return .None
     }
-    if code == 127i32 { // Backspace
-        if has_cmd {
-            return if has_rows { .DeleteSelected } else { .None }
-        }
-        return .None
+    if code == 127i32 { // Cmd+Backspace deletes for good, so each dictation takes its own press.
+        return if has_cmd && has_rows && !held { .DeleteSelected } else { .None }
     }
     if code == 27i32 { // Escape backs out of Clear, then the search, then closes.
         if st.list.clear_confirm {

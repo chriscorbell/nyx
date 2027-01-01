@@ -6,9 +6,9 @@
 
 Writes `resources/AppIcon.icon` and `resources/Orphic.icns` (macOS), the app icon for Windows and Linux
 (the same black tile, filling the image), two menu bar templates and two Linux tray icons in
-`resources/icons/`, the README's `docs/preview/icon.png`, and `tools/icon/small.png`, a bolder drawing that
-`win_icons` uses up to 32 px. The app draws the mark itself in `src/onboarding/mark.blood` (setup) and
-`libs/hex_host/windows/status_win.c` (tray), so change those when the mark changes.
+`resources/icons/`, and `tools/icon/small.png`, a bolder drawing that `win_icons` uses up to 32 px. The app
+draws the mark itself in `src/onboarding/mark.blood` (setup) and `libs/hex_host/windows/status_win.c` (tray),
+so change those when the mark changes.
 """
 import json
 import math
@@ -273,7 +273,6 @@ def main():
         write(RES / f"icons/menubar-{state}@2x.png", png(template, 36))
         write(RES / f"icons/tray/{name}-symbolic.svg", tray_icon(lit))
     write(ROOT / "tools/icon/small.png", png(tile_icon(512, small=True), 512))
-    write(ROOT / "docs/preview/icon.png", png(app_icon(256), 256))
     return 0
 
 

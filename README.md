@@ -1,11 +1,7 @@
 <p align="center">
-  <img src="docs/preview/icon.png" width="128" alt="">
-</p>
-
-<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/preview/wordmark-dark.svg">
-    <img src="docs/preview/wordmark-light.svg" height="68" alt="Orphic">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/preview/logo-dark.svg">
+    <img src="docs/preview/logo-light.svg" height="176" alt="Orphic">
   </picture>
 </p>
 
@@ -29,7 +25,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/preview/demo-still-dark.webp">
+    <!-- No space in "scheme:dark" here. With one, GitHub shows this still to everyone who set GitHub itself to dark. -->
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="docs/preview/demo-still-dark.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview/demo-still-light.webp">
     <source media="(prefers-color-scheme: dark)" srcset="docs/preview/demo-dark.webp">
     <img src="docs/preview/demo-light.webp" width="840" alt="You say: um so can you tell marta the new office opens on march first no wait april twelfth and uh the movers come on the ninth so she should have her desk packed by friday. Orphic types: Tell Marta the new office opens on April 12. The movers come on the 9th, so she should have her desk packed by Friday.">
