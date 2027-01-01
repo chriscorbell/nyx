@@ -112,6 +112,24 @@ priv fn known_digits(text: str) -> str {
     out
 }
 
+/// The digits of `seg` with the numbers said as words: "2" in "tarn wick two".
+priv fn known_said_digits(seg: [HeardWord]) -> str {
+    let numbers = std.text.split_whitespace(SAID_NUMBERS)
+    let out = ""
+    for w in seg {
+        let low = std.text.lower(w.text)
+        if index_of_str(numbers.view_of(), low) is .Some(n) { std.text.push_u64(mut out, n) } else { out.push(known_digits(low)) }
+    }
+    out
+}
+
+/// Whether `t` has the digits that were heard in `seg`. Only the user's own words may bring more, and ones that say
+/// their number, such as "auth zero" for Auth0.
+priv fn KnownTerm.has_digits_of(t: KnownTerm, seg: [HeardWord], digits: str) -> bool {
+    let want = known_digits(t.text)
+    want == digits || (seg.len() > 1 && (((t.source == .User || t.alias) && digits.is_empty()) || want == known_said_digits(seg)))
+}
+
 priv fn known_word_byte(b: u8) -> bool { std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b >= 0x80u8 }
 
 /// Where the letter or digit at `i` ends, or `i` when something else is there. Curly quotes, dashes and emoji take
@@ -454,6 +472,10 @@ priv fn known_types_on(text: str, words: [HeardWord], i: u64) -> bool {
     true
 }
 
+/// Whether word `i` is a flag, or the last part of one: "-D", "--save-dev".
+@budget(max_heap_allocs: 0)
+priv fn known_is_flag(text: str, words: [HeardWord], i: u64) -> bool { words[i].start > 0 && text.byte(words[i].start - 1) == '-' }
+
 /// Whether word `i` is part of a command, which takes names the way they are: "npm install typescript", "docker ps",
 /// "docker compose up" and "sudo apt install -y curl nodejs".
 priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
@@ -465,14 +487,20 @@ priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
     let k = i
     while k > 1 && i - k < 8 && known_types_on(text, words, k - 1) && known_types_on(text, words, k - 2) {
         k -= 1
+        // The "it" of "docker run -it" is no little word.
+        if known_is_flag(text, words, k) { continue }
         let low = known_word(words, k)
         if in_table(COMMAND_VERBS, low) {
-            // "Brew services restart" has a word between.
-            for back in 1..3 {
-                if back > k || (back == 2 && !known_types_on(text, words, k - 2)) { break }
-                let name = known_word(words, k - back)
+            // "Brew services restart" has a word between, and "npm --silent --global install" has flags.
+            let at = k
+            let between: u64 = 0
+            while at > 0 && between < 2 && known_types_on(text, words, at - 1) {
+                at -= 1
+                if known_is_flag(text, words, at) { continue }
+                let name = known_word(words, at)
                 if known_is_command(name) || word_in(INSTALLERS, name) { return true }
                 if word_in(KNOWN_LITTLE_WORDS, name) { break }
+                between += 1
             }
         }
         // "Npm install failed on nodejs" is about what happened.
@@ -570,7 +598,9 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
         if (dashed && t.source != .User) || (n == 1 && named && t.alias && t.source == .Orphic) || t.is_cut_by(seg, inner) { return }
         // Without a capital it may be someone who works at the docks.
         let dockers = seg[0].text == "docker"
-        let sure = (kind.caps && !t.alias && (t.source == .User || !known_is_someone_and(base))) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && !t.alias && !dockers) || t.certain))
+        // "Maria D.B." and "Maria d.b." are someone.
+        let named_so = !t.alias && (t.source == .User || !known_is_someone_and(base))
+        let sure = (kind.caps && named_so) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && named_so && !dockers) || t.certain))
             || (guess && if n == 1 { known_is_tool(text, words, from) } else { known_has_room(text, words, t, from, to) || (n == 2 && known_fits(text, words, from, flat)) })
         hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", sure })
         return
@@ -595,7 +625,7 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
             let .Some(limit) = known_limit(kind, n, t.source != .Orphic, std.num.min(k.len(), t.key.len())) else { continue }
             let d = sound_distance(k, t.key, limit)
             // The first term wins when two are as close.
-            if d <= limit && (d < best || (d == best && ti < (found ?? 0))) && ((n > 1 && digits.is_empty()) || known_digits(t.text) == digits) {
+            if d <= limit && (d < best || (d == best && ti < (found ?? 0))) && t.has_digits_of(seg, digits) {
                 best = d
                 found = .Some(ti)
             }

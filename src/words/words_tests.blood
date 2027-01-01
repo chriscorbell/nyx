@@ -288,6 +288,8 @@ test "known words: a word and someone's name don't add up to a tool" {
         ("Give Maria D.B. access to the office.", "MariaDB"),
         ("Give María DB access", "MariaDB"),
         ("Give María D.B. access", "MariaDB"),
+        ("I left the keys with Maria d.b.", "MariaDB"),
+        ("Give maria d.b. access to the office.", "MariaDB"),
         ("Tell her Óku left the keys.", "Heroku"),
         ("She sold the Lang chain of hotels.", "LangChain"),
     ] {
@@ -300,6 +302,9 @@ test "known words: a word and someone's name don't add up to a tool" {
         assert known_words(same, [rule(tool, tool)], []) == same
         assert known_words(same, [rule(loud, loud)], []) == same
     }
+    // Nor to a name on the screen. After a word that is nobody's name, the same letters are still a tool.
+    assert seen_as("Ask Lena d.b. about it.", ["LenaDB"]) == "Ask Lena d.b. about it."
+    assert seen_as("We use mongo d.b.", ["LenaDB"]) == "We use MongoDB."
     // Every tool, cut in two anywhere, also when it's on the screen. What is left before the name may still be a
     // misspelled tool of its own.
     let all = known_terms([], [])
@@ -448,6 +453,12 @@ test "known words: what is typed in a command stays, whatever is on the screen" 
         ("Run git status.", "gitStatus"),
         ("Run npm run build.", "npmRun"),
         ("Run npm run build.", "runBuild"),
+        ("Run npm install --save typescript eslint.", "typescriptEslint"),
+        ("Run npm install --save --save-exact vscode.", "vscode"),
+        ("Run npm --silent --global install nodejs.", "nodejs"),
+        ("Run sudo apt-get -q -y install nodejs.", "nodejs"),
+        ("Run cargo install --locked nodejs.", "nodejs"),
+        ("Run docker run --rm -it nodejs.", "nodejs"),
     ] {
         assert seen_as(same, []) == same
         assert seen_as(same, [term.clone()]) == same
@@ -476,6 +487,20 @@ test "known words: digits are never lost or added" {
         assert seen_as(same, []) == same
         assert seen_as(same, [term.clone()]) == same
     }
+    // Nor in several words, unless the number was said or the word is the user's own.
+    for (heard, term, want) in [
+        ("Ask Joao Silva about it.", "JoãoSilva2", "Ask Joao Silva about it."),
+        ("Ask Joao Silva about it.", "JoaoSilva2", "Ask Joao Silva about it."),
+        ("Ask Tarn wik two about it.", "Tarnwick2", "Ask Tarn wik two about it."),
+        ("Ask Joao Silva 3 about it.", "JoaoSilva2", "Ask Joao Silva 3 about it."),
+        ("Ask Joao Silva 2 about it.", "JoaoSilva2", "Ask JoaoSilva2 about it."),
+        ("Ask Joaosilva two about it.", "JoaoSilva2", "Ask JoaoSilva2 about it."),
+        ("Ask Joaosilva three about it.", "JoaoSilva2", "Ask Joaosilva three about it."),
+        ("Log in with awth zero.", "Quillarix", "Log in with Auth0."),
+    ] {
+        assert seen_as(heard, [term.clone()]) == want
+    }
+    assert known_words("Ask Joao Silva about it.", [rule("JoaoSilva2", "JoaoSilva2")], []) == "Ask JoaoSilva2 about it."
 }
 
 test "known words: names on the screen keep their accents" {

@@ -317,6 +317,9 @@ test "the real cleanup model cleans whole sentences (when installed)" {
             "Run apt install nodejs.",
             "Run npm install vscode.",
             "Run npm install typescript eslint.",
+            "Run npm install --save typescript eslint.",
+            "I left the keys with Maria d.b.",
+            "Ask Joao Silva about it.",
             "Researchers like Ubunto use PyTorch, npm and Docker.",
             "Set keyClock to 5.",
             "First, git status. Second, make build. Third, npm test.",
@@ -326,6 +329,25 @@ test "the real cleanup model cleans whole sentences (when installed)" {
         ] {
             assert rt.clean(same, CleanupAsr.Parakeet, false) is .Ok(cleaned) && cleaned == same
         }
+    }
+}
+
+test "cleanup v3: flags between a command and its packages don't hide the command" {
+    for (said, want) in [
+        ("npm install typescript eslint", true),
+        ("npm install --save typescript eslint", true),
+        ("npm install -D --save-exact typescript eslint", true),
+        ("npm install dash dash save dash dev typescript eslint", true),
+        ("npm --silent uninstall -g typescript eslint", true),
+        ("cargo add --locked typescript eslint", true),
+        ("npm --silent add --save typescript eslint", true),
+        ("please add --save typescript eslint", false),
+        ("pass --save typescript eslint", false),
+        ("--save typescript eslint", false),
+        ("typescript eslint", false),
+    ] {
+        let atoms = CleanupAtoms.split(said)
+        assert cleanup_is_installed(atoms.items, atoms.items.len() - 2) == want
     }
 }
 
