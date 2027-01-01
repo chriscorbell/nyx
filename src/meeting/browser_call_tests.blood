@@ -401,11 +401,37 @@ test "the Teams app playing on doesn't stop a recorded Teams call in Chrome from
     }
 }
 
+/// Microsoft Teams on the microphone, in Chrome or in its own app.
+priv fn teams_talks(in_browser: bool) -> ActiveMicApp {
+    ActiveMicApp { pid: 7, bundle_id: TEAMS_BUNDLE_ID, canonical_key: TEAMS_BUNDLE_ID, display_name: "Microsoft Teams", is_browser: false, browser: if in_browser { "com.google.Chrome" } else { "" } }
+}
+
+test "a call that moves between Chrome and the Teams app has to last as long as any other before it counts" {
+    let web: Vec<ActiveMicApp> = [teams_talks(true)]
+    let own: Vec<ActiveMicApp> = [teams_talks(false)]
+    for (first, second) in [(web.clone(), own.clone()), (own, web)] {
+        let records = MeetingSettings { enabled: true, default_policy: .AlwaysRecord }
+        let det = MeetingDetector.new()
+        assert det.observe(first.view_of(), records, false, 1_000) is .None
+        assert det.observe(first.view_of(), records, false, 2_000) is .None
+        assert det.observe(second.view_of(), records, false, 3_000) is .None
+        assert det.observe(second.view_of(), records, false, 4_000) is .None
+        assert det.observe(second.view_of(), records, false, 5_000) is .AutoRecord { candidate } && candidate.browser == second[0].browser
+
+        // Going back and forth never gets there.
+        let asks = MeetingSettings { enabled: true }
+        let offers = MeetingDetector.new()
+        for s in 1..20u64 {
+            let seen = if s % 2 == 0 { first } else { second }
+            assert offers.observe(seen.view_of(), asks, false, s * 1_000) is .None
+        }
+    }
+}
+
 test "an offer for a Teams call in Chrome goes away when the call moves to the Teams app" {
     let asks = MeetingSettings { enabled: true }
-    let app_talks = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\n")
-    let web_talks = app_talks.clone()
-    web_talks[0].browser = "com.google.Chrome"
+    let app_talks: Vec<ActiveMicApp> = [teams_talks(false)]
+    let web_talks: Vec<ActiveMicApp> = [teams_talks(true)]
     let det = MeetingDetector.new()
     assert det.observe(web_talks.view_of(), asks, false, 1_000) is .None
     assert det.observe(web_talks.view_of(), asks, false, 3_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"

@@ -417,7 +417,8 @@ priv enum MeetingDetectEvent {
 }
 
 pub struct MeetingDetector {
-    priv candidate_key: str = ""
+    /// The call on the microphone that hasn't been there for long enough yet.
+    priv candidate: CallSource = CallSource {}
     priv candidate_since_ms: u64 = 0
     priv candidate_last_seen_ms: u64 = 0
     priv last_obs_ms: u64 = 0
@@ -540,14 +541,12 @@ pub fn MeetingDetector.observe(
         }
     }
     let .Some(app) = picked else {
-        if d.candidate_key.len() > 0 && now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS {
-            d.candidate_key = ""
-        }
+        if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS { d.candidate = CallSource {} }
         return .None
     }
 
-    if sleep_gap || d.candidate_key != app.canonical_key {
-        d.candidate_key = app.canonical_key.clone()
+    if sleep_gap || !d.candidate.is_app(app) {
+        d.candidate = CallSource { key: app.canonical_key.clone(), browser: app.browser.clone() }
         d.candidate_since_ms = now_ms
         d.candidate_last_seen_ms = now_ms
         return .None
@@ -568,7 +567,7 @@ pub fn MeetingDetector.observe(
     }
     match settings.policy_for_app(app) {
         MeetingPolicy.AlwaysRecord => {
-            d.candidate_key = ""
+            d.candidate = CallSource {}
             .AutoRecord { candidate: cand }
         }
         MeetingPolicy.Ask => {
@@ -595,7 +594,7 @@ pub fn MeetingDetector.observe_unknown(mut d: MeetingDetector, settings: Meeting
     }
     if d.active_offer_id != 0 { return if blind { d.withdraw_offer() } else { .None } }
     // What was seen before says nothing about the time in between.
-    if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS { d.candidate_key = "" }
+    if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS { d.candidate = CallSource {} }
     .None
 }
 
@@ -607,7 +606,7 @@ priv fn MeetingDetector.withdraw_offer(mut d: MeetingDetector) -> MeetingDetectE
     let old_id = d.active_offer_id
     d.active_offer_id = 0
     d.active_offer = CallSource {}
-    d.candidate_key = ""
+    d.candidate = CallSource {}
     .OfferWithdrawn { offer_id: old_id }
 }
 
