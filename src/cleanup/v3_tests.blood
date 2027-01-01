@@ -1,0 +1,26 @@
+/// Tests for how Cleanup v3 puts a sentence back together around what it took out.
+namespace hex
+
+test "punctuation: a sentence goes on after \"and\" and \"so\", and a filler takes its commas with it" {
+    assert goes_on("so") && goes_on("And") && goes_on("basically,") && goes_on("well,") && !goes_on("basically") && !goes_on("we")
+    for (word, next) in [("know", "what"), ("with", "40"), ("and", "honestly"), ("should", "rent"), ("is", "way")] { assert only_paused(word, next) }
+    for (word, next) in [("it", "i'm"), ("no", "i"), ("is", "i"), ("all", "it's"), ("here", "we"), ("bread", "eggs")] { assert !only_paused(word, next) }
+}
+
+test "capitals: only the start of a sentence or a line has room for one" {
+    for text in ["", "Done. ", "Really? ", "He said \"no.\" ", "Line one\n", "One\n- "] { assert starts_sentence(text) }
+    for text in ["So, ", "and ", "the (small) "] { assert !starts_sentence(text) }
+}
+
+test "capitals: a comma after a word changes nothing, and a sentence keeps the one it has" {
+    assert !casing_fits(1, "tomorrow,", "Okay, so ") && !casing_fits(1, "did", "So, ")
+    assert casing_fits(1, "tomorrow,", "Okay. ") && casing_fits(1, "kaelen,", "Okay, so ")
+    // A mark on its own has no letters.
+    assert known_is_plain("")
+    for mark in [",", ".", ":", "!", ""] { assert !casing_fits(1, mark, "So ") }
+    assert !casing_fits(2, "Close", "2. Wait. 3. ") && casing_fits(2, "Close", "Wait, ") && casing_fits(2, "So", "")
+}
+
+test "punctuation: a cut sentence ends the way it did" {
+    assert punct_edit_of("know.") == 3 && punct_edit_of("know?") == 4 && punct_edit_of("so!\"") == 5 && punct_edit_of("know") == 1
+}

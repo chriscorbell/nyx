@@ -1,0 +1,79 @@
+/// False starts that take several words: "what I want you to do is, I want you to". Cleanup v3 leaves these in. A start
+/// goes only when the speaker says every word of it again right after, apart from a "do" at its end, so no name,
+/// number, "not" or promise can go with it. "Okay, so" stays, because it may be a yes. Pure text.
+namespace hex
+
+priv const PHRASE_PRONOUNS: str = "|i|we|you|they|he|she|"
+/// What can come before a clause without a pause.
+priv const PHRASE_JOINS: str = "|and|but|so|because|or|then|"
+
+priv fn phrase_low(words: [SignWord], i: u64) -> str { if i < words.len() { words[i].low() } else { "" } }
+
+/// Whether the words from `a` and from `b` on are the same `n`, with no pause inside either.
+priv fn phrase_same(words: [SignWord], a: u64, b: u64, n: u64) -> bool {
+    for k in 0..n {
+        let low = phrase_low(words, a + k)
+        if low.len() == 0 || low != phrase_low(words, b + k) { return false }
+    }
+    true
+}
+
+/// The first word from `i` on that a pause comes after, when it is a comma and one of the next `most` words.
+priv fn phrase_pause(words: [SignWord], i: u64, most: u64) -> Option<u64> {
+    for k in i..std.num.min(i + most, words.len()) {
+        if words[k].trail == "," { return .Some(k) }
+        if words[k].trail.len() > 0 { return .None }
+    }
+    .None
+}
+
+priv fn phrase_starts(words: [SignWord], i: u64) -> bool {
+    // What opens a quote stays with it.
+    words[i].lead.len() == 0 && (i == 0 || words[i - 1].trail.len() > 0 || in_table(PHRASE_JOINS, words[i - 1].low()))
+}
+
+/// "What I want you to do is, I want you to …": the "what" never gets its answer, and all of it is said again.
+priv fn what_restart(words: [SignWord], i: u64) -> u64 {
+    if phrase_low(words, i) != "what" || !phrase_starts(words, i) || !in_table(PHRASE_PRONOUNS, phrase_low(words, i + 1)) { return 0 }
+    let pause = phrase_pause(words, i, 12) ?? return 0
+    if !(words[pause].low() is "is" | "was") { return 0 }
+    // "Do" only stands for what comes next.
+    let end = if words[pause - 1].low() == "do" { pause - 1 } else { pause }
+    if end > i + 2 && phrase_same(words, i + 1, pause + 1, end - i - 1) { pause + 1 - i } else { 0 }
+}
+
+priv fn line_without_restarts(line: str) -> str {
+    let all: Vec<SignWord> = []
+    for w in split_words(line) { all.push(SignWord.of(w)) }
+    let words = all.view_of()
+    let kept: Vec<SignWord> = []
+    let i: u64 = 0
+    let cut = false
+    while i < words.len() {
+        let n = what_restart(words, i)
+        if n > 0 {
+            cut = true
+            i += n
+            continue
+        }
+        let w = words[i].clone()
+        if cut && (kept.len() == 0 || sign_ends_sentence(kept[kept.len() - 1].trail)) { w.core = capitalize_ascii_first(w.core) }
+        cut = false
+        kept.push(w)
+        i += 1
+    }
+    if kept.len() == words.len() || kept.len() == 0 { return line.clone() }
+    "${if line.starts_with(" ") { " " } else { "" }}${laid_text(kept.view_of(), 0, kept.len(), kept[kept.len() - 1].trail)}"
+}
+
+/// `text` without the starts that were said again.
+priv fn without_restarts(text: str) -> str {
+    let out = ""
+    let first = true
+    for line in text.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        out.push(line_without_restarts(line))
+    }
+    out
+}

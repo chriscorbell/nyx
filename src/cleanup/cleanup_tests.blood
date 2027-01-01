@@ -92,7 +92,10 @@ test "cleanup keeps punctuated emphasis without restoring false starts or filler
 }
 
 /// How many of `words` stay when the tagger wants to delete the ones from `from` to `to`.
-priv fn kept_of(text: str, from: u64, to: u64, action: CleanupAction) -> u64 {
+priv fn kept_of(text: str, from: u64, to: u64, action: CleanupAction) -> u64 { kept_when(text, from, to, action, true) }
+
+/// The same, where `swapped` says that the tagger found what the words were taken back for.
+priv fn kept_when(text: str, from: u64, to: u64, action: CleanupAction, swapped: bool) -> u64 {
     let words: Vec<str> = []
     let actions: Vec<CleanupAction> = []
     let paired: Vec<bool> = []
@@ -100,7 +103,7 @@ priv fn kept_of(text: str, from: u64, to: u64, action: CleanupAction) -> u64 {
         let gone = words.len() >= from && words.len() < to
         words.push(w.clone())
         actions.push(if gone { action } else { CleanupAction.Keep })
-        paired.push(gone)
+        paired.push(gone && swapped)
     }
     let _ = cleanup_safety_enforce(words.view_of(), mut actions, paired.view_of())
     let kept: u64 = 0
@@ -110,6 +113,14 @@ priv fn kept_of(text: str, from: u64, to: u64, action: CleanupAction) -> u64 {
 
 test "cleanup keeps an instruction to wait and words meant twice" {
     assert kept_of("Unplug it, 2. Wait 30 seconds, 3. Plug it in.", 2, 4, .DeleteCorrection) == 10
+    assert kept_of("The steps are: 1. Open it. 2. Wait. 3. Close it.", 6, 8, .DeleteCorrection) == 11
+    assert kept_of("Run make test, and rm -rf dist.", 4, 5, .DeleteFiller) == 7
+    assert kept_when("Run cd src, rm -rf dist.", 3, 4, .DeleteRestart, false) == 6
+    assert kept_of("Second, tail -f app.log.", 1, 2, .DeleteFiller) == 4
+    assert kept_of("Second, um -f app.log.", 1, 2, .DeleteFiller) == 3
+    assert kept_when("Researchers like Ubunto use npm.", 2, 3, .DeleteFiller, false) == 5
+    assert kept_of("It is just, it is not cruel.", 0, 3, .DeleteRestart) == 7
+    assert kept_of("He is not just, he is not kind.", 0, 4, .DeleteRestart) == 8
     assert kept_of("Meet on Tuesday. Wait, Wednesday works.", 2, 4, .DeleteCorrection) == 4
     assert kept_of("I'm so, so sorry about it.", 1, 2, .DeleteRestart) == 6
     assert kept_of("It was very, very late.", 2, 3, .DeleteRestart) == 5
@@ -117,9 +128,63 @@ test "cleanup keeps an instruction to wait and words meant twice" {
     assert kept_of("No potatoes this year, last year they failed.", 3, 4, .DeleteRestart) == 8
 }
 
+test "cleanup keeps a word that ends one clause and starts the next, and a tail that asks" {
+    assert kept_of("The light is on, on the second floor.", 3, 4, .DeleteRestart) == 8
+    assert kept_of("Put it on, on Monday we check.", 2, 3, .DeleteRestart) == 7
+    assert kept_of("We work on, on the second floor.", 2, 3, .DeleteRestart) == 6
+    assert kept_of("It goes up, up and away.", 2, 3, .DeleteRestart) == 6
+    assert kept_of("What it is, is a race condition.", 2, 3, .DeleteRestart) == 7
+    assert kept_of("The fix is, is not done.", 2, 3, .DeleteRestart) == 5
+    assert kept_of("The first time I ran it, it failed.", 5, 6, .DeleteRestart) == 8
+    assert kept_of("If you like that, that is fine.", 3, 4, .DeleteRestart) == 7
+    assert kept_of("I ran it, it failed because it, it was old.", 6, 7, .DeleteRestart) == 9
+    assert kept_of("I think it, it failed again.", 2, 3, .DeleteRestart) == 5
+    assert kept_of("It's a lot of work, you know?", 5, 7, .DeleteFiller) == 7
+    assert kept_of("It's a lot of work, uh?", 5, 6, .DeleteFiller) == 5
+    assert kept_of("It's a lot of work, you know.", 5, 7, .DeleteFiller) == 5
+}
+
+test "cleanup keeps an \"if\" clause whose words the next clause repeats" {
+    assert kept_of("If you can, you can merge it tonight.", 1, 3, .DeleteRestart) == 8
+    assert kept_of("Whatever it is, it is not the database.", 1, 3, .DeleteRestart) == 8
+    assert kept_of("Keep it, but if you want to, you want to back up.", 4, 7, .DeleteRestart) == 12
+    assert kept_of("If it rains then we, then we stay.", 3, 5, .DeleteRestart) == 6
+    assert kept_of("When the test, the test fails, stop.", 1, 3, .DeleteRestart) == 5
+    assert kept_of("I think we can, we can go if it rains.", 2, 4, .DeleteRestart) == 8
+    assert kept_of("If it rains, we can, we can go.", 3, 5, .DeleteRestart) == 6
+}
+
+test "cleanup never drops a number, a day, an object or half of a comparison" {
+    assert kept_when("We have options, first, we wait, second, we call.", 3, 6, .DeleteRestart, false) == 9
+    assert kept_of("First, we wait, second, we call.", 0, 3, .DeleteCorrection) == 6
+    assert kept_of("First, no, second, we call.", 0, 2, .DeleteCorrection) == 3
+    assert kept_of("Step one, we wait. Step two, we call.", 1, 5, .DeleteCorrection) == 8
+    assert kept_of("Step one, we wait. Step two, we call.", 1, 4, .DeleteCorrection) == 8
+    assert kept_of("We put the lamp by the door.", 0, 1, .DeleteRestart) == 7
+    assert kept_of("We the whole team voted.", 0, 1, .DeleteRestart) == 4
+    assert kept_of("It was endless, like the drive home.", 3, 4, .DeleteFiller) == 7
+    assert kept_of("It was, like, the best.", 2, 3, .DeleteFiller) == 4
+    assert kept_of("We meet at one, at two.", 2, 4, .DeleteCorrection) == 4
+    assert kept_of("Step 1, we wait. Step 2, we call.", 0, 4, .DeleteCorrection) == 8
+    assert kept_of("Step one, no, step two, we call.", 0, 3, .DeleteCorrection) == 4
+    assert kept_when("It takes four days, about four days.", 2, 4, .DeleteRestart, false) == 5
+    assert kept_when("Come on Tuesday, on a weekday then.", 1, 3, .DeleteRestart, false) == 7
+    assert kept_of("Come on Tuesday, on Wednesday then.", 1, 3, .DeleteCorrection) == 4
+    assert kept_when("Take that one, the thing here.", 1, 3, .DeleteRestart, false) == 4
+    assert kept_of("The more you know, the more you worry.", 0, 4, .DeleteRestart) == 8
+    assert kept_of("The more you know, the more you worry.", 1, 5, .DeleteRestart) == 8
+    assert kept_of("The more you know, the more you worry.", 3, 7, .DeleteRestart) == 8
+    assert kept_of("If you can, you can merge it.", 2, 4, .DeleteRestart) == 7
+    assert kept_of("The more you know, the more you worry.", 1, 4, .DeleteRestart) == 8
+    assert kept_of("The more, the more you know.", 0, 2, .DeleteRestart) == 4
+    assert kept_of("When you see it, you know it.", 3, 4, .DeleteRestart) == 7
+    assert kept_of("It broke and it, the server, stopped.", 3, 4, .DeleteRestart) == 6
+}
+
 test "cleanup keeps the end of a clause like \"if you know\" and still drops the filler" {
     assert kept_of("If you know, tell me.", 1, 3, .DeleteFiller) == 5
     assert kept_of("Take the train or, if you like, drive.", 6, 7, .DeleteFiller) == 8
+    assert kept_of("You know that I know that you know.", 6, 8, .DeleteFiller) == 8
     assert kept_of("If, you know, it rains we stay.", 1, 3, .DeleteFiller) == 5
     assert kept_of("It was, you know, late.", 2, 4, .DeleteFiller) == 3
     assert kept_of("If you like you like pizza, come.", 1, 3, .DeleteRestart) == 5
@@ -225,6 +290,64 @@ test "the real cleanup model cleans whole sentences (when installed)" {
         assert r4 == "The trench is six feet below the ground at 2:30 p.m."
         assert r5 == "We need 50 MB of cache."
         assert r6 == "The total came to $42.50."
+
+        for same in [
+            "Okay, so tomorrow, I'll sign the lease.",
+            "He is not just, he is not kind.",
+            "It is just, it is not cruel.",
+            "Adults: 1. Children: 2. Infants: 0. Please confirm.",
+            "The steps are: 1. Open the lid. 2. Wait. 3. Close it.",
+            "Execute the following commands: cd typescript, rm -rf node_modules, and git status.",
+            "So , it works.",
+            ".",
+            ":",
+            "!",
+            "Please do the following: do not open the door, remove the lock, and leave the room.",
+            "Adults. 1, children, 2, infants, 3, total, 6.",
+            "Researchers like Quinn model in PyTorch.",
+            "Share the post Gress wrote with the team.",
+            "Don't post Gress's address.",
+            "Has Kell called you yet?",
+            "Tell her Oku left the keys.",
+            "Give Maria DB access to the office.",
+            "Can you open GL accounts for the new team?",
+            "Open the next JS file.",
+            "I left the keys with Maria D.B.",
+            "Give María DB access.",
+            "Run apt install nodejs.",
+            "Run npm install vscode.",
+            "Run npm install typescript eslint.",
+            "Run npm install --save typescript eslint.",
+            "I left the keys with Maria d.b.",
+            "Ask Joao Silva about it.",
+            "Researchers like Ubunto use PyTorch, npm and Docker.",
+            "Set keyClock to 5.",
+            "First, git status. Second, make build. Third, npm test.",
+            "First, cargo test. Second, yarn install.",
+            "First, node server.js. Second, tail -f app.log. Third, brew update.",
+            "Okay, so I commit to Friday.",
+        ] {
+            assert rt.clean(same, CleanupAsr.Parakeet, false) is .Ok(cleaned) && cleaned == same
+        }
+    }
+}
+
+test "cleanup v3: flags between a command and its packages don't hide the command" {
+    for (said, want) in [
+        ("npm install typescript eslint", true),
+        ("npm install --save typescript eslint", true),
+        ("npm install -D --save-exact typescript eslint", true),
+        ("npm install dash dash save dash dev typescript eslint", true),
+        ("npm --silent uninstall -g typescript eslint", true),
+        ("cargo add --locked typescript eslint", true),
+        ("npm --silent add --save typescript eslint", true),
+        ("please add --save typescript eslint", false),
+        ("pass --save typescript eslint", false),
+        ("--save typescript eslint", false),
+        ("typescript eslint", false),
+    ] {
+        let atoms = CleanupAtoms.split(said)
+        assert cleanup_is_installed(atoms.items, atoms.items.len() - 2) == want
     }
 }
 

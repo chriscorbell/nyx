@@ -1,0 +1,54 @@
+/// Tests for what makes the comparison fail.
+namespace tagger_bench
+
+priv fn bytes_of(numbers: [f32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for x in numbers { out.push_u32_le(std.f32.to_bits(x)) }
+    out.into_vec()
+}
+
+test "compare: counts answers that changed and scores that aren't numbers" {
+    let got: [f32; 6] = [0.1, 0.9, 0.3, 0.8, 0.2, 0.1]
+    let same = compare(got, bytes_of(got).view_of(), 0, 3)
+    assert same.worst == 0.0 && same.flips == 0 && same.broken == 0
+    // The second token's best score moves, after one number of something else.
+    let moved = compare(got, bytes_of([7.0, 0.1, 0.9, 0.3, 0.2, 0.7, 0.1]).view_of(), 1, 3)
+    assert moved.flips == 1 && moved.broken == 0 && moved.worst > 0.59 && moved.worst < 0.61
+    assert compare([std.f32.NAN, 0.9, 0.3], bytes_of([0.1, 0.9, 0.3]).view_of(), 0, 3).broken == 1
+    assert compare([0.1, 0.9, 0.3], bytes_of([0.1, 0.9, 1.0f32 / 0.0f32]).view_of(), 0, 3).broken == 1
+}
+
+priv fn scores(n: u64, x: f32) -> hex_tagger.Scores {
+    hex_tagger.Scores {
+        action: Vec.filled(n * WIDTHS[0], x),
+        left: Vec.filled(n * WIDTHS[1], x),
+        right: Vec.filled(n * WIDTHS[2], x),
+        casing: Vec.filled(n * WIDTHS[3], x),
+        span: Vec.filled(n * WIDTHS[4], x),
+    }
+}
+
+test "scores: all of them, and all numbers" {
+    assert is_whole(scores(2, 1.0), 2) && !is_whole(scores(2, 1.0), 3) && !is_whole(scores(2, std.f32.NAN), 2)
+}
+
+test "check: another size or another answer fails" {
+    provide { std.sys.Host } {
+        let n: u64 = 2
+        let numbers: Vec<f32> = Vec.filled(n * (15 + 64 + 64 + 4 + 11), 1.0)
+        assert check("same", scores(n, 1.0), bytes_of(numbers.view_of()).view_of(), n)
+        assert !check("short", scores(n, 1.0), bytes_of(numbers[1..]).view_of(), n)
+        numbers[3] = 2.0
+        assert !check("moved", scores(n, 1.0), bytes_of(numbers.view_of()).view_of(), n)
+    }
+}
+
+test "cases: a name without tokens is still a case, a blank line isn't" {
+    let full = case_of("n2 8097  19719")?
+    assert full.name == "n2" && full.ids.view_of() == [8097, 19719]
+    for line in ["n0", "n0 ", " n0\t"] {
+        let empty = case_of(line)?
+        assert empty.name == "n0" && empty.ids.is_empty()
+    }
+    for line in ["", "  ", "\t"] { assert case_of(line)?.name == "" }
+}

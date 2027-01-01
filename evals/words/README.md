@@ -35,14 +35,33 @@ benchmark](../writing/README.md) too: ordinary dictations shouldn't change.
 
 Cleanup v3 on a Linux PC, from `heard.jsonl`, which is what Parakeet Unified heard.
 
-| Sentences | Words right | Sentences right |
-|---|---:|---:|
-| All | 120 of 142 | 75 of 97 |
-| Fresh | 28 of 32 | 20 of 24 |
+| Sentences | Words right | Before | Sentences right | Before |
+|---|---:|---:|---:|---:|
+| For tuning | 101 of 110 | 92 | 64 of 73 | 55 |
+| Fresh | 27 of 32 | 28 | 19 of 24 | 20 |
+| All | 128 of 142 | 120 | 83 of 97 | 75 |
 
-What goes wrong is a word heard as something that sounds different ("Gruffanouf" for Grafana, "V" for Vite), or as
-ordinary words that could be meant as they are ("prettier", "traffic" for Traefik). Orphic leaves those alone instead of
-guessing. Teaching it the word helps, because the speech model then listens for it.
+"Before" is the first version without a language model. The rules since then go by the sentence around a word: "red
+ice" is Redis in "swap red ice for SQLite", and stays ice on a rink or before "cream". They were written from the
+sentences for tuning. The fresh ones say more about what to expect, and came out one word lower. Only their totals were
+looked at.
+
+Earlier versions got four more of the tuning words and two more of the fresh ones by guessing more. Reviews found what
+that broke: "I won't commit to buying red ice cream", "the database says Quinn models for a living", and people called
+Kaitlyn or Hiroki who became Kotlin and Heroku. Now a word with a capital only becomes one that the user taught Orphic,
+or a name on the screen that isn't a tool's. A tool said as ordinary words needs a word of its own kind near it, such as
+"npm" for TypeScript, and names in code, file names and commands are left alone. What is on the screen doesn't join
+ordinary words either: with OpenGL there, "open GL accounts" stays. That last rule is newer than the fresh totals, which
+weren't measured again.
+
+What goes wrong in the sentences for tuning is a word heard as something that sounds different ("Gruffanouf" for
+Grafana, "V" for Vite), or as ordinary words or names that could be meant as they are ("posters" for Postgres, "Sophia"
+for Safiya, "Kuda" for CUDA, "hex map" for hexmap, "to buy a Lund" for Tobiah Lund).
+Orphic leaves those alone instead of guessing. Teaching it the word helps, because the speech model then listens for it.
+
+None of the sentences for tuning has an ordinary word turned into a name anymore. One of the fresh ones still does, as
+before. The [writing
+benchmark](../writing/README.md#time) has the times.
 
 Until January 2027 a language model chose when a word could be meant either way, and Orphic got 133 words and 88
 sentences right.

@@ -1,0 +1,100 @@
+/// Tests for false starts: what goes, and what only looks like one.
+namespace hex
+
+test "restarts: what was said again is kept once" {
+    for (said, want) in [
+        ("What I want you to run is, I want you to run npm.", "I want you to run npm."),
+        ("What I want you to do is, I want you to rename the file.", "I want you to rename the file."),
+        ("It works, but what I want Dana to do is, I want Dana to test it.", "It works, but I want Dana to test it."),
+        ("What I won't do is, I won't sign it.", "I won't sign it."),
+        ("What we need is, we need a copy by Tuesday.", "We need a copy by Tuesday."),
+        ("What we need is, what we need is, we need a copy.", "What we need is, we need a copy."),
+    ] {
+        assert without_restarts(said) == want
+    }
+}
+
+test "restarts: names, numbers, dates, promises and \"not\" are never cut" {
+    for same in [
+        "What I will not do, what I will do is the audit.",
+        "What I promised Alice, what I promised Bob is a refund.",
+        "What we signed on Tuesday, what we need is a copy.",
+        "What I want Alice to do is, I want Bob to call.",
+        "What I will not do is, I will pay for it.",
+        "What I don't see is, what I don't get is how it stops.",
+        "What we need by Friday is, we need it by Monday.",
+        "What we paid 20 people to do is, we paid 30 people to wait.",
+        "I could just, I couldn't write it down.",
+        "He is not just, he is not kind.",
+        "She was never really just, she was never really fair.",
+        "We could just, we could write a note instead.",
+        "He really, he really hates it.",
+        "Alice could just, Bob could write a note.",
+        "If you like, if you want, we can go.",
+        "We need a plan, we need a budget.",
+    ] {
+        assert without_restarts(same) == same
+    }
+}
+
+test "restarts: what someone said stays, and so does what was taken back out loud" {
+    for same in [
+        "The landlord said, he said no.",
+        "The landlord said, he said we can move in.",
+        "He said, he also said that he won't pay.",
+        "He said yes, but he said, he also said it takes a week.",
+        "She said, he said, nobody knows.",
+        "He said it's fine, she said it isn't.",
+        "It's broken, well, not broken, but it's really slow.",
+        "He was fired, well, not fired, but let go.",
+        "\"What I want is, I want a refund,\" she said.",
+    ] {
+        assert without_restarts(same) == same
+    }
+}
+
+test "restarts: answers and hedges stay" {
+    for same in [
+        "So I think we should wait until Monday.",
+        "So that's why the build failed.",
+        "So, we lost the contract with them.",
+        "So basically, I need a new key for the shed.",
+        "Okay, I'll be there at nine.",
+        "Okay, so I'll sign the lease on Friday.",
+        "Okay so we won't go to the beach.",
+        "Okay. So we're moving it to Friday.",
+        "Okay, so tomorrow, I'll sign the lease.",
+        "Okay, so Friday is the day. I'll sign the lease.",
+        "Okay, so Friday, at the office, with Dana, we sign, and I won't be late.",
+        "Okay, so I'm going to sign the lease tomorrow.",
+        "Okay so the sink is leaking again.",
+        "Okay, so I commit to Friday.",
+        "Okay, so we guarantee the price.",
+        "Alright, so I promise you a copy.",
+        "Alright. So, the header is too tall.",
+        "Right, so the left one is broken.",
+        "You asked if I can come, so yeah, I can.",
+        "You asked if I'm coming, so yeah.",
+        "So, so sorry about the noise.",
+        "Okay so what now?",
+        "Basically, it's the same bug as last time.",
+        "Yeah, so we can ship it.",
+        "Tell me what it is, what it does, and who made it.",
+        "I know what I need, what the price is and where to go.",
+        "What I need is, in short, a new lamp.",
+        "What we need is a plan, what we have is a mess.",
+        "What you said, what he said is that it's late.",
+        "We could maybe, we could try the other one.",
+        "It's small, well, not tiny, but small.",
+        "I don't know, maybe we should ask.",
+        "We could also, if you like, paint it.",
+        "",
+    ] {
+        assert without_restarts(same) == same
+    }
+}
+
+test "restarts: a long stutter" {
+    let said = "What we need is, we need it. ".repeat(20_000)
+    assert without_restarts(said) == "We need it. ".repeat(20_000).trim()
+}

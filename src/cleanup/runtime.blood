@@ -18,66 +18,6 @@ priv fn cleanup_default_cache_dir() -> str needs { std.sys.Env } {
     path_join(home, ".orphic-cache")
 }
 
-@inline
-@overflow(wrap)
-priv fn fnv1a_update_bytes(h0: u64, data: [u8]) -> u64 {
-    let h = h0
-    for i in 0..data.len() {
-        h = (h ^ data[i].to_u64()) * FNV1A_PRIME
-    }
-    h
-}
-
-@inline
-@overflow(wrap)
-priv fn fnv1a_update_str_range(h0: u64, s: str, from: u64, count: u64) -> u64 {
-    let h = h0
-    for i in 0..count {
-        h = (h ^ s.byte(from + i).to_u64()) * FNV1A_PRIME
-    }
-    h
-}
-
-@inline
-@overflow(wrap)
-priv fn fnv1a_update_u64(h0: u64, v: u64) -> u64 {
-    let h = h0
-    let x = v
-    for _ in 0..8 {
-        h = (h ^ (x & 0xffu64)) * FNV1A_PRIME
-        x = x >> 8
-    }
-    h
-}
-
-/// Computes 64-bit FNV-1a cache signature over `folder`, `src_len`, and 16 KiB head/mid/tail chunks.
-priv fn bpe_source_sig_chunks(folder: str, src_len: u64, head: [u8], mid: [u8], tail: [u8]) -> u64 {
-    let h = FNV1A_OFFSET
-    h = fnv1a_update_str_range(h, folder, 0, folder.len())
-    h = fnv1a_update_u64(h, 0xffu64)
-    h = fnv1a_update_u64(h, src_len)
-    h = fnv1a_update_bytes(h, head)
-    h = fnv1a_update_bytes(h, mid)
-    h = fnv1a_update_bytes(h, tail)
-    h
-}
-
-/// Computes `bpe_source_sig_chunks` over an already-read `tokenizer.json` string without byte-slice UTF-8 hazards.
-priv fn bpe_source_sig_str(folder: str, json_text: str) -> u64 {
-    let n = json_text.len()
-    let take = if n < BTOK_SAMPLE_BYTES { n } else { BTOK_SAMPLE_BYTES }
-    let mid_off = (n - take) / 2
-    let tail_off = n - take
-    let h = FNV1A_OFFSET
-    h = fnv1a_update_str_range(h, folder, 0, folder.len())
-    h = fnv1a_update_u64(h, 0xffu64)
-    h = fnv1a_update_u64(h, n)
-    h = fnv1a_update_str_range(h, json_text, 0, take)
-    h = fnv1a_update_str_range(h, json_text, mid_off, take)
-    h = fnv1a_update_str_range(h, json_text, tail_off, take)
-    h
-}
-
 /// Probes `(src_len, src_sig)` of `tok_path` via `fstat` + three 16 KiB `pread` samples without
 /// reading or parsing the full 3.4 MB `tokenizer.json`.
 priv fn probe_tok_source_sig(folder: str, tok_path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
@@ -221,6 +161,10 @@ priv fn cleanup_prepare(
     .Ok(.Some(CleanupPrepared { atoms, windows, n_words, started_ns, deadline_ns }))
 }
 
+priv fn copy_head_row(mut dst: Vec<f32>, to: u64, src: [f32], from: u64, width: u64) {
+    let _ = std.slice.copy_from(mut dst.slice_mut(to * width, (to + 1) * width), src[(from * width)..((from + 1) * width)])
+}
+
 priv fn cleanup_merge_window(
     win: BpeWindow,
     scores: hex_tagger.Scores,
@@ -230,27 +174,16 @@ priv fn cleanup_merge_window(
 ) {
     let nf = win.first.len()
     for local in 0..nf {
-        let atom_i = win.word_start + local
-        let tok_at = win.first[local]
-        let right_m = nf - 1 - local
-        let margin = (if local < right_m { local } else { right_m }) + 1
-        if margin > margins[atom_i] {
-            margins[atom_i] = margin
-            let da = atom_i * 15
-            let sa = tok_at * 15
-            for k in 0..15 { act_all[da + k] = scores.action[sa + k] }
-            let dl = atom_i * 64
-            let sl = tok_at * 64
-            for k in 0..64 {
-                left_all[dl + k] = scores.left[sl + k]
-                right_all[dl + k] = scores.right[sl + k]
-            }
-            let dc = atom_i * 4
-            let sc = tok_at * 4
-            for k in 0..4 { case_all[dc + k] = scores.casing[sc + k] }
-            let ds = atom_i * 11
-            let ss = tok_at * 11
-            for k in 0..11 { span_all[ds + k] = scores.span[ss + k] }
+        let atom = win.word_start + local
+        let tok = win.first[local]
+        let margin = std.num.min(local, nf - 1 - local) + 1
+        if margin > margins[atom] {
+            margins[atom] = margin
+            copy_head_row(mut act_all, atom, scores.action, tok, 15)
+            copy_head_row(mut left_all, atom, scores.left, tok, 64)
+            copy_head_row(mut right_all, atom, scores.right, tok, 64)
+            copy_head_row(mut case_all, atom, scores.casing, tok, 4)
+            copy_head_row(mut span_all, atom, scores.span, tok, 11)
         }
     }
 }

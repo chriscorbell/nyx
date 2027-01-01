@@ -25,12 +25,22 @@ test "a packed matrix product matches the plain sum" {
     let numbers = TestNumbers {}
     let rows: u64 = 37
     let cols: u64 = 24
-    let plain = numbers.many(rows * cols, 1.0f32)
+    let plain: Vec<f64> = Vec.new()
     let m = packed_empty(rows, cols)
     assert m.panels == 3
+    let placed: Vec<u64> = Vec.filled(m.data.len(), 0u64)
     for r in 0..rows {
-        for c in 0..cols { m.data[((r / PANEL) * cols + c) * PANEL + r % PANEL] = plain[r * cols + c] }
+        m.scale[r] = numbers.next() * 0.01f32
+        for c in 0..cols {
+            // Every whole number from -127 to 127 comes up, both ends included.
+            let b = (((r * cols + c) % 255 + 129) & 0xff).to_u8()
+            m.data[packed_at(cols, r, c)] = b
+            placed[packed_at(cols, r, c)] += 1
+            plain.push(signed(b).to_f64() * m.scale[r].to_f64())
+        }
     }
+    // No two weights share a byte.
+    for n in placed { assert n <= 1 }
     // Rows further apart than they are wide, starting partway in, as the model stores them.
     let tokens = GROUP * 2
     let x = numbers.many(5 + tokens * 30, 1.0f32)
@@ -40,7 +50,7 @@ test "a packed matrix product matches the plain sum" {
     for t in 0..tokens {
         for r in 0..rows {
             let want: f64 = 0.0
-            for c in 0..cols { want += plain[r * cols + c].to_f64() * x[5 + t * 30 + c].to_f64() }
+            for c in 0..cols { want += plain[r * cols + c] * x[5 + t * 30 + c].to_f64() }
             assert test_near(out[t * (wide + 3) + r], want, 0.00001)
         }
         for r in rows..wide { assert out[t * (wide + 3) + r] == 0.0f32 }
@@ -213,12 +223,17 @@ test "a file that isn't the known model is refused" {
     assert test_load_error(empty.view_of()).starts_with("cleanup weights are damaged at byte ")
 }
 
-test "a table must say what it is, how long it is, and end inside the file" {
-    let file: Vec<u8> = Vec.filled(200, 0u8)
-    let head: [u8; 24] = [0xef, 0xbe, 0xad, 0xde, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0]
+/// A file with the header of one table of `kind` at 64 and its numbers from 128 on.
+priv fn test_table(kind: u8, numbers: [u8]) -> Vec<u8> {
+    let file: Vec<u8> = Vec.filled(128, 0u8)
+    let head: [u8; 24] = [0xef, 0xbe, 0xad, 0xde, kind, 0, 0, 0, (numbers.len() & 0xff).to_u8(), 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0]
     for i in 0..24u64 { file[64 + i] = head[i] }
-    file[131] = 0x40
-    file[135] = 0xc0
+    for b in numbers { file.push(b) }
+    file
+}
+
+test "a table must say what it is, how long it is, and end inside the file" {
+    let file = test_table(2, [0, 0, 0, 0x40, 0, 0, 0, 0xc0])
     let got = match try floats(file.view_of(), 64, 2) {
         .Ok(v) => v
         .Err(_) => Vec.new()
@@ -226,9 +241,41 @@ test "a table must say what it is, how long it is, and end inside the file" {
     assert got.len() == 2 && got[0] == 2.0f32 && got[1] == -2.0f32
     assert (try floats(file.view_of(), 64, 3)) is .Err
     assert (try floats(file.view_of(), 60, 2)) is .Err
-    assert (try floats(file.view_of(), 190, 2)) is .Err
+    assert (try floats(file.view_of(), 120, 2)) is .Err
     file[80] = 196
     assert (try floats(file.view_of(), 64, 2)) is .Err
+}
+
+test "a table of another kind of number is refused" {
+    let numbers: [u8; 8] = [0, 0, 0, 0x40, 0, 0, 0, 0xc0]
+    // Halves, unsigned bytes and the kind the other tables have.
+    for kind in [0u8, 1, 3, 4, 5] { assert (try floats(test_table(kind, numbers).view_of(), 64, 2)) is .Err }
+    for kind in [0u8, 1, 2, 3, 5] { assert (try table(test_table(kind, numbers).view_of(), 64, 8, KIND_I8)) is .Err }
+    assert (try table(test_table(4, numbers).view_of(), 64, 8, KIND_I8)) is .Ok
+}
+
+test "a number that isn't one is refused" {
+    // NaN, infinity and minus infinity.
+    for (a, b) in [(0xc0u8, 0x7fu8), (0x80, 0x7f), (0x80, 0xff)] {
+        assert (try floats(test_table(2, [0, 0, 0, 0x40, 0, 0, a, b]).view_of(), 64, 2)) is .Err
+    }
+}
+
+/// Two outputs of `cols` inputs each, with `scale` as the second output's scale.
+priv fn test_packed(cols: u64, scale: [u8; 4]) -> bool {
+    let file = test_table(4, Vec.filled(2 * cols, 3u8).view_of())
+    let at = file.len()
+    for b in test_table(2, [0, 0, 0x80, 0x3f, scale[0], scale[1], scale[2], scale[3]])[64..] { file.push(b) }
+    // The header says where in the whole file its numbers are.
+    file[at + 16] = (at + 64).to_u8()
+    (try packed(file.view_of(), 64, at, 2, cols)) is .Ok
+}
+
+test "8-bit weights need whole scales and an even number of inputs" {
+    assert test_packed(4, [0, 0, 0x80, 0x3f])
+    assert !test_packed(3, [0, 0, 0x80, 0x3f])
+    assert !test_packed(4, [0, 0, 0xc0, 0x7f])
+    assert !test_packed(4, [0, 0, 0x80, 0x7f])
 }
 
 test "stored bytes are signed" {

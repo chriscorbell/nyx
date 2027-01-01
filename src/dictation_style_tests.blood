@@ -12,6 +12,18 @@ test "apply_casual_style preserves trailing period on multi-sentence, newline, a
     assert apply_dictation_style(".", .Casual) == "."
 }
 
+test "notes: lines with a bullet or a number keep theirs" {
+    for (said, want) in [
+        ("Shopping list:\n\n- Eggs\n- Milk", "- Shopping list:\n- Eggs\n- Milk"),
+        ("1. Open it\n2. Close it", "1. Open it\n2. Close it"),
+        ("• Eggs\n* Milk\n3) Tea", "• Eggs\n* Milk\n3) Tea"),
+        ("3.5 miles\n-5 degrees\n2026. That was a year", "- 3.5 miles\n- -5 degrees\n- 2026. That was a year"),
+        ("-\n1.", "- -\n- 1."),
+    ] {
+        assert apply_dictation_style(said, .Notes) == want
+    }
+}
+
 test "saved modes written by older versions still load, without the options they could carry" {
     let old = parse_dictation_modes("global\tGlobal\t1\t\t\tpolished\t1\t1\t0\t\\e\t\\e\t\\e\tlowercase,no-trailing-punctuation")
     assert old.len() == 1 && old[0].id == "global"

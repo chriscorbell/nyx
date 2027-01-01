@@ -1,0 +1,81 @@
+/// Tests for times and amounts: what gets the typed form, and what only looks like one.
+namespace hex
+
+test "typed times: every spelling of AM and PM" {
+    for (said, want) in [
+        ("Meet at 3pm tomorrow.", "Meet at 3 PM tomorrow."),
+        ("Meet at 3 pm tomorrow.", "Meet at 3 PM tomorrow."),
+        ("Meet at 3 p.m. tomorrow.", "Meet at 3 PM tomorrow."),
+        ("Meet at 3 p.m. Tuesday.", "Meet at 3 PM Tuesday."),
+        ("We start at 10:30am, so be there by 10am.", "We start at 10:30 AM, so be there by 10 AM."),
+        ("It opens at 9 a.m. The doors close at 5 p.m.", "It opens at 9 AM. The doors close at 5 PM."),
+        ("It was 9 a.m. I was still asleep.", "It was 9 AM. I was still asleep."),
+        ("We left. At 9 a.m. I was asleep.", "We left. At 9 AM I was asleep."),
+        ("Is 12 a.m. too late?", "Is 12 AM too late?"),
+        ("Is it at 3 p.m.?", "Is it at 3 PM?"),
+        ("The shop is open 9-5pm (and 10am on Sunday).", "The shop is open 9-5 PM (and 10 AM on Sunday)."),
+        ("3PM works.", "3 PM works."),
+        ("He said \"come at 3pm.\" Then he left.", "He said \"come at 3 PM.\" Then he left."),
+        ("He said “come at 3pm.” Then he left.", "He said “come at 3 PM.” Then he left."),
+        ("Is it 3pm?! Or 4pm...", "Is it 3 PM?! Or 4 PM..."),
+    ] {
+        assert typed_times(said) == want
+    }
+}
+
+test "typed times: words that only look like one stay" {
+    for same in [
+        "At 10 am I still asleep?",
+        "Rename it to 3pm_report and 15pm.",
+        "Turn to page 4 and read on.",
+        "I am 30 and you are 25.",
+        "Port 443 am or fm radio.",
+        "Tab 3 a.b and 5 amps.",
+        "Open 3pm.log and 9am.csv.",
+        "Open 3 pm.log, then 9 a.m.csv.",
+        "Open 3pm.example.com.",
+        "Mail 3pm@example.com or see /3pm/today, 9am:30 and 3pm,4pm.",
+        "Pages 1-2-3pm.",
+        "No numbers here.",
+        "",
+    ] {
+        assert typed_times(same) == same
+    }
+}
+
+test "typed times: a name with a dot that was said stays one name" {
+    for (said, want) in [
+        ("Open 3pm dot example dot com.", "Open 3pm.example.com."),
+        ("Open 9 am dot csv.", "Open 9 am dot csv."),
+    ] {
+        assert typed_times(spoken_signs(said)) == want
+    }
+}
+
+test "typed times: a long chain of numbers is only skipped" {
+    let chain = "1-".repeat(131_072)
+    let said = "${chain}1pm"
+    assert typed_times(said) == said
+}
+
+test "typed amounts: dollars and percent after digits" {
+    for (said, want) in [
+        ("The budget is 45000 dollars.", "The budget is $$45,000."),
+        ("It costs 20 dollars a month.", "It costs $$20 a month."),
+        ("We raised 1.2 million dollars, up 14 percent.", "We raised $$1.2 million, up 14%."),
+        ("He owes me 2,500 dollars!", "He owes me $$2,500!"),
+        ("It went from 5 to 10 percent.", "It went from 5 to 10%."),
+        ("Coffee is 4 dollars and 5 cents now.", "Coffee is $$4.05 now."),
+        ("It was 12 dollars and 50 people came.", "It was $$12 and 50 people came."),
+    ] {
+        assert typed_amounts(said) == want
+    }
+    for same in ["About 5 or 6 dollars.", "A 20 dollar bill.", "Ten dollars.", "The year 2027 was good.", "Exit 42, percent signs.", "It's 50 cents.", ""] {
+        assert typed_amounts(same) == same
+    }
+}
+
+test "typed halves: only after digits and before a unit" {
+    assert typed_halves("It took 2 and a half hours and 10 and a half percent more.") == "It took 2.5 hours and 10.5 percent more."
+    for same in ["Two and a half hours.", "We asked 5 and a half said yes.", "An hour and a half later.", "v2 and a half hours", ""] { assert typed_halves(same) == same }
+}

@@ -75,6 +75,465 @@ test "known words: ordinary words stay, even when they sound like a known one" {
     }
 }
 
+test "known words: tools said as ordinary words are fixed where nothing else can be meant" {
+    let cases = [
+        ("Push it to git hub and git lab.", "Push it to GitHub and GitLab."),
+        ("The Docker file is wrong.", "The Dockerfile is wrong."),
+        ("Create a work tree and rebase it.", "Create a worktree and rebase it."),
+        ("Put it in a new work tree in that repo.", "Put it in a new worktree in that repo."),
+        ("Swap red ice for SQLite.", "Swap Redis for SQLite."),
+        ("Restart the red ice server, then Postgres.", "Restart the Redis server, then Postgres."),
+        ("Tail scale is up, but SSH times out.", "Tailscale is up, but SSH times out."),
+        ("Open it in VS code.", "Open it in VS Code."),
+        ("The VPN is slow because tail scale is down.", "The VPN is slow because Tailscale is down."),
+        ("Rewrite it in type script with React.", "Rewrite it in TypeScript with React."),
+        ("The type script files don't match the tsconfig.", "The TypeScript files don't match the tsconfig."),
+        ("Run the playwright tests.", "Run the Playwright tests."),
+        ("The playwright tests time out on the API.", "The playwright tests time out on the API."),
+        ("Write a react component for it.", "Write a React component for it."),
+        ("Write it, then format it with prettier.", "Write it, then format it with Prettier."),
+        ("Rewrite it with Django or jango two.", "Rewrite it with Django or Django two."),
+        ("The elastic search index is behind Postgres.", "The Elasticsearch index is behind Postgres."),
+        ("Ask cloud code to look at the read me.", "Ask Claude Code to look at the README."),
+        ("Add a use effect hook here.", "Add a useEffect hook here."),
+        ("It's in package dot Jason.", "It's in package.json."),
+        ("It's in package.jason.", "It's in package.json."),
+    ]
+    for (heard, want) in cases {
+        assert known_words(heard, [], []) == want
+    }
+}
+
+test "known words: ordinary English stays, also next to words that software uses" {
+    for same in [
+        "The database says Quinn models for a living.",
+        "Researchers like Quinn model in PyTorch.",
+        "Use the Quinn model with Ollama.",
+        "The GPU team says Quinn models for a living.",
+        "Parse the Jason payload from the API.",
+        "I review code with Claude code and all.",
+        "We flew with tail wind, and npm was down.",
+        "We love hugging face to face, says the LLM team.",
+        "We run Ollama, and Quinn models on weekends.",
+        "Use Ollama, not the photos of Quinn models for the ad.",
+        "On Linux, type script to record the session.",
+        "In the npm docs, type script and press enter.",
+        "You have to type script in the HTML box.",
+        "The database says red ice is common in May.",
+        "The Postgres team skated on red ice.",
+        "The SQL class served drinks with red ice.",
+        "We post grass to the SQL forum.",
+        "Click house to open the SQL page.",
+        "Is the tail scale in the database?",
+        "The VPN team found a tail scale.",
+        "The npm page shows how people react component by component.",
+        "The playwright tests and rewrites the HTML page.",
+        "The playwright script is on the HTML page.",
+        "Did the playwright test it on the HTML page?",
+        "They run the cypress tests by hand.",
+        "The Jason file is about the API team.",
+        "The Jason response to the API outage was calm.",
+        "The app has a comfy UI.",
+        "The new swift UI is great.",
+        "It's theory vs code.",
+        "Did the docker file a claim?",
+        "Did the docker file for benefits?",
+        "Did the docker compose a letter?",
+        "List the GitHub actions taken by the bot.",
+        "Of the two formatted pages, I'd go with prettier.",
+        "I think that to buy a Lund is dumb.",
+        "Please deliver the package Jason left on the porch.",
+        "I suggest that Jason file the claim.",
+        "I won't commit to buying red ice cream.",
+        "Can you commit to selling my sequel this fall?",
+        "I use Cloud Code for Google Cloud.",
+        "Ask Cloud Code to deploy it to Google Cloud.",
+        "The playwright tests each line at rehearsal.",
+        "The package Jason@example.com ordered is here.",
+        "The API team had red ice cream.",
+        "The API team slipped on the red ice.",
+        "My sequel is about a database.",
+        "Our sales force needs the API docs.",
+        "It's true NAS boxes run Linux.",
+        "This is BS code, and the API is worse.",
+        "The API returns code X when it fails.",
+        "These calls are sync, and the API is not.",
+        "Flush the queue when the API returns.",
+        "Does C make sense for the API?",
+        "Compare system C and system D on the GPU.",
+        "Set min IO to 5 in the config.",
+        "The drone's test flight failed because of the GPU.",
+        "Ray cast against the mesh on the GPU.",
+        "Send it to the bit bucket on Linux.",
+        "I type script names into the CLI.",
+        "Did she get lab results from the database?",
+        "We had a tail wind, says the database.",
+        "Did Claude code this API?",
+        "Did our Jason file the API bug?",
+        "Did our Jason file for a refund over the API?",
+        "The Jason file is on my desk.",
+        "Jason's response broke the API.",
+        "The sentry alerts the camp when the API is down.",
+        "The cypress tests positive for blight in the database.",
+        "We use state hooks from the API.",
+        "The psychic that read me was wrong.",
+        "The tail scales are small.",
+        "We had red ice. The database is down.",
+        "He put red ice in the drink.",
+        "The server dropped the red ice and broke the container.",
+        "The tail scales got caught on the hook.",
+        "The desert biome is dry, and she found a pinecone.",
+        "Let's remix the song.",
+        "The work tree stands in the yard.",
+        "Did Jason file the report?",
+        "Jason objects to the schema.",
+        "The playwright wrote a new act.",
+        "How did they react? Components were late.",
+        "Make the room prettier.",
+        "Of the two rugs, I'd go with prettier.",
+        "Jenkins and Gemma skated on red ice.",
+        "Paint it with prettier colors.",
+        "Read me the commit message.",
+        "The cloud code is a mess.",
+        "We saw Jupiter last night.",
+        "An elastic search for meaning.",
+        "My sequel is out in May.",
+        "The raspberry pie is in the oven.",
+        "We use state from the server.",
+        "I dropped my iPhone on the red ice.",
+        "Restart the service now.",
+        "Is there a fast API?",
+        "Can you open GL accounts for the new team?",
+        "Open the next JS file.",
+        "Ship the ES build and the CJS build.",
+        "Let's nix OS support for now.",
+        "Circle CI failures on the chart.",
+        "The red is too dark in the render.",
+        "Run the SQL, train the ML model, and call the API over SSH.",
+    ] {
+        assert known_words(same, [], []) == same
+    }
+}
+
+test "known words: only spaces join a name, and what is around it stays" {
+    for same in ["git\nhub", "git\thub", "git \n hub", "git, hub", "git 🙂 hub", "git—hub"] {
+        assert known_words(same, [], []) == same
+    }
+    for (heard, want) in [
+        ("git  hub", "GitHub"),
+        ("“git hub” 🙂", "“GitHub” 🙂"),
+        ("🙂git hub🙂", "🙂GitHub🙂"),
+        ("It’s on ‘git hub’…", "It’s on ‘GitHub’…"),
+        ("(git hub)—now", "(GitHub)—now"),
+        ("Use “postgers”.", "Use “Postgres”."),
+    ] {
+        assert known_words(heard, [], []) == want
+    }
+}
+
+test "known words: addresses, paths and code are never changed" {
+    let rules = own_rules()
+    for same in [
+        "Mail postgers@example.com or keelan@example.com.",
+        "See https://postgers.example.com/keelan/git?x=postgers.",
+        "Look in ~/postgers/keelan and C:\\postgers.",
+        "Set $$POSTGERS and run postgers(1) --postgers=on.",
+        "Open postgers.example.com or postgers_keelan.",
+        "Push to @keelan and #moonrigg.",
+    ] {
+        assert known_words(same, rules.view_of(), []) == same
+    }
+}
+
+test "known words: nobody's name becomes a tool" {
+    let names = std.text.split_whitespace(COMMON_NAMES)
+    let at: u64 = 0
+    while at < names.len() {
+        // Many at once, because every call reads all of the known words first.
+        let same = ""
+        let to = std.num.min(at + 40, names.len())
+        for name in names[at..to] {
+            let who = "${std.text.upper(name[..1])}${name[1..]}"
+            same.push("Ask ${who} about it. Researchers like ${who} model in PyTorch. We run npm with ${who}, Docker and Redis. ")
+        }
+        // "Github" is on the list of names too, and only gets its capitals.
+        assert std.text.eq_fold(known_words(same, [], []), same)
+        at = to
+    }
+    // These aren't on the list, and sound like Kotlin, Heroku, Tauri, Caddy, Redis, YAML, Radix, macOS and Qwen.
+    for who in ["Kaitlyn", "Hiroki", "Tori", "Kodi", "Reddy", "Yamel", "Radek", "Mako", "Quen"] {
+        for same in ["Ask ${who} about it.", "${who} and Dana use npm.", "Researchers like ${who} use PyTorch."] {
+            assert known_words(same, [], []) == same
+        }
+    }
+    assert known_words("The pod can't reach postgers or versel.", [], []) == "The pod can't reach Postgres or Vercel."
+}
+
+/// What is pasted with `screen` in the window: both steps that read it, in order.
+priv fn seen_as(heard: str, screen: [str]) -> str { apply_screen_vocab(known_words(heard, [], screen), screen) }
+
+test "known words: a word and someone's name don't add up to a tool" {
+    for (same, tool) in [
+        ("Share the post Gress wrote with the team.", "Postgres"),
+        ("Don't post Gress's address.", "Postgres"),
+        ("Share the post Gres wrote with the SQL team.", "Postgres"),
+        ("Post Gress's address on the door.", "Postgres"),
+        ("Has Kell called you yet?", "Haskell"),
+        ("Is Tio coming to dinner?", "Istio"),
+        ("Tell her Oku left the keys.", "Heroku"),
+        ("Ask Lara Vel about the lease.", "Laravel"),
+        ("Give Maria DB access to the office.", "MariaDB"),
+        ("Ask Maria DB questions.", "MariaDB"),
+        ("I left the keys with Maria D.B.", "MariaDB"),
+        ("Give Maria D.B. access to the office.", "MariaDB"),
+        ("Give María DB access", "MariaDB"),
+        ("Give María D.B. access", "MariaDB"),
+        ("I left the keys with Maria d.b.", "MariaDB"),
+        ("Give maria d.b. access to the office.", "MariaDB"),
+        ("Tell her Óku left the keys.", "Heroku"),
+        ("She sold the Lang chain of hotels.", "LangChain"),
+    ] {
+        assert seen_as(same, []) == same
+        assert seen_as(same, [tool.clone()]) == same
+        assert seen_as(same, [std.text.upper(tool)]) == same
+        // Not even when it's the user's own word, unless that is two words too.
+        if tool == "MariaDB" { continue }
+        let loud = std.text.upper(tool)
+        assert known_words(same, [rule(tool, tool)], []) == same
+        assert known_words(same, [rule(loud, loud)], []) == same
+    }
+    // Nor to a name on the screen. After a word that is nobody's name, the same letters are still a tool.
+    assert seen_as("Ask Lena d.b. about it.", ["LenaDB"]) == "Ask Lena d.b. about it."
+    assert seen_as("We use mongo d.b.", ["LenaDB"]) == "We use MongoDB."
+    // Every tool, cut in two anywhere, also when it's on the screen. What is left before the name may still be a
+    // misspelled tool of its own.
+    let all = known_terms([], [])
+    for t in all.all {
+        // One sentence on each line, because every call reads all of the known words first.
+        let lines: Vec<str> = []
+        let names: Vec<str> = []
+        for i in 1..t.flat.len() {
+            let a = t.flat[..i].clone()
+            let b = t.flat[i..].clone()
+            if !std.text.is_ascii_alpha(a.byte(0)) || !std.text.is_ascii_alpha(b.byte(0)) || b.len() < 2 || std.text.is_ascii_digit(b.byte(1)) { continue }
+            let who = "${std.text.upper(b[..1])}${b[1..]}"
+            if t.text.contains(who) { continue }
+            for same in ["We told ${a} ${who} about it.", "${std.text.upper(a[..1])}${a[1..]} ${who} called.", "Ask ${std.text.upper(a[..1])}${a[1..]} ${who}'s team."] {
+                lines.push(same.clone())
+                names.push(who.clone())
+            }
+        }
+        for on_screen in ["Quillarix", t.text.clone(), std.text.upper(t.text)] {
+            let got = seen_as(std.text.join(lines, "\n"), [on_screen.clone()]).split("\n")
+            assert lines.is_empty() || got.len() == lines.len()
+            for k in 0..lines.len() {
+                // "P Npm" is npm itself, and "Llama Server" llama-server. Nothing else may lose the name.
+                assert got[k].contains(names[k]) || std.text.eq_fold(got[k], lines[k]) || got[k].contains("llama-server")
+            }
+        }
+    }
+    // The speech model's own capitals, and the user's names.
+    let mine: Vec<Replacement> = [rule("Anneke Voss", "Anneke Voss")]
+    for (heard, want) in [
+        ("Git Hub is down.", "GitHub is down."),
+        ("We run post gress and MySQL.", "We run Postgres and MySQL."),
+        ("We use Next JS and Open GL.", "We use Next.js and OpenGL."),
+        ("Ask Anna Kavas about it.", "Ask Anneke Voss about it."),
+    ] {
+        assert known_words(heard, mine.view_of(), []) == want
+        assert seen_as(heard, ["Anneke Voss", "GitHub", "Postgres", "Next.js", "OpenGL"]) == want
+    }
+}
+
+test "known words: a tool on the screen doesn't take someone's name" {
+    let tools: Vec<str> = []
+    for t in known_terms([], []).all { if !t.alias { tools.push(t.text.clone()) } }
+    let loud: Vec<str> = []
+    for t in tools { loud.push(std.text.upper(t)) }
+    let who: Vec<str> = ["Kaitlyn", "Hiroki", "Tori", "Kodi", "Reddy", "Yamel", "Radek", "Mako", "Quen", "Kotlyn"]
+    for name in std.text.split_whitespace(COMMON_NAMES) { who.push("${std.text.upper(name[..1])}${name[1..]}") }
+    assert tools.len() > 200 && who.len() > 1000
+    let at: u64 = 0
+    while at < who.len() {
+        let same = ""
+        let to = std.num.min(at + 40, who.len())
+        for name in who[at..to] { same.push("Ask ${name} about it. ") }
+        assert std.text.eq_fold(seen_as(same, tools.view_of()), same)
+        assert std.text.eq_fold(seen_as(same, loud.view_of()), same)
+        at = to
+    }
+}
+
+test "known words: what is on the screen doesn't join ordinary words" {
+    for (same, term) in [
+        ("Open GL entries for December.", "OpenGL"),
+        ("Can you open GL accounts for the new team?", "OpenGL"),
+        ("Open the next JS file.", "NextJS"),
+        ("Circle CI failures on the chart.", "CircleCI"),
+        ("Let's nix OS support for now.", "NixOS"),
+        ("Ship the ES build and the CJS build.", "ESBuild"),
+        ("Did you sign up for it?", "SignUp"),
+        ("Did you sign up for it?", "sign_up"),
+        ("The sign-up page is down.", "SignUp"),
+        ("She is on-call tonight.", "OnCall"),
+        ("Log in to my account.", "LogIn"),
+        ("Log in to my account.", "MyAccount"),
+        ("Please log out now.", "LogOut"),
+        ("I phone my mom on Sundays.", "iPhone"),
+        ("Read me the file.", "ReadMe"),
+        ("What's the user ID?", "user_id"),
+        ("Paste the API key here.", "ApiKey"),
+        ("We need the fast API.", "FastAPI"),
+        ("Give Lena QA access.", "LenaQA"),
+        ("Set key_clock to 5.", "keyClock"),
+        ("Can you open G.L. accounts for the new team?", "OpenGL"),
+        ("Give José Q.A. access.", "JoseQA"),
+        ("Ask Linus about it.", "Linux"),
+        ("Did you open Ledger yet?", "OpenLedger"),
+        ("True Nas called.", "TrueNAS"),
+        ("Ask Will Powell about it.", "WillPower"),
+    ] {
+        assert seen_as(same, [term.clone()]) == same
+    }
+    for (heard, term, want) in [
+        ("We moved to Circle CI last year.", "CircleCI", "We moved to CircleCI last year."),
+        ("Does it work without Open Ledger?", "OpenLedger", "Does it work without OpenLedger?"),
+        ("Close the North Desk ticket.", "NorthDesk", "Close the NorthDesk ticket."),
+        ("Put the dot scope back.", "DotScope", "Put the DotScope back."),
+        ("Keelan is out today.", "Kaelen", "Kaelen is out today."),
+    ] {
+        assert seen_as(heard, [term.clone()]) == want
+    }
+}
+
+test "known words: names in code, in files and in commands keep their letters" {
+    let rules = own_rules()
+    for same in [
+        "Set node_dot_js = true.",
+        "Set node_dot_js to true.",
+        "Is it git_hub or git_hub_token?",
+        "Import type_script from postgers_client.",
+        "Set nodeDotJs and gitHub to true.",
+        "Set keyClock to 5.",
+        "Set KeyClock and key-clock to 5.",
+        "Set key_clock and key.clock to 5.",
+        "Is it typeScript or tailScale?",
+        "Open node.js and server/node.js.",
+        "Read docs/git_hub.md and git.hub.",
+        "Run docker-compose up.",
+        "Run npm install typescript.",
+        "Run npx eslint on it.",
+        "Run docker compose up again.",
+        "Run docker ps and docker build.",
+    ] {
+        assert known_words(same, rules.view_of(), []) == same
+    }
+    assert known_words("Ask for the S.O.W. today.", rules.view_of(), []) == "Ask for the SOW. today."
+}
+
+test "known words: what is typed in a command stays, whatever is on the screen" {
+    for (same, term) in [
+        ("Run apt install nodejs.", "nodejs"),
+        ("Run npm install vscode.", "vscode"),
+        ("Run npm install typescript.", "TypeScript"),
+        ("Run sudo apt-get install -y curl nodejs.", "Node.js"),
+        ("Run npm i vscode.", "VSCode"),
+        ("Run npm install --save-dev typescript eslint.", "ESLint"),
+        ("Run yarn add nextjs.", "NextJS"),
+        ("Run pnpm add nextjs.", "Next.js"),
+        ("Run pip install numpy.", "NumPy"),
+        ("Run uv pip install pytorch.", "PyTorch"),
+        ("Run cargo add tokio.", "Tokyo"),
+        ("Run cargo add webgpu.", "WebGPU"),
+        ("Run brew install postgresql.", "PostgreSQL"),
+        ("Run brew services restart postgresql.", "PostgreSQL"),
+        ("Run winget install vscode.", "VSCode"),
+        ("Run docker ps and docker build.", "Docker"),
+        ("Run docker compose up.", "DockerCompose"),
+        ("Run git status.", "gitStatus"),
+        ("Run npm run build.", "npmRun"),
+        ("Run npm run build.", "runBuild"),
+        ("Run npm install --save typescript eslint.", "typescriptEslint"),
+        ("Run npm install --save --save-exact vscode.", "vscode"),
+        ("Run npm --silent --global install nodejs.", "nodejs"),
+        ("Run sudo apt-get -q -y install nodejs.", "nodejs"),
+        ("Run cargo install --locked nodejs.", "nodejs"),
+        ("Run docker run --rm -it nodejs.", "nodejs"),
+    ] {
+        assert seen_as(same, []) == same
+        assert seen_as(same, [term.clone()]) == same
+        assert seen_as(same, [std.text.lower(term)]) == same
+    }
+    // No program is a misspelling of something else, also with every tool on the screen.
+    let tools: Vec<str> = []
+    for t in known_terms([], []).all { if !t.alias { tools.push(t.text.clone()) } }
+    for name in std.text.split_whitespace("${COMMAND_NAMES} ${SIGN_TOOLS} ${INSTALLERS}") {
+        let same = "Run ${name} install lodash. Run sudo ${name} -h. Use ${name} for that."
+        assert std.text.eq_fold(known_words(same, [], []), same)
+        assert std.text.eq_fold(seen_as(same, tools.view_of()), same)
+    }
+    for (heard, want) in [
+        ("We use nodejs for that.", "We use Node.js for that."),
+        ("The npm install failed on nodejs.", "The npm install failed on Node.js."),
+        ("Ask npm support to add nodejs.", "Ask npm support to add Node.js."),
+    ] {
+        assert seen_as(heard, ["nodejs"]) == want
+        assert known_words(heard, [], []) == want
+    }
+}
+
+test "known words: digits are never lost or added" {
+    for (same, term) in [("Use python3 for that.", "python2"), ("Use python3 for that.", "Python"), ("Use qwen3 for that.", "qwen2"), ("Ask Tarnwick about it.", "Tarnwick2"), ("Ask Tarnwick2 about it.", "Tarnwick")] {
+        assert seen_as(same, []) == same
+        assert seen_as(same, [term.clone()]) == same
+    }
+    // Nor in several words, unless the number was said or the word is the user's own.
+    for (heard, term, want) in [
+        ("Ask Joao Silva about it.", "JoãoSilva2", "Ask Joao Silva about it."),
+        ("Ask Joao Silva about it.", "JoaoSilva2", "Ask Joao Silva about it."),
+        ("Ask Tarn wik two about it.", "Tarnwick2", "Ask Tarn wik two about it."),
+        ("Ask Joao Silva 3 about it.", "JoaoSilva2", "Ask Joao Silva 3 about it."),
+        ("Ask Joao Silva 2 about it.", "JoaoSilva2", "Ask JoaoSilva2 about it."),
+        ("Ask Joaosilva two about it.", "JoaoSilva2", "Ask JoaoSilva2 about it."),
+        ("Ask Joaosilva three about it.", "JoaoSilva2", "Ask Joaosilva three about it."),
+        ("Ask JoaoSilva2 one more time.", "JoaoSilva21", "Ask JoaoSilva2 one more time."),
+        ("Ask JoaoSilva2 one.", "JoaoSilva21", "Ask JoaoSilva2 one."),
+        ("Ask Joao Silva 2 one more time.", "JoaoSilva21", "Ask Joao Silva 2 one more time."),
+        ("Ask Joao Silva one two about it.", "JoaoSilva12", "Ask Joao Silva one two about it."),
+        ("Log in with awth zero.", "Quillarix", "Log in with Auth0."),
+    ] {
+        assert seen_as(heard, [term.clone()]) == want
+    }
+    assert known_words("Ask Joao Silva about it.", [rule("JoaoSilva2", "JoaoSilva2")], []) == "Ask JoaoSilva2 about it."
+}
+
+test "known words: names on the screen keep their accents" {
+    let terms = extract_screen_terms("From: José Núñez, Renée — “Łukasz” naïve café 日本 Jose\u{301}")
+    for t in ["José", "Núñez", "José Núñez", "Renée", "Łukasz"] { assert list_has(terms.view_of(), t) }
+    for t in ["Jos", "Ren", "ukasz", "naïve"] { assert !list_has(terms.view_of(), t) }
+    for heard in ["Ask Jose about it.", "Ask José about it."] { assert seen_as(heard, ["José"]) == "Ask José about it." }
+}
+
+test "known words: without a guess, ordinary words stay whatever is around them" {
+    for (heard, want) in [
+        ("Push it to git hub and postgers.", "Push it to GitHub and Postgres."),
+        ("Swap red ice for SQLite.", "Swap red ice for SQLite."),
+        ("Run the playwright tests against the API.", "Run the playwright tests against the API."),
+        ("Parse the Jason payload.", "Parse the Jason payload."),
+        ("Ask cloud code to look at the read me.", "Ask cloud code to look at the read me."),
+        ("Draw the hex map on the GPU.", "Draw the hex map on the GPU."),
+    ] {
+        assert known_words(heard, [], ["hexmap"], false) == want
+    }
+}
+
+test "known words: words on the screen don't join ordinary ones" {
+    let screen = ["hexmap", "rollback", "login", "Tobiah", "Lund", "Tobiah Lund"]
+    for same in ["Draw the hex map on the GPU.", "She drew the hex map by hand.", "Roll back the API.", "Log in to the database.", "We went to buy a Lund.", "I want to buy a Lund boat.", "I think that to buy a Lund is dumb."] {
+        assert known_words(same, [], screen) == same
+    }
+}
+
 test "known words: names on the screen count, its buttons and headings don't" {
     assert known_words("Ask Annika about the restart.", [], ["Anneke", "Restart", "Settings"]) == "Ask Anneke about the restart."
     assert known_words("Restart the settings page.", [], ["Restart", "Settings"]) == "Restart the settings page."

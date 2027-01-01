@@ -64,7 +64,7 @@ priv fn typed_plain(text: str, rules: [Replacement]) -> str {
         let len = std.num.max(ch.len, 1)
         let code: u32 = ch.c
         // An accent can also be a character of its own, after its letter.
-        let loose = code >= 0x300 && code < 0x370 && out.len() > 0 && sv_is_alpha(out.byte(out.len() - 1))
+        let loose = code >= 0x300 && code < 0x370 && out.len() > 0 && std.text.is_ascii_alpha(out.byte(out.len() - 1))
         if !loose {
             let plain = plain_letter(code)
             if plain.len() > 0 { out.push(plain) } else { out.push(text[i..(i + len)]) }
@@ -85,7 +85,7 @@ priv fn accents_fit(plain: str, before: str) -> bool {
 priv fn typed_word_ends(text: str, at: u64) -> bool {
     if at >= text.len() { return true }
     let b = text.byte(at)
-    if b == '_' || b == '/' || b == '@' || sv_is_digit(b) || (b == '.' && at + 1 < text.len() && known_word_byte(text.byte(at + 1))) { return false }
+    if b == '_' || b == '/' || b == '@' || std.text.is_ascii_digit(b) || (b == '.' && at + 1 < text.len() && known_word_byte(text.byte(at + 1))) { return false }
     !std.text.is_alphabetic(std.text.decode_char(text, at).c)
 }
 
@@ -96,7 +96,7 @@ priv fn accented_at(text: str, at: u64, words: [(str, str)], before: str, first:
         let end = at + plain.len()
         if end > text.len() || !text.is_char_boundary(end) { continue }
         let said = text[at..end]
-        let capital = first && sv_is_upper(said.byte(0)) && said[1..said.len()] == plain[1..plain.len()] && std.text.eq_fold(said, plain)
+        let capital = first && std.text.is_ascii_upper(said.byte(0)) && said[1..said.len()] == plain[1..plain.len()] && std.text.eq_fold(said, plain)
         if (said != plain && !capital) || !accents_fit(plain, before) { continue }
         let many = end < text.len() && text.byte(end) == 's'
         if !typed_word_ends(text, if many { end + 1 } else { end }) { continue }
@@ -125,7 +125,7 @@ priv fn typed_accented(text: str, rules: [Replacement]) -> str {
         }
         let start = i
         let last = if i > 0 { text.byte(i - 1) } else { ' ' }
-        let joined = last == '.' || last == '_' || last == '/' || last == '\\' || last == '@' || sv_is_digit(last)
+        let joined = last == '.' || last == '_' || last == '/' || last == '\\' || last == '@' || std.text.is_ascii_digit(last)
         if !joined && own_word(text, i, rules) == 0 && accented_at(text, i, words.view_of(), before, first) is .Some((len, accented)) {
             out.push(text[copied..i])
             out.push(accented)
@@ -141,4 +141,7 @@ priv fn typed_accented(text: str, rules: [Replacement]) -> str {
 }
 
 /// `word` in lowercase and without accents: "Café" is "cafe".
-priv fn plain_letters(word: str) -> str { std.text.lower(typed_plain(word, [])) }
+priv fn plain_letters(word: str) -> str {
+    if word.is_ascii() { return std.text.lower(word) }
+    std.text.lower(typed_plain(word, []))
+}
