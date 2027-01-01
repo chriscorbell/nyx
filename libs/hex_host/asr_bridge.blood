@@ -244,7 +244,7 @@ priv fn open_model_impl(path: [u8], use_gpu: u64, n_threads: u64, async_load: bo
     match move res {
         .Ok(w) => insert_worker(move w)
         .Err(err) => {
-            AsrShim.set_error(err)
+            AsrShim.set_error(err.message)
             0
         }
     }
@@ -357,7 +357,7 @@ priv fn slot_sync_text(handle: u64, op: SyncTextOp, pcm: [f32], mut out: [u8]) -
     match move res {
         .Ok(txt) => asr_copy_text_utf8(txt, mut out)
         .Err(err) => {
-            AsrShim.set_error(err)
+            AsrShim.set_error(err.message)
             -1
         }
     }
@@ -515,7 +515,7 @@ pub fn asr_export_stream_begin(handle: u64) -> u64 {
         match move res {
             .Ok(()) => 1
             .Err(err) => {
-                AsrShim.set_error(err)
+                AsrShim.set_error(err.message)
                 0
             }
         }
@@ -644,7 +644,7 @@ priv layer BlockingProbeEngine(move gates: std.sync.Shared<ProbeGates>): hex_asr
     defer release_probe_gates(move gates)
 
     fn set_worker_qos(_qos: hex_asr.WorkerQos) {}
-    fn load_model(_path: str, _use_gpu: bool, _n_threads: u64) -> Result<hex_asr.LoadedModel, str> {
+    fn load_model(_path: str, _use_gpu: bool, _n_threads: u64) -> Result<hex_asr.LoadedModel, hex_asr.AsrError> {
         .Ok(hex_asr.LoadedModel { handle: 1, caps: hex_asr.ModelCaps { supports_streaming: true } })
     }
     fn free_model(_handle: u64) {}
@@ -657,12 +657,12 @@ priv layer BlockingProbeEngine(move gates: std.sync.Shared<ProbeGates>): hex_asr
     fn transcribe(_handle: u64, _pcm: [f32], _params: hex_asr.RunParams) -> hex_asr.OfflineOutcome {
         if probe_wait_abort(gates) { .Aborted } else { .Ok(hex_asr.OfflineOutput { text: "late" }) }
     }
-    fn stream_begin(_handle: u64, _params: hex_asr.RunParams, _policy: hex_asr.StreamPolicy) -> Result<(), str> { .Ok(()) }
-    fn stream_feed(_handle: u64, _pcm: [f32]) -> Result<hex_asr.StreamFeedOutput, str> {
-        if probe_wait_abort(gates) { .Err("aborted") } else { .Ok(hex_asr.StreamFeedOutput { result_changed: true, text: .Some("late") }) }
+    fn stream_begin(_handle: u64, _params: hex_asr.RunParams, _policy: hex_asr.StreamPolicy) -> Result<(), hex_asr.AsrError> { .Ok(()) }
+    fn stream_feed(_handle: u64, _pcm: [f32]) -> Result<hex_asr.StreamFeedOutput, hex_asr.AsrError> {
+        if probe_wait_abort(gates) { .Err(hex_asr.AsrError.with_kind(.Cancelled, "aborted")) } else { .Ok(hex_asr.StreamFeedOutput { result_changed: true, text: .Some("late") }) }
     }
-    fn stream_finish(_handle: u64) -> Result<str, str> {
-        if probe_wait_abort(gates) { .Err("aborted") } else { .Ok("late") }
+    fn stream_finish(_handle: u64) -> Result<str, hex_asr.AsrError> {
+        if probe_wait_abort(gates) { .Err(hex_asr.AsrError.with_kind(.Cancelled, "aborted")) } else { .Ok("late") }
     }
     fn stream_reset(_handle: u64) {}
     fn stream_is_active(_handle: u64) -> bool { true }

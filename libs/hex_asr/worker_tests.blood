@@ -145,7 +145,7 @@ priv layer FakeEngine(
         std.sync.Shared.with_mutex(st) { mut f => f.qos_calls.push(qos) }
     }
 
-    fn load_model(_path: str, _use_gpu: bool, n_threads: u64) -> Result<LoadedModel, str> {
+    fn load_model(_path: str, _use_gpu: bool, n_threads: u64) -> Result<LoadedModel, AsrError> {
         if (gates.with { g => g.block_load.load(.Acquire) }) {
             gates.with { g =>
                 g.load_entered.release(1)
@@ -155,7 +155,7 @@ priv layer FakeEngine(
         std.sync.Shared.with_mutex(st) { mut f =>
             f.loaded_threads.push(n_threads)
             if f.fail_load is .Some(msg) {
-                .Err(msg.clone())
+                .Err(AsrError.new(msg.clone()))
             } else if f.return_null_handle {
                 .Ok(LoadedModel { handle: 0, caps: f.caps })
             } else {
@@ -213,7 +213,7 @@ priv layer FakeEngine(
             if f.offline_abort {
                 OfflineOutcome.Aborted
             } else if f.offline_error is .Some(msg) {
-                OfflineOutcome.Err(msg.clone())
+                OfflineOutcome.Err(AsrError.new(msg.clone()))
             } else if f.offline_script.len() > 0 {
                 OfflineOutcome.Ok(f.offline_script.remove(0) ?? OfflineOutput { text: "", timings: .None })
             } else {
@@ -225,7 +225,7 @@ priv layer FakeEngine(
         out
     }
 
-    fn stream_begin(_handle: u64, params: RunParams, policy: StreamPolicy) -> Result<(), str> {
+    fn stream_begin(_handle: u64, params: RunParams, policy: StreamPolicy) -> Result<(), AsrError> {
         if (gates.with { g => g.block_begin.swap(false, .AcqRel) }) {
             gates.with { g =>
                 g.begin_entered.release(1)
@@ -238,7 +238,7 @@ priv layer FakeEngine(
             match policy {
                 .ParakeetBuffered { .. } => {
                     if f.reject_buffered {
-                        .Err("buffered rejected")
+                        .Err(AsrError.new("buffered rejected"))
                     } else {
                         f.stream_active = true
                         .Ok(())
@@ -246,7 +246,7 @@ priv layer FakeEngine(
                 }
                 .ParakeetCache { .. } => {
                     if f.reject_cache {
-                        .Err("cache rejected")
+                        .Err(AsrError.new("cache rejected"))
                     } else {
                         f.stream_active = true
                         .Ok(())
@@ -260,7 +260,7 @@ priv layer FakeEngine(
         }
     }
 
-    fn stream_feed(_handle: u64, pcm: [f32]) -> Result<StreamFeedOutput, str> {
+    fn stream_feed(_handle: u64, pcm: [f32]) -> Result<StreamFeedOutput, AsrError> {
         if (gates.with { g => g.wait_abort_in_feed.swap(false, .AcqRel) }) {
             gates.with { g =>
                 g.feed_entered.release(1)
@@ -270,7 +270,7 @@ priv layer FakeEngine(
         std.sync.Shared.with_mutex(st) { mut f =>
             f.seen_feed_pcm.push(copy_f32_slice(pcm))
             if f.feed_error is .Some(msg) {
-                .Err(msg.clone())
+                .Err(AsrError.new(msg.clone()))
             } else {
                 f.feed_seq += 1
                 let txt = "part:${f.feed_seq}:${pcm.len()}"
@@ -279,10 +279,10 @@ priv layer FakeEngine(
         }
     }
 
-    fn stream_finish(_handle: u64) -> Result<str, str> {
+    fn stream_finish(_handle: u64) -> Result<str, AsrError> {
         std.sync.Shared.with_mutex(st) { mut f =>
             if f.finish_error is .Some(msg) {
-                .Err(msg.clone())
+                .Err(AsrError.new(msg.clone()))
             } else {
                 .Ok("final:${f.feed_seq}")
             }
@@ -314,7 +314,7 @@ priv layer FakeEngine(
 
 priv layer StatelessEngine: AsrEngine {
     fn set_worker_qos(_qos: WorkerQos) {}
-    fn load_model(_path: str, _use_gpu: bool, _n_threads: u64) -> Result<LoadedModel, str> {
+    fn load_model(_path: str, _use_gpu: bool, _n_threads: u64) -> Result<LoadedModel, AsrError> {
         .Ok(LoadedModel { handle: 7, caps: ModelCaps { supports_streaming: true } })
     }
     fn free_model(_handle: u64) {}
@@ -322,11 +322,11 @@ priv layer StatelessEngine: AsrEngine {
     fn transcribe(_handle: u64, pcm: [f32], _params: RunParams) -> OfflineOutcome {
         .Ok(OfflineOutput { text: "ok:${pcm.len()}" })
     }
-    fn stream_begin(_handle: u64, _params: RunParams, _policy: StreamPolicy) -> Result<(), str> { .Ok(()) }
-    fn stream_feed(_handle: u64, _pcm: [f32]) -> Result<StreamFeedOutput, str> {
+    fn stream_begin(_handle: u64, _params: RunParams, _policy: StreamPolicy) -> Result<(), AsrError> { .Ok(()) }
+    fn stream_feed(_handle: u64, _pcm: [f32]) -> Result<StreamFeedOutput, AsrError> {
         .Ok(StreamFeedOutput { result_changed: false, text: .None })
     }
-    fn stream_finish(_handle: u64) -> Result<str, str> { .Ok("done") }
+    fn stream_finish(_handle: u64) -> Result<str, AsrError> { .Ok("done") }
     fn stream_reset(_handle: u64) {}
     fn stream_is_active(_handle: u64) -> bool { false }
     fn wake_ui() {}
@@ -363,7 +363,7 @@ priv fn open_fake_worker(
     gates: std.sync.Shared<FakeGates>,
     move cfg: ModelConfig,
     async_load: bool,
-) -> Result<AsrWorker, str> needs { std.sys.Threads, AsrEngine, std.sys.Clock } {
+) -> Result<AsrWorker, AsrError> needs { std.sys.Threads, AsrEngine, std.sys.Clock } {
     AsrWorker.open_with_spawner(move cfg, async_load) { move wl, opts =>
         let arg = FakeWorkerArg { st: st.share(), gates: gates.share(), wl: move wl }
         match std.sys.Thread.spawn(move arg, opts, { move a => run_fake_worker(move a) }) {
@@ -410,7 +410,7 @@ priv fn wait_poll(w: AsrWorker, gates: std.sync.Shared<FakeGates>) -> Option<Asr
     w.poll()
 }
 
-priv fn expect_worker_err(move r: Result<AsrWorker, str>) -> bool needs { AsrEngine } {
+priv fn expect_worker_err(move r: Result<AsrWorker, AsrError>) -> bool needs { AsrEngine } {
     match move r {
         .Ok(w) => {
             AsrWorker.close(move w)
@@ -569,10 +569,10 @@ test "worker: invalid path, thread clamp, null handle, and failed loads" {
         assert !wf.submit_offline(3, [0.5f32])
         assert !wf.submit_stream_begin(4)
         // Sync bridge returns "model not ready" without leaving session mutex locked.
-        assert wf.run_offline([0.5f32]) == .Err("model not ready")
-        assert wf.stream_begin() == .Err("model not ready")
-        assert wf.stream_feed([0.5f32]) == .Err("model not ready")
-        assert wf.stream_finalize() == .Err("model not ready")
+        assert wf.run_offline([0.5f32]) == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
+        assert wf.stream_begin() == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
+        assert wf.stream_feed([0.5f32]) == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
+        assert wf.stream_finalize() == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
         wf.stream_reset()
         AsrWorker.close(move wf)
     }

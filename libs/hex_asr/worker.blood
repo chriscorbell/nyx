@@ -183,6 +183,11 @@ priv fn publish_and_wake(
 ) needs { AsrEngine, std.sys.Clock } {
     std.sync.Shared.with_mutex(state) { mut st =>
         let now_ns = std.sys.Clock.now()
+        // Preserve the root-cause load error when draining queued jobs after a failed load.
+        let load_failed = sig.with { s => s.ready_state.load(.Acquire) == AsrReadyState.Failed.to_u64() }
+        if kind.is_error() && (kind is .ModelError || !load_failed || st.last_error.is_empty()) {
+            st.last_error = text.clone()
+        }
         let _ = st.queue.publish_timed(job_id, kind, elapsed_us, move text, move timings, now_ns)
         sig.with { s => s.has_result.store(true, .Release) }
     }
@@ -312,7 +317,7 @@ priv fn begin_stream_with_policy(
     caps: ModelCaps,
     geom: StreamGeometry,
     params: RunParams,
-) -> Result<(), str> needs { AsrEngine } {
+) -> Result<(), AsrError> needs { AsrEngine } {
     if geom.cache_right_frames >= 0 {
         // Explicit comparison latency must never silently fall back.
         return AsrEngine.stream_begin(handle, params, .ParakeetCache { right_frames: geom.cache_right_frames })
@@ -327,7 +332,7 @@ priv fn begin_stream_with_policy(
         match move first {
             .Ok(()) => { return .Ok(()) }
             .Err(err) => {
-                if is_backend_error(err) {
+                if err.kind is .Backend {
                     return .Err(move err)
                 }
             }
@@ -402,7 +407,7 @@ priv fn run_load_job(
                 publish_and_wake(state, sig, 0, .ModelReady, ready_us, tag, .None)
             }
         }
-        .Err(err) => {
+        .Err(AsrError { message: err, .. }) => {
             let msg = if err.is_empty() { "model load failed" } else { move err }
             set_last_error(state, msg)
             sig.with { s => s.ready_state.store(AsrReadyState.Failed.to_u64(), .Release) }
@@ -453,7 +458,7 @@ priv fn run_active_job(
                                 }
                             }
                         }
-                        .Err(err) => {
+                        .Err(AsrError { message: err, .. }) => {
                             AsrEngine.stream_reset(handle)
                             let msg = if err.is_empty() { "stream feed failed" } else { move err }
                             publish_and_wake(state, sig, job.job_id, .StreamError, us, move msg, .None)
@@ -478,7 +483,7 @@ priv fn run_active_job(
                 if !job_cancelled_sig(sig, true, job.job_id) {
                     match move res {
                         .Ok(txt) => publish_and_wake(state, sig, job.job_id, .StreamFinal, us, move txt, .None)
-                        .Err(err) => {
+                        .Err(AsrError { message: err, .. }) => {
                             let msg = if err.is_empty() { "stream finalize failed" } else { move err }
                             publish_and_wake(state, sig, job.job_id, .StreamError, us, move msg, .None)
                         }
@@ -560,9 +565,9 @@ pub fn AsrWorker.open_with_spawner(
     move config: ModelConfig,
     async_load: bool,
     spawn: (move WorkerLoop, std.sys.Thread.Options) -> Result<std.sys.Thread<()>, std.sys.IoError>,
-) -> Result<AsrWorker, str> needs { AsrEngine, std.sys.Clock } {
+) -> Result<AsrWorker, AsrError> needs { AsrEngine, std.sys.Clock } {
     if !validate_model_path(config.path) {
-        return .Err("invalid model path")
+        return .Err(AsrError.with_kind(.InvalidInput, "invalid model path"))
     }
     let eff_threads = normalize_threads(config.n_threads)
     let init_handle: u64 = 0
@@ -572,14 +577,14 @@ pub fn AsrWorker.open_with_spawner(
         match AsrEngine.load_model(config.path, config.use_gpu, eff_threads) {
             .Ok(loaded) => {
                 if loaded.handle == 0 {
-                    return .Err("load_model returned null handle")
+                    return .Err(AsrError.new("load_model returned null handle"))
                 }
                 init_handle = loaded.handle
                 init_caps = loaded.caps
                 init_state = .Ready
             }
             .Err(err) => {
-                return .Err(if err.is_empty() { "model load failed" } else { move err })
+                return .Err(if err.message.is_empty() { AsrError.with_kind(err.kind, "model load failed") } else { move err })
             }
         }
     }
@@ -624,7 +629,7 @@ pub fn AsrWorker.open_with_spawner(
             std.sync.Shared.release_mutex(move state)
             std.sync.Shared.release_mutex(move session)
             std.sync.Shared.release(move sig)
-            .Err("failed to spawn ASR worker: $err")
+            .Err(AsrError.new("failed to spawn ASR worker: $err"))
         }
     }
 }
@@ -645,7 +650,7 @@ priv fn spawn_default_worker(
 
 /// Loads a model synchronously and starts its dedicated ASR worker thread.
 /// Requires a stateless `AsrEngine` layer (such as the live C-shim layer).
-pub fn AsrWorker.load(move config: ModelConfig) -> Result<AsrWorker, str> needs { std.sys.Threads, AsrEngine, std.sys.Clock } {
+pub fn AsrWorker.load(move config: ModelConfig) -> Result<AsrWorker, AsrError> needs { std.sys.Threads, AsrEngine, std.sys.Clock } {
     AsrWorker.open_with_spawner(move config, false) { move wl, opts =>
         spawn_default_worker(move wl, opts)
     }
@@ -653,7 +658,7 @@ pub fn AsrWorker.load(move config: ModelConfig) -> Result<AsrWorker, str> needs 
 
 /// Starts a dedicated ASR worker thread and enqueues an asynchronous model load.
 /// Publishes `.ModelReady` or `.ModelError` (with `job_id = 0`) upon completion.
-pub fn AsrWorker.load_async(move config: ModelConfig) -> Result<AsrWorker, str> needs { std.sys.Threads, AsrEngine, std.sys.Clock } {
+pub fn AsrWorker.load_async(move config: ModelConfig) -> Result<AsrWorker, AsrError> needs { std.sys.Threads, AsrEngine, std.sys.Clock } {
     AsrWorker.open_with_spawner(move config, true) { move wl, opts =>
         spawn_default_worker(move wl, opts)
     }

@@ -177,8 +177,8 @@ test "worker: sync CLI bridge and u64.MAX cancel isolation" {
             assert false
             return
         }
-        assert w.run_offline([]) == .Err("invalid pcm")
-        assert w.stream_feed([]) == .Err("invalid pcm")
+        assert w.run_offline([]) == .Err(AsrError.with_kind(.InvalidInput, "invalid pcm"))
+        assert w.stream_feed([]) == .Err(AsrError.with_kind(.InvalidInput, "invalid pcm"))
 
         // Prior async cancel must not abort sync calls (they use u64.MAX).
         w.cancel(100)
@@ -193,15 +193,15 @@ test "worker: sync CLI bridge and u64.MAX cancel isolation" {
         // Sync error records last_error and resets stream on feed error.
         assert w.stream_begin() is .Ok
         std.sync.Shared.with_mutex(st) { mut f => f.feed_error = .Some("bad chunk") }
-        assert w.stream_feed([0.1f32]) == .Err("transcribe_stream_feed: bad chunk")
+        assert w.stream_feed([0.1f32]) == .Err(AsrError.new("transcribe_stream_feed: bad chunk"))
         assert w.last_error() == "transcribe_stream_feed: bad chunk"
         assert !(std.sync.Shared.with_mutex(st) { mut f => f.stream_active })
 
         // cancel(u64.MAX) aborts sync calls.
         w.cancel(std.u64.MAX)
-        assert w.run_offline([0.1f32]) == .Err("transcribe_run: aborted")
-        assert w.stream_feed([0.1f32]) == .Err("transcribe_stream_feed: aborted")
-        assert w.stream_finalize() == .Err("transcribe_stream_finalize: aborted")
+        assert w.run_offline([0.1f32]) == .Err(AsrError.with_kind(.Cancelled, "transcribe_run: aborted"))
+        assert w.stream_feed([0.1f32]) == .Err(AsrError.with_kind(.Cancelled, "transcribe_stream_feed: aborted"))
+        assert w.stream_finalize() == .Err(AsrError.with_kind(.Cancelled, "transcribe_stream_finalize: aborted"))
         AsrWorker.close(move w)
     }
     let (off_pcm, feed_pcm) = std.sync.Shared.with_mutex(st) { mut f =>
@@ -526,7 +526,7 @@ priv linear struct SyncHandleArg {
     gates: std.sync.Shared<FakeGates>
 }
 
-priv fn run_sync_handle_thread(move a: SyncHandleArg) -> Result<str, str> {
+priv fn run_sync_handle_thread(move a: SyncHandleArg) -> Result<str, AsrError> {
     let SyncHandleArg { sync: sh, st: sst, gates: sg } = move a
     let res = provide { FakeEngine(move sst, move sg) } {
         sh.run_offline([0.25f32, 0.5])
@@ -570,14 +570,14 @@ test "worker: AsrSyncHandle allows concurrent poll/cancel(u64.MAX) and fails clo
         assert w.poll() is .None
         w.cancel(std.u64.MAX)
         let out = std.sys.Thread.join(move th)
-        assert out == .Err("transcribe_run: aborted")
+        assert out == .Err(AsrError.with_kind(.Cancelled, "transcribe_run: aborted"))
 
         // A handle acquired before close sees slot.handle == 0 after close.
         AsrWorker.close(move w)
-        assert late.run_offline([0.1f32]) == .Err("model not ready")
-        assert late.stream_begin() == .Err("model not ready")
-        assert late.stream_feed([0.1f32]) == .Err("model not ready")
-        assert late.stream_finalize() == .Err("model not ready")
+        assert late.run_offline([0.1f32]) == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
+        assert late.stream_begin() == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
+        assert late.stream_feed([0.1f32]) == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
+        assert late.stream_finalize() == .Err(AsrError.with_kind(.NotLoaded, "model not ready"))
         late.stream_reset()
         AsrSyncHandle.release(move late)
     }

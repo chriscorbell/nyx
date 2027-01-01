@@ -227,7 +227,7 @@ pub struct OfflineOutput {
 pub enum OfflineOutcome {
     Ok(OfflineOutput)
     Aborted
-    Err(str)
+    Err(AsrError)
 }
 
 /// Output of one synchronous `AsrEngine.stream_feed` call.
@@ -267,6 +267,43 @@ pub fn JobTiming.format_log(t: JobTiming) -> str {
     out
 }
 
+/// Structured category for `AsrError`, classified at the engine/worker boundary.
+@derive(Copy, Eq, Show)
+pub enum AsrErrorKind {
+    /// Backend or driver failure (`TRANSCRIBE_ERR_BACKEND` = 8); triggers GPU reload recovery.
+    Backend
+    /// Operation aborted or cancelled (`TRANSCRIBE_ERR_ABORTED` = 13 or worker cancel).
+    Cancelled
+    /// Model or session is not loaded or ready (`handle == 0`).
+    NotLoaded
+    /// Invalid path, PCM slice, or parameter (`TRANSCRIBE_ERR_INVALID_ARG` = 1, etc.).
+    InvalidInput
+    /// Model-load, format, memory, unsupported-feature, or general runtime failure.
+    Runtime
+}
+
+/// Error returned by `AsrEngine`, `AsrWorker`, and `AsrSyncHandle` operations.
+@derive(Eq, Show)
+pub struct AsrError {
+    pub kind: AsrErrorKind = .Runtime
+    pub message: str
+}
+
+/// Wraps a diagnostic message in an `AsrError` with `AsrErrorKind.Runtime`.
+pub fn AsrError.new(move message: str) -> AsrError {
+    AsrError { kind: .Runtime, message: move message }
+}
+
+/// Wraps a diagnostic message in an `AsrError` with an explicit `AsrErrorKind`.
+pub fn AsrError.with_kind(kind: AsrErrorKind, move message: str) -> AsrError {
+    AsrError { kind, message: move message }
+}
+
+/// Wraps a backend/driver failure (`TRANSCRIBE_ERR_BACKEND`) in an `AsrError`.
+pub fn AsrError.backend(move message: str) -> AsrError {
+    AsrError { kind: .Backend, message: move message }
+}
+
 /// Narrow, synchronous, thread-safe ASR backend service.
 ///
 /// `AsrWorker` serializes all model/session operations (`load_model`, `transcribe`,
@@ -277,7 +314,7 @@ pub shareable service AsrEngine {
     /// Sets the calling thread's OS scheduling QoS class.
     fn set_worker_qos(qos: WorkerQos)
     /// Loads a model and initializes its session (`n_threads` is `0` or `1..=64`).
-    fn load_model(path: str, use_gpu: bool, n_threads: u64) -> Result<LoadedModel, str>
+    fn load_model(path: str, use_gpu: bool, n_threads: u64) -> Result<LoadedModel, AsrError>
     /// Frees a session and model previously returned by `load_model`.
     fn free_model(handle: u64)
     /// Sets or clears the per-session atomic abort flag polled by `on_asr_abort`.
@@ -285,11 +322,11 @@ pub shareable service AsrEngine {
     /// Runs one synchronous offline transcription (caller resets stream first).
     fn transcribe(handle: u64, pcm: [f32], params: RunParams) -> OfflineOutcome
     /// Begins a streaming session with `policy` (caller resets stream first).
-    fn stream_begin(handle: u64, params: RunParams, policy: StreamPolicy) -> Result<(), str>
+    fn stream_begin(handle: u64, params: RunParams, policy: StreamPolicy) -> Result<(), AsrError>
     /// Feeds 16 kHz mono PCM into an active streaming session.
-    fn stream_feed(handle: u64, pcm: [f32]) -> Result<StreamFeedOutput, str>
+    fn stream_feed(handle: u64, pcm: [f32]) -> Result<StreamFeedOutput, AsrError>
     /// Finalizes an active streaming session and returns the final text.
-    fn stream_finish(handle: u64) -> Result<str, str>
+    fn stream_finish(handle: u64) -> Result<str, AsrError>
     /// Resets the session to idle and clears stale results and `was_aborted`, even when already idle.
     fn stream_reset(handle: u64)
     /// Returns `true` iff the session's stream state is active.
