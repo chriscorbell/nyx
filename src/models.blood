@@ -136,9 +136,32 @@ priv fn model_base_name(file: str) -> str {
         if stem.byte(i) == '-' { dash = i }
     }
     if dash + 2 >= stem.len() { return stem }
-    let packed = std.text.lower(stem[(dash + 1)..stem.len()])
-    let is_size = (packed.byte(0) == 'q' || packed.byte(0) == 'f') && packed.byte(1) >= '0' && packed.byte(1) <= '9'
-    if is_size { stem[0..dash].clone() } else { stem }
+    if is_packed_size(stem[(dash + 1)..stem.len()]) { stem[0..dash].clone() } else { stem }
+}
+
+/// Whether `tok` names the size a model was packed to and nothing more: `Q8_0`, `Q5_K_M` or `f16`, but
+/// not `Q4_custom`.
+@budget(max_heap_allocs: 0)
+priv fn is_packed_size(tok: str) -> bool {
+    let start: u64 = 0
+    for i in 0..(tok.len() + 1) {
+        if i < tok.len() && tok.byte(i) != '_' { continue }
+        let part = tok[start..i]
+        let digits = part
+        if start == 0 {
+            if part.len() < 2 || !(part.byte(0) == 'q' || part.byte(0) == 'Q' || part.byte(0) == 'f' || part.byte(0) == 'F') { return false }
+            digits = part[1..part.len()]
+        } else if is_quant_suffix_token(part) {
+            start = i + 1
+            continue
+        }
+        if digits.len() == 0 { return false }
+        for k in 0..digits.len() {
+            if digits.byte(k) < '0' || digits.byte(k) > '9' { return false }
+        }
+        start = i + 1
+    }
+    true
 }
 
 /// Whether two file names are the same model, packed to the same size or not.

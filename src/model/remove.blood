@@ -5,50 +5,85 @@ namespace hex
 priv struct ModelKeep {
     /// The only folder Orphic takes models out of.
     own_dir: str
-    /// Folders whose models are linked into `own_dir` at launch. A model that is there too would be
-    /// back the next time, and removing it here would free nothing.
+    /// Hex's folders. What's in them is never Orphic's to remove, whatever path leads there.
+    hex_dirs: Vec<str> = []
+    /// Folders whose models are linked into `own_dir` at launch, along with Hex's. A model that is there
+    /// too would be back the next time, and removing it here would free nothing.
     linked_dirs: Vec<str> = []
     in_use: Vec<str> = []
 }
 
+/// Names Orphic downloaded models under before, for copies that are still around.
+priv const PAST_SPEECH_DOWNLOADS: [str; 1] = ["parakeet-unified-en-0.6b-Q8_0.gguf"]
+
 /// Everything in use right now: the chosen model, one being loaded, the one that writes the live
-/// words, and where a download is headed.
+/// words or would be loaded for them, and where a download is headed.
 priv fn live_model_keep(ls: LiveSettings, pool: WarmModelPool) -> ModelKeep needs { std.sys.Fs } {
     let own_dir = own_models_dir(ls.paths.orphic_home)
     let hex_dir = live_hex_models_dir(ls)
     let installed = if ls.paths.home_dir.len() > 0 { own_models_dir(default_home_dir_for_exe_channel(ls.paths.home_dir, "", "release")) } else { "" }
-    let in_use: Vec<str> = [ls.model_path.clone(), pool.active_path.clone(), pool.staging_path()]
+    let in_use: Vec<str> = [ls.model_path.clone(), pool.active_path.clone(), pool.staging_path(), pool.draft_path()]
     if ls.hud_visible && ls.live_preview && !pool.active_streams {
         if discover_streaming_draft_path_in(hex_dir, ls.paths.orphic_home) is .Some(draft) { in_use.push(move draft) }
     }
     if ls.download.is_active() && core_download_model(ls.download.slot) is .Some(m) {
         in_use.push(path_join(own_dir, m.filename))
     }
-    ModelKeep { own_dir, linked_dirs: [installed, hex_dir], in_use }
+    // Hex's usual folder counts even when another one was named for it.
+    let usual = if ls.paths.home_dir.len() > 0 { shared_models_dir(ls.paths.home_dir) } else { "" }
+    ModelKeep { own_dir, hex_dirs: [move hex_dir, move usual], linked_dirs: [installed], in_use }
 }
 
-/// True for a model Orphic offers to download, packed to any size. Anything else in the folder was put
-/// there by hand and stays.
-priv fn is_downloadable_speech_model(filename: str) -> bool {
+/// True for a file name Orphic downloads a speech model under, or once did. Anything else in the folder
+/// was put there by hand and stays, even the same model packed another way.
+priv fn is_orphic_download(filename: str) -> bool {
     for s in 0..MODEL_SPEECH_CATALOG_COUNT {
-        if core_download_model(s) is .Some(m) && same_model(m.filename, filename) { return is_speech_model_name(filename) }
+        if core_download_model(s) is .Some(m) && m.filename == filename { return true }
+    }
+    for past in PAST_SPEECH_DOWNLOADS {
+        if past == filename { return true }
     }
     false
 }
 
+/// What's at `path` itself, if it's `kind` and can be told from other files. A link is neither a file nor
+/// a folder here.
+priv fn path_identity(path: str, kind: std.sys.FileKind) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        if st.kind == kind { st.file_id() } else { Option<std.sys.FileId>.None }
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether `path` leads to the file or folder `id`, by its own name, a link or another disk path. Yes when
+/// something is there and can't be told apart.
+priv fn path_may_lead_to(path: str, id: std.sys.FileId) -> bool needs { std.sys.Fs } {
+    if path.len() == 0 { return false }
+    try {
+        let st = std.sys.Fs.lstat(std.sys.Fs.resolve(path)?)?
+        (st.file_id() ?? id) == id
+    } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound || kind is .NotDir) }
+}
+
 /// Whether the file at `path` is a model of Orphic's own that nothing uses.
 priv fn model_removable(path: str, keep: ModelKeep) -> bool needs { std.sys.Fs } {
-    if keep.own_dir.len() == 0 || path_has_dot_segment(std.path.host_flavor(), path) { return false }
-    if !path_eq(path_dirname(path), keep.own_dir) { return false }
     let name = path_basename(path)
-    if !is_downloadable_speech_model(name) { return false }
-    for used in keep.in_use {
-        if used.len() > 0 && path_eq(used, path) { return false }
+    if keep.own_dir.len() == 0 || path_has_dot_segment(std.path.host_flavor(), path) { return false }
+    if !path_eq(path_dirname(path), keep.own_dir) || !is_orphic_download(name) { return false }
+    // A models folder, or the state folder around it, that is a link to somewhere else isn't Orphic's own.
+    let .Some(dir_id) = path_identity(keep.own_dir, .Dir) else { return false }
+    if path_identity(path_dirname(keep.own_dir), .Dir) is .None { return false }
+    let .Some(file_id) = path_identity(path, .File) else { return false }
+    for dir in keep.hex_dirs {
+        if path_may_lead_to(dir, dir_id) || dir.len() > 0 && model_file_there(path_join(dir, name)) { return false }
     }
     for dir in keep.linked_dirs {
         if dir.len() > 0 && !path_eq(dir, keep.own_dir) && model_file_there(path_join(dir, name)) { return false }
     }
-    try { std.sys.Fs.lstat(path)?.kind is .File } catch { std.sys.IoError { .. } => false }
+    for used in keep.in_use {
+        if path_may_lead_to(used, file_id) { return false }
+    }
+    true
 }
 
 /// Lists the installed speech models again and marks the ones that can go.

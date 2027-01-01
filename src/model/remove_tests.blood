@@ -14,35 +14,105 @@ test "only an unused model that Orphic downloaded can go" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let own = path_join(path_join(tmp.path(), "state"), "models")
         let hex_dir = path_join(tmp.path(), "hex-models")
-        std.sys.Fs.make_dir_all(path_join(own, "folder-Q8_0.gguf"))?
+        std.sys.Fs.make_dir_all(own)?
         std.sys.Fs.make_dir_all(hex_dir)?
         let mine = path_join(own, RM_COHERE)
-        let smaller = path_join(own, "cohere-transcribe-2.0-Q4_0.gguf")
-        let by_hand = path_join(own, "my-own-model-Q8_0.gguf")
+        let past = path_join(own, "parakeet-unified-en-0.6b-Q8_0.gguf")
         let both = path_join(own, RM_PARAKEET)
         let theirs = path_join(hex_dir, RM_PARAKEET)
-        for f in [mine.clone(), smaller.clone(), by_hand.clone(), both.clone(), theirs.clone()] { std.sys.write_text(f, "model")? }
+        for f in [mine.clone(), past.clone(), both.clone(), theirs.clone()] { std.sys.write_text(f, "model")? }
 
-        let keep = ModelKeep { own_dir: own.clone(), linked_dirs: ["", own.clone(), hex_dir.clone()] }
-        assert model_removable(mine, keep) && model_removable(smaller, keep)
-        // Put there by hand, in Hex's folder, or linked from it and back at the next launch.
-        assert !model_removable(by_hand, keep)
+        let keep = ModelKeep { own_dir: own.clone(), hex_dirs: ["", hex_dir.clone()], linked_dirs: ["", own.clone()] }
+        assert model_removable(mine, keep) && model_removable(past, keep)
+        // Put there by hand: another model, or the same one packed another way.
+        for name in ["my-own-model-Q8_0.gguf", "cohere-transcribe-2.0-Q4_custom.gguf", "cohere-transcribe-2.0-Q4_0.gguf",
+            "parakeet-unified-en-0.6b-F16_mine.gguf", "silero-vad-v6.2-F32.gguf"]
+        {
+            std.sys.write_text(path_join(own, name), "model")?
+            assert !model_removable(path_join(own, name), keep)
+        }
+        // In Hex's folder, or linked from it or the installed app and back at the next launch.
         assert !model_removable(theirs, keep)
         assert !model_removable(both, keep)
+        assert !model_removable(both, ModelKeep { own_dir: own.clone(), linked_dirs: [hex_dir.clone()] })
         std.sys.Fs.remove(theirs)?
         assert model_removable(both, keep)
         // Gone, a folder, or a path that leads somewhere else.
-        assert !model_removable(path_join(own, "cohere-transcribe-2.0-Q5_0.gguf"), keep)
-        assert !model_removable(path_join(own, "folder-Q8_0.gguf"), keep)
+        std.sys.Fs.remove(both)?
+        assert !model_removable(both, keep)
+        std.sys.Fs.make_dir_all(both)?
+        assert !model_removable(both, keep)
         assert !model_removable("${own}/../models/${RM_COHERE}", keep)
         assert !model_removable("", keep) && !model_removable(mine, ModelKeep { own_dir: "" })
         if !std.os.windows() {
-            let link = path_join(own, "parakeet-unified-en-0.6b-Q4_0.gguf")
-            std.sys.Fs.symlink(mine, link)?
-            assert !model_removable(link, keep)
+            std.sys.Fs.remove_tree(both)?
+            std.sys.Fs.symlink(mine, both)?
+            assert !model_removable(both, keep)
         }
         keep.in_use = ["", mine.clone()]
-        assert !model_removable(mine, keep) && model_removable(smaller, keep)
+        assert !model_removable(mine, keep) && model_removable(past, keep)
+    }
+}
+
+test "nothing goes from a folder that is Hex's or a link to another one" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-remove-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let state = path_join(tmp.path(), "state")
+        let own = path_join(state, "models")
+        std.sys.Fs.make_dir_all(own)?
+        let mine = path_join(own, RM_COHERE)
+        std.sys.write_text(mine, "model")?
+        assert model_removable(mine, ModelKeep { own_dir: own.clone() })
+        // `ORPHIC_HOME` and `HEX_APPLICATION_SUPPORT_DIR` name one folder.
+        assert !model_removable(mine, ModelKeep { own_dir: own.clone(), hex_dirs: [own.clone()] })
+        if std.os.windows() { return }
+        // So they do by another path, and the one Hex uses has the link.
+        let hex_link = path_join(tmp.path(), "hex-link")
+        std.sys.Fs.symlink(state, hex_link)?
+        assert !model_removable(mine, ModelKeep { own_dir: own.clone(), hex_dirs: [path_join(hex_link, "models")] })
+        // Orphic's models folder is a link, and so is its state folder.
+        let other = path_join(tmp.path(), "other")
+        std.sys.Fs.make_dir_all(other)?
+        let linked_own = path_join(other, "models")
+        std.sys.Fs.symlink(own, linked_own)?
+        assert !model_removable(path_join(linked_own, RM_COHERE), ModelKeep { own_dir: linked_own.clone() })
+        let under_link = path_join(hex_link, "models")
+        assert !model_removable(path_join(under_link, RM_COHERE), ModelKeep { own_dir: under_link.clone() })
+    }
+}
+
+test "a model in use under another name or path stays" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-remove-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let own = path_join(path_join(tmp.path(), "state"), "models")
+        let elsewhere = path_join(tmp.path(), "elsewhere")
+        std.sys.Fs.make_dir_all(own)?
+        std.sys.Fs.make_dir_all(elsewhere)?
+        let mine = path_join(own, RM_COHERE)
+        std.sys.write_text(mine, "model")?
+        let copy = path_join(elsewhere, "copy.gguf")
+        std.sys.write_text(copy, "model")?
+        let keep = ModelKeep { own_dir: own.clone(), in_use: [copy.clone(), path_join(elsewhere, "gone.gguf")] }
+        assert model_removable(mine, keep)
+        keep.in_use = [path_join(path_join(elsewhere, ".."), "state/models/${RM_COHERE}")]
+        assert !model_removable(mine, keep)
+        // A second name for the same file, as Orphic gives Hex's models.
+        let second = path_join(elsewhere, "second.gguf")
+        assert link_file(mine, second)
+        keep.in_use = [second]
+        assert !model_removable(mine, keep)
+        if std.os.windows() { return }
+        // The chosen model and a folder above it can be links.
+        let by_file = path_join(elsewhere, "by-file.gguf")
+        std.sys.Fs.symlink(mine, by_file)?
+        keep.in_use = [by_file]
+        assert !model_removable(mine, keep)
+        let by_folder = path_join(elsewhere, "folder")
+        std.sys.Fs.symlink(own, by_folder)?
+        keep.in_use = [path_join(by_folder, RM_COHERE)]
+        assert !model_removable(mine, keep)
     }
 }
 
@@ -81,6 +151,30 @@ test "the chosen model, the live words' and a download in progress are in use" {
         ls.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET }
         refresh_models(mut st, ls, pool)
         assert !st.general.models[1].removable
+
+        // The live words' model is in use from the moment it starts loading until it's let go, whatever
+        // the settings say by then, and wherever another one would be found.
+        ls.download = ModelDownloadSnap {}
+        for ready in [false, true] {
+            pool.begin_draft_load(9, parakeet)
+            if ready { pool.mark_draft_ready() }
+            refresh_models(mut st, ls, pool)
+            assert pool.draft_path() == parakeet && !st.general.models[1].removable
+        }
+        // The question was asked before it loaded: the answer looks again.
+        st.general.models[1].removable = true
+        assert !remove_model(mut st, ls, pool, parakeet) && std.sys.Fs.exists(parakeet)?
+        let _ = pool.take_draft_handle()
+        assert pool.draft_path() == ""
+        refresh_models(mut st, ls, pool)
+        assert st.general.models[1].removable
+        // With Hex's folder set to the same one, none of them are Orphic's alone.
+        ls.paths.hex_models_dir = own.clone()
+        refresh_models(mut st, ls, pool)
+        assert !st.general.models[1].removable && !remove_model(mut st, ls, pool, parakeet)
+        assert std.sys.Fs.exists(parakeet)?
+        ls.paths.hex_models_dir = ""
+        ls.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET }
 
         // The list can be older than what is in use, and nothing is moved then.
         st.general.models[1].removable = true

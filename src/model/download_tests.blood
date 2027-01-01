@@ -45,9 +45,10 @@ test "resolve_hf_endpoint rejects non-HTTPS, credentials, queries, fragments and
 test "the same model packed to another size counts as the same model" {
     assert model_base_name("parakeet-unified-en-0.6b-Q8_0.gguf") == "parakeet-unified-en-0.6b"
     assert model_base_name("/m/cohere-transcribe-2.0-f16.gguf") == "cohere-transcribe-2.0"
-    for whole in ["parakeet-unified-en-0.6b.gguf", "my-model-final.gguf", "model-Q.gguf", "plain.gguf"] {
+    for whole in ["parakeet-unified-en-0.6b.gguf", "my-model-final.gguf", "model-Q.gguf", "plain.gguf", "cohere-transcribe-2.0-Q4_custom.gguf", "model-F16x.gguf", "model-Q4_.gguf"] {
         assert "${model_base_name(whole)}.gguf" == whole
     }
+    for size in ["Q8_0", "q5_k_m", "Q6_K", "Q4", "F32"] { assert model_base_name("model-${size}.gguf") == "model" }
     assert same_model("Parakeet-Unified-EN-0.6b-Q8_0.GGUF", DEFAULT_MODEL_FILE)
     assert !same_model("parakeet-tdt-0.6b-v2-Q8_0.gguf", DEFAULT_MODEL_FILE)
 }
