@@ -247,6 +247,8 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
         // Pass 1: multi-word spoken identifier collapse (`"dot scope"` -> `"DotScope"`).
         let hit: Option<u64> = .None
         let used: u64 = 1
+        // "An open ledger" is some ledger, not OpenLedger.
+        let some = wi > 0 && (std.text.eq_fold(text[words[wi - 1].tok.start..words[wi - 1].tok.end], "a") || std.text.eq_fold(text[words[wi - 1].tok.start..words[wi - 1].tok.end], "an"))
         if core.len() > 0 && w.core.end == w.tok.end {
             let (first, _) = folded_scalar_at(core, 0)
             let best_score: u64 = 0
@@ -256,7 +258,7 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
                 if wi + plen > words.len() { continue }
                 let score: u64 = if std.text.is_ascii_upper(terms[ti].byte(0)) { 2 } else { 1 }
                 if hit.is_some() && (plen < used || (plen == used && score <= best_score)) { continue }
-                if sv_parts_match(text, words.view_of(), wi, prepared[ti].parts.view_of()) {
+                if sv_parts_match(text, words.view_of(), wi, prepared[ti].parts.view_of()) && !(some && known_reads_plain(terms[ti])) {
                     hit = .Some(ti)
                     used = plen
                     best_score = score

@@ -51,7 +51,44 @@ priv fn core_has_raw_punct(core: str, trailing_sep: str) -> bool {
     is_punct(char_before(core, rskip_chars(core, 0, core.len(), is_closer))) || sep_has_dash(trailing_sep)
 }
 
+/// Words that go on with a sentence.
+priv const GOES_ON: str = "|and|so|because|but|or|if|when|while|until|unless|that|which|who|to|for|of|with|than|as|"
+/// Words that start what someone wants to know, or a part that belongs to the word before.
+priv const ASKS: str = "|what|which|who|why|how|where|when|whether|to|that|of|"
+/// Words no clause ends on.
+priv const LEADS_ON: str = "|a|an|the|and|or|but|so|because|if|when|while|until|to|of|for|from|with|at|by|into|as|than|that|my|your|our|his|their|should|could|would|can|will|might|must|may|i|we|they|he|she|"
+
 priv const PUNCT_MARKS: [str; 9] = ["", "", ",", ".", "?", "!", ":", "", ""]
+
+/// The edit that ends a word the way `core` does.
+priv fn punct_edit_of(core: str) -> u64 {
+    match char_before(core, rskip_chars(core, 0, core.len(), is_closer)) {
+        '.' => 3
+        '?' => 4
+        '!' => 5
+        _ => 1
+    }
+}
+
+/// Whether `next` belongs to the sentence before it: "and", or the "basically," of "on phones basically, it's cut off".
+priv fn goes_on(next: str) -> bool {
+    let low = cleanup_norm_word(next)
+    in_table(GOES_ON, low) || (next.ends_with(",") && low is "well" | "basically" | "actually" | "anyway" | "though" | "too" | "honestly" | "probably")
+}
+
+/// Whether the comma between `word` and `next` was only there for the filler in between. "The thing is, I don't
+/// know" has one of its own.
+priv fn only_paused(word: str, next: str) -> bool {
+    in_table(ASKS, next) || in_table(LEADS_ON, word) || (word is "is" | "are" | "was" | "were" | "be" && !in_table(LIST_PRONOUNS, next))
+}
+
+/// Whether what comes after `text` starts a sentence or a line.
+priv fn starts_sentence(text: str) -> bool {
+    let end = rskip_chars(text, 0, text.len(), |c| is_closer(c) || c == ' ' || c is '(' | '[')
+    if end == 0 { return true }
+    let last = char_before(text, end)
+    is_terminal(last) || last is '\n' | ':' | '-'
+}
 
 /// Appends `core` and `sep` to `out` with punctuation edit `edit` applied.
 priv fn push_punct_edit(mut out: str, core: str, sep: str, edit: u64, has_next: bool, next_core: str) {
@@ -208,11 +245,20 @@ priv fn cleanup_v3_decode(
                 punct_edit = softmax_winner(scores, fl)
             }
         }
+        // "Fix the button so it fits" is one sentence, and the speech model heard it as one.
+        if !seam && has_next && (punct_edit == 3 || punct_edit == 4) && goes_on(items[right].core) { punct_edit = 0 }
+        // In "I want to know, like, what they think" both commas were the filler's.
+        if seam && has_next && punct_edit == 0 && atom.core.ends_with(",") && items[right - 1].core.ends_with(",")
+            && only_paused(cleanup_norm_word(atom.core), cleanup_norm_word(items[right].core)) { punct_edit = 1 }
+        // The last words are gone, and with them the end of the sentence.
+        if !has_next && seam && punct_edit == 0 && !core_ends_terminal(atom.core) { punct_edit = punct_edit_of(items[n - 1].core) }
         let case_edit = if lock is .Free {
             softmax_winner(cv[(start * 4)..(start * 4 + 4)], dec.min_case_edit_prob)
         } else {
             0
         }
+        // "So, did you" goes on after the comma. Names have their capital from the speech model.
+        if case_edit == 1 && !starts_sentence(rendered) && known_is_plain(core) { case_edit = 0 }
         let cased = apply_casing_edit(move core, case_edit)
         let sep_at = if !has_next && seam { n - 1 } else { i }
         let next_core = if has_next { items[right].core } else { "" }

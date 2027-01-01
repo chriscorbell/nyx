@@ -142,6 +142,15 @@ priv fn cleanup_word_protected(word: str) -> bool {
         || bare.ends_with("n't")
 }
 
+/// Whether word `i` is a number in words, a day or a month that isn't said again right after the deleted words.
+/// "One" is mostly "that one".
+priv fn cleanup_says_how_many(words: [str], i: u64, end: u64) -> bool {
+    let bare = cleanup_norm_word(words[i])
+    if bare == "one" || !(cardinal_word(bare).is_some() || itn_ordinal(bare).is_some() || in_table(CALENDAR_WORDS, bare)) { return false }
+    for k in end..std.num.min(end + 6, words.len()) { if cleanup_same_word(words[k], words[i]) { return false } }
+    true
+}
+
 priv fn cleanup_is_quotative(words: [str], i: u64) -> bool {
     if i == 0 || i + 1 >= words.len() || !cleanup_word_is(words[i], "like") { return false }
     let left = cleanup_norm_word(words[i - 1])
@@ -173,7 +182,7 @@ priv fn cleanup_ends_you_clause(words: [str], actions: [CleanupAction], i: u64) 
     if !(cleanup_norm_word(words[i]) is "know" | "like") || !cleanup_word_is(words[i - 1], "you") { return false }
     let opener = words[i - 2]
     bpe_is_letter(char_before(opener, opener.len()))
-        && in_table("|if|when|whenever|once|until|as|what|whatever|how|however|", cleanup_norm_word(opener))
+        && in_table("|if|when|whenever|once|until|as|what|whatever|how|however|that|than|do|did|who|why|where|because|", cleanup_norm_word(opener))
 }
 
 priv fn cleanup_ends_beat(word: str) -> bool { word.ends_with(",") || core_ends_terminal(word) }
@@ -225,18 +234,100 @@ priv fn cleanup_is_told_to_wait(words: [str], i: u64) -> bool {
     bpe_is_letter(char_before(words[i], words[i].len())) && !(cleanup_norm_word(words[i + 1]) is "no" | "actually" | "sorry" | "i")
 }
 
-/// One word said twice because it is meant twice: "so, so sorry", or "this year, last year they failed".
+/// Whether one of `openers` is among the few words before `i`, in the same sentence.
+priv fn cleanup_clause_has(words: [str], i: u64, openers: str) -> bool {
+    let k = i
+    while k > 0 && i - k < 7 {
+        k -= 1
+        if core_ends_terminal(words[k]) { return false }
+        if in_table(openers, cleanup_norm_word(words[k])) { return true }
+    }
+    false
+}
+
+/// One word said twice because it is meant twice: "so, so sorry", "the light is on, on the second floor", or
+/// "this year, last year they failed".
 priv fn cleanup_is_said_twice(words: [str], i: u64) -> bool {
     if i == 0 || i + 2 >= words.len() || !words[i].ends_with(",") { return false }
     let word = cleanup_norm_word(words[i])
     let next = cleanup_norm_word(words[i + 1])
     if word == next {
         if word is "very" | "really" { return true }
+        // "What it is, is a race condition" and "the first time I ran it, it failed" need both.
+        if word is "is" | "was" { return cleanup_clause_has(words, i, "|what|where|who|how|all|why|") }
+        if word is "it" | "you" | "that" | "this" {
+            return cleanup_clause_has(words, i - 1, "|when|whenever|if|once|after|before|time|as|since|while|until|unless|because|")
+                && !in_table("|that|and|but|so|because|then|think|know|said|when|if|or|", cleanup_norm_word(words[i - 1]))
+        }
+        if word is "on" | "in" | "off" | "out" | "up" | "over" | "down" | "round" {
+            // "Up, up and away."
+            return cleanup_word_is(words[i + 2], "and") || in_table("|am|is|are|was|were|be|been|i'm|it's|that's|he's|she's|we're|they're|you're|it|them|him|her|turn|turned|log|logged|sign|signed|", cleanup_norm_word(words[i - 1]))
+        }
         return word == "so" && !core_ends_terminal(words[i - 1])
             && in_table("|am|is|are|was|were|be|been|feel|feels|felt|i'm|it's|that's|he's|she's|we're|they're|you're|", cleanup_norm_word(words[i - 1]))
     }
+    // "The landlord said, he said we can" loses "he said", not the landlord's verb.
+    if word is "said" | "says" && next is "he" | "she" | "they" && cleanup_word_is(words[i + 2], word) { return true }
     next is "last" | "next" | "this" | "every" && cleanup_norm_word(words[i + 2]) == word
         && in_table("|year|month|week|weekend|day|morning|night|summer|winter|time|", word)
+}
+
+/// "If you can, you can merge it": the words come twice, but the first time they belong to the "if". A phrase
+/// such as "when the test, the test fails" has no verb yet and was only started over.
+priv fn cleanup_ends_if_clause(words: [str], start: u64, end: u64) -> bool {
+    if end < start + 2 || !words[end - 1].ends_with(",") || end + (end - start) > words.len() { return false }
+    for k in start..end { if !cleanup_same_word(words[k], words[k + end - start]) { return false } }
+    let first = cleanup_norm_word(words[start])
+    // "If it rains then we, then we stay."
+    if first is "then" | "and" | "but" | "so" | "or" | "that" { return false }
+    if end == start + 2 && in_table("|a|an|the|my|your|our|his|her|their|to|in|on|at|for|of|with|from|", first) { return false }
+    let k = start
+    while k > 0 && !cleanup_ends_beat(words[k - 1]) {
+        k -= 1
+        if in_table("|if|when|whenever|whatever|whoever|whichever|wherever|however|once|after|before|because|as|since|while|until|unless|time|", cleanup_norm_word(words[k])) { return true }
+    }
+    false
+}
+
+/// The same deletion, moved back to where it ends with a pause if that leaves the same text: without "can, you" or
+/// without "you can,", "if you can, you can go" is "if you can go".
+priv fn cleanup_to_pause(words: [str], from: u64, to: u64) -> (u64, u64) {
+    let (start, end) = (from, to)
+    while start > 0 && end > start + 1 && !words[end - 1].ends_with(",") {
+        if !cleanup_same_word(words[start - 1], words[end - 1]) { return (from, to) }
+        start -= 1
+        end -= 1
+    }
+    (start, end)
+}
+
+/// "The more you know, the more you worry" needs both halves. The tagger may leave the first "the" behind.
+priv fn cleanup_compares(words: [str], start: u64, end: u64) -> bool {
+    let at = if start > 0 && cleanup_word_is(words[start - 1], "the") { start } else { start + 1 }
+    let more = "|more|less|fewer|better|worse|sooner|later|longer|shorter|faster|slower|bigger|smaller|higher|lower|older|earlier|harder|easier|closer|farther|further|"
+    end > at + 1 && end + 1 < words.len() && cleanup_word_is(words[at - 1], "the") && cleanup_word_is(words[end], "the")
+        && in_table(more, cleanup_norm_word(words[at])) && in_table(more, cleanup_norm_word(words[end + 1]))
+}
+
+/// "First, we wait, second, we call": the second doesn't take back the first, unless something like "no" says so.
+priv fn cleanup_counts_on(words: [str], start: u64, end: u64) -> bool {
+    if end < start + 2 || end == words.len() || !words[start].ends_with(",") { return false }
+    let .Some(number) = itn_ordinal(cleanup_norm_word(words[start])) else { return false }
+    if (itn_ordinal(cleanup_norm_word(words[end])) ?? 0) != number + 1 { return false }
+    !words[start..end].any(|w| cleanup_norm_word(w) is "no" | "sorry" | "actually" | "rather" | "mean")
+}
+
+/// "When you see it, you know": the "it" belongs to the verb before it. "And it, the server" started over.
+priv fn cleanup_is_object(words: [str], i: u64) -> bool {
+    if i == 0 || i + 1 >= words.len() || !words[i].ends_with(",") || cleanup_ends_beat(words[i - 1]) { return false }
+    if !(cleanup_norm_word(words[i]) is "it" | "them" | "him" | "her" | "me" | "us" | "that" | "this") || cleanup_same_word(words[i], words[i + 1]) { return false }
+    !in_table("|and|but|so|or|because|that|if|when|then|think|know|said|the|a|an|is|was|", cleanup_norm_word(words[i - 1]))
+}
+
+/// "It's a lot of work, you know?" asks for an answer, and without its end it's a statement.
+priv fn cleanup_is_asking_tail(words: [str], start: u64, end: u64) -> bool {
+    if end != words.len() || start == 0 || core_ends_terminal(words[start - 1]) || !words[end - 1].ends_with("?") { return false }
+    !(cleanup_norm_word(words[end - 1]) is "um" | "uh" | "er" | "erm")
 }
 
 /// Permanent safety vetoes (`safety.rs:enforce`): reverts any proposed deletion gap that would
@@ -257,10 +348,13 @@ priv fn cleanup_safety_enforce(
         let end = start
         while end < n && actions[end].is_delete() { end += 1 }
         let repeat_end = cleanup_repeat_end(words, actions, start, end)
-        let veto = cleanup_emphatic_restart(words, actions, start, end, repeat_end == end) || (end - start == 1 && cleanup_is_said_twice(words, start)) || for i in start..end {
+        let (from, to) = cleanup_to_pause(words, start, end)
+        let needed = cleanup_ends_if_clause(words, from, to) || cleanup_compares(words, from, to) || cleanup_counts_on(words, from, to)
+        let meant = needed || cleanup_is_asking_tail(words, start, end) || (end - start == 1 && (cleanup_is_said_twice(words, start) || cleanup_is_object(words, start)))
+        let veto = meant || cleanup_emphatic_restart(words, actions, start, end, repeat_end == end) || for i in start..end {
             if cleanup_is_told_to_wait(words, i)
                 || (actions[i] is .DeleteFiller && cleanup_is_quotative(words, i))
-                || (!paired[i] && i >= repeat_end && cleanup_word_protected(words[i]))
+                || (!paired[i] && i >= repeat_end && (cleanup_word_protected(words[i]) || cleanup_says_how_many(words, i, end)))
             {
                 break true
             }

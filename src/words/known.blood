@@ -71,10 +71,17 @@ priv fn known_without_s(word: str) -> str {
     if word.ends_with("'s") { word[0..(word.len() - 2)].clone() } else { word.clone() }
 }
 
-/// Whether most English speakers know `word` as a word, not a name.
+/// Whether `low` is a day or a month: "Tuesday", "Tuesdays".
+priv fn known_is_calendar(low: str) -> bool {
+    let end = if low.ends_with("'s") { low.len() - 2 } else if low.ends_with("s") { low.len() - 1 } else { low.len() }
+    low.len() > 2 && in_table(CALENDAR_WORDS, low[..end])
+}
+
+/// Whether most English speakers know `word` as a word, not a name. Days and months count: "Tuesday" was never
+/// a misspelled "Thursday".
 priv fn known_is_plain(word: str) -> bool {
     let low = plain_letters(word)
-    if low.len() == 1 || std.text.is_ascii_digit(low.byte(0)) || low.ends_with("n't") { return true }
+    if low.len() == 1 || std.text.is_ascii_digit(low.byte(0)) || low.ends_with("n't") || known_is_calendar(low) { return true }
     known_in_list(COMMON_STEMS, word_stem(low))
 }
 
