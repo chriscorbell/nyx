@@ -275,6 +275,14 @@ elif hex_is_windows; then
 fi
 }
 
+# The macOS host tests decode through hex_dsp's library. Build it before the parts start, because Blood's
+# store refuses a build while another is running.
+if [ "$(uname -s)" = Darwin ] && [[ " ${PARTS[*]} " == *" run_host_tests "* ]]; then
+  load_store
+  mkdir -p "$ROOT/.build"
+  "$BLOOD" --db "$DB" --store-branch "$BRANCH" build hex_dsp.c --emit cdylib -o "$ROOT/.build/libhex_dsp.dylib"
+fi
+
 PIDS=()
 for part in "${PARTS[@]}"; do
   ( set -euo pipefail; "$part" ) >"$PART_DIR/$part.log" 2>&1 &
