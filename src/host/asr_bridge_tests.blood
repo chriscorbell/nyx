@@ -195,3 +195,19 @@ test "asr bridge: cancel(u64.MAX) and poll_result return while sync run is block
         assert hex_host.asr_bridge_probe_sync_cancel_poll() == .Ok(())
     }
 }
+
+test "asr bridge: ComputeDevice maps auto, metal, and cpu to distinct load modes" {
+    assert host_asr_device_mode(.Cpu) == hex_host.ASR_DEVICE_CPU
+    assert host_asr_device_mode(.Metal) == hex_host.ASR_DEVICE_GPU
+    assert host_asr_device_mode(.Auto) == hex_host.ASR_DEVICE_AUTO
+    assert hex_host.ASR_DEVICE_AUTO != hex_host.ASR_DEVICE_GPU
+    assert hex_host.ASR_DEVICE_GPU != hex_host.ASR_DEVICE_CPU
+}
+
+test "asr bridge: a missing model fails to load on every device" {
+    provide { hex_host.AsrHost } {
+        for device in [ComputeDevice.Cpu, ComputeDevice.Metal, ComputeDevice.Auto] {
+            assert host_asr_load_device("/nonexistent/orphic-missing-model.gguf", device, 1) == 0
+        }
+    }
+}

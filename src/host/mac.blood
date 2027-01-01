@@ -122,6 +122,24 @@ priv fn host_asr_load_async(path: str, use_gpu: bool, n_threads: u64) -> u64 nee
     hex_host.asr_load_async(path, use_gpu, n_threads)
 }
 
+priv fn host_asr_device_mode(device: ComputeDevice) -> u64 {
+    match device {
+        ComputeDevice.Auto => hex_host.ASR_DEVICE_AUTO
+        ComputeDevice.Metal => hex_host.ASR_DEVICE_GPU
+        ComputeDevice.Cpu => hex_host.ASR_DEVICE_CPU
+    }
+}
+
+/// Like `host_asr_load`, but `Auto` may also finish a dictation on the processor when the graphics card keeps failing.
+priv fn host_asr_load_device(path: str, device: ComputeDevice, n_threads: u64) -> u64 needs { hex_host.AsrHost } {
+    hex_host.asr_load_mode(path, host_asr_device_mode(device), n_threads)
+}
+
+/// Like `host_asr_load_async`, with the same fallback as `host_asr_load_device`.
+priv fn host_asr_load_async_device(path: str, device: ComputeDevice, n_threads: u64) -> u64 needs { hex_host.AsrHost } {
+    hex_host.asr_load_async_mode(path, host_asr_device_mode(device), n_threads)
+}
+
 priv fn host_asr_ready_state(handle: u64) -> AsrReadyState needs { hex_host.AsrHost } {
     if handle == 0 { return .Failed }
     let raw = hex_host.AsrHost.is_ready(handle)

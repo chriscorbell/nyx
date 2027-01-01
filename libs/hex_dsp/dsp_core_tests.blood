@@ -1,5 +1,5 @@
 /// Unit and adversarial security/correctness tests for `hex_dsp` GGUF validator and
-/// TDT/CTC/LocalAgreement-2 ASR decoding primitives. Zero OS capabilities (`caps: []`).
+/// TDT/CTC/LocalAgreement-2 ASR decoding primitives. No OS/I/O capabilities (`hex_dsp` declares `caps: [.Scheduler]` solely for parallel Mel).
 namespace hex_dsp
 
 priv fn push_u32(mut b: Vec<u8>, v: u32) {
@@ -66,7 +66,10 @@ test "C decimator rejects undersized output without changing history and handles
         hex_dsp.c.c_pause_close(h)
         assert hex_dsp.c.c_mel_n_mels(h) == 0
         assert hex_dsp.c.c_decim48_process(h, pcm.view_of(), mut out) == 2
-        assert out[0] == FIR3_C5
+        // The second output sees inputs 0..3 under the four newest taps.
+        let fresh = Decimator48To16.new()
+        let k = fresh.s.table.view_of()
+        assert out[1] != 0.0 && std.f32.abs(out[1] - (k[92] + k[93] + k[94] + k[95])) < 1.0e-9
         hex_dsp.c.c_decim48_close(h)
         hex_dsp.c.c_decim48_reset(h)
         assert hex_dsp.c.c_decim48_process(h, pcm.view_of(), mut out) == -1

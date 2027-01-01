@@ -1,0 +1,150 @@
+/// The GPU failing while amounts of money are heard again: the text is kept, the checks stop, and the next job
+/// gets a freshly loaded model.
+namespace hex_asr
+
+priv const PRICES: str = "Tea is $$4 and cake is $$5 and we open at $$9 until $$11."
+
+/// A worker on a GPU whose first hearing is `PRICES`, with word times or without.
+/// `after` has what goes wrong in the runs after it, in order.
+priv fn money_state(timed: bool, after: [AsrErrorKind]) -> RecState {
+    let init = new_rec_state(.Metal)
+    let heard = heard_with_times(PRICES)
+    if !timed { heard.timings = .None }
+    init.offline_outs = [move heard]
+    init.offline_errs = [.None]
+    for kind in after { init.offline_errs.push(.Some(AsrError.with_kind(kind, "check failed"))) }
+    init
+}
+
+/// Two seconds more than the last word of `PRICES`.
+priv fn money_pcm() -> Vec<f32> { Vec.filled(16_000 * 8, 0.1f32) }
+
+/// Runs one stream after the clip, and returns everything the engine was asked to do.
+priv fn stream_after(w: AsrWorker, st: std.sync.Shared<std.sync.Mutex<RecState>>, gates: std.sync.Shared<RecGates>, want: str) -> str needs { std.sys.Clock } {
+    assert w.submit_stream_begin(2)
+    assert w.submit_stream_feed(2, [0.2f32])
+    let part = rec_wait_poll(w, gates)
+    assert part is .Some(p) && p.job_id == 2 && p.kind is .StreamPartial && p.text == want
+    rec_events_joined(st)
+}
+
+/// Lets the whole clip through, then runs a stream.
+priv fn clip_then_stream(move init: RecState, partial: str) -> (str, str) needs { std.sys.Threads, std.sys.Clock } {
+    let st = std.sync.Shared.new_mutex(move init)
+    let gates = std.sync.Shared.new(new_rec_gates())
+    defer release_rec_state(move st)
+    defer release_rec_gates(move gates)
+    let text = ""
+    let events = ""
+    provide { RecEngine(st.share(), gates.share()) } {
+        let .Ok(w) = open_rec_worker(st, gates, ModelConfig { path: "m.gguf" }, false) else {
+            assert false
+            return ("", "")
+        }
+        assert w.submit_offline(1, money_pcm().view_of())
+        if rec_wait_poll(w, gates) is .Some(r) {
+            assert r.job_id == 1 && r.kind is .OfflineFinal
+            text = r.text.clone()
+        }
+        assert w.last_error() == ""
+        events = stream_after(w, st, gates, partial)
+        AsrWorker.close(move w)
+    }
+    rec_assert_clean(st)
+    (text, events)
+}
+
+/// Cancels the clip while its second run, the first check, is on the GPU, then runs a stream.
+priv fn cancel_then_stream(move init: RecState) -> str needs { std.sys.Threads, std.sys.Clock } {
+    let st = std.sync.Shared.new_mutex(move init)
+    let gates = std.sync.Shared.new(new_rec_gates())
+    defer release_rec_state(move st)
+    defer release_rec_gates(move gates)
+    let events = ""
+    provide { RecEngine(st.share(), gates.share()) } {
+        let .Ok(w) = open_rec_worker(st, gates, ModelConfig { path: "m.gguf" }, false) else {
+            assert false
+            return ""
+        }
+        gates.with { g => g.block_transcribe.store(true, .Release) }
+        assert w.submit_offline(1, money_pcm().view_of())
+        assert gates.with { g => g.transcribe_entered.acquire_timeout(1, std.time.seconds(5)) }
+        // Hold the next run too, and let the first hearing finish.
+        gates.with { g =>
+            g.block_transcribe.store(true, .Release)
+            g.transcribe_release.release(1)
+        }
+        assert gates.with { g => g.transcribe_entered.acquire_timeout(1, std.time.seconds(5)) }
+        w.cancel(1)
+        gates.with { g => g.transcribe_release.release(1) }
+        assert wait_until_parked(w)
+        assert w.poll() is .None && w.last_error() == ""
+        events = stream_after(w, st, gates, "partial:2")
+        AsrWorker.close(move w)
+    }
+    rec_assert_clean(st)
+    events
+}
+
+test "recover money: a GPU failure while getting word times keeps the text and reloads before the next stream" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let (text, events) = clip_then_stream(money_state(false, [.Backend]), "partial:2")
+        assert text == PRICES
+        assert events == "load:1,transcribe:1,transcribe:1,free:1,load:2,begin:2,feed:2"
+    }
+}
+
+test "recover money: a GPU failure while hearing an amount stops the checks and reloads before the next stream" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let (text, events) = clip_then_stream(money_state(true, [.Backend]), "partial:2")
+        assert text == PRICES
+        // One check out of the nine that three amounts could take.
+        assert events == "load:1,transcribe:1,transcribe:1,free:1,load:2,begin:2,feed:2"
+    }
+}
+
+test "recover money: amounts settled before the GPU failed stay settled" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let init = money_state(true, [])
+        init.offline_outs.push(OfflineOutput { text: "cake is five dollars" })
+        init.offline_outs.push(OfflineOutput { text: "we open at nine" })
+        init.offline_errs = [.None, .None, .None, .Some(AsrError.backend("check failed"))]
+        let (text, events) = clip_then_stream(move init, "partial:2")
+        assert text == "Tea is $$4 and cake is $$5 and we open at 9 until $$11."
+        assert events == "load:1,transcribe:1,transcribe:1,transcribe:1,transcribe:1,free:1,load:2,begin:2,feed:2"
+    }
+}
+
+test "recover money: a canceled clip whose check hits a GPU failure still reloads before the next stream" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let want = "load:1,transcribe:1,transcribe:1,free:1,load:2,begin:2,feed:2"
+        assert cancel_then_stream(money_state(false, [.Backend])) == want
+        assert cancel_then_stream(money_state(true, [.Backend])) == want
+    }
+}
+
+test "recover money: a GPU failure during the checks of a retried clip doesn't retry it again" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let init = money_state(true, [.Backend])
+        init.offline_errs = [.Some(AsrError.backend("gpu lost")), .None, .Some(AsrError.backend("check failed"))]
+        let (text, events) = clip_then_stream(move init, "partial:3")
+        assert text == PRICES
+        assert events == "load:1,transcribe:1,free:1,load:2,transcribe:2,transcribe:2,free:2,load:3,begin:3,feed:3"
+    }
+}
+
+test "recover money: other failures only skip a check, and the model stays loaded" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let (times, no_times) = clip_then_stream(money_state(false, [.Runtime]), "partial:1")
+        assert times == PRICES && no_times == "load:1,transcribe:1,transcribe:1,begin:1,feed:1"
+
+        // The first two tries for "$5" fail, the third one hears it, and the amounts after it are still checked.
+        let init = money_state(true, [.Runtime, .InvalidInput])
+        init.offline_outs.push(OfflineOutput { text: "cake is five dollars" })
+        init.offline_outs.push(OfflineOutput { text: "we open at nine" })
+        init.offline_outs.push(OfflineOutput { text: "until eleven" })
+        let (text, events) = clip_then_stream(move init, "partial:1")
+        assert text == "Tea is $$4 and cake is $$5 and we open at 9 until 11."
+        assert events == "load:1,transcribe:1,transcribe:1,transcribe:1,transcribe:1,transcribe:1,transcribe:1,begin:1,feed:1"
+    }
+}

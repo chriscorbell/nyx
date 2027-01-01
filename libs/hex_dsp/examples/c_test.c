@@ -135,11 +135,70 @@ static void test_serial_mel_handoff(void) {
     hex_dsp_mel_close(handle);
 }
 
+/* A TDT model where every frame emits token 0 and picks the first of two durations. */
+static const hex_dsp_rnnt_config TINY_TDT = {
+    .head_kind = HEX_DSP_RNNT_HEAD_TDT, .d_enc = 1, .pred_hidden = 1, .pred_n_layers = 1,
+    .pred_vocab = 2, .joint_h = 1, .joint_n = 4, .blank_id = 1,
+    .activation = HEX_DSP_RNNT_ACT_RELU, .tdt_max_symbols = 4, .n_durations = 2,
+};
+static const int32_t TINY_DURATIONS[2] = {1, 1};
+static const float TINY_ZEROS[4] = {0}, TINY_ONES[2] = {1, 1}, TINY_OUT[4] = {1, 0, 0, -1};
+
+static int64_t tiny_i8_decode(uint64_t handle, const int32_t durations[2], int32_t last_token,
+                              int32_t frame_offset, hex_dsp_rnnt_token *out) {
+    float h[1] = {0}, c[1] = {0};
+    return hex_dsp_rnnt_i8_decode_proj(handle, 1, &TINY_TDT, TINY_ZEROS, 2, durations, 2, TINY_ONES, 2, 2,
+                                       1u, 0u, frame_offset, h, 1, c, 1, &last_token, 1, out, 2);
+}
+
+static int64_t tiny_f32_decode(const int32_t durations[2], int32_t last_token, int32_t frame_offset,
+                               hex_dsp_rnnt_token *out) {
+    float h[1] = {0}, c[1] = {0};
+    return hex_dsp_rnnt_decode_flat(&TINY_TDT, TINY_ZEROS, 2, TINY_ZEROS, 4, TINY_ZEROS, 4, TINY_ZEROS, 4,
+                                    TINY_ONES, 1, NULL, 0, TINY_ONES, 1, NULL, 0, TINY_OUT, 4, NULL, 0,
+                                    durations, 2, TINY_ONES, 2, 2, 1u, frame_offset,
+                                    h, 1, c, 1, &last_token, 1, out, 2);
+}
+
+/* Bad input has to come back as HEX_DSP_ERR_INPUT. A trap inside a call would leave the handle
+ * unusable, so every rejection is followed by a decode on the same handle. */
+static void test_rnnt_rejects_bad_input(void) {
+    hex_dsp_rnnt_token out[2];
+    uint64_t handle = hex_dsp_rnnt_i8_open();
+    assert(handle != 0);
+    assert(hex_dsp_rnnt_i8_prepare(handle, 1, &TINY_TDT) == 0);
+    /* The joint can't finish the upload while a layer is missing. */
+    assert(hex_dsp_rnnt_i8_set_joint(handle, 1, TINY_ONES, 1, NULL, 0, TINY_OUT, 4, NULL, 0) == HEX_DSP_ERR_INPUT);
+    assert(tiny_i8_decode(handle, TINY_DURATIONS, -1, 0, out) == HEX_DSP_ERR_INPUT);
+    assert(hex_dsp_rnnt_i8_set_layer(handle, 1, 0, TINY_ZEROS, 4, TINY_ZEROS, 4, TINY_ZEROS, 4) == 0);
+    assert(hex_dsp_rnnt_i8_set_joint(handle, 1, TINY_ONES, 1, NULL, 0, TINY_OUT, 4, NULL, 0) == 0);
+
+    const struct { int32_t durations[2], last_token, frame_offset; } bad[] = {
+        {{1, 1}, -1, INT32_MAX},  /* the second frame's time doesn't fit */
+        {{1, 1}, -1, -1},         /* negative offset */
+        {{1, 1}, 2, 0},           /* token past the vocabulary */
+        {{-1, 1}, -1, 0},         /* negative duration */
+        {{1, -1}, -1, 0},         /* negative duration that no frame picks */
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        assert(tiny_i8_decode(handle, bad[i].durations, bad[i].last_token, bad[i].frame_offset, out) == HEX_DSP_ERR_INPUT);
+        assert(tiny_f32_decode(bad[i].durations, bad[i].last_token, bad[i].frame_offset, out) == HEX_DSP_ERR_INPUT);
+        assert(hex_dsp_rnnt_i8_prepare(handle, 1, &TINY_TDT) == 1);
+        assert(tiny_i8_decode(handle, TINY_DURATIONS, 0, 10, out) == 2);
+        assert(out[0].id == 0 && out[0].step_at_emit == 10 && out[1].step_at_emit == 11);
+    }
+    /* The last time that fits still decodes. */
+    assert(tiny_i8_decode(handle, TINY_DURATIONS, -1, INT32_MAX - 1, out) == 2 && out[1].step_at_emit == INT32_MAX);
+    assert(tiny_f32_decode(TINY_DURATIONS, -1, INT32_MAX - 1, out) == 2 && out[1].step_at_emit == INT32_MAX);
+    hex_dsp_rnnt_i8_close(handle);
+}
+
 int main(int argc, char **argv) {
     assert(hex_dsp_abi_version() == HEX_DSP_ABI_VERSION);
     assert(hex_dsp_cdylib_init(0u) == HEX_DSP_ABI_VERSION);
 
     test_serial_mel_handoff();
+    test_rnnt_rejects_bad_input();
 
     /* 1. DC offset + NaN immunity (Hex #841). */
     float dc[64];

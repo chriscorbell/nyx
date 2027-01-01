@@ -23,7 +23,7 @@ priv fn checked(first: str, pieces: [str]) -> (OfflineOutput, u64) {
     let gates = std.sync.Shared.new(new_fake_gates())
     let pcm: Vec<f32> = Vec.filled(16_000 * 8, 0.1)
     let params = RunParams { language: "", timed: true, vocab_mode: .Skip, vocab: PackedVocab.empty() }
-    let out = provide { FakeEngine(st.share(), gates.share()) } { transcribe_checked(1, pcm.view_of(), params, true) }
+    let out = provide { FakeEngine(st.share(), gates.share()) } { transcribe_checked(1, pcm.view_of(), params, true).outcome }
     let runs = std.sync.Shared.with_mutex(st) { mut f => f.seen_offline_pcm.len() }
     std.sync.Shared.release_mutex(move st)
     std.sync.Shared.release(move gates)

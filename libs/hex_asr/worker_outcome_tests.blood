@@ -1,0 +1,110 @@
+/// What the worker reports, and what it keeps as the last error, when a job was canceled or a reload failed.
+namespace hex_asr
+
+/// Publishes one result the way a job does and says whether it came out.
+priv fn publishes(
+    state: std.sync.Shared<std.sync.Mutex<SharedState>>,
+    sig: std.sync.Shared<WorkerSignals>,
+    job_id: u64,
+    kind: AsrResultKind,
+) -> bool needs { AsrEngine, std.sys.Clock } {
+    publish_and_wake(state, sig, job_id, kind, 7, "text of $job_id", .Some("timings"))
+    let flagged = sig.with { s => s.has_result.swap(false, .AcqRel) }
+    let got = std.sync.Shared.with_mutex(state) { mut st => st.queue.poll(0) }
+    assert flagged == (got is .Some)
+    if got is .Some(r) { assert r.job_id == job_id && r.kind == kind }
+    flagged
+}
+
+test "worker: a result whose job was canceled after the last check is not published" {
+    let st = std.sync.Shared.new_mutex(new_fake_state())
+    let gates = std.sync.Shared.new(new_fake_gates())
+    let state = std.sync.Shared.new_mutex(new_shared_state(ModelCaps {}, MAX_QUEUED_PCM_BYTES, MAX_TIMINGS_BYTES))
+    let sig = std.sync.Shared.new(new_signals(.Ready, ModelCaps {}))
+    defer release_fake_state(move st)
+    defer release_fake_gates(move gates)
+    defer std.sync.Shared.release_mutex(move state)
+    defer std.sync.Shared.release(move sig)
+    provide { std.sys.Host, FakeEngine(st.share(), gates.share()) } {
+        // As `cancel_stream(9)` and `cancel(5)` leave it. The jobs' own checks read `sig`, which still says no.
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.stream_cancelled_upto = 9
+            s.offline_cancelled_upto = 5
+            s.last_error = "earlier"
+        }
+        for kind in [AsrResultKind.StreamPartial, .StreamFinal, .StreamError] {
+            assert !publishes(state, sig, 1, kind) && !publishes(state, sig, 9, kind)
+        }
+        for kind in [AsrResultKind.OfflineFinal, .OfflineError] {
+            assert !publishes(state, sig, 1, kind) && !publishes(state, sig, 5, kind)
+        }
+        assert std.sync.Shared.with_mutex(state) { mut s => s.last_error == "earlier" && s.queue.take_timings(5) is .None }
+        assert gates.with { g => g.wake_count.load(.Acquire) } == 0
+
+        // Canceling streams leaves offline jobs alone, later jobs go out, and model events always do.
+        assert publishes(state, sig, 6, .OfflineFinal) && publishes(state, sig, 10, .StreamFinal)
+        assert publishes(state, sig, 0, .ModelReady)
+        assert std.sync.Shared.with_mutex(state) { mut s => s.last_error == "earlier" }
+        assert publishes(state, sig, 9, .OfflineError)
+        assert std.sync.Shared.with_mutex(state) { mut s => s.last_error == "text of 9" }
+        assert publishes(state, sig, 0, .ModelError)
+        assert std.sync.Shared.with_mutex(state) { mut s => s.last_error == "text of 0" }
+        assert gates.with { g => g.wake_count.load(.Acquire) } == 5
+    }
+}
+
+test "worker: a canceled or failed stream begin isn't tried again with the default geometry" {
+    for (kind, tries) in [(AsrErrorKind.Cancelled, 1u64), (AsrErrorKind.Backend, 1u64), (AsrErrorKind.Runtime, 2u64)] {
+        let st = std.sync.Shared.new_mutex(new_fake_state())
+        std.sync.Shared.with_mutex(st) { mut f =>
+            f.reject_buffered = true
+            f.reject_kind = kind
+        }
+        let gates = std.sync.Shared.new(new_fake_gates())
+        let res = provide { FakeEngine(st.share(), gates.share()) } {
+            let params = RunParams { language: "", timed: false, vocab_mode: .Skip, vocab: PackedVocab.empty() }
+            begin_stream_with_policy(1, ModelCaps { accepts_parakeet_buffered_stream: true }, StreamGeometry {}, params)
+        }
+        let (seen, resets, active) = std.sync.Shared.with_mutex(st) { mut f => (f.seen_policies.len(), f.reset_count, f.stream_active) }
+        release_fake_state(move st)
+        release_fake_gates(move gates)
+        assert seen == tries && resets == tries - 1 && active == (tries == 2)
+        if tries == 1 { assert res is .Err(err) && err.kind == kind } else { assert res is .Ok }
+    }
+}
+
+test "recover: after a failed reload, queued feeds are dropped and the finalize repeats the reason" {
+    let init = new_rec_state(.Metal)
+    init.offline_errs = [.Some(AsrError.backend("backend error (8)"))]
+    init.load_errs = [.None, .Some(AsrError.new("gpu is gone")), .Some(AsrError.new("gpu is still gone"))]
+    let st = std.sync.Shared.new_mutex(move init)
+    let gates = std.sync.Shared.new(new_rec_gates())
+    defer release_rec_state(move st)
+    defer release_rec_gates(move gates)
+    provide { std.sys.Host, std.sys.Threads.Live, RecEngine(st.share(), gates.share()) } {
+        let .Ok(w) = open_rec_worker(st, gates, ModelConfig { path: "m.gguf" }, false) else {
+            assert false
+            return
+        }
+        assert w.submit_offline(1, [0.1f32])
+        assert rec_wait_poll(w, gates) is .Some(r1) && r1.kind is .OfflineError && r1.text == "gpu is gone"
+
+        assert w.submit_stream_begin(2)
+        assert rec_wait_poll(w, gates) is .Some(r2) && r2.job_id == 2 && r2.kind is .StreamError && r2.text == "gpu is still gone"
+        assert w.submit_stream_feed(2, [0.2f32])
+        assert wait_until_parked(w)
+        assert w.poll() is .None && w.last_error() == "gpu is still gone"
+        assert w.submit_stream_finalize(2)
+        assert rec_wait_poll(w, gates) is .Some(r3) && r3.job_id == 2 && r3.kind is .StreamError && r3.text == "gpu is still gone"
+        assert w.last_error() == "gpu is still gone"
+
+        // A feed never starts a reload, and the next begin does.
+        assert rec_events_joined(st) == "load:1,transcribe:1,free:1,load:err,load:err"
+        assert w.submit_stream_begin(3)
+        assert w.submit_stream_feed(3, [0.3f32])
+        assert rec_wait_poll(w, gates) is .Some(r4) && r4.job_id == 3 && r4.kind is .StreamPartial && r4.text == "partial:2"
+        assert w.last_error() == ""
+        AsrWorker.close(move w)
+    }
+    rec_assert_clean(st)
+}

@@ -150,53 +150,73 @@ priv fn hear_piece(handle: u64, pcm: [f32], params: RunParams) -> OfflineOutcome
     AsrEngine.transcribe(handle, buf.view_of(), RunParams { language: params.language.clone(), timed: false, vocab_mode: params.vocab_mode, vocab: params.vocab.clone() })
 }
 
+/// What came of a whole clip. `late_backend` is a backend failure from after the text was done, while an amount
+/// was heard again. The text still counts, but the model can't be used until it is loaded again.
+priv struct CheckedOutcome {
+    outcome: OfflineOutcome
+    late_backend: Option<AsrError> = .None
+}
+
 /// Transcribes a whole clip, and takes the currency sign off numbers that weren't said as money.
 /// `free_times` says that word times cost this model nothing, so they come with the first hearing.
-priv fn transcribe_checked(handle: u64, pcm: [f32], params: RunParams, free_times: bool) -> OfflineOutcome needs { AsrEngine } {
+priv fn transcribe_checked(handle: u64, pcm: [f32], params: RunParams, free_times: bool) -> CheckedOutcome needs { AsrEngine } {
     let first = RunParams { language: params.language.clone(), timed: params.timed || free_times, vocab_mode: params.vocab_mode, vocab: params.vocab.clone() }
     match AsrEngine.transcribe(handle, pcm, first) {
-        .Ok(out) => if count_money(out.text) < 2 { .Ok(out) } else { check_money(handle, pcm, params, move out) }
-        .Aborted => .Aborted
-        .Err(why) => .Err(move why)
+        .Ok(out) => if count_money(out.text) < 2 { CheckedOutcome { outcome: .Ok(out) } } else { check_money(handle, pcm, params, move out) }
+        .Aborted => CheckedOutcome { outcome: .Aborted }
+        .Err(why) => CheckedOutcome { outcome: .Err(move why) }
     }
 }
 
-priv fn check_money(handle: u64, pcm: [f32], params: RunParams, move out: OfflineOutput) -> OfflineOutcome needs { AsrEngine } {
+/// Hears the amounts in `out` again. An amount that couldn't be heard stays as it was. A backend failure also ends
+/// the checks, because every run after it would fail the same way.
+priv fn check_money(handle: u64, pcm: [f32], params: RunParams, move out: OfflineOutput) -> CheckedOutcome needs { AsrEngine } {
     let timings = out.timings.clone()
     if timings is .None {
         AsrEngine.stream_reset(handle)
         match AsrEngine.transcribe(handle, pcm, RunParams { language: params.language.clone(), timed: true, vocab_mode: params.vocab_mode, vocab: params.vocab.clone() }) {
             .Ok(again) => { timings = again.timings.clone() }
-            .Aborted => return .Aborted
-            .Err(_) => ()
+            .Aborted => return CheckedOutcome { outcome: .Aborted }
+            .Err(why) => if why.kind is .Backend { return CheckedOutcome { outcome: .Ok(out), late_backend: .Some(move why) } }
         }
     }
-    let .Some(tm) = timings else { return .Ok(out) }
+    let .Some(tm) = timings else { return CheckedOutcome { outcome: .Ok(out) } }
     let words = tm.words.view_of()
     let places: Vec<u64> = []
     for i in 0..words.len() { if has_money(words[i].text) { places.push(i) } }
     // Without a word for every amount there is no telling which is which.
-    if places.len() != count_money(out.text) { return .Ok(out) }
+    if places.len() != count_money(out.text) { return CheckedOutcome { outcome: .Ok(out) } }
     let said: Vec<HeardAmount> = [.Money]
+    let late_backend: Option<AsrError> = .None
     let kept = places[0]
     for n in 1..std.num.min(places.len(), MONEY_MAX_CHECKS + 1) {
         let at = places[n]
         match hear_amount(handle, pcm, params, words, at, kept) {
-            .Some(heard) => {
+            .Heard(heard) => {
                 if !(heard is .Plain { .. }) { kept = at }
                 said.push(move heard)
             }
-            .None => return .Aborted
+            .Aborted => return CheckedOutcome { outcome: .Aborted }
+            .BackendFailed(why) => {
+                late_backend = .Some(move why)
+                break
+            }
         }
     }
     out.text = with_amounts(out.text, said.view_of())
     if std.mem.take(mut out.timings) is .Some(own) { out.timings = .Some(times_with_amounts(move own, places.view_of(), said.view_of())) }
-    .Ok(out)
+    CheckedOutcome { outcome: .Ok(out), late_backend: move late_backend }
 }
 
-/// Hears the amount in word `at` again, starting after the amount in word `kept`. `.None` when it was stopped.
-priv fn hear_amount(handle: u64, pcm: [f32], params: RunParams, words: [Word], at: u64, kept: u64) -> Option<HeardAmount> needs { AsrEngine } {
-    let .Some((i, len)) = find_money(words[at].text, 0) else { return .Some(.Missing) }
+priv enum AmountCheck {
+    Heard(HeardAmount)
+    Aborted
+    BackendFailed(AsrError)
+}
+
+/// Hears the amount in word `at` again, starting after the amount in word `kept`.
+priv fn hear_amount(handle: u64, pcm: [f32], params: RunParams, words: [Word], at: u64, kept: u64) -> AmountCheck needs { AsrEngine } {
+    let .Some((i, len)) = find_money(words[at].text, 0) else { return .Heard(.Missing) }
     let written = words[at].text[(i + len)..number_end(words[at].text, i + len)].clone()
     let from = money_from(words, at, kept)
     let end = sample_at(words, at + MONEY_WORDS_AFTER + 1, 0, pcm.len())
@@ -204,13 +224,13 @@ priv fn hear_amount(handle: u64, pcm: [f32], params: RunParams, words: [Word], a
         match hear_piece(handle, pcm[sample_at(words, from, lag, end)..end], params) {
             .Ok(piece) => {
                 let heard = heard_amount(piece.text, written)
-                if !(heard is .Missing) { return .Some(move heard) }
+                if !(heard is .Missing) { return .Heard(move heard) }
             }
-            .Aborted => return .None
-            .Err(_) => ()
+            .Aborted => return .Aborted
+            .Err(why) => if why.kind is .Backend { return .BackendFailed(move why) }
         }
     }
-    .Some(.Missing)
+    .Heard(.Missing)
 }
 
 /// The word times with the same amounts changed as in the text.
