@@ -19,7 +19,7 @@ priv fn sound_flat(word: str) -> str {
         let ch = std.text.decode_char(low, i)
         let len = std.num.max(ch.len, 1)
         if len > 1 && std.text.is_alphabetic(ch.c) { return "" }
-        if len == 1 && (sv_is_alpha(low.byte(i)) || sv_is_digit(low.byte(i))) { out.push(low[i..(i + 1)]) }
+        if len == 1 && (std.text.is_ascii_alpha(low.byte(i)) || std.text.is_ascii_digit(low.byte(i))) { out.push(low[i..(i + 1)]) }
         i += len
     }
     out
@@ -32,10 +32,10 @@ priv fn sound_said(word: str) -> str {
     let small = false
     let vowel = false
     for i in 0..word.len() {
-        if sv_is_upper(word.byte(i)) { capitals = true }
-        if sv_is_lower(word.byte(i)) { small = true }
+        if std.text.is_ascii_upper(word.byte(i)) { capitals = true }
+        if std.text.is_ascii_lower(word.byte(i)) { small = true }
     }
-    for i in 0..flat.len() { if sound_vowel(flat.byte(i)) || flat.byte(i) == 'y' || sv_is_digit(flat.byte(i)) { vowel = true } }
+    for i in 0..flat.len() { if sound_vowel(flat.byte(i)) || flat.byte(i) == 'y' || std.text.is_ascii_digit(flat.byte(i)) { vowel = true } }
     // "A" and "I" are words.
     if flat.len() == 0 || flat.len() > 4 || flat == "a" || flat == "i" { return flat }
     if flat.len() > 1 && vowel && (small || !capitals) { return flat }
@@ -43,7 +43,7 @@ priv fn sound_said(word: str) -> str {
     let out = ""
     for i in 0..flat.len() {
         let b = flat.byte(i)
-        if sv_is_alpha(b) { out.push(letters[(b - 'a').to_u64()]) } else { out.push(flat[i..(i + 1)]) }
+        if std.text.is_ascii_alpha(b) { out.push(letters[(b - 'a').to_u64()]) } else { out.push(flat[i..(i + 1)]) }
     }
     out
 }

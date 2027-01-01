@@ -74,11 +74,11 @@ priv fn known_without_s(word: str) -> str {
 /// Whether most English speakers know `word` as a word, not a name.
 priv fn known_is_plain(word: str) -> bool {
     let low = plain_letters(word)
-    if low.len() == 1 || sv_is_digit(low.byte(0)) || low.ends_with("n't") { return true }
+    if low.len() == 1 || std.text.is_ascii_digit(low.byte(0)) || low.ends_with("n't") { return true }
     known_in_list(COMMON_STEMS, word_stem(low))
 }
 
-priv fn known_word_byte(b: u8) -> bool { sv_is_alpha(b) || sv_is_digit(b) || b >= 0x80u8 }
+priv fn known_word_byte(b: u8) -> bool { std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b >= 0x80u8 }
 
 priv fn known_split(text: str) -> Vec<HeardWord> {
     let out: Vec<HeardWord> = []
@@ -196,7 +196,7 @@ priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, 
     for w in seg {
         if !w.plain { plain = false }
         if !w.plain && !w.name { common = false }
-        if sv_is_lower(w.text.byte(0)) { caps = false }
+        if std.text.is_ascii_lower(w.text.byte(0)) { caps = false }
     }
     let to = from + n
     let flat = sound_flat(base)
@@ -250,7 +250,7 @@ priv fn known_is_form(a: str, b: str) -> bool {
 }
 
 priv fn sv_has_lower(s: str) -> bool {
-    for i in 0..s.len() { if sv_is_lower(s.byte(i)) { return true } }
+    for i in 0..s.len() { if std.text.is_ascii_lower(s.byte(i)) { return true } }
     false
 }
 

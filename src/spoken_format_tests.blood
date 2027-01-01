@@ -83,3 +83,14 @@ test "spoken formatting respects hyphen/apostrophe end bounds" {
     assert apply_spoken_formatting("the new paragraph's title") == "the new paragraph's title"
     assert apply_spoken_quotes("quote hello unquote-able") == "quote hello unquote-able"
 }
+
+test "spoken formatting keeps whole characters around every command" {
+    assert format_spoken_text("Café new line naïve 李🔥") == "Café\nnaïve 李🔥"
+    assert format_spoken_text("🔥 open quote été close quote était") == "🔥 \"été\" était"
+    assert format_spoken_text("say quote l’été unquote é") == "say \"l’été\" é"
+    assert format_spoken_text("one,\u{a0}new\u{a0}line\u{a0}two") == "one\ntwo"
+    // A command glued to a letter of any alphabet is part of a word.
+    assert format_spoken_text("énew line") == "énew line"
+    assert format_spoken_text("new lineé") == "new lineé"
+    assert format_spoken_text("the 李 new line 李") == "the 李\n李"
+}

@@ -1,4 +1,5 @@
 /// Line breaks and quotation marks that were said out loud. The other signs are in `spoken_signs.blood`.
+/// All offsets are UTF-8 byte offsets, always on character boundaries.
 namespace hex
 
 @derive(Copy, Eq)
@@ -9,22 +10,38 @@ priv enum SpfCommand {
     CloseQuote
 }
 
+priv const SPF_COMMANDS: [(str, SpfCommand); 5] = [
+    ("new paragraph", .Para), ("new line", .Line), ("line break", .Line),
+    ("open quote", .OpenQuote), ("close quote", .CloseQuote),
+]
+
+/// Words before "new line" that make it a thing being talked about.
+priv const SPF_NAMED_BEFORE: str =
+    "|a|an|the|another|any|each|every|no|per|some|my|your|our|their|its|whole|entire|brand|say|says|saying|word|words|called|"
+
+priv const SPF_NAMED_AFTER: [str; 5] = ["of", "item", "items", "character", "characters"]
+
+/// How a line such as "Hi Sam," or "Best regards," starts.
+priv const SPF_GREETINGS: [str; 18] = [
+    "dear", "hi", "hello", "hey", "morning", "good morning", "good afternoon", "good evening", "thanks", "thank you",
+    "many thanks", "best", "regards", "kind regards", "sincerely", "cheers", "love", "yours",
+]
+
 priv fn apply_spoken_formatting(transcript: str) -> str {
     spf_apply_commands(transcript, true)
 }
 
 /// Lowercase text without the punctuation speech models put after a lone phrase.
 priv fn spf_bare_phrase(s: str) -> str {
-    let n = s.len()
-    while n > 0 && (s.byte(n - 1) == '.' || s.byte(n - 1) == '!' || s.byte(n - 1) == '?' || s.byte(n - 1) == ',') { n -= 1 }
-    std.text.lower(s[0..n].trim())
+    let end = s.rskip_bytes(s.len(), |b| byte_in(b, ".!?,"))
+    std.text.lower(s[0..end].trim())
 }
 
 /// Line breaks and quotes said out loud, keeping the space that continues a sentence.
 priv fn format_spoken_text(input: str) -> str {
     let core = input.trim()
     // "newline" is also an ordinary noun in prose, so it only counts when it's all that was said.
-    if spf_bare_phrase(core) == "newline" { return "\n" }
+    if core.len() <= 16 && spf_bare_phrase(core) == "newline" { return "\n" }
     let cur = apply_spoken_formatting(core)
     let starts_line = cur.len() == 0 || cur.byte(0) == '\n' || cur.byte(0) == ' '
     if input.starts_with(" ") && !starts_line { " ${cur}" } else { cur }
@@ -36,415 +53,313 @@ priv fn apply_spoken_quotes(transcript: str) -> str {
 }
 
 priv fn spf_is_alnum(cp: u32) -> bool {
-    if (cp >= 48u32 && cp <= 57u32)
-        || (cp >= 65u32 && cp <= 90u32)
-        || (cp >= 97u32 && cp <= 122u32) {
-        return true
-    }
-    if cp >= 0xC0u32 && cp <= 0x24Fu32 && cp != 0xD7u32 && cp != 0xF7u32 {
-        return true
-    }
-    if cp >= 0x370u32 {
-        if (cp >= 0x2000u32 && cp <= 0x2BFFu32)
-            || (cp >= 0x3000u32 && cp <= 0x303Fu32)
-            || (cp >= 0xFE00u32 && cp <= 0xFE6Fu32)
-            || (cp >= 0xFF00u32 && cp <= 0xFF0Fu32)
-            || cp >= 0x1F000u32 {
-            return false
-        }
-        return true
-    }
-    false
+    if cp < 0x80 { return std.text.is_ascii_alnum(cp.to_u8()) }
+    if cp < 0x370 { return cp >= 0xC0 && cp <= 0x24F && cp != 0xD7 && cp != 0xF7 }
+    !((cp >= 0x2000 && cp <= 0x2BFF) || (cp >= 0x3000 && cp <= 0x303F)
+        || (cp >= 0xFE00 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF0F) || cp >= 0x1F000)
 }
 
-priv fn spf_is_ws(cp: u32) -> bool {
-    cp == 32u32 || cp == 9u32 || cp == 10u32 || cp == 13u32
-        || cp == 11u32 || cp == 12u32 || cp == 0xA0u32
-}
-
-priv fn spf_is_space_fmt(cp: u32) -> bool {
-    spf_is_ws(cp) && cp != 10u32 && cp != 13u32
-}
-
-priv fn spf_ascii_lower_cp(cp: u32) -> u32 {
-    if cp >= 65u32 && cp <= 90u32 { cp + 32u32 } else { cp }
-}
-
-priv fn spf_cp_in_ascii(cp: u32, set: str) -> bool {
-    let i: u64 = 0
-    while i < set.len() {
-        if set.byte(i).to_u32() == cp { return true }
-        i += 1
-    }
-    false
-}
-
-priv fn spf_decode(s: str) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(s.len())
-    let i: u64 = 0
-    while i < s.len() {
-        let b0 = s.byte(i)
-        if b0 < 0x80u8 {
-            out.push(b0.to_u32())
-            i += 1
-        } else if b0 >= 0xC0u8 && b0 < 0xE0u8 && i + 1 < s.len() {
-            let cp: u32 = ((b0 & 0x1Fu8).to_u32() << 6u32)
-                | (s.byte(i + 1) & 0x3Fu8).to_u32()
-            out.push(cp)
-            i += 2
-        } else if b0 >= 0xE0u8 && b0 < 0xF0u8 && i + 2 < s.len() {
-            let cp: u32 = ((b0 & 0x0Fu8).to_u32() << 12u32)
-                | ((s.byte(i + 1) & 0x3Fu8).to_u32() << 6u32)
-                | (s.byte(i + 2) & 0x3Fu8).to_u32()
-            out.push(cp)
-            i += 3
-        } else if b0 >= 0xF0u8 && b0 < 0xF8u8 && i + 3 < s.len() {
-            let cp: u32 = ((b0 & 0x07u8).to_u32() << 18u32)
-                | ((s.byte(i + 1) & 0x3Fu8).to_u32() << 12u32)
-                | ((s.byte(i + 2) & 0x3Fu8).to_u32() << 6u32)
-                | (s.byte(i + 3) & 0x3Fu8).to_u32()
-            out.push(cp)
-            i += 4
-        } else {
-            out.push(b0.to_u32())
-            i += 1
-        }
-    }
-    out
-}
-
-priv fn spf_encode(cps: [u32]) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(cps.len())
-    let i: u64 = 0
-    while i < cps.len() {
-        let cp = cps[i]
-        if cp < 0x80u32 {
-            out.push(cp.to_u8())
-        } else if cp < 0x800u32 {
-            out.push((0xC0u32 | (cp >> 6u32)).to_u8())
-            out.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
-        } else if cp < 0x10000u32 {
-            out.push((0xE0u32 | (cp >> 12u32)).to_u8())
-            out.push((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
-            out.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
-        } else {
-            out.push((0xF0u32 | (cp >> 18u32)).to_u8())
-            out.push((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
-            out.push((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
-            out.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
-        }
-        i += 1
-    }
-    out
-}
-
-priv fn spf_render(cps: [u32], original: str) -> str {
-    let bytes = spf_encode(cps)
-    try { std.text.from_utf8(bytes)? } catch { std.Malformed => original.clone() }
-}
-
-/// Match a folded ASCII phrase starting at start, with whitespace between words.
-priv fn spf_match_phrase(chars: [u32], start: u64, phrase: str) -> Option<u64> {
-    let pos = start
-    let p: u64 = 0
-    let word_index: u64 = 0
-    while p < phrase.len() {
-        if word_index > 0 {
-            let spaces: u64 = 0
-            while pos < chars.len() && spf_is_space_fmt(chars[pos]) {
-                pos += 1
-                spaces += 1
-            }
-            if spaces == 0 { return .None }
-        }
-        while p < phrase.len() && phrase.byte(p) != ' ' {
-            if pos >= chars.len() { return .None }
-            if spf_ascii_lower_cp(chars[pos]) != phrase.byte(p).to_u32() { return .None }
-            pos += 1
-            p += 1
-        }
-        word_index += 1
-        if p < phrase.len() {
-            p += 1
-            if p >= phrase.len() { return .None }
-        }
-    }
-    .Some(pos)
+priv fn spf_alnum_at(s: str, at: u64) -> bool {
+    at < s.len() && spf_is_alnum(std.text.scalar_at(s, at))
 }
 
 priv fn spf_is_word_cont(cp: u32) -> bool {
-    spf_is_alnum(cp) || cp == 45u32 || cp == 39u32 || cp == 0x2019u32
+    spf_is_alnum(cp) || cp is '-' | '\'' | 0x2019
 }
 
-priv fn spf_fmt_phrase_ok(chars: [u32], start: u64, phrase: str) -> Option<u64> {
-    if spf_match_phrase(chars, start, phrase) is .Some(end) {
-        if end < chars.len() && spf_is_word_cont(chars[end]) { return .None }
-        return .Some(end)
+priv fn spf_cont_at(s: str, at: u64) -> bool {
+    at < s.len() && spf_is_word_cont(std.text.scalar_at(s, at))
+}
+
+priv fn spf_cont_before(s: str, at: u64) -> bool {
+    at > 0 && spf_is_word_cont(std.text.scalar_at(s, std.text.char_start_before(s, at)))
+}
+
+@inline
+priv fn spf_is_break(b: u8) -> bool {
+    b == '\n' || b == '\r'
+}
+
+/// Byte length of the whitespace scalar at `at` (C-locale space or U+00A0), else 0.
+priv fn spf_ws_len(b: [u8], at: u64) -> u64 {
+    if at >= b.len() { return 0 }
+    if std.bytes.is_space(b[at]) { return 1 }
+    if b[at] == 0xC2 && at + 1 < b.len() && b[at + 1] == 0xA0 { return 2 }
+    0
+}
+
+/// Byte length of the whitespace scalar ending at `end`, else 0.
+priv fn spf_ws_len_before(b: [u8], end: u64) -> u64 {
+    if end == 0 { return 0 }
+    if std.bytes.is_space(b[end - 1]) { return 1 }
+    if end >= 2 && b[end - 2] == 0xC2 && b[end - 1] == 0xA0 { return 2 }
+    0
+}
+
+/// Skips spaces, but no line breaks, and any byte in `also` from `at`.
+priv fn spf_skip(s: str, at: u64, also: str) -> u64 {
+    let b: [u8] = s
+    let i = at
+    while i < b.len() && !spf_is_break(b[i]) {
+        let n = spf_ws_len(b, i)
+        if n > 0 { i += n }
+        else if byte_in(b[i], also) { i += 1 }
+        else { break }
     }
-    .None
+    i
 }
 
-priv fn spf_word_at(chars: [u32], start: u64, word: str) -> Option<u64> {
-    let pos = start
-    let k: u64 = 0
-    while k < word.len() {
-        if pos >= chars.len() { return .None }
-        if spf_ascii_lower_cp(chars[pos]) != word.byte(k).to_u32() { return .None }
-        pos += 1
-        k += 1
-    }
-    if pos < chars.len() && spf_is_word_cont(chars[pos]) { return .None }
-    .Some(pos)
-}
-
-priv fn spf_command_at(chars: [u32], start: u64) -> Option<(SpfCommand, u64)> {
-    let phrases = ["new paragraph", "new line", "line break", "open quote", "close quote"]
-    let commands = [SpfCommand.Para, SpfCommand.Line, SpfCommand.Line, SpfCommand.OpenQuote, SpfCommand.CloseQuote]
-    let i: u64 = 0
-    while i < phrases.len() {
-        if spf_fmt_phrase_ok(chars, start, phrases[i]) is .Some(end) {
-            return .Some((commands[i], end))
+/// Trims spaces, but no line breaks, and any byte in `also` off the end of `out`.
+priv fn spf_trim_end(mut out: std.text.Builder, also: str) {
+    let end = {
+        let b = out.view_of()
+        let e = b.len()
+        while e > 0 && !spf_is_break(b[e - 1]) {
+            let n = spf_ws_len_before(b, e)
+            if n > 0 { e -= n }
+            else if byte_in(b[e - 1], also) { e -= 1 }
+            else { break }
         }
-        i += 1
+        e
+    }
+    out.truncate(end)
+}
+
+/// Matches a lowercase ASCII phrase at `start` that ends on a word boundary, with any space between its words.
+priv fn spf_phrase_at(s: str, start: u64, phrase: str) -> Option<u64> {
+    let b: [u8] = s
+    let pos = start
+    for p in 0..phrase.len() {
+        let want = phrase.byte(p)
+        if want == ' ' {
+            let next = spf_skip(s, pos, "")
+            if next == pos { return .None }
+            pos = next
+            continue
+        }
+        if pos >= b.len() || std.text.ascii_lower(b[pos]) != want { return .None }
+        pos += 1
+    }
+    if spf_cont_at(s, pos) { .None } else { .Some(pos) }
+}
+
+priv fn spf_command_at(s: str, start: u64) -> Option<(SpfCommand, u64)> {
+    let first = std.text.ascii_lower(s.byte(start))
+    if !(first is 'n' | 'l' | 'o' | 'c') { return .None }
+    for (phrase, command) in SPF_COMMANDS {
+        if phrase.byte(0) != first { continue }
+        if spf_phrase_at(s, start, phrase) is .Some(end) { return .Some((command, end)) }
     }
     .None
 }
 
 /// Whether "close quote" is said after `from`, on the same line.
-priv fn spf_quote_closes(chars: [u32], from: u64) -> bool {
+priv fn spf_quote_closes(s: str, from: u64) -> bool {
+    let b: [u8] = s
     let i = from
-    while i < chars.len() && chars[i] != 10u32 && chars[i] != 13u32 {
-        if !spf_is_word_cont(chars[i - 1]) && spf_fmt_phrase_ok(chars, i, "close quote") is .Some { return true }
+    while i < b.len() && !spf_is_break(b[i]) {
+        if (b[i] == 'c' || b[i] == 'C') && !spf_cont_before(s, i) && spf_phrase_at(s, i, "close quote").is_some() { return true }
         i += 1
     }
     false
 }
 
 /// "A new line of shoes" talks about a line; it doesn't ask for one.
-priv fn spf_is_named_thing(chars: [u32], start: u64, found: (SpfCommand, u64)) -> bool {
-    let (command, end) = found
-    if !(command is .Line) && !(command is .Para) { return false }
+priv fn spf_is_named_thing(s: str, start: u64, end: u64) -> bool {
+    let b: [u8] = s
     let from = start
-    while from > 0 && chars[from - 1] == 32u32 { from -= 1 }
+    while from > 0 && b[from - 1] == ' ' { from -= 1 }
     let word = from
-    while word > 0 && spf_is_alnum(chars[word - 1]) { word -= 1 }
-    if word < from {
-        for w in ["a", "an", "the", "another", "any", "each", "every", "no", "per", "some", "my", "your", "our", "their", "its", "whole", "entire", "brand", "say", "says", "saying", "word", "words", "called"] {
-            if spf_word_at(chars, word, w) == .Some(from) { return true }
-        }
+    while word > 0 {
+        let at = std.text.char_start_before(s, word)
+        if !spf_alnum_at(s, at) { break }
+        word = at
     }
+    if word < from && in_table(SPF_NAMED_BEFORE, std.text.lower(s[word..from])) { return true }
     let next = end
-    while next < chars.len() && chars[next] == 32u32 { next += 1 }
+    while next < b.len() && b[next] == ' ' { next += 1 }
     if next == end { return false }
-    for w in ["of", "item", "items", "character", "characters"] {
-        if spf_word_at(chars, next, w) is .Some { return true }
+    for w in SPF_NAMED_AFTER {
+        if spf_phrase_at(s, next, w).is_some() { return true }
     }
     false
 }
 
-priv fn spf_prev_word_is_the(chars: [u32], from: u64, upto: u64) -> bool {
-    if upto <= from { return false }
-    let p = upto
-    while p > from && spf_is_ws(chars[p - 1]) { p -= 1 }
-    let word_end = p
-    while p > from && !spf_is_ws(chars[p - 1]) { p -= 1 }
-    if word_end - p != 3 { return false }
-    spf_ascii_lower_cp(chars[p]) == 116u32
-        && spf_ascii_lower_cp(chars[p + 1]) == 104u32
-        && spf_ascii_lower_cp(chars[p + 2]) == 101u32
+priv fn spf_prev_word_is_the(s: str, from: u64, upto: u64) -> bool {
+    let b: [u8] = s
+    let end = upto
+    while end > from && spf_ws_len_before(b, end) > 0 { end -= spf_ws_len_before(b, end) }
+    if end < from + 3 || !std.bytes.eq_ignore_ascii_case(b, end - 3, end, "the") { return false }
+    end - 3 == from || spf_ws_len_before(b, end - 3) > 0
 }
 
-priv fn spf_close_at(chars: [u32], index: u64) -> Option<u64> {
-    if spf_word_at(chars, index, "unquote") is .Some(end) {
-        return .Some(end)
+priv fn spf_close_at(s: str, at: u64) -> Option<u64> {
+    if at >= s.len() { return .None }
+    match std.text.ascii_lower(s.byte(at)) {
+        'u' => spf_phrase_at(s, at, "unquote")
+        'e' => spf_phrase_at(s, at, "end quote")
+        _ => .None
     }
-    if spf_word_at(chars, index, "end") is .Some(after_end) {
-        let quote = spf_skip_fmt(chars, after_end, "")
-        if quote > after_end {
-            if spf_word_at(chars, quote, "quote") is .Some(end) {
-                return .Some(end)
-            }
-        }
-    }
-    .None
 }
 
-priv fn spf_unquote_after(chars: [u32], from: u64) -> Option<(u64, u64)> {
+/// The closing `unquote`/`end quote` span for a `quote` that ended at `from`.
+priv fn spf_unquote_after(s: str, from: u64) -> Option<TextSpan> {
     let words: u64 = 0
-    let index = from
-    while index < chars.len() {
-        let c = chars[index]
-        if c == 10u32 || c == 13u32 { return .None }
-        if c == 46u32 || c == 63u32 || c == 33u32 {
-            let close = spf_skip_fmt(chars, index + 1, "")
-            if words > 0 {
-                if spf_close_at(chars, close) is .Some(end) {
-                    return .Some((close, end))
-                }
-            }
-            return .None
+    let i = from
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let c: u32 = d.c
+        if c is '\n' | '\r' { return .None }
+        if c is '.' | '?' | '!' {
+            if words == 0 { return .None }
+            let close = spf_skip(s, i + 1, "")
+            let .Some(end) = spf_close_at(s, close) else { return .None }
+            return .Some(TextSpan { start: close, end })
         }
         if !spf_is_alnum(c) {
-            index += 1
+            i += d.len
             continue
         }
-        if spf_word_at(chars, index, "end") is .Some && spf_prev_word_is_the(chars, from, index) {
-            return .None
+        if spf_phrase_at(s, i, "end").is_some() && spf_prev_word_is_the(s, from, i) { return .None }
+        if spf_close_at(s, i) is .Some(end) {
+            if words == 0 { return .None }
+            return .Some(TextSpan { start: i, end })
         }
-        if spf_close_at(chars, index) is .Some(end) {
-            if words >= 1 && words <= 12 { return .Some((index, end)) }
-            return .None
-        }
-        if spf_word_at(chars, index, "quote") is .Some || words == 12 {
-            return .None
-        }
+        if words == 12 || spf_phrase_at(s, i, "quote").is_some() { return .None }
         words += 1
-        while index < chars.len() {
-            let w = chars[index]
-            if spf_is_alnum(w) || w == 39u32 || w == 0x2019u32 || w == 45u32 {
-                index += 1
-            } else {
-                break
-            }
-        }
+        while spf_cont_at(s, i) { i += std.text.scalar_len(s.byte(i)) }
     }
     .None
 }
 
-priv fn spf_trim_end(mut out: Vec<u32>, also: str) {
-    while out.len() > 0 {
-        let last = out[out.len() - 1]
-        if !(spf_is_space_fmt(last) || spf_cp_in_ascii(last, also)) { break }
-        let _ = out.pop() ?? 0u32
-    }
-}
-
-priv fn spf_skip_fmt(chars: [u32], index: u64, also: str) -> u64 {
-    let i = index
-    while i < chars.len() {
-        let c = chars[i]
-        if spf_is_space_fmt(c) || spf_cp_in_ascii(c, also) {
-            i += 1
-        } else {
-            break
-        }
-    }
-    i
-}
-
-priv fn spf_out_ends_sentence(out: [u32]) -> bool {
-    let n = out.len()
-    while n > 0 && spf_is_ws(out[n - 1]) { n -= 1 }
-    if n == 0 { return false }
-    let c = out[n - 1]
-    c == 46u32 || c == 63u32 || c == 33u32
+priv fn spf_out_ends_sentence(b: [u8]) -> bool {
+    let n = b.len()
+    while spf_ws_len_before(b, n) > 0 { n -= spf_ws_len_before(b, n) }
+    n > 0 && is_sentence_punct(b[n - 1])
 }
 
 /// "Hi Sam," and "Best regards,": the comma at the end of such a line belongs there.
-priv fn spf_greets(out: [u32]) -> bool {
-    let start = out.len()
-    while start > 0 && out[start - 1] != 10u32 { start -= 1 }
-    while start < out.len() && spf_is_space_fmt(out[start]) { start += 1 }
+priv fn spf_greets(out: str) -> bool {
+    let b: [u8] = out
+    let start = b.len()
+    while start > 0 && b[start - 1] != '\n' { start -= 1 }
+    start = spf_skip(out, start, "")
     let words: u64 = 1
-    for i in start..out.len() { if spf_is_space_fmt(out[i]) { words += 1 } }
+    let i = start
+    while i < b.len() {
+        let n = spf_ws_len(b, i)
+        if n > 0 && !spf_is_break(b[i]) { words += 1 }
+        i += if n > 0 { n } else { 1 }
+    }
     if words > 5 { return false }
-    for w in ["dear", "hi", "hello", "hey", "morning", "good morning", "good afternoon", "good evening", "thanks", "thank you", "many thanks", "best", "regards", "kind regards", "sincerely", "cheers", "love", "yours"] {
-        if spf_fmt_phrase_ok(out, start, w) is .Some { return true }
+    for w in SPF_GREETINGS {
+        if spf_phrase_at(out, start, w).is_some() { return true }
     }
     false
 }
 
-priv fn spf_emit(mut out: Vec<u32>, command: SpfCommand, chars: [u32], end: u64) -> u64 {
+priv fn spf_emit(mut out: std.text.Builder, command: SpfCommand, s: str, end: u64) -> u64 {
     match command {
-        SpfCommand.Para => {
-            spf_trim_end(mut out, if spf_greets(out.view_of()) { "" } else { ",;" })
-            out.push(10u32)
-            out.push(10u32)
-            spf_skip_fmt(chars, end, ",.;:")
+        .Para | .Line => {
+            spf_trim_end(mut out, if spf_greets(out.to_str()) { "" } else { ",;" })
+            out.push_str(if command == .Para { "\n\n" } else { "\n" })
+            spf_skip(s, end, ",.;:")
         }
-        SpfCommand.Line => {
-            spf_trim_end(mut out, if spf_greets(out.view_of()) { "" } else { ",;" })
-            out.push(10u32)
-            spf_skip_fmt(chars, end, ",.;:")
-        }
-        SpfCommand.OpenQuote => {
+        .OpenQuote => {
             spf_trim_end(mut out, "")
-            if out.len() > 0 {
-                let last = out[out.len() - 1]
-                if last != 10u32 && last != 40u32 && last != 91u32 && last != 34u32 {
-                    out.push(32u32)
-                }
-            }
-            out.push(34u32)
-            spf_skip_fmt(chars, end, ",.:")
+            if out.len() > 0 && !byte_in(out.byte(out.len() - 1), "\n([\"") { out.push_byte(' ') }
+            out.push_byte('"')
+            spf_skip(s, end, ",.:")
         }
-        SpfCommand.CloseQuote => {
+        .CloseQuote => {
             spf_trim_end(mut out, ",")
-            out.push(34u32)
-            let next = spf_skip_fmt(chars, end, "")
-            if next < chars.len() && spf_is_alnum(chars[next]) { out.push(32u32) }
+            out.push_byte('"')
+            let next = spf_skip(s, end, "")
+            if spf_alnum_at(s, next) { out.push_byte(' ') }
             next
         }
     }
 }
 
-priv fn spf_apply_commands(transcript: str, breaks: bool) -> str {
-    let chars = spf_decode(transcript)
-    let out: Vec<u32> = Vec.with_capacity(chars.len())
-    let index: u64 = 0
-    let has_pending = false
-    let pending_start: u64 = 0
-    let pending_end: u64 = 0
-    // "Open quote" was written, so the next "close quote" is its other half.
-    let quoting = false
-    while index < chars.len() {
-        let word_start = true
-        if index > 0 {
-            let prev = chars[index - 1]
-            if spf_is_alnum(prev) || prev == 45u32 || prev == 39u32 || prev == 0x2019u32 {
-                word_start = false
-            }
+/// One recognized command: what to emit, where input resumes, and the pending close of a pair.
+@derive(Copy)
+priv struct SpfHit {
+    command: SpfCommand
+    end: u64
+    close: Option<TextSpan> = .None
+}
+
+/// The command meant at `at`. `quoting` is set once "open quote" was written, until its "close quote".
+priv fn spf_hit_at(s: str, at: u64, breaks: bool, quoting: bool, may_pair: bool) -> Option<SpfHit> {
+    if spf_command_at(s, at) is .Some((command, end)) {
+        let meant = match command {
+            .Para | .Line => breaks && !spf_is_named_thing(s, at, end)
+            .OpenQuote => !quoting && spf_quote_closes(s, end)
+            .CloseQuote => quoting
         }
-        if has_pending && pending_start == index {
-            has_pending = false
-            let end = pending_end
-            if end < chars.len() {
-                let end_c = chars[end]
-                if (end_c == 46u32 || end_c == 63u32 || end_c == 33u32)
-                    && spf_out_ends_sentence(out.view_of()) {
-                    end += 1
-                }
-            }
-            index = spf_emit(mut out, SpfCommand.CloseQuote, chars.view_of(), end)
+        if meant { return .Some(SpfHit { command, end }) }
+    }
+    if !may_pair || std.text.ascii_lower(s.byte(at)) != 'q' { return .None }
+    let .Some(end) = spf_phrase_at(s, at, "quote") else { return .None }
+    let .Some(close) = spf_unquote_after(s, end) else { return .None }
+    .Some(SpfHit { command: .OpenQuote, end, close: .Some(close) })
+}
+
+/// Offset after the word or single non-word scalar at `at`, where the next word may start.
+priv fn spf_next_start(s: str, at: u64) -> u64 {
+    let b: [u8] = s
+    let i = at
+    while i < b.len() {
+        if b[i] < 0x80 {
+            if !(std.text.is_ascii_alnum(b[i]) || b[i] == '-' || b[i] == '\'') { break }
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            if !spf_is_word_cont(d.c) { break }
+            i += d.len
+        }
+    }
+    if i < b.len() { i + std.text.scalar_len(b[i]) } else { i }
+}
+
+priv fn spf_apply_commands(s: str, breaks: bool) -> str {
+    // Nothing is copied until the first command.
+    let i: u64 = 0
+    let hit = loop {
+        if i >= s.len() { return s.clone() }
+        if spf_hit_at(s, i, breaks, false, true) is .Some(h) { break h }
+        i = spf_next_start(s, i)
+    }
+    let out = std.text.Builder.with_capacity(s.len() + 8)
+    out.push_str(s[0..i])
+    i = spf_emit(mut out, hit.command, s, hit.end)
+    let pending = hit.close
+    let quoting = hit.command == .OpenQuote && pending.is_none()
+    let copied = i
+    while i < s.len() {
+        if pending is .Some(close) && close.start == i {
+            pending = .None
+            out.push_str(s[copied..i])
+            let end = close.end
+            if end < s.len() && is_sentence_punct(s.byte(end)) && spf_out_ends_sentence(out.view_of()) { end += 1 }
+            i = spf_emit(mut out, .CloseQuote, s, end)
+            copied = i
             continue
         }
-        if word_start && spf_command_at(chars.view_of(), index) is .Some(pair) {
-            let (command, end) = pair
-            let meant = match command {
-                SpfCommand.Para | SpfCommand.Line => breaks && !spf_is_named_thing(chars.view_of(), index, pair)
-                SpfCommand.OpenQuote => !quoting && spf_quote_closes(chars.view_of(), end)
-                SpfCommand.CloseQuote => quoting
-            }
-            if meant {
-                quoting = command is .OpenQuote || (quoting && !(command is .CloseQuote))
-                index = spf_emit(mut out, command, chars.view_of(), end)
+        if !spf_cont_before(s, i) {
+            if spf_hit_at(s, i, breaks, quoting, pending.is_none()) is .Some(h) {
+                out.push_str(s[copied..i])
+                i = spf_emit(mut out, h.command, s, h.end)
+                if h.close.is_some() { pending = h.close }
+                else { quoting = h.command == .OpenQuote || (quoting && h.command != .CloseQuote) }
+                copied = i
                 continue
             }
         }
-        if word_start && !has_pending {
-            if spf_word_at(chars.view_of(), index, "quote") is .Some(end) {
-                if spf_unquote_after(chars.view_of(), end) is .Some(close) {
-                    let (close_start, close_end) = close
-                    has_pending = true
-                    pending_start = close_start
-                    pending_end = close_end
-                    index = spf_emit(mut out, SpfCommand.OpenQuote, chars.view_of(), end)
-                    continue
-                }
-            }
-        }
-        out.push(chars[index])
-        index += 1
+        let next = spf_next_start(s, i)
+        // A pending close may follow a hyphen or apostrophe, inside a word run.
+        i = if pending is .Some(close) && i < close.start && next > close.start { close.start } else { next }
     }
-    spf_render(out.view_of(), transcript)
+    out.push_str(s[copied..s.len()])
+    out.finish()
 }
