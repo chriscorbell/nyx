@@ -356,34 +356,6 @@ priv fn history_search_count(mut db: bsqlite.Database, query: str) -> i64 needs 
     if rows.len() > 0 { row_i64(rows, 0, 0)? } else { 0i64 }
 }
 
-/// Collects non-empty `audio_path` values from a `SELECT audio_path ...` query.
-priv fn select_audio_paths(mut db: bsqlite.Database, sql: str, id: i64, bind_id: bool) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = if bind_id { db.query_params(sql, [.Int(id)])? } else { db.query(sql)? }
-    let out: Vec<str> = []
-    for i in 0..rows.len() {
-        let p = row_str(rows, i, 0)?
-        if p.len() > 0 { out.push(move p) }
-    }
-    out
-}
-
-/// Unlinks every strictly validated direct `rec-*.wav` child of `recordings_dir` named in `paths`.
-/// Path traversal, symlinks and anything outside the recordings dir are silently skipped.
-priv fn unlink_recording_paths(recordings_dir: str, paths: [str]) needs { std.sys.Fs } {
-    if recordings_dir.len() == 0 { return }
-    for p in paths {
-        if !is_safe_recording_path(recordings_dir, p) { continue }
-        let _ = try {
-            std.sys.Fs.remove(p)?
-            true
-        } catch { std.sys.IoError { .. } => false }
-    }
-}
-
-priv fn history_remove(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    db.exec_params("DELETE FROM transcripts WHERE id = ?1", [.Int(id)])? > 0
-}
-
 priv fn read_transcript_totals(mut db: bsqlite.Database) -> (i64, i64, i64, i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let fast: Option<bsqlite.RowSet> = try {
         .Some(db.query("SELECT total_dictations, total_words, total_audio_ms, total_audio_bytes FROM transcript_stats WHERE id = 1")?)
@@ -567,80 +539,6 @@ priv fn history_analytics(mut db: bsqlite.Database, typing_wpm: u32) -> HistoryA
     history_analytics_from_totals(t.0, t.1, t.2, t.3, typing_wpm)
 }
 
-/// Removes all stored transcripts and returns the number of deleted rows.
-priv fn history_clear_all(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    db.exec_params("DELETE FROM transcripts", [])?
-}
-
-/// Prunes transcripts strictly older than `cutoff_ms` (no-op when `cutoff_ms <= 0`).
-priv fn history_prune_before(mut db: bsqlite.Database, cutoff_ms: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    if cutoff_ms <= 0 { return 0 }
-    db.exec_params("DELETE FROM transcripts WHERE created_ms > 0 AND created_ms < ?1", [.Int(cutoff_ms)])?
-}
-
-priv fn history_rollback_quiet(mut db: bsqlite.Database) needs { std.sys.Fs } {
-    let _ = (try { db.exec("ROLLBACK")? }).is_ok()
-}
-
-/// Deletes transcript `id` and unlinks its archived `rec-*.wav` file (if any) atomically against
-/// concurrent archive attachment via `BEGIN IMMEDIATE`.
-priv fn history_remove_audio(mut db: bsqlite.Database, id: i64, recordings_dir: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec("BEGIN IMMEDIATE")?
-    let paths: Vec<str> = []
-    let removed = false
-    let tx_err: Option<bsqlite.Error> = try {
-        paths = select_audio_paths(mut db, "SELECT audio_path FROM transcripts WHERE id = ?1", id, true)?
-        removed = history_remove(mut db, id)?
-        let _ = db.exec("COMMIT")?
-        .None
-    } catch { e => .Some(e) }
-    if tx_err is .Some(e) {
-        history_rollback_quiet(mut db)
-        fail e
-    }
-    if removed { unlink_recording_paths(recordings_dir, paths.view_of()) }
-    removed
-}
-
-/// Prunes transcripts older than `cutoff_ms` and unlinks each archived WAV it removed atomically.
-priv fn history_prune_before_audio(mut db: bsqlite.Database, cutoff_ms: i64, recordings_dir: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    if cutoff_ms <= 0 { return 0 }
-    let _ = db.exec("BEGIN IMMEDIATE")?
-    let paths: Vec<str> = []
-    let n: i64 = 0
-    let tx_err: Option<bsqlite.Error> = try {
-        paths = select_audio_paths(mut db, "SELECT audio_path FROM transcripts WHERE created_ms > 0 AND created_ms < ?1", cutoff_ms, true)?
-        n = history_prune_before(mut db, cutoff_ms)?
-        let _ = db.exec("COMMIT")?
-        .None
-    } catch { e => .Some(e) }
-    if tx_err is .Some(e) {
-        history_rollback_quiet(mut db)
-        fail e
-    }
-    if n > 0 { unlink_recording_paths(recordings_dir, paths.view_of()) }
-    n
-}
-
-/// Deletes every transcript and unlinks all archived WAVs atomically.
-priv fn history_clear_all_audio(mut db: bsqlite.Database, recordings_dir: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec("BEGIN IMMEDIATE")?
-    let paths: Vec<str> = []
-    let n: i64 = 0
-    let tx_err: Option<bsqlite.Error> = try {
-        paths = select_audio_paths(mut db, "SELECT audio_path FROM transcripts", 0, false)?
-        n = history_clear_all(mut db)?
-        let _ = db.exec("COMMIT")?
-        .None
-    } catch { e => .Some(e) }
-    if tx_err is .Some(e) {
-        history_rollback_quiet(mut db)
-        fail e
-    }
-    if n > 0 { unlink_recording_paths(recordings_dir, paths.view_of()) }
-    n
-}
-
 /// Clears stale audio metadata for rows whose WAV files the 512 MiB cap just evicted, so the
 /// History play/re-transcribe affordances disappear instead of pointing at a deleted file.
 priv fn history_clear_audio_metadata(mut db: bsqlite.Database, paths: [str]) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -682,15 +580,6 @@ priv fn format_history_ctl(mut db: bsqlite.Database, query: str) -> str needs { 
         let out = "count=${rows.len()}\n"
         for r in rows { out.push("#${r.id} (${r.asr_ms}ms) ${r.final_text}\n") }
         out
-    } catch {
-        e => "err sqlite: ${bsqlite.error_text(e)}\n"
-    }
-}
-
-/// Shared control-socket helper for `delete ID`.
-priv fn delete_history_ctl(mut db: bsqlite.Database, id: i64, recordings_dir: str) -> str needs { std.sys.Fs } {
-    try {
-        if history_remove_audio(mut db, id, recordings_dir)? { "ok deleted #${id}\n" } else { "err not found\n" }
     } catch {
         e => "err sqlite: ${bsqlite.error_text(e)}\n"
     }

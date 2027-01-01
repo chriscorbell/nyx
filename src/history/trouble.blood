@@ -1,0 +1,49 @@
+/// What went wrong with History while nobody was looking at it. A dictation that couldn't be saved and
+/// a cleanup that failed both happen with Settings closed, so the reason waits here for the History tab.
+namespace hex
+
+@derive(Eq, Show)
+pub struct HistoryTrouble {
+    priv save: str = ""
+    priv prune: str = ""
+}
+
+@budget(max_heap_allocs: 0)
+pub fn HistoryTrouble.is_empty(t: HistoryTrouble) -> bool {
+    t.save.len() == 0 && t.prune.len() == 0
+}
+
+/// A dictation reached the app but not History.
+pub fn HistoryTrouble.save_failed(mut t: HistoryTrouble, why: str) { t.save = why.clone() }
+
+/// A later dictation was saved, so the reason the last one wasn't is out of date.
+pub fn HistoryTrouble.saved(mut t: HistoryTrouble) { t.save = "" }
+
+/// Records how the latest cleanup of old transcripts went.
+pub fn HistoryTrouble.pruned(mut t: HistoryTrouble, err: Option<str>) {
+    t.prune = match err { .Some(why) => why.clone(), .None => "" }
+}
+
+/// Takes the message to show, the lost dictation first, and forgets both.
+pub fn HistoryTrouble.take(mut t: HistoryTrouble) -> Option<str> {
+    let note: Option<str> = if t.save.len() > 0 {
+        .Some("Could not save transcript to history: ${t.save}")
+    } else if t.prune.len() > 0 {
+        .Some("Could not clean up old history: ${t.prune}")
+    } else {
+        .None
+    }
+    t.save = ""
+    t.prune = ""
+    note
+}
+
+/// Moves a waiting message into the status line once the History tab is there to show it. Call it
+/// while the window is open.
+priv fn surface_history_trouble(mut st: HistoryUiState) {
+    if !(st.tab is .History) || st.list.trouble.is_empty() { return }
+    if st.list.trouble.take() is .Some(note) {
+        st.status_note = move note
+        st.dirty = true
+    }
+}

@@ -130,7 +130,7 @@ priv fn ctl_set_setting(
         app.settings.paste_mode = PasteMode.from_slug(canon) ?? PasteMode.Paste
     } else if key == "history_retention" {
         app.settings.retention = HistoryRetention.from_slug(canon)
-        prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir)
+        app.history.list.trouble.pruned(prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir))
         app.archive.note_history_pruned(mut db)
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
     } else if key == "scope_style" {
@@ -165,12 +165,14 @@ priv fn ctl_delete_history(mut app: LiveRuntime, id: i64, mut db: bsqlite.Databa
         host_play_stop()
         app.history.list.playing_id = .None
     }
-    let r = try {
-        if history_remove_audio(mut db, id, recordings_dir_for_db(app.settings.paths.db_path))? { "ok deleted #${id}\n" } else { "err not found\n" }
+    // A row can be gone while its recording is still in use, which answers with an error.
+    let (removed, r) = try {
+        let outcome = history_remove_audio_checked(mut db, id, app.settings.paths.recordings_dir)?
+        (outcome.removed, format_delete_history_ctl(id, outcome))
     } catch {
-        err => "err sqlite: ${bsqlite.error_text(err)}\n"
+        err => (false, "err sqlite: ${bsqlite.error_text(err)}\n")
     }
-    if r.starts_with("ok ") {
+    if removed {
         app.archive.note_row_deleted(id)
         app.menu.last_refresh_ns = 0
     }
@@ -189,13 +191,10 @@ priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str
     } catch {
         err => "err sqlite: ${bsqlite.error_text(err)}\n"
     }
-    if r.starts_with("ok ") {
-        app.archive.note_history_cleared()
-        app.menu.last_refresh_ns = 0
-        if app.history_open {
-            refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
-        }
-    }
+    // History is cleared in batches, so a failure can still leave some rows gone.
+    if r.starts_with("ok ") { app.archive.note_history_cleared() } else { app.archive.note_history_pruned(mut db) }
+    app.menu.last_refresh_ns = 0
+    if app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
     r
 }
 

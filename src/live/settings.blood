@@ -188,11 +188,9 @@ priv fn load_typing_wpm(mut db: bsqlite.Database) -> u32 needs { std.sys.Fs } {
     }
 }
 
-/// Applies the saved retention window at startup.
-priv fn load_retention(mut db: bsqlite.Database, recordings_dir: str) -> HistoryRetention needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
-    let r = HistoryRetention.from_slug(load_text_setting(mut db, "history_retention") ?? "forever")
-    prune_history(mut db, r, recordings_dir)
-    r
+/// The saved retention window. `run_live_app` prunes with it once there is a History tab to tell.
+priv fn load_retention(mut db: bsqlite.Database) -> HistoryRetention needs { std.sys.Fs } {
+    HistoryRetention.from_slug(load_text_setting(mut db, "history_retention") ?? "forever")
 }
 
 /// Returns the resolved shared Hex data directory (honoring env overrides captured at launch).
@@ -239,7 +237,7 @@ priv fn load_live_startup_settings(
     cli_scope: Option<ScopeStyle>,
     resources: str,
     flags: LiveStartupFlags,
-) -> (str, LiveSettings, LiveHudState) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+) -> (str, LiveSettings, LiveHudState) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Env } {
     let model_pinned = flags.model_pinned
     let no_model = flags.no_model
     let shader_pending = flags.shader_pending
@@ -280,7 +278,7 @@ priv fn load_live_startup_settings(
     }
     let right_alt_types = flags.right_alt_types
     let binding = load_hotkey_binding(mut db, cli_hotkey, right_alt_types)
-    let recordings_dir = recordings_dir_for_db(db_path)
+    let recordings_dir = resolve_recordings_dir_for_db(db_path)
     let (cancel_binding, cancel_uses_escape) = parse_cancel_hotkey_setting(load_text_setting(mut db, "cancel_hotkey"))
     let ls = LiveSettings {
         binding,
@@ -315,7 +313,7 @@ priv fn load_live_startup_settings(
         hud_visible: load_registered_bool(mut db, .HudVisible),
         model_path: model_path.clone(),
         model_label: path_basename(model_path),
-        retention: load_retention(mut db, recordings_dir),
+        retention: load_retention(mut db),
         cleanup_enabled: load_registered_bool(mut db, .CleanupEnabled),
         sfx_volume: 0.65f32,
         media_policy: match load_text_setting(mut db, "while_dictating_media") {

@@ -46,6 +46,19 @@ priv fn path_join(dir: str, leaf: str) -> str {
     std.path.join_in(std.path.host_flavor(), dir, leaf)
 }
 
+/// True when any part of `path` is `.` or `..`, so its text doesn't say where it really leads.
+@budget(max_heap_allocs: 0)
+priv fn path_has_dot_segment(flavor: std.path.PathFlavor, path: str) -> bool {
+    let start: u64 = 0
+    for i in 0..(path.len() + 1) {
+        if i < path.len() && !std.path.is_sep_in(flavor, path.byte(i)) { continue }
+        let n = i - start
+        if (n == 1 || n == 2) && path.byte(start) == '.' && path.byte(i - 1) == '.' { return true }
+        start = i + 1
+    }
+    false
+}
+
 /// Compares two paths after lexical normalization under `flavor` (ASCII case-insensitive on Windows).
 priv fn path_eq_in(flavor: std.path.PathFlavor, a: str, b: str) -> bool {
     if a.len() == 0 || b.len() == 0 { return a.len() == b.len() }

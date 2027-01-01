@@ -622,11 +622,14 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                                 let _ = app.archive.submit(app.settings.paths.recordings_dir, row_id, app.audio.captured_16k.view_of(), 16_000, app.hud.telemetry.last_cleanup_ms)
                             }
                         }
+                        app.history.list.trouble.saved()
                         app.menu.recents_dirty = true
                         true
                     } catch {
                         err => {
-                            std.sys.Stdio.eprintln("warning: failed to save transcript: ${bsqlite.error_text(err)}")
+                            let why = bsqlite.error_text(err)
+                            std.sys.Stdio.eprintln("warning: failed to save transcript: ${why}")
+                            app.history.list.trouble.save_failed(why)
                             false
                         }
                     }

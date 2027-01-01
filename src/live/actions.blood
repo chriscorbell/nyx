@@ -232,16 +232,16 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
                     host_play_stop()
                     app.history.list.playing_id = .None
                 }
-                let res: Result<bool, str> = try {
-                    .Ok(history_remove_audio(mut db, del_id, app.settings.paths.recordings_dir)?)
+                let res: Result<HistoryRemoveOutcome, str> = try {
+                    .Ok(history_remove_audio_checked(mut db, del_id, app.settings.paths.recordings_dir)?)
                 } catch {
                     err => .Err(bsqlite.error_text(err))
                 }
                 match res {
-                    .Ok(ok) => {
-                        if ok {
+                    .Ok(outcome) => {
+                        if outcome.removed {
                             app.archive.note_row_deleted(del_id)
-                            app.history.status_note = "Deleted 1 transcript"
+                            app.history.status_note = history_delete_note(outcome)
                             app.menu.recents_dirty = true
                             refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
                         }
@@ -466,7 +466,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.SetRetention { retention } => {
             app.settings.retention = retention
             save_setting_quiet(mut db, "history_retention", retention.slug())
-            prune_history(mut db, retention, app.settings.paths.recordings_dir)
+            app.history.list.trouble.pruned(prune_history(mut db, retention, app.settings.paths.recordings_dir))
             app.archive.note_history_pruned(mut db)
             refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
         }
@@ -482,7 +482,8 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
             }
             match res {
                 .Ok(_) => app.archive.note_history_cleared()
-                .Err(_) => ()
+                // The batches before the one that failed are gone.
+                .Err(_) => app.archive.note_history_pruned(mut db)
             }
             match res {
                 .Ok(n) => {
@@ -492,6 +493,8 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
                 }
                 .Err(message) => {
                     app.history.status_note = "Could not clear history: ${message}"
+                    app.menu.last_refresh_ns = 0
+                    refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
                     app.history.dirty = true
                 }
             }

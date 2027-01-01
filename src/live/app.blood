@@ -327,6 +327,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let last_t_ns = host_now_ns()
     let last_hk_active = false
     let _ = refresh_perms(mut app.settings, 1)
+    app.history.list.trouble.pruned(prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir))
     let first_launch = is_first_launch(mut db)
     let launch_policy = LaunchWindowPolicy { open_settings, first_launch, no_model, has_model: app.models.active_handle != 0, perms: app.settings.host.perms }
     let onb_open = init_live_onboarding(mut app, launch_policy, mut db)
