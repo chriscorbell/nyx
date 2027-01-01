@@ -42,3 +42,13 @@ test "check: another size or another answer fails" {
         assert !check("moved", scores(n, 1.0), bytes_of(numbers.view_of()).view_of(), n)
     }
 }
+
+test "cases: a name without tokens is still a case, a blank line isn't" {
+    let full = case_of("n2 8097  19719")?
+    assert full.name == "n2" && full.ids.view_of() == [8097, 19719]
+    for line in ["n0", "n0 ", " n0\t"] {
+        let empty = case_of(line)?
+        assert empty.name == "n0" && empty.ids.is_empty()
+    }
+    for line in ["", "  ", "\t"] { assert case_of(line)?.name == "" }
+}

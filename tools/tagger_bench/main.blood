@@ -1,8 +1,9 @@
 /// `tagger_bench WEIGHTS CASES [FOLDER | --save FOLDER]`: runs the small cleanup model on each line of
 /// CASES (`name id id id ...`) and prints how long it took. With FOLDER, compares the scores with
 /// `FOLDER/name.f32`: action, left, right, casing and span as raw 32-bit floats, saved from the same
-/// model running somewhere else, or with `--save` before a change. Exits with 1 when the model gives no answer, a
-/// score isn't a number, the saved scores have another size, or a token would get another answer.
+/// model running somewhere else, or with `--save` before a change. Exits with 1 when a case has no tokens, the
+/// model gives no answer, a score isn't a number, the saved scores have another size, or a token would get another
+/// answer.
 namespace tagger_bench
 
 priv const RUNS: u64 = 15
@@ -95,6 +96,20 @@ priv fn save(path: str, s: hex_tagger.Scores) needs { std.sys.Fs } fails { std.s
     std.sys.Fs.write(path, out.into_vec())?
 }
 
+/// One line of CASES. A blank line has no name.
+priv struct Case {
+    name: str
+    ids: Vec<i32>
+}
+
+priv fn case_of(line: str) -> Case fails { std.Malformed, std.Overflow } {
+    let c = Case { name: "", ids: [] }
+    for w in std.text.split_whitespace(line) {
+        if c.name.is_empty() { c.name = w.clone() } else { c.ids.push(std.num.parse_i64(w)?.to_i32()) }
+    }
+    c
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Argv, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
@@ -118,13 +133,15 @@ pub fn main() -> u8 {
             let ran: u64 = 0
             let failed: u64 = 0
             for line in cases.lines() {
-                let ids: Vec<i32> = Vec.new()
-                let name = ""
-                for w in line.split(" ") {
-                    if name.is_empty() { name = w.clone() } else if !w.is_empty() { ids.push(std.num.parse_i64(w)?.to_i32()) }
-                }
-                if ids.is_empty() { continue }
+                let Case { name, ids } = case_of(line)?
+                if name.is_empty() { continue }
                 ran += 1
+                // The model has an answer for nothing too, which would pass.
+                if ids.is_empty() {
+                    say("${name}: no tokens to run")
+                    failed += 1
+                    continue
+                }
                 let best: u64 = 0
                 let took: u64 = 0
                 let last: Option<hex_tagger.Scores> = .None
