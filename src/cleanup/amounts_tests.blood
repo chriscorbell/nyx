@@ -15,6 +15,9 @@ test "typed times: every spelling of AM and PM" {
         ("Is it at 3 p.m.?", "Is it at 3 PM?"),
         ("The shop is open 9-5pm (and 10am on Sunday).", "The shop is open 9-5 PM (and 10 AM on Sunday)."),
         ("3PM works.", "3 PM works."),
+        ("He said \"come at 3pm.\" Then he left.", "He said \"come at 3 PM.\" Then he left."),
+        ("He said “come at 3pm.” Then he left.", "He said “come at 3 PM.” Then he left."),
+        ("Is it 3pm?! Or 4pm...", "Is it 3 PM?! Or 4 PM..."),
     ] {
         assert typed_times(said) == want
     }
@@ -28,11 +31,31 @@ test "typed times: words that only look like one stay" {
         "I am 30 and you are 25.",
         "Port 443 am or fm radio.",
         "Tab 3 a.b and 5 amps.",
+        "Open 3pm.log and 9am.csv.",
+        "Open 3 pm.log, then 9 a.m.csv.",
+        "Open 3pm.example.com.",
+        "Mail 3pm@example.com or see /3pm/today, 9am:30 and 3pm,4pm.",
+        "Pages 1-2-3pm.",
         "No numbers here.",
         "",
     ] {
         assert typed_times(same) == same
     }
+}
+
+test "typed times: a name with a dot that was said stays one name" {
+    for (said, want) in [
+        ("Open 3pm dot example dot com.", "Open 3pm.example.com."),
+        ("Open 9 am dot csv.", "Open 9 am dot csv."),
+    ] {
+        assert typed_times(spoken_signs(said)) == want
+    }
+}
+
+test "typed times: a long chain of numbers is only skipped" {
+    let chain = "1-".repeat(131_072)
+    let said = "${chain}1pm"
+    assert typed_times(said) == said
 }
 
 test "typed amounts: dollars and percent after digits" {

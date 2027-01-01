@@ -4,7 +4,8 @@ namespace hex
 
 priv const CALENDAR_WORDS: str = "|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|"
 
-/// "AM" or "PM" when one is at `at` in any spelling, and how many bytes it takes.
+/// "AM" or "PM" when one is at `at` in any spelling, and how many bytes it takes. Only marks that close a word may
+/// follow: "3pm.log" and "3pm.example.com" are names.
 @budget(max_heap_allocs: 0)
 priv fn meridiem_at(s: str, at: u64) -> Option<(bool, u64)> {
     if at + 1 >= s.len() { return .None }
@@ -16,24 +17,30 @@ priv fn meridiem_at(s: str, at: u64) -> Option<(bool, u64)> {
     if i >= s.len() || std.text.ascii_lower(s.byte(i)) != 'm' { return .None }
     i += 1
     if dotted && i < s.len() && s.byte(i) == '.' { i += 1 }
-    if i < s.len() && !is_space_byte(s.byte(i)) && !byte_in(s.byte(i), ".,;:!?)]\"'") { return .None }
+    let after = s.skip_bytes(i, |b| byte_in(b, ".,;:!?)]\"'"))
+    while after < s.len() && (std.text.matches_at(s, after, "’") || std.text.matches_at(s, after, "”")) { after = s.skip_bytes(after + 3, |b| byte_in(b, ".,;:!?)]\"'")) }
+    if after < s.len() && !is_space_byte(s.byte(after)) { return .None }
     .Some((half == 'p', i - at))
 }
 
-/// End of a clock time at `at` such as "3", "10:30" or the "9-5" of a range, or `at` when there is none.
+/// End of one clock time at `at`, such as "3" or "10:30", or `at` when there is none.
 @budget(max_heap_allocs: 0)
-priv fn clock_end(s: str, at: u64) -> u64 {
+priv fn clock_time_end(s: str, at: u64) -> u64 {
     let digits = s.skip_bytes(at, std.text.is_ascii_digit)
     if digits == at || digits - at > 2 { return at }
     let hour = parse_small(s[at..digits]) ?? 0
     if hour < 1 || hour > 12 { return at }
-    let end = digits
-    if end + 2 < s.len() && s.byte(end) == ':' && s.byte(end + 1) < '6' && s.skip_bytes(end + 1, std.text.is_ascii_digit) == end + 3 { end += 3 }
-    if end < s.len() && s.byte(end) == '-' {
-        let after = clock_end(s, end + 1)
-        if after > end + 1 { return after }
-    }
-    end
+    let timed = digits + 2 < s.len() && s.byte(digits) == ':' && s.byte(digits + 1) < '6' && s.skip_bytes(digits + 1, std.text.is_ascii_digit) == digits + 3
+    if timed { digits + 3 } else { digits }
+}
+
+/// The same for a time or a range of two, such as "9-5".
+@budget(max_heap_allocs: 0)
+priv fn clock_end(s: str, at: u64) -> u64 {
+    let end = clock_time_end(s, at)
+    if end == at || end >= s.len() || s.byte(end) != '-' { return end }
+    let second = clock_time_end(s, end + 1)
+    if second > end + 1 { second } else { end }
 }
 
 /// Whether the dot of "p.m." also ends the sentence, going by the word after it. Days, months and "I" have a
@@ -67,8 +74,8 @@ priv fn typed_times(text: str) -> str {
         let end = half + len
         let next = next_space_word(text, end)
         let word = text[next.start..next.end]
-        // "At 10 am I still asleep?"
-        if half > digits && text[half..end] == "am" && word.starts_with("I") { continue }
+        // "At 10 am I still asleep?", "open 9 am dot csv".
+        if (half > digits && text[half..end] == "am" && word.starts_with("I")) || word == "dot" { continue }
         let closes = end == text.len() || is_space_byte(text.byte(end))
         let stop = if text.byte(end - 1) == '.' && closes && meridiem_ends(word, opens) { "." } else { "" }
         cpost_replace(mut e, text, digits, end, "${if late { " PM" } else { " AM" }}${stop}")
