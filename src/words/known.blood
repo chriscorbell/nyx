@@ -1,11 +1,23 @@
 /// Names and tech words the speech model misspells. It writes what it knows: "keel and" for Kaelen, "fire crawl"
 /// for Firecrawl. This finds the places in a transcript that sound like a word Orphic knows, from the user's
 /// vocabulary, the screen, or its own list of tech words. A spelling that means nothing in English is
-/// replaced. Ordinary words stay as they were heard: "packs" may be Pax, but it may just be packs.
+/// replaced. Ordinary words stay as they were heard: "packs" may be Pax, but it may just be packs. The exception
+/// is what is ordinary English only on paper: "red ice" in a sentence about a server is Redis.
 namespace hex
 
 /// Words that never start or end a match: too short and too common to sound like anything.
 priv const KNOWN_LITTLE_WORDS: str = " the a an and or but is it to of on in for with this that not are was were be so if we you i my your his he she they do did can will just at by from as up out go "
+
+/// How much it takes for other words to mean a known one.
+@derive(Copy, Eq)
+priv enum KnownOdds {
+    /// They could be meant as they are, whatever the sentence is about.
+    Low
+    /// Only software is called that, so the sentence has to be about software.
+    Software
+    /// They mean nothing else.
+    Certain
+}
 
 priv struct KnownTerm {
     text: str
@@ -17,6 +29,8 @@ priv struct KnownTerm {
     seen: bool
     /// Another way it comes out, not its own spelling. A capital says nothing about these.
     alias: bool
+    /// For an alias, and for the same letters said as several words.
+    odds: KnownOdds = .Low
 }
 
 priv struct HeardWord {
@@ -82,6 +96,8 @@ priv fn known_is_calendar(low: str) -> bool {
 priv fn known_is_plain(word: str) -> bool {
     let low = plain_letters(word)
     if low.len() == 1 || std.text.is_ascii_digit(low.byte(0)) || low.ends_with("n't") || known_is_calendar(low) { return true }
+    // Words the list doesn't have that are tools too.
+    if low is "biome" | "pinecone" | "radix" | "remix" | "rollup" { return true }
     known_in_list(COMMON_STEMS, word_stem(low))
 }
 
@@ -140,39 +156,44 @@ priv struct KnownTerms {
 @budget(max_heap_allocs: 0)
 priv fn known_start(key: str) -> u64 { if sound_vowel(key.byte(0)) { 0 } else { (key.byte(0) & 0x7f).to_u64() } }
 
-priv fn KnownTerms.add(mut terms: KnownTerms, text: str, said: str, source: KnownFrom) {
+priv fn KnownTerms.add(mut terms: KnownTerms, text: str, said: str, source: KnownFrom, odds: KnownOdds) {
     let flat = sound_flat(said)
-    if flat.len() < 2 || terms.by_flat.contains(flat) { return }
+    if terms.by_flat.lookup(flat) is .Some(had) {
+        if odds != .Low && sound_flat(terms.all[had].text) == flat { terms.all[had].odds = odds }
+        return
+    }
+    if flat.len() < 2 { return }
     let at = terms.all.len()
     let key = sound_key(said)
     if key.len() > 0 { terms.by_start[known_start(key)].push(at) }
     let alias = flat != sound_flat(text)
     terms.by_flat.insert(flat.clone(), at)
-    terms.all.push(KnownTerm { text: text.clone(), key, flat, mine: source != .Orphic, seen: source == .Screen, alias })
+    terms.all.push(KnownTerm { text: text.clone(), key, flat, mine: source != .Orphic, seen: source == .Screen, alias, odds })
 }
 
 priv fn known_terms(rules: [Replacement], screen: [str]) -> KnownTerms {
     let terms = KnownTerms {}
     for r in rules {
         if !known_is_spelling(r) { continue }
-        terms.add(r.replace, r.replace, .User)
-        terms.add(r.replace, r.find, .User)
+        terms.add(r.replace, r.replace, .User, .Low)
+        terms.add(r.replace, r.find, .User, .Low)
     }
     for s in screen {
         // Ordinary words in capitals are buttons and headings.
         if split_identifier_parts(s).len() < 2 && known_is_plain(s) { continue }
-        terms.add(s, s, .Screen)
+        terms.add(s, s, .Screen, .Low)
     }
     let at: u64 = 0
     while at < TECH_WORDS.len() {
         let end = std.text.find_byte_in(TECH_WORDS, at, TECH_WORDS.len(), '\n')
         let eq = std.text.find_sub_in(TECH_WORDS, at, end, " = ") ?? end
         let text = TECH_WORDS[at..eq]
-        terms.add(text, text, .Orphic)
+        terms.add(text, text, .Orphic, .Low)
         let said = eq + 3
         while said < end {
             let next = std.text.find_sub_in(TECH_WORDS, said, end, ", ") ?? end
-            terms.add(text, TECH_WORDS[said..next], .Orphic)
+            let odds: KnownOdds = if TECH_WORDS.byte(said) == '+' { .Certain } else if TECH_WORDS.byte(said) == '?' { .Software } else { .Low }
+            terms.add(text, TECH_WORDS[(if odds == .Low { said } else { said + 1 })..next], .Orphic, odds)
             said = next + 2
         }
         at = end + 1
@@ -195,6 +216,8 @@ priv struct HeardKind {
     plain: bool = true
     /// Ordinary words and common names only.
     common: bool = true
+    /// One of them isn't English, and isn't initials, which go with anything: "a fast API" isn't FastAPI.
+    odd: bool = false
     /// Every word has a capital, and not because a sentence starts there: the speech model took it for a name.
     caps: bool
 }
@@ -203,7 +226,10 @@ priv fn HeardKind.of(seg: [HeardWord]) -> HeardKind {
     let k = HeardKind { caps: !seg[0].first }
     for w in seg {
         if !w.plain { k.plain = false }
-        if !w.plain && !w.name { k.common = false }
+        if !w.plain && !w.name {
+            k.common = false
+            if sv_has_lower(w.text) { k.odd = true }
+        }
         if std.text.is_ascii_lower(w.text.byte(0)) { k.caps = false }
     }
     k
@@ -228,9 +254,75 @@ priv fn known_after_first(word: str) -> str {
     if word.is_empty() { "" } else { word[std.text.decode_char(word, 0).len..word.len()].clone() }
 }
 
-/// What the words `seg` could be, if they are close to a known word.
-priv fn known_match(text: str, seg: [HeardWord], terms: KnownTerms, from: u64, mut hits: Vec<KnownHit>) {
-    let n = seg.len()
+/// Whether the sentence around the words `from..to` is about software, going by its other words.
+priv fn known_about_software(words: [HeardWord], terms: KnownTerms, from: u64, to: u64) -> bool {
+    let start = from
+    while start > 0 && !words[start].first { start -= 1 }
+    for i in start..words.len() {
+        if i > from && words[i].first { return false }
+        if i >= from && i < to { continue }
+        let low = std.text.lower(words[i].text)
+        if in_table(SOFTWARE_WORDS, low) || (low.ends_with("s") && in_table(SOFTWARE_WORDS, low[..(low.len() - 1)])) { return true }
+        if words[i].plain || in_table(EVERYDAY_TECH, low) { continue }
+        if terms.by_flat.lookup(sound_flat(low)) is .Some(ti) && !terms.all[ti].mine && !terms.all[ti].alias { return true }
+    }
+    false
+}
+
+/// Whether only spaces are between word `i` and the next one.
+priv fn known_runs_on(text: str, words: [HeardWord], i: u64) -> bool {
+    i + 1 < words.len() && text[words[i].end..words[i + 1].start].trim().len() == 0
+}
+
+/// Whether the words around the ordinary word at `i` say that it's the tool: "the playwright tests", "the Jason
+/// file", "format it with prettier".
+priv fn known_is_tool(text: str, words: [HeardWord], i: u64) -> bool {
+    let low = std.text.lower(words[i].text)
+    if low == "prettier" {
+        return i > 0 && std.text.lower(words[i - 1].text) is "with" | "run" | "use" | "using" && (i + 1 == words.len() || words[i + 1].first)
+    }
+    if !known_runs_on(text, words, i) { return false }
+    let phrase = "${low} ${std.text.lower(words[i + 1].text)}"
+    if in_table(TOOL_PHRASES, phrase) { return true }
+    if !in_table(TOOL_NAMES, phrase) { return false }
+    // "Did Jason file the report?"
+    for k in 1..3 {
+        if k > i || !known_runs_on(text, words, i - k) { return false }
+        if std.text.lower(words[i - k].text) is "the" | "a" | "this" | "that" | "each" | "every" | "our" | "your" | "my" | "as" { return true }
+    }
+    false
+}
+
+/// Two words that are only one name next to the right third one: "the read me", "ask cloud code", "a use state hook".
+priv fn known_fits(words: [HeardWord], from: u64, flat: str) -> bool {
+    let before = if from > 0 { std.text.lower(words[from - 1].text) } else { "" }
+    match flat {
+        "readme" => before is "the" | "a" | "our" | "your" | "my" | "this" | "that"
+        "cloudcode" => before is "ask" | "asked" | "tell" | "told" | "use" | "using" | "open" | "start" | "run" | "let" | "have" | "prompt"
+        "useeffect" | "usestate" | "usememo" | "usecallback" | "useref" => from + 2 < words.len() && std.text.lower(words[from + 2].text) is "hook" | "hooks"
+        _ => false
+    }
+}
+
+/// Whether two ordinary words are one name from the screen or the user's vocabulary: "the hex map" in a sentence
+/// about code. "Roll back" and "log in" are what people do, not names.
+priv fn known_is_compound(t: KnownTerm, words: [HeardWord], terms: KnownTerms, from: u64) -> bool {
+    t.mine && !t.alias && !in_table("|up|in|on|out|off|down|over|it|to|at|by|back|away|through|around|along|apart|together|ahead|behind|under|after|for|", std.text.lower(words[from + 1].text))
+        && known_about_software(words, terms, from, from + 2)
+}
+
+/// "To buy a Lund" is Tobiah Lund: the last name was heard right, and the rest sounds like the first one.
+priv fn known_is_full_name(name: str, seg: [HeardWord]) -> bool {
+    let gap = index_of_byte(name, ' ')
+    if gap == name.len() { return false }
+    let rest = ""
+    for k in 0..(seg.len() - 1) { rest.push("${if k > 0 { " " } else { "" }}${seg[k].text}") }
+    std.text.eq_fold(name[(gap + 1)..], seg[seg.len() - 1].text) && sound_distance(sound_key(rest), sound_key(name[..gap]), 15) <= 15
+}
+
+/// What the `n` words from `from` on could be, if they are close to a known word.
+priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: KnownTerms, mut hits: Vec<KnownHit>) {
+    let seg = words[from..(from + n)]
     let last = seg[n - 1]
     let said = text[seg[0].start..last.end].clone()
     let base = known_without_s(said)
@@ -245,7 +337,9 @@ priv fn known_match(text: str, seg: [HeardWord], terms: KnownTerms, from: u64, m
             hits.push(KnownHit { rank: 1, from, to, term: said.clone(), sure: false })
             return
         }
-        let sure = (kind.caps && !t.alias) || (n == 1 && !kind.common)
+        let sure = (kind.caps && !t.alias) || (n == 1 && (!kind.common || known_is_tool(text, words, from)))
+            || (n > 1 && ((kind.odd && !t.alias) || t.odds == .Certain || (t.odds == .Software && known_about_software(words, terms, from, to))))
+            || (n == 2 && (known_is_compound(t, words, terms, from) || known_fits(words, from, flat)))
         hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", sure })
         return
     }
@@ -279,8 +373,9 @@ priv fn known_match(text: str, seg: [HeardWord], terms: KnownTerms, from: u64, m
     if n == 1 && known_is_form(std.text.lower(base), std.text.lower(t.text)) { return }
     // The speech model already had these letters from the screen to choose from, and heard others.
     if n == 1 && t.seen && !sv_has_lower(base) && !sv_has_lower(t.text) { return }
-    let sure = !(kind.plain || n > 2 || (kind.common && best > 5))
-    hits.push(KnownHit { rank: 3 + best, from, to, term: "${t.text}${tail}", sure })
+    let named = n > 2 && t.mine && known_is_full_name(t.text, seg)
+    let sure = named || !(kind.plain || n > 2 || (kind.common && best > 5))
+    hits.push(KnownHit { rank: if named { 0 } else { 3 + best }, from, to, term: "${t.text}${tail}", sure })
 }
 
 /// Whether one word is the other with an ending: "deploy" and "deployed".
@@ -304,7 +399,7 @@ priv fn known_words(heard: str, rules: [Replacement], screen: [str]) -> str {
             if i + n > words.len() { break }
             // Only spaces between the words of a match.
             if n > 1 && heard[words[i + n - 2].end..words[i + n - 1].start].trim().len() > 0 { break }
-            known_match(heard, words[i..(i + n)], terms, i, mut hits)
+            known_match(heard, words, i, n, terms, mut hits)
         }
     }
     // Closest first, and the longer of two as close.

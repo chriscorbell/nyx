@@ -8,6 +8,8 @@ priv const LETTER_SOUNDS: [str; 26] = [
 ]
 /// What a changed vowel costs against 100 for a consonant. Vowels are what speech recognition gets wrong.
 priv const VOWEL_COST: u64 = 35
+/// And a consonant that became the one said with the same mouth, as in "Sinderdok" for "cindertop".
+priv const TWIN_COST: u64 = 60
 
 @budget(max_heap_allocs: 0)
 priv fn sound_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' }
@@ -97,7 +99,9 @@ priv fn sound_of(said: str) -> str {
         if out.len() == 0 || out.byte(out.len() - 1) != piece.byte(0) { out.push(piece) } else { out.push(piece[1..piece.len()]) }
         i += used
     }
-    if out.len() > 2 && out.byte(out.len() - 1) == 'e' { out[0..(out.len() - 1)].clone() } else { out }
+    // The "e" of "Brooke" and the "h" of "Sarah" aren't said.
+    let quiet = out.len() > 2 && (out.byte(out.len() - 1) == 'e' || (out.byte(out.len() - 1) == 'h' && sound_vowel(out.byte(out.len() - 2))))
+    if quiet { out[0..(out.len() - 1)].clone() } else { out }
 }
 
 /// The sound of a word or phrase as one string, whatever its spaces, dots and dashes.
@@ -116,6 +120,13 @@ priv fn sound_key(phrase: str) -> str {
 @budget(max_heap_allocs: 0)
 priv fn sound_cost(b: u8) -> u64 { if sound_vowel(b) { VOWEL_COST } else { 100 } }
 
+/// Whether only the voice is different: "t" and "d", "p" and "b", "k" and "g", "f" and "v".
+@budget(max_heap_allocs: 0)
+priv fn sound_twins(a: u8, b: u8) -> bool {
+    let (x, y) = if a < b { (a, b) } else { (b, a) }
+    (x == 'd' && y == 't') || (x == 'b' && y == 'p') || (x == 'g' && y == 'k') || (x == 'f' && y == 'v')
+}
+
 /// How different two sounds are per letter of the longer one: 0 is the same, 100 nothing alike. Gives up with
 /// 100 when it's sure to be over `limit`.
 priv fn sound_distance(a: str, b: str, limit: u64) -> u64 {
@@ -131,7 +142,7 @@ priv fn sound_distance(a: str, b: str, limit: u64) -> u64 {
         let least = row[0]
         for j in 0..b.len() {
             let y = b.byte(j)
-            let swap = if x == y { 0 } else if sound_vowel(x) && sound_vowel(y) { VOWEL_COST } else { 100 }
+            let swap = if x == y { 0 } else if sound_vowel(x) && sound_vowel(y) { VOWEL_COST } else if sound_twins(x, y) { TWIN_COST } else { 100 }
             let best = corner + swap
             corner = row[j + 1]
             if corner + sound_cost(x) < best { best = corner + sound_cost(x) }

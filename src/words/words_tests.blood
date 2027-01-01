@@ -75,6 +75,72 @@ test "known words: ordinary words stay, even when they sound like a known one" {
     }
 }
 
+test "known words: tools said as ordinary words are fixed where the sentence is about software" {
+    let cases = [
+        ("Push it to git hub and git lab.", "Push it to GitHub and GitLab."),
+        ("The Docker file is wrong.", "The Dockerfile is wrong."),
+        ("Create a work tree and rebase it.", "Create a worktree and rebase it."),
+        ("Put red ice in front of the database.", "Put Redis in front of the database."),
+        ("Tail scale is up, but SSH times out.", "Tailscale is up, but SSH times out."),
+        ("Run the playwright tests.", "Run the Playwright tests."),
+        ("Write a react component for it.", "Write a React component for it."),
+        ("Check the Jason file.", "Check the JSON file."),
+        ("Format it with prettier.", "Format it with Prettier."),
+        ("Open it in VS code with Claude code.", "Open it in VS Code with Claude Code."),
+        ("Rewrite it with Django or jango two.", "Rewrite it with Django or Django two."),
+        ("Look at the Jupiter notebook.", "Look at the Jupyter notebook."),
+        ("The elastic search query is slow.", "The Elasticsearch query is slow."),
+        ("Swap post grass for SQLite.", "Swap Postgres for SQLite."),
+        ("Ask cloud code to look at the read me.", "Ask Claude Code to look at the README."),
+        ("Add a use effect hook here.", "Add a useEffect hook here."),
+    ]
+    for (heard, want) in cases {
+        assert known_words(heard, [], []) == want
+    }
+    for same in [
+        "The tail scales are small.",
+        "We had red ice. The database is down.",
+        "He put red ice in the drink.",
+        "The server dropped the red ice and broke the container.",
+        "The tail scales got caught on the hook.",
+        "The desert biome is dry, and she found a pinecone.",
+        "Let's remix the song.",
+        "The work tree stands in the yard.",
+        "Did Jason file the report?",
+        "Jason objects to the schema.",
+        "The playwright wrote a new act.",
+        "How did they react? Components were late.",
+        "Make the room prettier.",
+        "Paint it with prettier colors.",
+        "Read me the commit message.",
+        "The cloud code is a mess.",
+        "We saw Jupiter last night.",
+        "An elastic search for meaning.",
+        "My sequel is out in May.",
+        "The raspberry pie is in the oven.",
+        "We use state from the server.",
+        "I dropped my iPhone on the red ice.",
+        "Restart the service now.",
+        "Is there a fast API?",
+        "The red is too dark in the render.",
+    ] {
+        assert known_words(same, [], []) == same
+    }
+}
+
+test "known words: a name on the screen that was heard as two words or more" {
+    let screen = ["hexmap", "rollback", "login", "Tobiah", "Lund", "Tobiah Lund"]
+    for (heard, want) in [
+        ("Render the hex map at half size.", "Render the hexmap at half size."),
+        ("It was late, so to buy a Lund called support.", "It was late, so Tobiah Lund called support."),
+    ] {
+        assert known_words(heard, [], screen) == want
+    }
+    for same in ["She drew the hex map by hand.", "Roll back the deploy.", "Log in to the server.", "We went to buy a lamp."] {
+        assert known_words(same, [], screen) == same
+    }
+}
+
 test "known words: names on the screen count, its buttons and headings don't" {
     assert known_words("Ask Annika about the restart.", [], ["Anneke", "Restart", "Settings"]) == "Ask Anneke about the restart."
     assert known_words("Restart the settings page.", [], ["Restart", "Settings"]) == "Restart the settings page."
