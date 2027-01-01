@@ -1,0 +1,114 @@
+/// Which device mode each model load asks for. Only `Auto` may finish a dictation on the processor
+/// after repeated graphics card failures, so every load has to say what the user chose. What the speech
+/// worker then does with the mode is in `libs/hex_asr/recover_cpu_tests.blood`.
+namespace hex
+
+priv struct AsrLoadLog {
+    /// The device of each load, in order.
+    loads: Vec<str> = []
+    next_handle: u64 = 41
+}
+
+priv fn release_asr_load_log(move st: std.sync.Shared<std.sync.Mutex<AsrLoadLog>>) {
+    std.sync.Shared.release_mutex(move st)
+}
+
+priv fn take_asr_loads(st: std.sync.Shared<std.sync.Mutex<AsrLoadLog>>) -> str {
+    std.sync.Shared.with_mutex(st) { mut s =>
+        let out = std.text.join(s.loads, ",")
+        s.loads.clear()
+        out
+    }
+}
+
+/// Notes each load instead of starting it, and hands out handles the host doesn't know.
+priv layer RecordingAsrLoadIo(move st: std.sync.Shared<std.sync.Mutex<AsrLoadLog>>): AsrLoadIo {
+    defer release_asr_load_log(move st)
+    fn load_async(_path: str, device: ComputeDevice) -> u64 {
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.loads.push(device.slug())
+            s.next_handle += 1
+            s.next_handle
+        }
+    }
+}
+
+test "cpu fallback: every live model load passes on the chosen device" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupNone } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-cpu-fb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let models_dir = own_models_dir(tmp.path())
+        std.sys.Fs.make_dir_all(models_dir)?
+        let hdr = cmt_build_gguf(3u32, .Some("parakeet"), .Some("Parakeet Unified EN 0.6B"), .Some(true))
+        let path = path_join(models_dir, "parakeet-Q8_0.gguf")
+        cmt_write_gguf_file(path, hdr.view_of(), 1_048_576)?
+        let log = std.sync.Shared.new_mutex(AsrLoadLog {})
+        defer release_asr_load_log(move log)
+
+        provide { RecordingAsrLoadIo(log.share()) } {
+            for device in [ComputeDevice.Auto, ComputeDevice.Metal, ComputeDevice.Cpu] {
+                let app = new_test_app(mut db, tmp.path())
+                app.machine = DictationMachine.new(DictationConfig { stream_mode: .Off })
+                app.settings.compute_device = device
+
+                // Switching models.
+                assert stage_model_swap_io(path, mut app.models, mut app.settings, mut app.history)
+                assert take_asr_loads(log) == device.slug()
+                let _ = app.models.clear_staging()
+
+                // Waking a model that rested.
+                app.settings.model_path = path.clone()
+                let (dead, _) = app.models.rest_idle()
+                assert dead == 0
+                assert start_rested_model(app.models, app.settings) != 0
+                assert take_asr_loads(log) == device.slug()
+
+                // The separate model for live words.
+                app.models = WarmModelPool.new(7, path_join(tmp.path(), "cohere-Q8_0.gguf"), device, "auto")
+                app.models.set_active_streams(false)
+                app.settings.paths.hex_models_dir = path_join(tmp.path(), "no-hex")
+                start_draft_model(mut app.models, app.settings)
+                assert take_asr_loads(log) == device.slug()
+            }
+        }
+    }
+}
+
+test "cpu fallback: a failed graphics card load retries on the processor under auto only" {
+    provide { std.sys.Stdio.Null, hex_host.AsrHost } {
+        let log = std.sync.Shared.new_mutex(AsrLoadLog {})
+        defer release_asr_load_log(move log)
+        for device in [ComputeDevice.Auto, ComputeDevice.Metal] {
+            let swap = WarmModelPool.new(0, "", device, "auto")
+            assert swap.begin_stage(99, "/models/parakeet-Q8_0.gguf", device) == 0
+            let next = swap.poll_stage(.Failed, "out of memory", true)
+            assert (next is .RetryCpu) == (device is .Auto)
+        }
+        let swap = WarmModelPool.new(0, "", .Auto, "auto")
+        let hist = HistoryUiState.new()
+        let _ = swap.begin_stage(99, "/models/parakeet-Q8_0.gguf", .Auto)
+        provide { RecordingAsrLoadIo(log.share()) } { retry_swap_on_cpu(mut swap, mut hist, "auto", "out of memory") }
+        assert take_asr_loads(log) == "cpu"
+        assert swap.is_warming() && hist.status_note.contains("on CPU")
+        // The choice stays auto, so the next load starts on the graphics card again.
+        assert swap.staging_device() is .Auto
+        assert !(swap.poll_stage(.Failed, "still out of memory", true) is .RetryCpu)
+    }
+}
+
+test "cpu fallback: the headless daemon keeps auto apart from an explicit graphics card" {
+    provide { std.sys.Host } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        assert headless_compute_device(mut db, true) is .Auto
+        history_set_setting(mut db, "compute_device", "metal")?
+        assert headless_compute_device(mut db, true) is .Metal
+        history_set_setting(mut db, "compute_device", "cpu")?
+        assert headless_compute_device(mut db, true) is .Cpu
+        history_set_setting(mut db, "compute_device", "auto")?
+        assert headless_compute_device(mut db, true) is .Auto
+        assert headless_compute_device(mut db, false) is .Cpu
+    }
+}

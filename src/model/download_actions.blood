@@ -3,6 +3,10 @@ namespace hex
 
 /// Stages a background model swap without interrupting the active resident model.
 priv fn stage_model_swap(path: str, mut swap: WarmModelPool, mut ls: LiveSettings, mut hist_st: HistoryUiState) -> bool needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
+    provide { LiveAsrLoadIo } { stage_model_swap_io(path, mut swap, mut ls, mut hist_st) }
+}
+
+priv fn stage_model_swap_io(path: str, mut swap: WarmModelPool, mut ls: LiveSettings, mut hist_st: HistoryUiState) -> bool needs { AsrLoadIo, hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
     if swap.active_handle != 0 && path_eq(path, swap.active_path) && swap.active_device == ls.compute_device && !swap.is_warming() { return true }
     if validate_gguf_model_file(path) is .Err(reason) {
         std.sys.Stdio.eprintln("error: refused invalid model ${path}: ${reason}")
@@ -10,7 +14,7 @@ priv fn stage_model_swap(path: str, mut swap: WarmModelPool, mut ls: LiveSetting
         hist_st.dirty = true
         return false
     }
-    let next = host_asr_load_async(path, ls.compute_device.use_gpu(), 0)
+    let next = AsrLoadIo.load_async(path, ls.compute_device)
     if next == 0 {
         hist_st.status_note = "Model load failed"
         hist_st.dirty = true
@@ -24,6 +28,24 @@ priv fn stage_model_swap(path: str, mut swap: WarmModelPool, mut ls: LiveSetting
     hist_st.status_note = "Warming ${model_display_name_from_meta(meta, path)}…"
     hist_st.dirty = true
     true
+}
+
+/// Loads the staged model once more, on the processor, after the graphics card couldn't (`gpu_err`).
+priv fn retry_swap_on_cpu(mut swap: WarmModelPool, mut hist_st: HistoryUiState, lang: str, gpu_err: str) needs { AsrLoadIo, hex_host.AsrHost, std.sys.Stdio } {
+    let gpu_name = if std.os.macos() { "Metal" } else { "GPU" }
+    let sp = swap.staging_path()
+    std.sys.Stdio.eprintln("warning: ${gpu_name} load failed for ${sp} (${gpu_err}); retrying on CPU")
+    let cpu_h = AsrLoadIo.load_async(sp, .Cpu)
+    let failed_gpu = swap.begin_cpu_retry(cpu_h)
+    if failed_gpu != 0 { host_asr_free(failed_gpu) }
+    if cpu_h != 0 {
+        let _ = host_asr_set_language(cpu_h, lang)
+        hist_st.status_note = "Retrying ${model_display_name(sp)} on CPU…"
+    } else {
+        let _ = swap.clear_staging()
+        hist_st.status_note = "Model load failed"
+    }
+    hist_st.dirty = true
 }
 
 /// Polls any background model swap, promoting when idle or auto-retrying on CPU if Metal fails.
@@ -54,20 +76,7 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
             std.sys.Stdio.eprintln("[orphic] model_promoted path=${app.settings.model_label} device=${app.models.active_device.slug()} stream=${caps.supports_streaming} max_ms=${caps.max_audio_ms}")
         }
         SwapOutcome.RetryCpu => {
-            let gpu_name = if std.os.macos() { "Metal" } else { "GPU" }
-            let sp = app.models.staging_path()
-            std.sys.Stdio.eprintln("warning: ${gpu_name} load failed for ${sp} (${err}); retrying on CPU")
-            let cpu_h = host_asr_load_async(sp, false, 0)
-            let failed_gpu = app.models.begin_cpu_retry(cpu_h)
-            if failed_gpu != 0 { host_asr_free(failed_gpu) }
-            if cpu_h != 0 {
-                let _ = host_asr_set_language(cpu_h, app.settings.model_lang)
-                app.history.status_note = "Retrying ${model_display_name(sp)} on CPU…"
-            } else {
-                let _ = app.models.clear_staging()
-                app.history.status_note = "Model load failed"
-            }
-            app.history.dirty = true
+            provide { LiveAsrLoadIo } { retry_swap_on_cpu(mut app.models, mut app.history, app.settings.model_lang, err) }
         }
         SwapOutcome.Failed => {
             let dead = app.models.clear_staging()

@@ -62,7 +62,7 @@ Every stateful subsystem has a single authoritative owner. External direct/neste
 - **Doc sync (Guard 8):** Runs lexical existence checks on every backticked repo path (including `./scripts/test.sh`), every dotted type/member token against the file declaring that type (or its method declaration; trailing segments of multi-dot paths are checked lexically across source), every bare multi-word CamelCase type and snake-case symbol in `docs/ARCHITECTURE.md`, plus the owned-symbol table against production source and `libs/hex_host/mac/hex_host.h` (with negative self-tests).
 
 **Review conventions (checked during code review, not solely by lexical scans):**
-- **Blood effect seams:** New host I/O seams should use Blood `service`/`layer` (`AudioDevIo`, `AsrPollIo`, `AsrSubmitIo`, `PasteIo`) with test fakes placed strictly in `*_tests.blood`.
+- **Blood effect seams:** New host I/O seams should use Blood `service`/`layer` (`AudioDevIo`, `AsrLoadIo`, `AsrPollIo`, `AsrSubmitIo`, `PasteIo`) with test fakes placed strictly in `*_tests.blood`.
 - **Non-blocking UI thread:** Never call `std.sys.Thread.join` on an unfinished worker from the UI thread (`libs/hex_host/tagger.blood` requires a live background reaper; `libs/hex_host/call_watch.blood` reaps finished threads asynchronously). Meeting publication still writes files synchronously when finalizing; heavy echo/speaker attribution is subquadratic and incremental.
 - **No `*_for_test` helpers in production files:** Exercise production state machines through real transitions and test layers.
 - **Alias discipline:** Never circumvent Guard 1 by passing `mut app.<owner>` internal sub-structs to helper functions outside the owner file.

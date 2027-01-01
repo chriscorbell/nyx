@@ -43,13 +43,18 @@ priv fn idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
     sync_live_status_menu(app.status, now_ns, app.hud.mode, app.settings, app.models, app.audio, app.meetings, mut app.menu, mut db)
 }
 
+/// Starts loading the model that rested. Returns 0 when none did, or when it's already on its way.
+priv fn start_rested_model(models: WarmModelPool, ls: LiveSettings) -> u64 needs { AsrLoadIo, std.sys.Fs } {
+    if !models.unloaded_idle || models.active_handle != 0 || models.is_warming() || ls.model_path.len() == 0 { return 0 }
+    if validate_gguf_model_file(ls.model_path) is .Err { return 0 }
+    AsrLoadIo.load_async(ls.model_path, ls.compute_device)
+}
+
 /// Loads the speech model again, only if `idle_tick` freed it (`--no-model` never loads one).
 /// Returns true if it started loading.
 priv fn wake_speech_model(mut app: LiveRuntime, now_ns: u64) -> bool needs { hex_host.AsrHost, std.sys.Fs } {
     app.settings.host.last_activity_ns = now_ns
-    if !app.models.unloaded_idle || app.models.active_handle != 0 || app.models.is_warming() || app.settings.model_path.len() == 0 { return false }
-    if validate_gguf_model_file(app.settings.model_path) is .Err { return false }
-    let ah = host_asr_load_async(app.settings.model_path, app.settings.compute_device.use_gpu(), 0)
+    let ah = provide { LiveAsrLoadIo } { start_rested_model(app.models, app.settings) }
     if ah == 0 { return false }
     let _ = host_asr_set_language(ah, app.settings.model_lang)
     app.models.finish_idle_reload(ah)

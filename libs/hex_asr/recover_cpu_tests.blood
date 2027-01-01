@@ -255,6 +255,50 @@ test "recover cpu: cancel during CPU fallback free never aborts a freed handle a
     rec_assert_clean(st)
 }
 
+test "recover cpu: a cancel while a model is being freed for a reload stops there and the next job gets the GPU back" {
+    // Handle 1 is freed for the GPU reload, handle 2 for the CPU one.
+    for (blocked, errs, want_events, want_gpu, want_next) in [
+        (1u64, 1u64, "load:1,transcribe:1,free:1,load:2", "gpu,gpu", "ok:2:1"),
+        (2u64, 2u64, "load:1,transcribe:1,free:1,load:2,transcribe:2,free:2,load:3,free:3", "gpu,gpu,cpu", "ok:4:1"),
+    ] {
+        let init = new_rec_state(.Metal)
+        for _ in 0..errs { init.offline_errs.push(.Some(AsrError.backend("backend error (8)"))) }
+        let st = std.sync.Shared.new_mutex(move init)
+        let gates = std.sync.Shared.new(new_rec_gates())
+        defer release_rec_state(move st)
+        defer release_rec_gates(move gates)
+
+        provide { std.sys.Host, std.sys.Threads.Live, RecEngine(st.share(), gates.share()) } {
+            let cfg = ModelConfig { path: "m.gguf", allow_cpu_fallback: true }
+            let .Ok(w) = open_rec_worker(st, gates, move cfg, false) else {
+                assert false
+                return
+            }
+            gates.with { g => g.block_free_handle.store(blocked, .Release) }
+            assert w.submit_offline(1, [0.1f32])
+            assert gates.with { g => g.free_entered.acquire_timeout(1, std.time.seconds(5)) }
+            w.cancel(1)
+            gates.with { g => g.free_release.release(1) }
+            assert wait_until_parked(w)
+
+            // Nothing was transcribed after the cancel, on either device.
+            assert w.poll() is .None
+            assert rec_events_joined(st) == want_events
+            assert rec_gpu_flags_joined(st) == want_gpu
+
+            assert w.submit_offline(2, [0.2f32])
+            let .Some(r2) = rec_wait_poll(w, gates) else {
+                AsrWorker.close(move w)
+                assert false
+                return
+            }
+            assert r2.job_id == 2 && r2.kind is .OfflineFinal && r2.text == want_next
+            AsrWorker.close(move w)
+        }
+        rec_assert_clean(st)
+    }
+}
+
 priv linear struct RecSyncBeginArg {
     sync: AsrSyncHandle
     st: std.sync.Shared<std.sync.Mutex<RecState>>
