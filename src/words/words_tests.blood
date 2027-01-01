@@ -203,6 +203,11 @@ test "known words: ordinary English stays, also next to words that software uses
         "I dropped my iPhone on the red ice.",
         "Restart the service now.",
         "Is there a fast API?",
+        "Can you open GL accounts for the new team?",
+        "Open the next JS file.",
+        "Ship the ES build and the CJS build.",
+        "Let's nix OS support for now.",
+        "Circle CI failures on the chart.",
         "The red is too dark in the render.",
         "Run the SQL, train the ML model, and call the API over SSH.",
     ] {
@@ -256,6 +261,51 @@ test "known words: nobody's name becomes a tool" {
         }
     }
     assert known_words("The pod can't reach postgers or versel.", [], []) == "The pod can't reach Postgres or Vercel."
+}
+
+test "known words: a word and someone's name don't add up to a tool" {
+    let screen = ["Postgres", "Heroku", "Haskell"]
+    for same in [
+        "Share the post Gress wrote with the team.",
+        "Don't post Gress's address.",
+        "Share the post Gres wrote with the SQL team.",
+        "Post Gress's address on the door.",
+        "Has Kell called you yet?",
+        "Is Tio coming to dinner?",
+        "Tell her Oku left the keys.",
+        "Ask Lara Vel about the lease.",
+        "Give Maria DB access to the office.",
+        "She sold the Lang chain of hotels.",
+    ] {
+        assert known_words(same, [], []) == same
+        assert known_words(same, [], screen) == same
+    }
+    // Every tool, cut in two anywhere. What is left before the name may still be a misspelled tool of its own.
+    let all = known_terms([], [])
+    for t in all.all {
+        for i in 1..t.flat.len() {
+            let a = t.flat[..i].clone()
+            let b = t.flat[i..].clone()
+            if !std.text.is_ascii_alpha(a.byte(0)) || !std.text.is_ascii_alpha(b.byte(0)) || b.len() < 2 || std.text.is_ascii_digit(b.byte(1)) { continue }
+            let who = "${std.text.upper(b[..1])}${b[1..]}"
+            if t.text.contains(who) { continue }
+            for same in ["We told ${a} ${who} about it.", "${std.text.upper(a[..1])}${a[1..]} ${who} called.", "Ask ${std.text.upper(a[..1])}${a[1..]} ${who}'s team."] {
+                let got = known_words(same, [], [])
+                // "P Npm" is npm itself. Nothing else may lose the name.
+                assert got.contains(who) || std.text.eq_fold(got, same)
+            }
+        }
+    }
+    // The speech model's own capitals, and the user's names.
+    let mine: Vec<Replacement> = [rule("Anneke Voss", "Anneke Voss")]
+    for (heard, want) in [
+        ("Git Hub is down.", "GitHub is down."),
+        ("We run post gress and MySQL.", "We run Postgres and MySQL."),
+        ("We use Next JS and Open GL.", "We use Next.js and OpenGL."),
+        ("Ask Anna Kavas about it.", "Ask Anneke Voss about it."),
+    ] {
+        assert known_words(heard, mine.view_of(), []) == want
+    }
 }
 
 test "known words: names in code, in files and in commands keep their letters" {

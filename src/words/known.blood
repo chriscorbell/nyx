@@ -428,6 +428,24 @@ priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
     before.len() > 0 && word_in(COMMAND_NAMES, before)
 }
 
+/// The words after the first that have a capital, where someone's name may start: "Gress" in "the post Gress wrote".
+/// Not in "package dot Jason", which is a file.
+priv fn known_inner_names(seg: [HeardWord]) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in 1..seg.len() {
+        let word = known_without_s(seg[k].text)
+        if std.text.is_ascii_upper(word.byte(0)) && sv_has_lower(word) && seg[k - 1].text != "dot" { out.push(word) }
+    }
+    out
+}
+
+/// Whether `names` are someone's, and not parts of this: "Java Script" has the capital of JavaScript, "tell her Oku"
+/// doesn't have one of Heroku. The user's own "Anneke Voss" may come out as "Anna Kavas".
+priv fn KnownTerm.is_cut_by(t: KnownTerm, names: [str]) -> bool {
+    if t.mine && known_after_first(t.text) != std.text.lower(known_after_first(t.text)) { return false }
+    names.any(|name| !t.text.contains(name))
+}
+
 /// What the `n` words from `from` on could be, if they are close to a known word. Only a `guess` goes by the words
 /// around them.
 priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: KnownTerms, guess: bool, mut hits: Vec<KnownHit>) {
@@ -450,9 +468,10 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
     // "Kaitlyn" may be someone, and "docker-compose" a name in code. Only the user's own words can sound like them.
     let dashed = n == 1 && has_byte(base, '-')
     let named = seg.any(|w| std.text.is_ascii_upper(w.text.byte(0)))
+    let inner = known_inner_names(seg)
     if terms.by_flat.lookup(flat) is .Some(ti) {
         let t = terms.all[ti]
-        if (dashed || (n == 1 && named && t.alias)) && !t.mine { return }
+        if ((dashed || (n == 1 && named && t.alias)) && !t.mine) || t.is_cut_by(inner) { return }
         let capital = seg[0].first && std.text.lower(t.text) == std.text.lower(base) && known_after_first(t.text) == known_after_first(base)
         // "npm install typescript" is a command.
         let command = !t.mine && std.text.eq_fold(t.text, base) && known_is_argument(text, words, from)
@@ -462,7 +481,8 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
         }
         // Without a capital it may be someone who works at the docks.
         let dockers = seg[0].text == "docker"
-        let sure = (kind.caps && !t.alias) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && !t.alias && !dockers) || t.certain))
+        // "Give Maria DB access" is about someone.
+        let sure = (kind.caps && !t.alias && (t.mine || t.text != "MariaDB")) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && !t.alias && !dockers) || t.certain))
             || (guess && if n == 1 { known_is_tool(text, words, from) } else { known_has_room(text, words, t, from, to) || (n == 2 && known_fits(text, words, from, flat)) })
         hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", sure })
         return
@@ -482,7 +502,7 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
         if k.len() == 0 { continue }
         for ti in terms.by_start[known_start(k)] {
             let t = terms.all[ti]
-            if (n == 4 && t.key.len() < 8) || ((dashed || named) && !t.mine) { continue }
+            if (n == 4 && t.key.len() < 8) || ((dashed || named) && !t.mine) || t.is_cut_by(inner) { continue }
             let .Some(limit) = known_limit(kind, n, t.mine, std.num.min(k.len(), t.key.len())) else { continue }
             let d = sound_distance(k, t.key, limit)
             // The first term wins when two are as close.
