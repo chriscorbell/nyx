@@ -130,15 +130,21 @@ priv fn reload_slot_backend(
     }
 }
 
+/// Runs one offline transcription on the resident model. Marks `slot` poisoned when the GPU failed after the
+/// text was done, whatever the caller does with the text, so the next job reloads the model first.
 priv fn transcribe_once(
     state: std.sync.Shared<std.sync.Mutex<SharedState>>,
-    slot: SessionSlot,
+    mut slot: SessionSlot,
     pcm: [f32],
     timed: bool,
 ) -> OfflineOutcome needs { AsrEngine } {
     AsrEngine.stream_reset(slot.handle)
     let params = snapshot_run_params(state, slot.caps.vocab_support, false, timed)
-    transcribe_checked(slot.handle, pcm, params, slot.caps.vocab_support is .Parakeet)
+    let CheckedOutcome { outcome, late_backend } = transcribe_checked(slot.handle, pcm, params, slot.caps.vocab_support is .Parakeet)
+    if late_backend is .Some(err) && note_backend_error(mut slot, err) {
+        AsrEngine.on_log("[orphic] asr_recover: backend failed while checking amounts, reloading before the next job: ${err.message}\n")
+    }
+    outcome
 }
 
 /// Runs a single one-shot CPU fallback for `pcm` after GPU recovery fails.
@@ -199,7 +205,7 @@ priv fn run_cpu_fallback_once(
             AsrEngine.on_log("[orphic] asr_recover: retrying offline job on cpu after backend error (8)\n")
             AsrEngine.stream_reset(cpu_handle)
             let params = snapshot_run_params(state, loaded.caps.vocab_support, false, timed)
-            let outcome = transcribe_checked(cpu_handle, pcm, params, loaded.caps.vocab_support is .Parakeet)
+            let outcome = transcribe_checked(cpu_handle, pcm, params, loaded.caps.vocab_support is .Parakeet).outcome
             end_active_job(state)
             AsrEngine.free_model(cpu_handle)
             if outcome is .Ok {
@@ -246,7 +252,7 @@ priv fn transcribe_with_recovery(
     if !begin_active_job(state, slot.handle, false, job_id) {
         return .Cancelled
     }
-    let outcome = transcribe_once(state, slot, pcm, timed)
+    let outcome = transcribe_once(state, mut slot, pcm, timed)
     let hit_backend = match outcome {
         .Err(err) => note_backend_error(mut slot, err)
         .Ok(_) | .Aborted => false
@@ -257,7 +263,7 @@ priv fn transcribe_with_recovery(
                 if !begin_active_job(state, slot.handle, false, job_id) {
                     return .Cancelled
                 }
-                outcome = transcribe_once(state, slot, pcm, timed)
+                outcome = transcribe_once(state, mut slot, pcm, timed)
                 let retry_hit = match outcome {
                     .Err(retry_err) => note_backend_error(mut slot, retry_err)
                     .Ok(_) | .Aborted => false

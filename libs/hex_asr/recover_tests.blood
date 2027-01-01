@@ -44,6 +44,8 @@ priv struct RecState {
     load_idx: u64
     offline_errs: Vec<Option<AsrError>>
     offline_idx: u64
+    /// Answers for the next offline runs that succeed, in order. Empty for the usual one.
+    offline_outs: Vec<OfflineOutput>
     feed_errs: Vec<Option<AsrError>>
     feed_idx: u64
     finish_errs: Vec<Option<AsrError>>
@@ -72,6 +74,7 @@ priv fn new_rec_state(backend: AsrBackend) -> RecState {
         load_idx: 0,
         offline_errs: [],
         offline_idx: 0,
+        offline_outs: [],
         feed_errs: [],
         feed_idx: 0,
         finish_errs: [],
@@ -184,6 +187,8 @@ priv layer RecEngine(
             let err = pop_scripted(f.offline_errs, mut f.offline_idx)
             if err is .Some(e) {
                 .Err(AsrError.with_kind(e.kind, e.message.clone()))
+            } else if f.offline_outs.len() > 0 {
+                .Ok(f.offline_outs.remove(0) ?? OfflineOutput { text: "" })
             } else {
                 .Ok(OfflineOutput { text: "ok:$handle:${pcm.len()}" })
             }
