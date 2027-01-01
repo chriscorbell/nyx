@@ -228,6 +228,11 @@ pub struct AudioPipeline {
     priv device_uid: str = ""
     priv opened_uid: str = ""
     priv opened_is_bt: bool = false
+    /// The device itself when `opened_uid` is `""`, because the system's default can change later.
+    priv opened_device: str = ""
+    /// A Bluetooth microphone closed for its silence and not open again yet. It's probably muted, so
+    /// until it opens nothing else may: see `audio_reopen_io`.
+    priv reopening_uid: str = ""
     priv avoid_bt_hfp: bool = true
     priv keep_mic_open: bool = false
     priv pending_bt_rebind: bool = false
@@ -342,6 +347,7 @@ priv fn audio_open_effective_io(mut ap: AudioPipeline) -> (u64, u32) needs { Aud
         let (h, sr) = AudioDevIo.open_device(ap.device_uid)
         if h != 0 {
             ap.opened_uid = ap.device_uid.clone()
+            ap.opened_device = ap.device_uid.clone()
             ap.opened_is_bt = audio_device_is_bt(AudioDevIo.list_inputs().view_of(), ap.opened_uid)
             return (h, sr)
         }
@@ -355,6 +361,7 @@ priv fn audio_open_effective_io(mut ap: AudioPipeline) -> (u64, u32) needs { Aud
             let (h, sr) = AudioDevIo.open_device(cand)
             if h != 0 {
                 ap.opened_is_bt = audio_device_is_bt(devs.view_of(), cand)
+                ap.opened_device = cand.clone()
                 ap.opened_uid = move cand
                 return (h, sr)
             }
@@ -372,6 +379,7 @@ priv fn audio_open_effective_io(mut ap: AudioPipeline) -> (u64, u32) needs { Aud
         return (0, 0u32)
     }
     ap.opened_is_bt = audio_device_is_bt(devs.view_of(), "")
+    ap.opened_device = audio_default_uid(devs.view_of())
     (h, sr)
 }
 
@@ -385,31 +393,25 @@ priv fn audio_target_changed(ap: AudioPipeline, devices: [AudioDevice]) -> bool 
     audio_fallback_uid_excluding(devices, ap.device_uid, ap.failed_auto_uids.view_of(), ap.avoid_bt_hfp) != ap.opened_uid
 }
 
-/// Looks after a Bluetooth microphone that sends only zeros. True when the input has to be opened again,
-/// which then picks the stand-in if it's time for one.
-priv fn audio_recover_silent_io(mut ap: AudioPipeline, now_ns: u64) -> bool needs { AudioDevIo } {
-    let may_switch = ap.device_uid.len() == 0 && !ap.tap_open
-    let act = bt_silence_step(ap.bt_silence, ap.opened_is_bt, may_switch, now_ns, ap.reopen_after_ns)
-    if act is .Keep { return false }
-    ap.bt_silence.zero_since_ns = 0
-    if act is .Reopen {
-        ap.bt_silence.reopens += 1u32
-        ap.bt_silence.notice = .Reopened(ap.bt_silence.reopens)
-        return true
+/// Opens the next microphone, or backs off. A change of devices waits while the one that went silent
+/// comes back, and is looked at once nothing records.
+priv fn audio_open_next_io(mut ap: AudioPipeline, gen: u64, now_ns: u64) needs { AudioDevIo } {
+    if ap.reopening_uid.len() == 0 {
+        ap.last_route_gen = gen
+        ap.pending_bt_rebind = false
     }
-    if act is .Fallback {
-        let devs = AudioDevIo.list_inputs()
-        if audio_fallback_uid_excluding(devs.view_of(), "", ap.failed_auto_uids.view_of(), true).len() > 0 {
-            ap.bt_silence.fallback_active = true
-            ap.bt_silence.notice = .FellBack
-            return true
-        }
+    let (h, sr) = audio_reopen_io(mut ap)
+    if h != 0 {
+        ap.handle = h
+        audio_configure_rate(mut ap, sr, now_ns)
+    } else {
+        ap.backoff_ns = audio_next_backoff_ns(ap.backoff_ns)
+        ap.reopen_after_ns = now_ns + ap.backoff_ns
     }
-    ap.bt_silence.exhausted = true
-    ap.bt_silence.notice = .Exhausted
-    false
 }
 
+/// Ensures CoreAudio capture stays open across first-launch TCC grant, `coreaudiod` restarts,
+/// route switches, and idle 1.5 s zero-frame stalls — with bounded exponential backoff on failure.
 priv fn audio_ensure_open_io(mut ap: AudioPipeline, recording: bool, now_ns: u64) -> MicAuth needs { AudioDevIo } {
     let gen = AudioDevIo.route_gen()
     if ap.handle != 0 {
@@ -439,16 +441,7 @@ priv fn audio_ensure_open_io(mut ap: AudioPipeline, recording: bool, now_ns: u64
             AudioDevIo.close(ap.handle)
             ap.handle = 0
             ap.opened_is_bt = false
-            ap.last_route_gen = gen
-            ap.pending_bt_rebind = false
-            let (h, sr) = audio_open_effective_io(mut ap)
-            if h != 0 {
-                ap.handle = h
-                audio_configure_rate(mut ap, sr, now_ns)
-            } else {
-                ap.backoff_ns = audio_next_backoff_ns(ap.backoff_ns)
-                ap.reopen_after_ns = now_ns + ap.backoff_ns
-            }
+            audio_open_next_io(mut ap, gen, now_ns)
         } else if !recording {
             // Defer inventory-only and avoid-BT rebinds until the utterance finishes.
             ap.last_route_gen = gen
@@ -460,23 +453,20 @@ priv fn audio_ensure_open_io(mut ap: AudioPipeline, recording: bool, now_ns: u64
     }
     let auth = AudioDevIo.mic_auth()
     if auth is .Authorized {
-        if now_ns < ap.reopen_after_ns && gen == ap.last_route_gen {
+        if now_ns < ap.reopen_after_ns && (gen == ap.last_route_gen || ap.reopening_uid.len() > 0) {
             return .Authorized
         }
-        if gen != ap.last_route_gen {
+        if gen != ap.last_route_gen && ap.reopening_uid.len() > 0 && !ap.tap_open {
+            // Disconnected for good. In a meeting that can't be told from a headset that leaves the list
+            // because it was closed, so there it keeps its place.
+            let devs = AudioDevIo.list_inputs()
+            if devs.len() > 0 && !audio_device_listed(devs.view_of(), ap.reopening_uid) { ap.reopening_uid = "" }
+        }
+        if gen != ap.last_route_gen && ap.reopening_uid.len() == 0 {
             bt_silence_reset(mut ap.bt_silence)
             ap.failed_auto_uids.clear()
         }
-        ap.last_route_gen = gen
-        ap.pending_bt_rebind = false
-        let (h, sr) = audio_open_effective_io(mut ap)
-        if h != 0 {
-            ap.handle = h
-            audio_configure_rate(mut ap, sr, now_ns)
-        } else {
-            ap.backoff_ns = audio_next_backoff_ns(ap.backoff_ns)
-            ap.reopen_after_ns = now_ns + ap.backoff_ns
-        }
+        audio_open_next_io(mut ap, gen, now_ns)
     } else if auth is .NotDetermined && !ap.auth_requested {
         ap.auth_requested = true
         AudioDevIo.mic_request_auth()
@@ -484,15 +474,25 @@ priv fn audio_ensure_open_io(mut ap: AudioPipeline, recording: bool, now_ns: u64
     auth
 }
 
-/// Ensures CoreAudio capture stays open across first-launch TCC grant, `coreaudiod` restarts,
-/// route switches, and idle 1.5 s zero-frame stalls — with bounded exponential backoff on failure.
-priv fn audio_ensure_open_at(mut ap: AudioPipeline, recording: bool, now_ns: u64) -> MicAuth needs { hex_host.AudioHost } {
-    provide { LiveAudioDevIo } { audio_ensure_open_io(mut ap, recording, now_ns) }
+/// Opens, keeps or closes the microphone for this turn of the loop. Whether a meeting is recording is
+/// noted first, because it decides which microphones may take over.
+priv fn audio_follow_io(mut ap: AudioPipeline, in_meeting: bool, recording: bool, now_ns: u64) -> MicAuth needs { AudioDevIo } {
+    ap.tap_open = in_meeting
+    if ap.keep_mic_open || recording { return audio_ensure_open_io(mut ap, recording, now_ns) }
+    if ap.handle != 0 || ap.reopening_uid.len() > 0 { audio_close_idle_io(mut ap) }
+    if std.os.windows() { audio_get_ready_io(mut ap, now_ns) }
+    // audio_start_error re-queries mic auth on demand when !keep_mic_open.
+    .NotDetermined
+}
+
+priv fn audio_follow(mut ap: AudioPipeline, in_meeting: bool, recording: bool, now_ns: u64) -> MicAuth needs { hex_host.AudioHost } {
+    provide { LiveAudioDevIo } { audio_follow_io(mut ap, in_meeting, recording, now_ns) }
 }
 
 /// Backward-compatible wrapper when caller has no timestamp/recording context.
 priv fn audio_ensure_open(mut ap: AudioPipeline) -> MicAuth needs { hex_host.AudioHost, hex_host.AsrHost } {
-    audio_ensure_open_at(mut ap, false, host_now_ns())
+    let now_ns = host_now_ns()
+    provide { LiveAudioDevIo } { audio_ensure_open_io(mut ap, false, now_ns) }
 }
 
 /// Releases the input handle while idle so the OS mic indicator turns off, clearing stale
@@ -504,6 +504,7 @@ priv fn audio_close_idle_io(mut ap: AudioPipeline) needs { AudioDevIo } {
     }
     ap.opened_uid = ""
     ap.opened_is_bt = false
+    ap.reopening_uid = ""
     ap.pending_bt_rebind = false
     bt_silence_rest(mut ap.bt_silence)
     ap.dec48.reset()
@@ -606,6 +607,7 @@ priv fn audio_rebind_device_io(mut ap: AudioPipeline, uid: str, now_ns: u64) -> 
     ap.device_uid = uid.clone()
     audio_drop_ready_io(mut ap)
     bt_silence_reset(mut ap.bt_silence)
+    ap.reopening_uid = ""
     ap.pending_bt_rebind = false
     ap.backoff_ns = 0
     ap.reopen_after_ns = 0

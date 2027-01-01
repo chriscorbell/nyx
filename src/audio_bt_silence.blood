@@ -112,6 +112,21 @@ priv fn audio_device_is_bt(devices: [AudioDevice], opened_uid: str) -> bool {
     false
 }
 
+/// The system's default input, or empty when the list doesn't name one.
+priv fn audio_default_uid(devices: [AudioDevice]) -> str {
+    for d in devices {
+        if d.is_default { return d.uid.clone() }
+    }
+    ""
+}
+
+priv fn audio_device_listed(devices: [AudioDevice], uid: str) -> bool {
+    for d in devices {
+        if d.uid == uid { return true }
+    }
+    false
+}
+
 priv const AUDIO_MAX_FAILED_AUTO_UIDS: u64 = 16
 
 priv fn audio_uid_in(uids: [str], uid: str) -> bool {
@@ -158,4 +173,48 @@ priv fn audio_fallback_uid_excluding(
         }
     }
     if ext_uid.len() > 0 { ext_uid } else { builtin_uid }
+}
+
+/// Looks after a Bluetooth microphone that sends only zeros. True when the input has to be opened again:
+/// the same one, or the stand-in if it's time for that.
+priv fn audio_recover_silent_io(mut ap: AudioPipeline, now_ns: u64) -> bool needs { AudioDevIo } {
+    let may_switch = ap.device_uid.len() == 0 && !ap.tap_open
+    let act = bt_silence_step(ap.bt_silence, ap.opened_is_bt, may_switch, now_ns, ap.reopen_after_ns)
+    if act is .Keep { return false }
+    ap.bt_silence.zero_since_ns = 0
+    if act is .Reopen {
+        ap.bt_silence.reopens += 1u32
+        ap.reopening_uid = ap.opened_device.clone()
+        ap.bt_silence.notice = .Reopened(ap.bt_silence.reopens)
+        return true
+    }
+    if act is .Fallback {
+        let devs = AudioDevIo.list_inputs()
+        if audio_fallback_uid_excluding(devs.view_of(), "", ap.failed_auto_uids.view_of(), true).len() > 0 {
+            ap.bt_silence.fallback_active = true
+            ap.bt_silence.notice = .FellBack
+            return true
+        }
+    }
+    ap.bt_silence.exhausted = true
+    ap.bt_silence.notice = .Exhausted
+    false
+}
+
+/// Opens the microphone to listen to next. One closed for its silence comes back itself or not at all,
+/// however often that takes: another one in its place would record a room whose people think they're
+/// muted. Only one that was never heard, wasn't picked and isn't in a meeting gives way.
+priv fn audio_reopen_io(mut ap: AudioPipeline) -> (u64, u32) needs { AudioDevIo } {
+    if ap.reopening_uid.len() == 0 { return audio_open_effective_io(mut ap) }
+    let (h, sr) = AudioDevIo.open_device(ap.reopening_uid)
+    if h != 0 {
+        ap.opened_uid = ap.reopening_uid.clone()
+        ap.opened_device = ap.reopening_uid.clone()
+        ap.opened_is_bt = true
+        ap.reopening_uid = ""
+        return (h, sr)
+    }
+    if ap.device_uid.len() > 0 || ap.tap_open || ap.bt_silence.heard { return (0, 0u32) }
+    ap.reopening_uid = ""
+    audio_open_effective_io(mut ap)
 }

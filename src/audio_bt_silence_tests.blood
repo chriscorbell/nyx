@@ -192,7 +192,7 @@ test "audio_pipe: BT exact silence reopens twice then falls back on System Defau
         ap.captured_16k.push(0.25f32)
         ap.last_audio_ns = bt_ms(3000)
         assert audio_ensure_open_io(mut ap, true, bt_ms(3000)) is .Authorized
-        assert ap.handle == 2 && ap.opened_uid == "" && ap.bt_silence.reopens == 1u32
+        assert ap.handle == 2 && ap.opened_uid == "bt" && ap.bt_silence.reopens == 1u32
         assert ap.bt_silence.notice is .Reopened(1u32)
         assert ap.bt_silence.zero_since_ns == 0 && ap.captured_16k.len() == 1
 
@@ -200,7 +200,7 @@ test "audio_pipe: BT exact silence reopens twice then falls back on System Defau
         bt_silence_observe(mut ap.bt_silence, ap.opened_is_bt, true, bt_ms(3100))
         ap.last_audio_ns = bt_ms(5100)
         assert audio_ensure_open_io(mut ap, false, bt_ms(5100)) is .Authorized
-        assert ap.handle == 3 && ap.opened_uid == "" && ap.bt_silence.reopens == 2u32
+        assert ap.handle == 3 && ap.opened_uid == "bt" && ap.bt_silence.reopens == 2u32
         assert ap.bt_silence.notice is .Reopened(2u32)
 
         // Window 3 -> Fallback skips Teams virtual mic and opens built-in.
@@ -223,7 +223,7 @@ test "audio_pipe: BT exact silence reopens twice then falls back on System Defau
         assert !ap.bt_silence.fallback_active && ap.bt_silence.reopens == 0u32
     }
     let opened = std.sync.Shared.with_mutex(st) { s => s.opened.clone() }
-    assert opened == ["", "", "", "bi", ""]
+    assert opened == ["", "bt", "bt", "bi", ""]
 }
 
 test "audio_pipe: BT exact silence stops cleanly when pinned or when no fallback exists" {
@@ -287,7 +287,7 @@ test "audio_pipe: BT exact silence stops cleanly when pinned or when no fallback
         bt_silence_observe(mut ap.bt_silence, true, true, bt_ms(5200))
         ap.last_audio_ns = bt_ms(7200)
         assert audio_ensure_open_io(mut ap, false, bt_ms(7200)) is .Authorized
-        assert ap.handle == 3 && ap.opened_uid == ""
+        assert ap.handle == 3 && ap.opened_uid == "bt"
         assert ap.bt_silence.exhausted && !ap.bt_silence.fallback_active
         assert ap.bt_silence.notice is .Exhausted
 
@@ -484,11 +484,11 @@ test "audio_pipe: a headset that was heard and then goes quiet is muted, so noth
         bt_hear_zeros_for_test(mut ap, 1000)
         bt_hear_zeros_for_test(mut ap, 4000)
         bt_hear_zeros_for_test(mut ap, 7000)
-        assert ap.handle == 3 && ap.opened_uid == "" && ap.opened_is_bt
+        assert ap.handle == 3 && ap.opened_uid == "bt" && ap.opened_is_bt
         assert ap.bt_silence.exhausted && !ap.bt_silence.fallback_active
     }
     let opened = std.sync.Shared.with_mutex(st) { s => s.opened.clone() }
-    assert opened == ["", "", ""]
+    assert opened == ["", "bt", "bt"]
 }
 
 test "audio_pipe: during a meeting no other microphone ever takes over" {
@@ -505,10 +505,10 @@ test "audio_pipe: during a meeting no other microphone ever takes over" {
         bt_hear_zeros_for_test(mut ap, 1000)
         bt_hear_zeros_for_test(mut ap, 4000)
         bt_hear_zeros_for_test(mut ap, 7000)
-        assert ap.opened_uid == "" && ap.bt_silence.exhausted && !ap.bt_silence.fallback_active
+        assert ap.opened_uid == "bt" && ap.bt_silence.exhausted && !ap.bt_silence.fallback_active
     }
     let opened = std.sync.Shared.with_mutex(st) { s => s.opened.clone() }
-    assert opened == ["", "", ""]
+    assert opened == ["", "bt", "bt"]
 }
 
 test "audio_pipe: the stand-in stays for the next recordings, until the devices change" {
@@ -534,4 +534,108 @@ test "audio_pipe: the stand-in stays for the next recordings, until the devices 
         assert audio_ensure_open_io(mut ap, true, bt_ms(30_000)) is .Authorized
         assert ap.opened_uid == "" && !ap.bt_silence.fallback_active
     }
+}
+
+priv const BT_HEADSET_AND_BUILTIN: str = "bt\tHeadset\t1\t1\t0\t0\t0\nbi\tBuilt-in Mic\t0\t0\t1\t0\t0\n"
+
+priv fn bt_opened(st: std.sync.Shared<std.sync.Mutex<FakeSilenceAudioState>>) -> Vec<str> {
+    std.sync.Shared.with_mutex(st) { s => s.opened.clone() }
+}
+
+test "audio_pipe: a muted headset that won't open again is waited for, and the built-in microphone stays closed" {
+    // On the system's default, and picked by name.
+    for pin in ["", "bt"] {
+        let st = std.sync.Shared.new_mutex(FakeSilenceAudioState { tsv: BT_HEADSET_AND_BUILTIN })
+        defer release_fake_silence_audio(move st)
+        provide { FakeSilenceAudioIo(st.share()) } {
+            let ap = AudioPipeline.new()
+            ap.avoid_bt_hfp = false
+            ap.device_uid = pin.clone()
+            assert audio_follow_io(mut ap, true, true, bt_ms(100)) is .Authorized
+            bt_silence_observe(mut ap.bt_silence, ap.opened_is_bt, false, bt_ms(500))
+
+            // Muted for two seconds, and then it refuses. Nothing else may listen, however often it's tried.
+            std.sync.Shared.with_mutex(st) { mut s => s.fail_uids = ["bt", ""] }
+            bt_silence_observe(mut ap.bt_silence, ap.opened_is_bt, true, bt_ms(1000))
+            for t in 30..130u64 {
+                ap.last_audio_ns = bt_ms(t * 100)
+                let _ = audio_follow_io(mut ap, true, true, bt_ms(t * 100))
+            }
+            assert ap.handle == 0 && ap.reopening_uid == "bt" && ap.bt_silence.heard
+            // At once, then after 250 ms, 500 ms, 1 s, 2 s and 4 s.
+            assert bt_opened(st) == [pin.clone(), "bt", "bt", "bt", "bt", "bt", "bt"]
+
+            // Its voice link going away can change the devices, or take it off the list, and a key press
+            // can ask for a microphone meanwhile.
+            std.sync.Shared.with_mutex(st) { mut s =>
+                s.route_gen = 2
+                s.tsv = "bi\tBuilt-in Mic\t1\t0\t1\t0\t0\n"
+            }
+            let _ = audio_follow_io(mut ap, true, true, bt_ms(20_000))
+            assert audio_start_error_io(mut ap, .Authorized, bt_ms(30_000)) is .Some
+            assert ap.handle == 0 && !audio_uid_in(bt_opened(st).view_of(), "bi")
+
+            // It comes back itself.
+            std.sync.Shared.with_mutex(st) { mut s =>
+                s.tsv = BT_HEADSET_AND_BUILTIN
+                s.fail_uids = []
+            }
+            let _ = audio_follow_io(mut ap, true, true, bt_ms(40_000))
+            assert ap.handle != 0 && ap.opened_uid == "bt" && ap.opened_is_bt && ap.reopening_uid == ""
+            assert !audio_uid_in(bt_opened(st).view_of(), "bi")
+        }
+    }
+}
+
+test "audio_pipe: waiting for a headset ends with the recording, its disconnection or another pick" {
+    for ending in 0..3u64 {
+        let st = std.sync.Shared.new_mutex(FakeSilenceAudioState { tsv: BT_HEADSET_AND_BUILTIN })
+        defer release_fake_silence_audio(move st)
+        provide { FakeSilenceAudioIo(st.share()) } {
+            let ap = open_pipeline_for_test()
+            ap.device_uid = "bt"
+            assert audio_follow_io(mut ap, false, true, bt_ms(100)) is .Authorized
+            bt_silence_observe(mut ap.bt_silence, ap.opened_is_bt, false, bt_ms(500))
+            std.sync.Shared.with_mutex(st) { mut s => s.fail_uids = ["bt"] }
+            bt_hear_zeros_for_test(mut ap, 1000)
+            assert ap.handle == 0 && ap.reopening_uid == "bt"
+
+            if ending == 0 {
+                // With the microphone closed between recordings, the next one starts afresh.
+                ap.keep_mic_open = false
+                let _ = audio_follow_io(mut ap, false, false, bt_ms(3100))
+                assert ap.reopening_uid == "" && ap.reopen_after_ns == 0
+                let _ = audio_follow_io(mut ap, false, true, bt_ms(3200))
+            } else if ending == 1 {
+                // Other devices come and go while it's still there, and then it's gone.
+                std.sync.Shared.with_mutex(st) { mut s => s.route_gen = 2 }
+                let _ = audio_follow_io(mut ap, false, false, bt_ms(4000))
+                assert ap.handle == 0 && ap.reopening_uid == "bt"
+                std.sync.Shared.with_mutex(st) { mut s => s.tsv = "bi\tBuilt-in Mic\t1\t0\t1\t0\t0\n" }
+                let _ = audio_follow_io(mut ap, false, false, bt_ms(9000))
+            } else {
+                assert audio_select_device_io(mut ap, "bi", bt_ms(3100))
+            }
+            assert ap.handle != 0 && ap.opened_uid == "bi" && ap.reopening_uid == ""
+        }
+    }
+}
+
+test "audio_pipe: a meeting that starts just as a stand-in is due keeps it out" {
+    let st = std.sync.Shared.new_mutex(FakeSilenceAudioState { tsv: BT_HEADSET_AND_BUILTIN })
+    defer release_fake_silence_audio(move st)
+    provide { FakeSilenceAudioIo(st.share()) } {
+        // Never heard, so outside a meeting the built-in microphone would take over on the third try.
+        let ap = open_pipeline_for_test()
+        ap.avoid_bt_hfp = false
+        assert audio_follow_io(mut ap, false, false, bt_ms(100)) is .Authorized
+        bt_hear_zeros_for_test(mut ap, 1000)
+        bt_hear_zeros_for_test(mut ap, 4000)
+        assert !ap.tap_open && ap.bt_silence.reopens == 2u32
+        bt_silence_observe(mut ap.bt_silence, ap.opened_is_bt, true, bt_ms(7000))
+        ap.last_audio_ns = bt_ms(9000)
+        let _ = audio_follow_io(mut ap, true, true, bt_ms(9000))
+        assert ap.tap_open && ap.opened_uid == "bt" && ap.bt_silence.exhausted && !ap.bt_silence.fallback_active
+    }
+    assert bt_opened(st) == ["", "bt", "bt"]
 }

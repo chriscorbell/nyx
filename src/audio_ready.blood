@@ -52,10 +52,6 @@ priv fn audio_get_ready_io(mut ap: AudioPipeline, now_ns: u64) needs { AudioDevI
     ap.ready.uid = move uid
 }
 
-priv fn audio_get_ready(mut ap: AudioPipeline, now_ns: u64) needs { hex_host.AudioHost } {
-    provide { LiveAudioDevIo } { audio_get_ready_io(mut ap, now_ns) }
-}
-
 /// Starts the microphone that is ready. None when there isn't one, or it no longer works.
 priv fn audio_use_ready_io(mut ap: AudioPipeline) -> Option<(u64, u32)> needs { AudioDevIo } {
     ap.ready.in_use = false
@@ -69,6 +65,7 @@ priv fn audio_use_ready_io(mut ap: AudioPipeline) -> Option<(u64, u32)> needs { 
     }
     ap.ready.in_use = true
     ap.opened_uid = ap.ready.uid.clone()
+    ap.opened_device = ap.ready.uid.clone()
     // A Bluetooth microphone is never set up ahead.
     ap.opened_is_bt = false
     .Some((handle, rate))
