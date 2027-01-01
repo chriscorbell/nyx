@@ -86,6 +86,28 @@ test "AppActivity centralizes quit, update, model promotion, rest, and admission
     assert arch.blocks_quit() && !arch.can_apply_update()
 }
 
+test "an update waits for everything in progress, and so does quitting" {
+    for busy in [
+        AppActivity { dictation_active: true },
+        AppActivity { pending_cleanup: true },
+        AppActivity { pending_paste: true },
+        AppActivity { paste_restore: true },
+        AppActivity { retranscribe_active: true },
+        AppActivity { archive_writes_pending: true },
+        AppActivity { meeting_recording: true },
+        AppActivity { meeting_transcribing: true },
+        AppActivity { meeting_publishing: true },
+        AppActivity { meeting_asr_in_flight: true },
+        AppActivity { meeting_chunks_pending: true },
+    ] {
+        assert !busy.can_apply_update() && busy.blocks_quit()
+    }
+    // Transcribing an old dictation again comes before a meeting's next part, which waits its turn.
+    assert AppActivity { meeting_asr_in_flight: true }.can_start_retranscribe()
+    assert !AppActivity { retranscribe_active: true }.can_run_meeting_asr()
+    assert !AppActivity { retranscribe_active: true }.can_start_retranscribe()
+}
+
 test "quitting while a meeting is transcribing defers exit until chunks finish and publish Complete" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-mtg-quit-")?
