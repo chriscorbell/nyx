@@ -6,6 +6,10 @@ namespace hex
 priv const SMALL_MEMORY_GB: u64 = 8
 priv const MODEL_IDLE_NS: u64 = 900_000_000_000
 
+/// Whole gigabytes, rounded up: a computer sold with 8 GB reports a little less.
+@budget(max_heap_allocs: 0)
+priv fn memory_whole_gb(bytes: u64) -> u64 { (bytes + 1_073_741_823) / 1_073_741_824 }
+
 /// True when the speech model has rested for 15 minutes on a computer that needs the memory.
 /// `memory_gb` is 0 when the size is unknown; then the model stays.
 @budget(max_heap_allocs: 0)
@@ -27,7 +31,7 @@ priv fn idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
     if app.settings.host.last_activity_ns == 0 { app.settings.host.last_activity_ns = now_ns }
     let no_evs: Vec<Event> = []
     let can_rest = app.models.active_handle != 0 && app.settings.model_path.len() > 0 && live_activity(app, no_evs.view_of()).can_rest_model()
-    if can_rest && model_may_rest(app.settings.polish.hardware.memory_gb, app.settings.host.last_activity_ns, now_ns) {
+    if can_rest && model_may_rest(app.settings.host.memory_gb, app.settings.host.last_activity_ns, now_ns) {
         let (dead, dead_draft) = app.models.rest_idle()
         app.asr_broker.on_model_changed()
         host_asr_free(dead)

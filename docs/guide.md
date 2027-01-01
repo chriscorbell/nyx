@@ -45,19 +45,10 @@ Orphic looks for a new version every six hours and installs it only after you cl
 
 ## Set up
 
-The first start walks you through it. The speech model (516 MB) downloads while you go.
+The first start walks you through it. The speech model (516 MB) and a small cleanup model (29 MB) download while you go.
 
 1. **Permissions.** Orphic needs the microphone, and permission to notice its shortcut and type into other apps. On a Mac that's **Microphone** and **Accessibility**. GNOME and KDE Plasma ask with their own windows, first for your shortcuts and then for Esc to cancel: keep the keys they suggest or pick others. GNOME calls typing for you **Remote Desktop**. Turn on its switch, then press **Share**.
-2. **The writing model.** This is what turns the way you talk into clear writing. Orphic suggests one that suits your computer:
-
-   | | Download | Memory it uses | Dictations it got right in our tests |
-   |---|---|---|---|
-   | Qwen3.5 4B | 2.8 GB | 3.5 GB | 97% |
-   | Qwen3.5 2B | 1.3 GB | 1.8 GB | 89% |
-   | Basic cleanup, no writing model | 29 MB | Very little | 75% |
-
-   You can change it later under **Settings → General → Writing model**.
-3. **Try it.** Hold the key, say something, let go.
+2. **Try it.** Hold the key, say something, let go.
 
 To see it all again, choose **Settings → General → Run setup again**.
 
@@ -88,7 +79,7 @@ A canceled dictation isn't stored anywhere.
 
 The same words in a normal sentence stay words, as in "slash the budget".
 
-**Read what matters.** Orphic compares each rewrite with what you said. When a name, a number or the meaning seems to have changed, it tries again, and after that it types your own words with basic cleanup. That check catches most mistakes, not all of them. In our tests it let through 5 of 59 sentences that had lost a "not".
+**Read what matters.** Orphic takes out fillers and words you took back, and fixes punctuation, capitals and numbers. It doesn't rephrase what you said. Recognition and cleanup both make mistakes now and then, so check names, numbers and dates before you send something important.
 
 ## Get names right
 
@@ -116,7 +107,7 @@ Press ⌘K, or Ctrl+K on Windows and Linux, to search the settings.
 
 Nothing you say leaves your computer. Orphic goes online only to download the models you choose and to look for updates.
 
-- **History** keeps the text of your dictations until you delete it. Next to each one you can see what was heard before the rewrite. Choose how long to keep them at the bottom of the page, or turn it off.
+- **History** keeps the text of your dictations until you delete it. Next to each one you can see what was heard before cleanup. Choose how long to keep them at the bottom of the page, or turn it off.
 - **Recordings of your voice** aren't kept unless you turn on **Keep recordings**.
 - **Everything is in one folder,** `.orphic` in your home folder: history, settings, models and meetings.
 
@@ -152,14 +143,12 @@ Orphic leaves the text on the clipboard when it can't paste, so you can always p
 Open **History** and compare the final text with the raw one.
 
 - **Wrong in both:** the speech model misheard you. Add names to the vocabulary, and check that **Settings → General → Microphone** shows the right one.
-- **Right in the raw text, wrong in the final one:** the rewrite did it. Please [report it](https://github.com/chriscorbell/orphic/issues), with a made-up sentence that shows the same mistake.
+- **Right in the raw text, wrong in the final one:** cleanup did it. You can turn it off with **Settings → General → Clean up speech**. Please [report it](https://github.com/chriscorbell/orphic/issues), with a made-up sentence that shows the same mistake.
 - **The first word is missing:** turn on **Keep mic ready**.
 
 ### It takes too long
 
-- The first dictation after a start is slower, because the models are still loading.
-- On Windows and Linux, a new writing model first spends up to a minute and a half finding out whether the processor or the graphics card is faster.
-- If it stays slow, switch to the smaller writing model.
+The first dictation after a start is slower, because the speech model is still loading. On a computer with 8 GB of memory or less, that also happens after 15 minutes without dictating, because Orphic gives the memory back.
 
 ### Music sounds bad while I dictate
 

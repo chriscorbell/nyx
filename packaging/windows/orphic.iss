@@ -66,6 +66,7 @@ ConfirmUninstall=Remove Orphic from this computer?
 [InstallDelete]
 ; Nothing of the last version may be left for the new one to load.
 Type: filesandordirs; Name: "{app}\resources"
+; Older versions kept an engine for writing models here.
 Type: filesandordirs; Name: "{app}\polish"
 
 [Files]
@@ -107,7 +108,7 @@ begin
   end;
 end;
 
-// Orphic stops answering a moment before it has ended, and so does the writing model it started.
+// Orphic stops answering a moment before it has ended, and so does the writing model that older versions started.
 function HasEnded(Folder: String): Boolean;
 var
   Turn: Integer;

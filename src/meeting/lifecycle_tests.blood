@@ -27,9 +27,8 @@ test "meetings: NeverOffer policy survives subsequent Settings toggles and SQLit
         assert app.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
         assert app.history.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
 
-        // User later toggles another meeting setting in Settings UI (and automatic summaries).
+        // User later toggles another meeting setting in Settings UI.
         apply_meeting_ui_action(mut app, .ToggleMenuBarTimer, 1_000_000_000, mut db)
-        apply_meeting_ui_action(mut app, .Summary { act: .ToggleAutomatic }, 2_000_000_000, mut db)
 
         // NeverOffer MUST survive in runtime, UI mirror, and SQLite.
         assert app.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
@@ -37,7 +36,279 @@ test "meetings: NeverOffer policy survives subsequent Settings toggles and SQLit
         let reloaded = load_meeting_settings(mut db, db_path)
         assert reloaded.policy_for("us.zoom.xos") is .NeverOffer
         assert !reloaded.menu_bar_timer
-        assert !reloaded.write_notes
+    }
+}
+
+/// What version 0.3 wrote for a meeting with a summary: fields of `manifest.json`, and a part of the exported file.
+/// Someone has ticked the task since.
+priv const OLD_MEETING_NOTES: str = r#","notes":{"title":"New office","summary":"They picked a place. Dana checks the \"lease\".","points":[{"kind":"decision","text":"Take the office on Pine Street","start_ms":1000},{"kind":"task","text":"Check the lease","start_ms":5000,"who":"Dana"},{"kind":"fact","text":"Rent is $4,200 a month","start_ms":9000,"topic":1,"quoted":true}]},"notes_error":"took too long","chapters":[{"title":"Location","summary":"","start_ms":1000},{"title":"Rent","summary":"","start_ms":9000}]"#
+priv const OLD_MEETING_SUMMARY: str = "\n## Summary\n\nThey picked a place. Dana checks the \"lease\".\n\n## To do\n\n- [x] **Dana:** Check the lease (00:05)\n\n## Decided\n\n- Take the office on Pine Street (00:01)\n\n## Key points\n\n### Rent\n\n- \u{201c}Rent is $4,200 a month\u{201d} (00:09)\n\n## Transcript\n"
+
+priv fn old_meeting_json(source: str, export_path: str) -> str {
+    let start = r#"{"schema_version":1,"id":"m-old","title":"Zoom, Dec 31","status":"complete","created_at_ms":1767139200000,"created_tz_offset_secs":0,"duration_ms":60000,"app":"Zoom","provisional_title":"Zoom""#
+    "${start},\"title_source\":\"${source}\",\"export_path\":\"${export_path}\",\"speakers\":[{\"id\":\"s1\",\"name\":\"Dana\",\"from\":\"call_app\"}]${OLD_MEETING_NOTES}}\n"
+}
+
+test "meetings: a recording summarized by an older version keeps the title its summary gave it" {
+    for (source, want) in [("call", "New office"), ("user", "Zoom, Dec 31")] {
+        let .Ok(m) = parse_meeting_manifest_json(old_meeting_json(source, "")) else {
+            assert false
+            return
+        }
+        assert m.status is .Complete && meeting_display_title(m) == want
+        m.old_notes = MeetingOldNotes {}
+        let .Ok(without) = parse_meeting_manifest_json(serialize_meeting_manifest_json(m)) else {
+            assert false
+            return
+        }
+        assert without.old_notes.is_empty() && meeting_display_title(without) == want
+    }
+}
+
+priv const OLD_MEETING_EXPORT: str = "/2025-12-31 - New office (m-old).md"
+
+/// Writes the meeting and its exported file the way version 0.3 left them, and returns its lines.
+priv fn write_old_meeting(dir: str, out: str) -> Vec<MeetingLine> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.make_dir_all(out)?
+    std.sys.write_text("${dir}/manifest.json", old_meeting_json("call", "${out}${OLD_MEETING_EXPORT}"))?
+    let lines: Vec<MeetingLine> = [
+        MeetingLine.new(.Microphone, 1_000, 3_000, "Let's take the office on Pine Street."),
+        MeetingLine { source: .System, start_ms: 5_000, end_ms: 7_000, text: "I will check the lease.", speaker: SpeakerId.parse("s1") },
+        MeetingLine { source: .System, start_ms: 9_000, end_ms: 12_000, text: "Rent is $4,200 a month.", speaker: SpeakerId.parse("s1") },
+    ]
+    let ndjson = ""
+    for l in lines { ndjson.push("${serialize_meeting_line_json(l)}\n") }
+    std.sys.write_text("${dir}/transcript.ndjson", ndjson)?
+    std.sys.write_text("${out}${OLD_MEETING_EXPORT}", "# New office\n\n- **Date:** 2025-12-31, 12:00 AM\n- **Duration:** 01:00\n- **App:** Zoom\n${OLD_MEETING_SUMMARY}\n**You** · 00:01\nLet's take the office on Pine Street.\n\n**Dana** · 00:05\nI will check the lease. Rent is $4,200 a month.\n\n")?
+    lines
+}
+
+/// Renames the speaker or the meeting, and returns why that didn't work.
+priv fn give_old_meeting_a_new_name(dir: str, speaker: bool) -> str needs { std.sys.Fs } {
+    if speaker {
+        if meeting_set_speaker_in_dir(dir, "s1", "Dana Reyes", true, 0) is .Err(e) { return e }
+    } else if meeting_rename_in_dir(dir, "Our new home", true) is .Err(e) {
+        return e
+    }
+    ""
+}
+
+/// Everything in the meeting's folder, and the names in the export folder.
+priv fn old_meeting_files(dir: str, out: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = ""
+    for e in std.sys.Fs.list(dir)? { all.push("${e.name}\n${meeting_read_text("${dir}/${e.name}")}\n") }
+    for e in std.sys.Fs.list(out)? { all.push("${e.name}\n") }
+    all
+}
+
+test "meetings: a summary from an older version outlives new names, and goes when lines are deleted" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let dir = "/mem/old/m-old"
+        let first = "/mem/out${OLD_MEETING_EXPORT}"
+        let lines = write_old_meeting(dir, "/mem/out")?
+
+        // The speaker's new name only goes into the transcript. The notes stay as they were written.
+        assert meeting_set_speaker_in_dir(dir, "s1", "Dana Reyes", true, 0) is .Ok
+        assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+        let named = meeting_read_text(first)
+        assert named.starts_with("# New office\n") && named.contains(OLD_MEETING_SUMMARY) && named.contains("**Dana Reyes** · 00:05")
+
+        // The meeting's new name also moves the exported file.
+        let .Ok(renamed) = meeting_rename_in_dir(dir, "Our new home", true) else {
+            assert false
+            return
+        }
+        let second = renamed.export_path ?? ""
+        assert second != first && !meeting_file_exists(first)
+        assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+        let moved = meeting_read_text(second)
+        assert moved.starts_with("# Our new home\n") && moved.contains(OLD_MEETING_SUMMARY)
+        assert moved.split("## Summary").len() == 2 && moved.split("## Transcript").len() == 2
+
+        // Without the exported file the notes are still in the manifest.
+        std.sys.Fs.remove(second)?
+        assert meeting_rename_in_dir(dir, "New home", true) is .Ok(m) && meeting_file_exists(m.export_path ?? "")
+        assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+
+        // A file the user gave the new name themselves isn't touched: it could be any file. Under the name Orphic
+        // knows, it moves along again.
+        let known = "/mem/out/2025-12-31 - New home (m-old).md"
+        let third = "/mem/out/2025-12-31 - Home (m-old).md"
+        std.sys.Fs.remove(known)?
+        std.sys.write_text(third, moved)?
+        assert meeting_rename_in_dir(dir, "Home", true) is .Err(e) && e.starts_with("Nothing was renamed") && e.ends_with(third)
+        assert meeting_read_text(third) == moved && !meeting_file_exists(known)
+        std.sys.Fs.rename(third, known)?
+        assert meeting_rename_in_dir(dir, "Home", true) is .Ok && meeting_read_text(third).contains(OLD_MEETING_SUMMARY)
+
+        assert meeting_delete_lines_in_dir(dir, [MeetingLineKey.of(lines[2])]) == .Ok(1)
+        for again in [false, true] {
+            // Nothing brings them back later.
+            if again { assert meeting_rename_in_dir(dir, "Home", true) is .Ok }
+            let manifest = meeting_read_text("${dir}/manifest.json")
+            assert !manifest.contains("\"notes") && !manifest.contains("\"chapters\"") && !manifest.contains("4,200")
+            let doc = meeting_read_text(third)
+            assert doc.contains("I will check the lease.") && !doc.contains("4,200")
+            for heading in ["## Summary", "## To do", "## Decided", "## Key points"] { assert !doc.contains(heading) }
+        }
+    }
+}
+
+test "meetings: new names change nothing when the exported file's old summary can't be kept" {
+    let dir = "/mem/old/m-old"
+    let export = "/mem/out${OLD_MEETING_EXPORT}"
+    let bad_utf8 = std.bytes.of_str("# New office\n${OLD_MEETING_SUMMARY}")
+    bad_utf8.push(0xffu8)
+    let cases: Vec<Option<Vec<u8>>> = [
+        .Some(bad_utf8),
+        .Some(std.bytes.of_str("# New office\n${OLD_MEETING_SUMMARY}".replace("## Transcript", "## What we said"))),
+        .Some(std.bytes.of_str("# New office\n\n## Transcript\n\nHello.\n\n## My recap\n\n- [x] Check the lease\n")),
+        // A folder in its place fails to read like a file without permission does.
+        .None,
+    ]
+    for content in cases {
+        for speaker in [true, false] {
+            provide { std.sys.Fs = std.sys.MemFs } {
+                let _ = write_old_meeting(dir, "/mem/out")?
+                if content is .Some(bytes) {
+                    std.sys.Fs.write(export, bytes)?
+                } else {
+                    std.sys.Fs.remove(export)?
+                    std.sys.Fs.make_dir_all(export)?
+                }
+                let before = old_meeting_files(dir, "/mem/out")?
+                let e = give_old_meeting_a_new_name(dir, speaker)
+                assert e.starts_with("Nothing was renamed") && e.ends_with(export)
+                assert old_meeting_files(dir, "/mem/out")? == before
+                if content is .Some(bytes) { assert std.sys.Fs.read(export)? == bytes }
+
+                // Once the file is out of the way there is nothing left to lose in it.
+                std.sys.Fs.rename(export, "/mem/kept.md")?
+                assert give_old_meeting_a_new_name(dir, speaker) == ""
+                assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
+                if content is .Some(bytes) { assert std.sys.Fs.read("/mem/kept.md")? == bytes }
+            }
+        }
+    }
+}
+
+test "meetings: a new title never replaces another file, with or without an old summary" {
+    let dir = "/mem/old/m-old"
+    let export = "/mem/out${OLD_MEETING_EXPORT}"
+    let taken = "/mem/out/2025-12-31 - Our new home (m-old).md"
+    for (has_notes, has_export) in [(true, true), (false, true), (true, false), (false, false)] {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(dir, "/mem/out")?
+            if !has_export { std.sys.Fs.remove(export)? }
+            if !has_notes { std.sys.write_text("${dir}/manifest.json", old_meeting_json("call", export).replace(OLD_MEETING_NOTES, ""))? }
+            std.sys.write_text(taken, "My own notes\n")?
+            let doc = meeting_read_text(export)
+            let before = old_meeting_files(dir, "/mem/out")?
+            let e = give_old_meeting_a_new_name(dir, false)
+            assert e.starts_with("Nothing was renamed") && e.ends_with(taken)
+            assert old_meeting_files(dir, "/mem/out")? == before
+            assert meeting_read_text(export) == doc && meeting_read_text(taken) == "My own notes\n"
+
+            // A speaker's new name stays in the same file, and the title works once its name is free.
+            assert give_old_meeting_a_new_name(dir, true) == "" && meeting_read_text(taken) == "My own notes\n"
+            std.sys.Fs.rename(taken, "/mem/kept.md")?
+            assert give_old_meeting_a_new_name(dir, false) == ""
+            assert !meeting_file_exists(export) && meeting_read_text(taken).contains(OLD_MEETING_SUMMARY) == (has_notes && has_export)
+        }
+    }
+}
+
+test "meetings: a title that only changes its capitals isn't taken for another file" {
+    // On a disk that ignores case, as on most Macs and on Windows, both names are the same file.
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-m-caps-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = "${tmp.path()}/m-caps"
+        std.sys.Fs.make_dir_all(dir)?
+        let m = MeetingManifest { id: "m-caps", title: "Plan", status: .Complete, created_at_ms: 1_767_139_200_000, title_source: .Some(.User) }
+        let lines = [MeetingLine.new(.Microphone, 0, 1_000, "Hi.")]
+        assert publish_meeting_transcript_files(dir, m, lines) is .Ok
+        assert export_meeting_markdown("${tmp.path()}/out", mut m, lines, true, 0) is .Ok && write_meeting_manifest(dir, m) is .Ok
+        for title in ["PLAN", "Plan"] {
+            assert meeting_rename_in_dir(dir, title, true) is .Ok(r) && meeting_read_text(r.export_path ?? "").starts_with("# ${title}\n")
+            assert std.sys.Fs.list("${tmp.path()}/out")?.len() == 1
+        }
+    }
+}
+
+test "meetings: deleting lines changes nothing when the exported file can't be changed" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let dir = "/mem/old/m-old"
+        let export = "/mem/out${OLD_MEETING_EXPORT}"
+        let lines = write_old_meeting(dir, "/mem/out")?
+        let doomed = [MeetingLineKey.of(lines[2])]
+        let doc = meeting_read_text(export)
+        std.sys.Fs.remove(export)?
+        std.sys.Fs.make_dir_all(export)?
+        let before = old_meeting_files(dir, "/mem/out")?
+        assert meeting_delete_lines_in_dir(dir, doomed) is .Err(e) && e.starts_with("Nothing was deleted") && e.ends_with(export)
+        assert old_meeting_files(dir, "/mem/out")? == before
+
+        // The same lines can be deleted once it works again.
+        std.sys.Fs.remove_tree(export)?
+        std.sys.write_text(export, doc)?
+        assert meeting_delete_lines_in_dir(dir, doomed) == .Ok(1)
+        for path in [export, "${dir}/manifest.json", "${dir}/transcript.ndjson", "${dir}/transcript.md"] {
+            assert meeting_file_exists(path) && !meeting_read_text(path).contains("4,200")
+        }
+    }
+}
+
+test "meetings: the open meeting says why it wasn't renamed or why lines weren't deleted" {
+    provide { std.sys.Fs = std.sys.MemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let _ = write_old_meeting("/mem/old/m-old", "/mem/out")?
+        let export = "/mem/out${OLD_MEETING_EXPORT}"
+        std.sys.Fs.remove(export)?
+        std.sys.Fs.make_dir_all(export)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, "/mem")
+        app.history.meetings.set_items(meeting_list_all("/mem/old", .None))
+        apply_pure_meeting_ui_state(mut app.history, .SelectMeeting { index: 0, open_detail: true })
+
+        apply_meeting_ui_action(mut app, .BeginRename, 0, mut db)
+        app.history.meetings.title_field.set("Our new home")
+        app.history.meetings.detail_scroll_y = 300.0
+        app.history.page_scroll = 300.0
+        apply_meeting_ui_action(mut app, .CommitRename, 0, mut db)
+        assert app.history.meetings.detail_scroll_y == 0.0 && app.history.page_scroll == 0.0
+        assert app.history.meetings.renaming && meeting_detail_error_text(app.history.meetings.items[0]) is .Some(e) && e.starts_with("Nothing was renamed")
+        apply_meeting_ui_action(mut app, .CancelRename, 0, mut db)
+        assert meeting_detail_error_text(app.history.meetings.items[0]) is .None
+
+        app.history.meetings.detail_scroll_y = 300.0
+        app.history.page_scroll = 300.0
+        apply_meeting_ui_action(mut app, .DeleteTurnLine { index: 0, source: .Microphone, start_ms: 1_000, end_ms: 3_000 }, 0, mut db)
+        assert app.history.meetings.detail_scroll_y == 0.0 && app.history.page_scroll == 0.0
+        assert meeting_detail_error_text(app.history.meetings.items[0]) is .Some(e) && e.starts_with("Nothing was deleted")
+        assert app.history.meetings.items[0].lines.len() == 3
+    }
+}
+
+test "meetings: an exported file keeps what stands above its transcript, or can't be split" {
+    let kept: fn(str, str) -> bool = { doc, notes => old_notes_split(doc) == OldNotesExport.Found { notes: notes.clone() } }
+    assert kept("# A\r\n\r\n- **App:** Zoom\r\n\r\n## To do\r\n\r\n- [x] Call\r\n\r\n## Transcript\r\n\r\nHi.\r\n", "\n## To do\r\n\r\n- [x] Call\n")
+    assert kept("\u{feff}# A\n\n## My recap\n\n# Big\n\n## Transcript\n", "\n## My recap\n\n# Big\n")
+    assert kept("---\ntags: work\n---\n# A\n- **App:** Zoom\n## Summary\n## Transcript\n", "\n---\ntags: work\n---\n## Summary\n")
+    for doc in ["", " \n", "# A\n\n- **App:** Zoom\n\n## Transcript\n\nHi.\n"] { assert kept(doc, "") }
+    for doc in ["# A\n\n## Summary\n\nNo transcript after it.\n", "Hi.\n", "# A\n\n## Transcript\n\n## Summary\n", "## Transcript\n\n## Transcript\n"] {
+        assert old_notes_split(doc) is .AmbiguousFormat
+    }
+    for (line, heading) in [("# A", true), ("## My recap", true), ("###### F", true), ("##", true), ("#1 is next", false), ("####### G", false), ("**Dana** \u{b7} 00:05", false), ("", false)] {
+        assert is_markdown_heading(line) == heading
+        assert old_notes_split("# A\n\n## Transcript\n\nHi.\n${line}\n") is .AmbiguousFormat == heading
+    }
+
+    // What Orphic writes around a summary never ends up in it.
+    let m = MeetingManifest { id: "m", title: "Plan", created_at_ms: 0, app: .Some("Zoom"), duration_ms: .Some(60_000), calendar: .Some(MeetingCalendar { title: "Weekly", attendees: ["Ana", "Ben"] }) }
+    for notes in ["", "\n## Summary\n\nWe met.\n"] {
+        assert kept(render_meeting_document_offset(m, [MeetingLine.new(.System, 0, 1_000, "Hi.")], 0, notes), notes)
     }
 }
 

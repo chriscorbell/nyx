@@ -40,12 +40,8 @@ if [ "$(uname -s)" = "Linux" ]; then
     find "$SHARE_DIR" -type f -exec chmod 0644 {} +
   fi
 
-  if [ -x "$ROOT/.build/polish/engine/llama-server" ]; then
-    rm -rf "$LIB_DIR/orphic/polish"
-    install -d -m 0755 "$LIB_DIR/orphic/polish"
-    install -m 0755 "$ROOT/.build/polish/engine/"{llama-server,*.so*} "$LIB_DIR/orphic/polish/"
-    install -m 0644 "$ROOT/.build/polish/engine/LICENSE" "$LIB_DIR/orphic/polish/"
-  fi
+  # Older versions kept an engine for writing models here.
+  rm -rf "$LIB_DIR/orphic/polish"
 
   DATA_DIR="${DATA_DIR-$PREFIX/share}"
   if [ -n "$DATA_DIR" ]; then

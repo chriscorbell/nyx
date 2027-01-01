@@ -82,15 +82,14 @@ bash scripts/store.sh test --timeout 100 src/spoken_signs_tests.blood  # one fil
 
 Tests never play sound, open a window or use the real microphone. Keep it that way.
 
-Three benchmarks measure what the models do, with invented sentences:
+Two benchmarks measure what ends up in your app, with invented sentences:
 
 | | Measures | Run it after changing |
 |---|---|---|
-| [`evals/writing`](evals/writing/README.md) | Rewriting | `src/polish/` |
+| [`evals/writing`](evals/writing/README.md) | Cleanup, from what was heard to what gets pasted | `src/cleanup/`, `src/fillers.blood`, `src/spoken_signs.blood`, `src/text_pipeline.blood` |
 | [`evals/words`](evals/words/README.md) | Names and tech words | `src/words/` |
-| [`evals/meetings`](evals/meetings/README.md) | Meeting summaries | `src/summary/` |
 
-Changes to a prompt or a rule there need the numbers from before and after.
+Changes to a rule there need the numbers from before and after.
 
 ## Find your way around
 
@@ -109,7 +108,7 @@ Changes to a prompt or a rule there need the numbers from before and after.
 
 [AGENTS.md](AGENTS.md) describes each part and its limits in more detail. It's written for coding agents and just as useful to people.
 
-**What happens to a dictation**, in order: `src/hotkey/` notices the key, `src/audio_pipe.blood` records, `libs/hex_asr/` turns sound into text, `src/words/` fixes names, `src/cleanup/` and `src/spoken_signs.blood` tidy up, `src/polish/` rewrites and checks the meaning, and `src/paste/` puts it into your app.
+**What happens to a dictation**, in order: `src/hotkey/` notices the key, `src/audio_pipe.blood` records, `libs/hex_asr/` turns sound into text, `src/spoken_signs.blood` and `src/cleanup/` tidy up, `src/words/` fixes names, `src/text_pipeline.blood` applies your replacements and style, and `src/paste/` puts it into your app.
 
 ## Blood in five minutes
 
@@ -142,7 +141,7 @@ The best reference is the code around the place you're changing. The compiler's 
 - **At most 800 lines per file.**
 - **No raw colors.** Use the named ones, so light and dark both work.
 - **C code compiles without a single warning.**
-- **Nothing skips the meaning check.** Text from the writing model is pasted only after `polish_check`, and a meeting note is saved only after `summary_checked`.
+- **No language model.** Cleanup may take words out and fix how they're written. It never writes text of its own.
 - **Never store or log what Orphic reads in someone's window.**
 - **No personal data in the repository:** no real dictations, recordings, names or paths from your computer.
 

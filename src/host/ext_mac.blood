@@ -194,6 +194,11 @@ priv fn host_bundle_resources_dir() -> Option<str> needs { hex_host.PasteHost } 
     }
 }
 
+/// This computer's memory in whole gigabytes, or 0 when it can't say.
+priv fn host_system_memory_gb() -> u64 needs { hex_host.StatusHost } {
+    memory_whole_gb(hex_host.StatusHost.memory_bytes())
+}
+
 /// Returns `CFBundleShortVersionString` when running inside an `.app` bundle, else `HEX_VERSION`.
 priv fn host_app_version() -> str needs { hex_host.PasteHost } {
     provide { Arena } {
@@ -270,26 +275,14 @@ priv fn screen_terms(enabled: bool) -> Vec<str> needs { PasteIo } {
     if enabled && PasteIo.ax_screen_context() is .Some(sc) && sc.len() > 0 { extract_screen_terms(sc) } else { [] }
 }
 
-/// Where the speech model's vocabulary comes from.
-@derive(Copy)
-priv struct VocabularyUse {
-    /// Orphic may read names off the screen.
-    screen: bool = false
-    /// Leave out words that also mean something in plain English. Leaning toward them would lose the plain
-    /// meaning, and a writing model settles them later.
-    choosy: bool = false
+/// The words the speech model should lean toward: the user's own, and names on the screen if Orphic may read it.
+priv fn asr_vocabulary(rules: [Replacement], use_screen: bool) -> str needs { PasteIo } {
+    build_asr_vocab_tsv(rules, screen_terms(use_screen).view_of())
 }
 
-/// The words the speech model should lean toward.
-priv fn asr_vocabulary(rules: [Replacement], how: VocabularyUse) -> str needs { PasteIo } {
-    let terms = screen_terms(how.screen)
-    if how.choosy { return build_asr_vocab_tsv(known_clear_rules(rules).view_of(), known_clear_terms(terms.view_of()).view_of()) }
-    build_asr_vocab_tsv(rules, terms.view_of())
-}
-
-priv fn sync_asr_vocabulary(asr: u64, rules: [Replacement], how: VocabularyUse) needs { hex_host.AsrHost, PasteIo } {
+priv fn sync_asr_vocabulary(asr: u64, rules: [Replacement], use_screen: bool) needs { hex_host.AsrHost, PasteIo } {
     if asr == 0 { return }
-    let _ = host_asr_set_vocabulary(asr, asr_vocabulary(rules, how))
+    let _ = host_asr_set_vocabulary(asr, asr_vocabulary(rules, use_screen))
 }
 
 priv fn host_archive_open() -> u64 needs { hex_host.ArchiveHost } {

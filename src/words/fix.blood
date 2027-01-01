@@ -120,9 +120,20 @@ priv fn fix_in(list: [WordFix], fix: WordFix) -> bool {
     false
 }
 
-/// Whether the vocabulary already has this fix, or the word Orphic wrote was the right one.
+/// The entry a yes to `fix` adds to the vocabulary. When what was heard is ordinary English, replacing it
+/// everywhere would spoil plain sentences, so then only the name is learned.
+priv fn fix_rule(fix: WordFix) -> Replacement {
+    let find = if known_reads_plain(fix.wrong) { fix.right.clone() } else { fix.wrong.clone() }
+    Replacement { find, replace: fix.right.clone(), whole_word: true }
+}
+
+/// Whether the vocabulary already has this fix or what a yes would add, or the word Orphic wrote was the right one.
 priv fn fix_known(fix: WordFix, rules: [Replacement]) -> bool {
-    for r in rules { if r.replace == fix.wrong || (std.text.eq_fold(r.find, fix.wrong) && r.replace == fix.right) { return true } }
+    let learned = fix_rule(fix)
+    for r in rules {
+        if r.replace == fix.wrong { return true }
+        if r.replace == fix.right && (std.text.eq_fold(r.find, fix.wrong) || std.text.eq_fold(r.find, learned.find)) { return true }
+    }
     false
 }
 

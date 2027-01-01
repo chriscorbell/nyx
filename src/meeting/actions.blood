@@ -281,7 +281,6 @@ priv fn step_live_meeting_for_app(mut app: LiveRuntime, asr: u64, now_ns: u64, m
         let done_dir = app.meetings.last_completed_dir.clone()
         app.meetings.last_completed_dir = ""
         if read_meeting_manifest(done_dir) is .Ok(dm) && dm.status is .Complete {
-            summary_after_call(mut app, done_dir)
             app.meetings.cap.saved_toast_id = dm.id.clone()
             app.meetings.cap.saved_toast_title = meeting_display_title(dm)
             app.meetings.cap.saved_toast_duration_sec = (dm.duration_ms ?? 0) / 1_000
@@ -308,6 +307,15 @@ priv fn step_live_meeting_for_app(mut app: LiveRuntime, asr: u64, now_ns: u64, m
         }
         let _ = sync_active_meeting_live_lines(mut app.history, mut app.meetings)
     }
+}
+
+/// Says above the transcript why a rename or line deletion didn't work, and scrolls there.
+priv fn show_meeting_edit_error(mut st: HistoryUiState, index: u64, why: str) {
+    st.meetings.items[index].edit_error = why.clone()
+    st.meetings.detail_scroll_y = 0.0
+    st.page_scroll = 0.0
+    st.status_note = why.clone()
+    st.dirty = true
 }
 
 /// Applies a companion `MeetingUiAction` against `LiveRuntime`, SQLite settings, and disk storage.
@@ -465,8 +473,7 @@ priv fn apply_meeting_ui_action(
                         refresh_meetings_ui_with_tz(mut app, now_ms)
                     }
                     .Err(e) => {
-                        app.history.status_note = e
-                        app.history.dirty = true
+                        show_meeting_edit_error(mut app.history, idx, e)
                     }
                 }
             }
@@ -547,13 +554,11 @@ priv fn apply_meeting_ui_action(
                         refresh_meetings_ui_with_tz(mut app, now_ms)
                     }
                     .Err(e) => {
-                        app.history.status_note = e
-                        app.history.dirty = true
+                        show_meeting_edit_error(mut app.history, index, e)
                     }
                 }
             }
         }
-        MeetingUiAction.Summary { act: what } => apply_summary_act(mut app, what, mut db)
         MeetingUiAction.SearchChanged => {
             if app.history.meetings.search.value.trim().len() > 0 {
                 ensure_all_meeting_lines(mut app.history.meetings)

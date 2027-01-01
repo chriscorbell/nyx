@@ -1,6 +1,6 @@
 /// Meetings detail reader: responsive split geometry (master list + divider + reading pane at
 /// `HIST_SPLIT_MIN_W`), narrow pushed `< All` detail, pinned metadata utility bar with status
-/// pill and ghost icon actions, inline rename & delete confirmation, optional Summary, and
+/// pill and ghost icon actions, inline rename & delete confirmation, and
 /// editorial unboxed speaker-turn transcript with hover per-turn delete.
 /// Pure geometry + `ui.FrameBuffers`; semantic `Palette` tokens only; zero host imports.
 namespace hex
@@ -238,6 +238,7 @@ priv fn clamp_meeting_detail_scroll(mut st: HistoryUiState) {
 // --- Shared Document Measurement & Helpers ----------------------------------------------------
 
 priv fn meeting_detail_error_text(m: LoadedMeeting) -> Option<str> {
+    if m.edit_error.len() > 0 { return .Some(m.edit_error.clone()) }
     if m.in_progress { return .None }
     if m.manifest.error is .Some(e) && e.trim().len() > 0 { return .Some(e.trim().clone()) }
     if m.manifest.live_transcription_error is .Some(e) && e.trim().len() > 0 { return .Some(e.trim().clone()) }
@@ -258,7 +259,6 @@ priv fn meeting_detail_turns_start_y(st: HistoryUiState, m: LoadedMeeting, doc_w
         let en = if elines.len() > 0 { elines.len() } else { 1 }
         y += en.to_f32() * 18.0 + 16.0
     }
-    y += summary_height(st, m, doc_w)
     y + 24.0
 }
 
@@ -354,10 +354,6 @@ priv fn meeting_detail_hit(st: HistoryUiState, x: f32, y: f32, split: bool) -> H
     }
     if split && !rect_contains(meeting_detail_body_clip(st), x, y) { return .None }
     let m = st.meetings.items[idx]
-    let doc_w = meeting_detail_doc_w(st)
-    let notes_y = meeting_detail_turns_start_y(st, m, doc_w, meeting_detail_doc_top(st)) - 24.0 - summary_height(st, m, doc_w)
-    let noted = summary_hit(st, m, meeting_detail_doc_x(st), notes_y, doc_w, x, y)
-    if !(noted is .None) { return noted }
     match meeting_turn_trash_at(st, m, x, y) {
         .Some(t) => wrap_m_act(.DeleteTurnLine { index: idx, source: t.source, start_ms: t.start_ms, end_ms: t.end_ms })
         .None => .None
@@ -516,7 +512,6 @@ priv fn draw_meetings_document(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     if meeting_detail_error_text(m) is .Some(err) {
         cur_y = draw_meeting_wrapped_block(mut fb, mut tb, hist_wrap_lines(err, doc_w, DS_FONT_CONTROL), doc_x, cur_y, doc_w, 18.0, DS_FONT_CONTROL, ui.FACE_REGULAR, pal.danger, clip) + 16.0
     }
-    cur_y = draw_summary(mut fb, mut tb, st, m, doc_x, cur_y, doc_w, bptr, clip, pal)
 
     if cur_y + 18.0 >= clip.y && cur_y <= clip.y + clip.h {
         push_text(mut fb, mut tb, ui.Rect.new(doc_x, cur_y, doc_w, 16.0), clip, meeting_transcript_heading(st, m), DS_FONT_CONTROL, ui.FACE_MEDIUM, TEXT_ALIGN_LEFT, pal.label_secondary)
@@ -565,7 +560,6 @@ priv fn draw_meetings_detail_turns(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u
         let th = MEETING_TURN_HDR_H + ln.to_f32() * MEETING_TURN_LH
         let row = ui.Rect.new(doc_x, cur_y, doc_w, th)
         if row.y + row.h >= clip.y && row.y <= clip.y + clip.h {
-            draw_summary_shown(mut fb, st, m, turn, row, clip, pal)
             let spk = if !st.meetings.settings.speaker_names && turn.source is .System { "Them" } else { turn.label.clone() }
             let spk_w = approx_text_w(spk, DS_FONT_SUB) * 1.07
             let ts = format_meeting_duration(turn.start_ms)

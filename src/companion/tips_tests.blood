@@ -144,21 +144,6 @@ test "every icon button on the Meetings page is named for what a click there doe
     }
 }
 
-test "the arrow beside a finished summary has a name, and an unwritten one has no arrow" {
-    let st = tip_test_library(1100.0)
-    apply_summary_demo(mut st, .Done, 1_765_735_200_000)
-    let m = st.meetings.items[0]
-    let w = meeting_detail_doc_w(st)
-    let top = meeting_detail_turns_start_y(st, m, w, meeting_detail_doc_top(st)) - 24.0 - summary_height(st, m, w)
-    let r = summary_again_rect(meeting_detail_doc_x(st), top, w)
-    assert meeting_tip_at(st, r.x + r.w * 0.5, r.y + r.h * 0.5) == .Some(Tip { button: r, label: "Write the summary again" })
-    assert tip_test_click(mut st, r) is .Meeting { act: .Summary { act: .Write { .. } } }
-
-    let bare = tip_test_library(1100.0)
-    apply_summary_demo(mut bare, .Ready, 1_765_735_200_000)
-    assert meeting_tip_at(bare, r.x + r.w * 0.5, r.y + r.h * 0.5) is .None
-}
-
 test "a running meeting has no Trash, and its buttons close up" {
     let st = tip_test_library(1100.0)
     let trash = meeting_tool_rect(st, .Trash)

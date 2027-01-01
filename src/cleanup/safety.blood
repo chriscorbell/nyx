@@ -302,9 +302,9 @@ priv fn cleanup_is_subordinate_i_mean(words: [str], actions: Vec<CleanupAction>,
 /// In "if, you know, it rains" the comma says that it is one.
 priv fn cleanup_ends_you_clause(words: [str], actions: Vec<CleanupAction>, i: u64) -> bool {
     if i < 2 || !(actions[i] is CleanupAction.DeleteFiller) || actions[i - 2].is_delete() { return false }
-    if !polish_in(" know like ", cleanup_norm_word(words[i])) || cleanup_norm_word(words[i - 1]) != "you" { return false }
+    if !word_in(" know like ", cleanup_norm_word(words[i])) || cleanup_norm_word(words[i - 1]) != "you" { return false }
     let opener = words[i - 2]
-    bpe_is_letter(opener.byte(opener.len() - 1).to_u32()) && polish_in(" if when whenever once until as what whatever how however ", cleanup_norm_word(opener))
+    bpe_is_letter(opener.byte(opener.len() - 1).to_u32()) && word_in(" if when whenever once until as what whatever how however ", cleanup_norm_word(opener))
 }
 
 /// A restart continues into new words. A punctuated phrase repeated to a
@@ -346,10 +346,10 @@ priv fn cleanup_is_said_twice(words: [str], i: u64) -> bool {
     let next = cleanup_norm_word(words[i + 1])
     if word == next {
         let before = cleanup_norm_word(words[i - 1])
-        let is_so = polish_in(" am is are was were be been feel feels felt i'm it's that's he's she's we're they're you're ", before)
+        let is_so = word_in(" am is are was were be been feel feels felt i'm it's that's he's she's we're they're you're ", before)
         return word == "very" || word == "really" || (word == "so" && is_so && !core_ends_terminal(words[i - 1]))
     }
-    polish_in(" last next this every ", next) && cleanup_norm_word(words[i + 2]) == word && polish_in(" year month week weekend day morning night summer winter time ", word)
+    word_in(" last next this every ", next) && cleanup_norm_word(words[i + 2]) == word && word_in(" year month week weekend day morning night summer winter time ", word)
 }
 
 /// Permanent safety vetoes (`safety.rs:enforce`): reverts any proposed deletion gap that would

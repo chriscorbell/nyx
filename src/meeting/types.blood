@@ -475,34 +475,6 @@ priv struct TrackManifest {
     warning: Option<TrackWarning> = Option<TrackWarning>.None
 }
 
-/// One thing worth knowing from a meeting, and where in it that was said.
-@derive(Eq, Show)
-priv struct MeetingPoint {
-    kind: SummaryKind = SummaryKind.Fact
-    text: str
-    /// Who will do a task. Empty when nobody took it on or it isn't certain.
-    who: str = ""
-    start_ms: u64 = 0
-    /// Which of the meeting's chapters it belongs to, counted from 0.
-    topic: u64 = 0
-    /// The text is what was said, word for word.
-    quoted: bool = false
-}
-
-@derive(Eq, Show)
-priv struct MeetingNotes {
-    title: str = ""
-    summary: str = ""
-    points: Vec<MeetingPoint> = []
-}
-
-@derive(Eq, Show)
-priv struct MeetingChapter {
-    title: str
-    summary: str = ""
-    start_ms: u64
-}
-
 @derive(Eq, Show)
 priv struct MeetingCalendar {
     title: str
@@ -529,15 +501,13 @@ priv struct MeetingManifest {
     export_error: Option<str> = Option<str>.None
     echo_suppressed_utterances: u64 = 0
     provisional_title: Option<str> = Option<str>.None
-    notes: Option<MeetingNotes> = Option<MeetingNotes>.None
-    notes_error: Option<str> = Option<str>.None
     calendar: Option<MeetingCalendar> = Option<MeetingCalendar>.None
     title_source: Option<TitleSource> = Option<TitleSource>.None
-    chapters: Vec<MeetingChapter> = []
     retention_applies: bool = true
     audio_removed_at_ms: Option<u64> = Option<u64>.None
     imported: bool = false
     speakers: MeetingSpeakers = MeetingSpeakers {}
+    old_notes: MeetingOldNotes = MeetingOldNotes {}
 }
 
 /// Resolves the effective display label for `line` (`You`, named remote speaker, `Them`, or `Speaker`).
@@ -560,9 +530,6 @@ priv fn meeting_display_title(m: MeetingManifest) -> str {
     let ts = m.title_source ?? .Default
     if ts is .User && m.title.trim().len() > 0 {
         return m.title.trim().clone()
-    }
-    if m.notes is .Some(n) && n.title.trim().len() > 0 {
-        return n.title.trim().clone()
     }
     if !(ts is .User) && m.provisional_title is .Some(pt) && pt.trim().len() > 0 {
         return pt.trim().clone()

@@ -29,6 +29,8 @@ priv struct LoadedMeeting {
     /// False for header-only rows from `meeting_list_headers`; `meeting_ensure_lines` hydrates them.
     lines_loaded: bool = true
     tz_offset_secs: i64 = 0
+    /// Why the last rename or line deletion didn't work, until the next try.
+    edit_error: str = ""
 }
 
 /// Reads `manifest.json`, live status, and transcript availability without parsing any transcript.
@@ -173,50 +175,74 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
     .Ok(m)
 }
 
-/// Writes a finished meeting's files again after its title or notes changed. An exported copy moves along
-/// when its name comes from the title.
+/// Writes a finished meeting's files again after its title or speakers changed. An exported copy moves along
+/// when its name comes from the title. Nothing changes when that would replace another file, or when the copy has
+/// an old summary that can't be kept.
 priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [MeetingLine], descriptive_filenames: bool, offset_secs: i64) -> Result<MeetingManifest, str>
     needs { std.sys.Fs }
 {
     let m = move changed
-    let old_export = m.export_path.clone()
-    let _ = publish_meeting_transcript_files(dir, m, lines)?
-    if old_export is .Some(ep) && ep.len() > 0 {
-        let eff_off = meeting_effective_tz_offset(m, offset_secs)
-        if export_meeting_markdown(path_dirname(ep), mut m, lines, descriptive_filenames, eff_off) is .Ok(new_ep) {
-            meeting_remove_replaced_export(ep, new_ep)
+    let old_export = (m.export_path ?? "").clone()
+    let export_dir = path_dirname(old_export)
+    let old_notes = ""
+    if old_export.len() > 0 {
+        let new_export = meeting_export_path(export_dir, m, descriptive_filenames, offset_secs)
+        match meeting_export_spot(old_export, new_export) {
+            MeetingExportSpot.Free | MeetingExportSpot.Same => {}
+            MeetingExportSpot.Other => return .Err("Nothing was renamed, because this meeting's exported file would replace another one. Move that file or choose another title, then try again: ${new_export}")
+            MeetingExportSpot.Unknown => return .Err("Nothing was renamed, because Orphic can't tell whether this meeting's exported file would replace another one: ${new_export}")
         }
+        if !m.old_notes.is_empty() { old_notes = old_notes_to_keep(old_export)? }
     }
+    let _ = publish_meeting_transcript_files(dir, m, lines)?
+    let exported = old_export.len() > 0 && export_meeting_markdown(export_dir, mut m, lines, descriptive_filenames, offset_secs, old_notes) is .Ok
     let _ = write_meeting_manifest(dir, m)?
+    // Only now: until the manifest names the new file, the old one is the one that counts.
+    if exported { meeting_remove_replaced_export(old_export, m.export_path ?? old_export) }
     .Ok(m)
 }
 
-/// Removes `old_path` only when it is a distinct file in the same export directory.
-/// Uses `Stat.file_id()` (device + 128-bit file index, blocking case-insensitive or Unicode-normalized
-/// self-unlink across POSIX and NTFS/ReFS) and falls back to ASCII case-insensitive comparison only when
-/// both `stat` calls report no file ID (`MemFs`).
-priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std.sys.Fs } {
-    if path_eq(old_path, new_path) || !path_eq(path_dirname(old_path), path_dirname(new_path)) { return }
-    let old_st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(old_path)?) } catch { std.sys.IoError { .. } => .None }
-    let new_st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(new_path)?) } catch { std.sys.IoError { .. } => .None }
-    let (os, ns) = match (old_st, new_st) {
-        (.Some(a), .Some(b)) => (a, b)
-        _ => return
+/// What is at the path an exported file is about to move to.
+@derive(Copy, Eq, Show)
+priv enum MeetingExportSpot {
+    Free
+    /// The exported file itself, under the same name or one the disk takes for the same.
+    Same
+    /// Another file. Also when the exported file is gone, because nothing tells whose file this is then.
+    Other
+    /// That can't be looked at, or the file system doesn't tell files apart.
+    Unknown
+}
+
+/// Uses `Stat.file_id()` (device + 128-bit file index), which sees through case-insensitive and Unicode-normalized
+/// names across POSIX and NTFS/ReFS, and also through Windows folders that do tell `Plan` from `PLAN`.
+priv fn meeting_export_spot(old_path: str, new_path: str) -> MeetingExportSpot needs { std.sys.Fs } {
+    if old_path == new_path { return .Same }
+    let new_st = try { std.sys.Fs.stat(new_path)? } catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Free } else { .Unknown }
     }
-    let distinct = match (os.file_id(), ns.file_id()) {
-        (.Some(oid), .Some(nid)) => oid != nid
-        (.None, .None) => !std.text.eq_ignore_ascii_case(old_path, new_path)
-        _ => false
+    let old_st = try { std.sys.Fs.stat(old_path)? } catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Other } else { .Unknown }
     }
-    if distinct {
-        let _ = try {
-            std.sys.Fs.remove(old_path)?
-            true
-        } catch { std.sys.IoError { .. } => false }
+    match (old_st.file_id(), new_st.file_id()) {
+        (.Some(oid), .Some(nid)) => if oid == nid { .Same } else { .Other }
+        (.None, .None) => if path_eq(old_path, new_path) || std.text.eq_ignore_ascii_case(old_path, new_path) { .Unknown } else { .Other }
+        _ => .Unknown
     }
 }
 
-/// Deletes selected transcript lines by `MeetingLineKey` and republishes `transcript.ndjson` + `transcript.md`.
+/// Removes `old_path` only when it is a distinct file in the same export directory.
+priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std.sys.Fs } {
+    if !path_eq(path_dirname(old_path), path_dirname(new_path)) || !(meeting_export_spot(old_path, new_path) is .Other) { return }
+    let _ = try {
+        std.sys.Fs.remove(old_path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Deletes selected transcript lines by `MeetingLineKey` from the exported file and the meeting's own files.
+/// A summary from an older version goes too: it may repeat what the deleted lines said. `transcript.ndjson` is
+/// written last, so after an error the lines are still there to delete again.
 priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], offset_secs: i64) -> Result<u64, str> needs { std.sys.Fs } {
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
@@ -235,13 +261,17 @@ priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], off
     }
     if removed.len() > 0 {
         let m = loaded.manifest
-        summary_forget(mut m, removed.view_of())
-        let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
+        m.old_notes = MeetingOldNotes {}
         if m.export_path is .Some(ep) && ep.len() > 0 {
             let eff_off = meeting_effective_tz_offset(m, offset_secs)
-            let _ = meeting_write_text_atomic(ep, render_meeting_document_offset(m, kept.view_of(), eff_off))
+            let written = meeting_write_text_atomic(ep, render_meeting_document_offset(m, kept.view_of(), eff_off)) is .Ok
+            // A copy that was moved or deleted has nothing left to take out.
+            if !written && (std.sys.Fs.exists(ep) ?? true) {
+                return .Err("Nothing was deleted, because this meeting's exported file can't be changed. Close it in other apps or move it, then try again: ${ep}")
+            }
         }
         let _ = write_meeting_manifest(dir, m)?
+        let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
     }
     .Ok(removed.len())
 }
@@ -365,7 +395,7 @@ priv struct IndexedPassage {
     stem_toks: Vec<str>
 }
 
-/// Ranks 60-word speaker-turn passages (plus title/summary header passages) across `meetings`
+/// Ranks 60-word speaker-turn passages (plus a passage with its title and app) across `meetings`
 /// using stemmed + 1-edit fuzzy BM25 (`k1 = 1.2`, `b = 0.75`).
 priv fn meeting_search_library(
     meetings: [LoadedMeeting],
@@ -390,8 +420,7 @@ priv fn meeting_search_library(
         if include {
             let title = meeting_display_title(m.manifest)
             let app_s = m.manifest.app ?? ""
-            let sum_s = match m.manifest.notes { .Some(n) => n.summary.clone(), .None => "" }
-            let hdr_txt = "${title} ${app_s} ${sum_s}".trim().clone()
+            let hdr_txt = "${title} ${app_s}".trim().clone()
             let hdr_toks = meeting_echo_tokens(hdr_txt)
             if hdr_toks.len() > 0 {
                 let hdr_stems: Vec<str> = []
@@ -400,7 +429,7 @@ priv fn meeting_search_library(
                 passages.push(IndexedPassage {
                     meeting_id: m.manifest.id.clone(),
                     meeting_title: title.clone(),
-                    speaker_label: "Summary",
+                    speaker_label: "Title",
                     start_ms: 0,
                     end_ms: 0,
                     snippet: format_single_line(hdr_txt, 140),

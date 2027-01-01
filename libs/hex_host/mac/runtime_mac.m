@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -203,11 +202,6 @@ uint64_t hex_mac_memory_bytes(void) {
     uint64_t bytes = 0;
     size_t len = sizeof(bytes);
     return sysctlbyname("hw.memsize", &bytes, &len, NULL, 0) == 0 && len == sizeof(bytes) ? bytes : 0;
-}
-
-uint64_t hex_mac_freeze_process(uint64_t pid, uint64_t frozen) {
-    if (pid < 2 || pid > INT32_MAX) return 0;
-    return kill((pid_t)pid, frozen ? SIGSTOP : SIGCONT) == 0 ? 1u : 0u;
 }
 
 // ---- System appearance ----

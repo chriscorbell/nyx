@@ -1,3 +1,4 @@
+/// Tests for `--clean-text` and `--hear`, which the benchmarks use: they have to do what a live dictation does.
 namespace hex
 
 test "clean-text falls back to the text rules when Cleanup v3 is missing" {
@@ -7,5 +8,51 @@ test "clean-text falls back to the text rules when Cleanup v3 is missing" {
         assert r.cleaned == r.rules
         assert r.rules == process_transcript(r.text, [], ContinuationState.new(), 0, "cli")
         assert !r.rules.contains("  ")
+    }
+}
+
+priv fn release_cleanup_runs(move runs: std.sync.Shared<std.sync.Mutex<u64>>) { std.sync.Shared.release_mutex(move runs) }
+
+/// Counts how often the cleanup model is asked. It never has an answer.
+priv layer CleanupCounted(move runs: std.sync.Shared<std.sync.Mutex<u64>>): hex_host.CleanupHost {
+    defer release_cleanup_runs(move runs)
+    fn open(_folder: str) -> u64 { 0 }
+    fn state(_handle: u64) -> Result<bool, str> { .Ok(true) }
+    fn close(_handle: u64) {}
+    fn run(_handle: u64, _deadline_ns: u64, _ids: [i32]) -> Result<hex_tagger.Scores, str> {
+        std.sync.Shared.with_mutex(runs) { mut n => n += 1 }
+        .Err("no answer")
+    }
+    fn submit(_handle: u64, _deadline_ns: u64, _ids: [i32]) -> u64 { 0 }
+    fn take(_job: u64) -> Option<Result<hex_tagger.Scores, str>> { .None }
+    fn cancel(_job: u64) {}
+}
+
+test "hear and clean-text leave numbers alone and keep a line break, like a live dictation" {
+    let runs = std.sync.Shared.new_mutex(0u64)
+    defer release_cleanup_runs(move runs)
+    provide { std.sys.Fs = std.sys.MemFs, hex_host.AsrHost, CleanupCounted(runs.share()) } {
+        let .Ok(bpe) = CleanupBpe.from_json(build_synthetic_bpe_json()) else {
+            assert false
+            return
+        }
+        let rt: Option<CleanupRuntime> = .Some(CleanupRuntime { handle: 1, bpe, cfg: test_cleanup_config(false), folder: "" })
+        let t = HearTools { asr: 0, rules: [], cleanup: rt }
+        // Heard, pasted, and whether the model is asked, which would make "nine one one" a stutter.
+        let cases = [
+            ("nine one one", "Nine one one", false),
+            ("one hundred and forty two", "One hundred and forty two", false),
+            ("New line.", "\n", true),
+            ("hello there new line how are you", "Hello there\nhow are you", true),
+            ("meet me at the café", "Meet me at the cafe", true),
+        ]
+        for (heard, want, asks) in cases {
+            let before = std.sync.Shared.with_mutex(runs) { mut n => n }
+            assert hear_one(t, HearJob { heard: heard.clone() }) is .Ok(r) && r.pasted == want
+            let line = clean_text_record(t.cleanup, heard)
+            assert line.cleaned == want && !line.model_ran
+            let after = std.sync.Shared.with_mutex(runs) { mut n => n }
+            assert after - before == (if asks { 2 } else { 0 })
+        }
     }
 }

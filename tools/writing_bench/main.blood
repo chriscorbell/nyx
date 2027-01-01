@@ -1,24 +1,19 @@
 /// Runs Orphic over the invented dictations and says which ones it didn't write the way the speaker wanted.
 ///
-///     writing-bench --orphic .build/orphic [--model WRITING.gguf] [--speech ASR.gguf] [--fresh] [--show] [NAME...]
-///     writing-bench --orphic .build/orphic --check [--fresh] [--show]
+///     writing-bench --orphic .build/orphic [--speech ASR.gguf] [--fresh] [--show] [NAME...]
 ///
-/// The first form rewrites `heard.jsonl`, what the speech model made of the dictations before. Without a
-/// model it scores basic cleanup. With `--speech`, macOS `say` speaks them into files, Orphic transcribes those
-/// and `heard.jsonl` is written again. The second form gives the meaning check the wanted texts, and the same
-/// texts damaged on purpose.
+/// It cleans up `heard.jsonl`, what the speech model made of the dictations before. With `--speech`, macOS
+/// `say` speaks them into files, Orphic transcribes those and `heard.jsonl` is written again.
 ///
 /// Dictations numbered from 51 on are only used with `--fresh`. Look at them last, and tune nothing on them.
 namespace writing_bench
 
 priv struct Options {
     priv orphic: str = ""
-    priv model: str = ""
     priv speech: str = ""
     priv dir: str = "evals/writing"
     priv show: bool = false
     priv fresh: bool = false
-    priv check: bool = false
     priv names: Vec<str> = []
 }
 
@@ -38,22 +33,8 @@ priv struct Job {
 @derive(std.Json)
 priv struct Said {
     heard: str = ""
-    why: str = ""
     pasted: str = ""
-    rewrite_ms: u64 = 0
-    tries: u64 = 0
-}
-
-/// A line of the file `orphic --polish-check` reads, and one it prints.
-@derive(std.Json)
-priv struct Pair {
-    before: str
-    after: str
-}
-
-@derive(std.Json)
-priv struct Verdict {
-    why: Vec<str> = []
+    hear_ms: u64 = 0
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } {
@@ -72,13 +53,10 @@ priv fn parse(args: [str]) -> Result<Options, str> {
             o.show = true
         } else if a == "--fresh" {
             o.fresh = true
-        } else if a == "--check" {
-            o.check = true
-        } else if a == "--orphic" || a == "--model" || a == "--speech" || a == "--cases" {
+        } else if a == "--orphic" || a == "--speech" || a == "--cases" {
             if i + 1 >= args.len() { return .Err("${a} needs a path") }
             i += 1
             if a == "--orphic" { o.orphic = args[i].clone() }
-            if a == "--model" { o.model = args[i].clone() }
             if a == "--speech" { o.speech = args[i].clone() }
             if a == "--cases" { o.dir = args[i].clone() }
         } else if a.starts_with("-") {
@@ -172,7 +150,7 @@ priv fn write_jobs(path: str, text: str) -> Result<bool, str> needs { std.sys.Fs
     if (try std.sys.write_text(path, text)) is .Ok { .Ok(true) } else { .Err("could not write ${path}") }
 }
 
-priv fn run_model(o: Options, cases: [Case], tmp: str) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+priv fn run_cases(o: Options, cases: [Case], tmp: str) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     if o.speech.len() > 0 && !speak(cases, tmp) { return .Err("could not run say") }
     let heard = load_heard(o)
     let jobs = ""
@@ -183,10 +161,6 @@ priv fn run_model(o: Options, cases: [Case], tmp: str) -> Result<u8, str> needs 
     let _ = write_jobs(list, jobs)?
     // An empty history, so nobody's own vocabulary changes the score.
     let args: Vec<str> = ["--hear", list, "--db", "${tmp}/empty.sqlite"]
-    if o.model.len() > 0 {
-        args.push("--writing-model")
-        args.push(o.model.clone())
-    }
     if o.speech.len() > 0 {
         args.push("--model")
         args.push(o.speech.clone())
@@ -196,86 +170,23 @@ priv fn run_model(o: Options, cases: [Case], tmp: str) -> Result<u8, str> needs 
 
     let short = Score {}
     let rambling = Score {}
-    let again: u64 = 0
-    let simpler: u64 = 0
     let times: Vec<u64> = []
     for i in 0..cases.len() {
         let c = cases[i]
         let s = std.json.decode<Said>(lines[i]) ?? return .Err("could not read the result of ${c.id}")
         let g = grade(c, s.heard, s.pasted)
         if c.rambles() { rambling.add(g) } else { short.add(g) }
-        if s.tries > 1 { again += 1 }
-        if s.why.len() > 0 { simpler += 1 }
-        if s.rewrite_ms > 0 { times.push(s.rewrite_ms) }
+        if s.hear_ms > 0 { times.push(s.hear_ms) }
         if !g.right() || o.show {
             say("${if g.right() { "ok   " } else { "WRONG" }} ${c.id}  ${joined(g.meaning)}${if g.meaning.len() > 0 && g.writing.len() > 0 { "; " } else { "" }}${joined(g.writing)}")
             say("    heard  ${s.heard}")
             say("    pasted ${s.pasted.replace("\n", "\n           ")}")
-            if s.why.len() > 0 { say("    simpler text: ${s.why}") }
         }
     }
     times.sort()
     if short.all > 0 { say("short:    ${short.line()}") }
     if rambling.all > 0 { say("rambling: ${rambling.line()}") }
-    say("second tries ${again}, simpler text ${simpler}")
-    if times.len() > 0 { say("rewrite: median ${times[times.len() / 2]} ms, 95% within ${times[times.len() * 95 / 100]} ms") }
-    .Ok(0u8)
-}
-
-@derive(Copy)
-priv struct Caught {
-    all: u64 = 0
-    missed: u64 = 0
-}
-
-priv fn run_check(o: Options, cases: [Case], tmp: str) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
-    let heard = load_heard(o)
-    let kinds: Vec<str> = []
-    let texts: Vec<str> = []
-    let pairs = ""
-    for c in cases {
-        let before = heard_of(heard.view_of(), c.id)
-        let good = Damaged { kind: "", text: c.want[0].clone() }
-        for d in damage(c.want[0]) {
-            pairs.push("${std.json.encode(Pair { before: before.clone(), after: d.text.clone() })}\n")
-            kinds.push(d.kind.clone())
-            texts.push("${c.id}: ${d.text}")
-        }
-        pairs.push("${std.json.encode(Pair { before, after: good.text.clone() })}\n")
-        kinds.push("")
-        texts.push("${c.id}: ${good.text}")
-    }
-    let list = "${tmp}/pairs.jsonl"
-    let _ = write_jobs(list, pairs)?
-    let lines = ask_orphic(o, ["--polish-check", list], kinds.len())?
-    let names: Vec<str> = []
-    let counts: Vec<Caught> = []
-    let stopped: u64 = 0
-    for i in 0..kinds.len() {
-        let v = std.json.decode<Verdict>(lines[i]) ?? return .Err("could not read a verdict")
-        if kinds[i].len() == 0 {
-            if v.why.len() > 0 {
-                stopped += 1
-                if o.show { say("stopped a good one (${joined(v.why)})\n    ${texts[i]}") }
-            }
-            continue
-        }
-        let at = names.len()
-        for k in 0..names.len() { if names[k] == kinds[i] { at = k } }
-        if at == names.len() {
-            names.push(kinds[i].clone())
-            counts.push(Caught {})
-        }
-        let n = counts[at]
-        n.all += 1
-        if v.why.len() == 0 {
-            n.missed += 1
-            if o.show { say("let through: ${kinds[i]}\n    ${texts[i]}") }
-        }
-        counts[at] = n
-    }
-    say("good texts stopped: ${stopped} of ${cases.len()}")
-    for k in 0..names.len() { say("${names[k]}: ${counts[k].missed} of ${counts[k].all} let through") }
+    if times.len() > 0 { say("transcribe: median ${times[times.len() / 2]} ms, 95% within ${times[times.len() * 95 / 100]} ms") }
     .Ok(0u8)
 }
 
@@ -285,7 +196,7 @@ priv fn run(o: Options) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, st
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let tmp = "${base}/orphic-writing-bench"
     if !((try std.sys.Fs.make_dir_all(tmp)) is .Ok) { return .Err("could not make ${tmp}") }
-    if o.check { run_check(o, cases.view_of(), tmp) } else { run_model(o, cases.view_of(), tmp) }
+    run_cases(o, cases.view_of(), tmp)
 }
 
 pub fn main() -> u8 {

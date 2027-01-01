@@ -4,7 +4,7 @@ namespace hex
 
 /// What has happened on the page.
 @derive(Copy, Eq, Show)
-priv enum OnbTwist { None, Small, Other, Failed, Stalled, Denied, Asked, Stale, Granted, Here, Pick, Login, Play, Keep, Tap, Turn }
+priv enum OnbTwist { None, Failed, Stalled, Denied, Asked, Stale, Granted, Here, Pick, Login, Play, Keep, Tap, Turn }
 
 @derive(Copy)
 priv struct OnbShot {
@@ -37,7 +37,6 @@ priv fn onb_page_named(s: str) -> Option<OnbPage> {
     if s == "setup" { .Some(.Setup) }
     else if s == "models" { .Some(.Models) }
     else if s == "demo" { .Some(.Demo) }
-    else if s == "writing" { .Some(.Writing) }
     else if s == "mic" { .Some(.Microphone) }
     else if s == "ax" { .Some(.Accessibility) }
     else if s == "download" { .Some(.Waiting) }
@@ -49,8 +48,6 @@ priv fn onb_page_named(s: str) -> Option<OnbPage> {
 
 priv fn onb_twist_named(s: str) -> Option<OnbTwist> {
     if s == "failed" { .Some(.Failed) }
-    else if s == "small" { .Some(.Small) }
-    else if s == "other" { .Some(.Other) }
     else if s == "stalled" { .Some(.Stalled) }
     else if s == "denied" { .Some(.Denied) }
     else if s == "asked" { .Some(.Asked) }
@@ -71,8 +68,7 @@ priv fn onb_twist_named(s: str) -> Option<OnbTwist> {
 priv fn OnbPage.before(p: OnbPage) -> OnbPage {
     match p {
         .Setup | .Models | .Demo => .Setup
-        .Writing => .Demo
-        .Microphone => .Writing
+        .Microphone => .Demo
         .Accessibility => .Microphone
         .Waiting => .Accessibility
         .Sketch | .Game => .Waiting
@@ -121,7 +117,6 @@ priv fn stage_onboarding_shot(mut st: HistoryUiState, mut snap: SettingsSnap, sh
     onb.step = match page {
         .Setup | .Models => OnboardingStep.Welcome
         .Demo => .Demo
-        .Writing => .Writing
         .Microphone => .Microphone
         .Accessibility => .Accessibility
         .Waiting | .Sketch => .ModelWait
@@ -151,15 +146,6 @@ priv fn stage_onboarding_shot(mut st: HistoryUiState, mut snap: SettingsSnap, sh
     } else if !here {
         snap.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET, bytes_done: mb * 1_000_000, bytes_total: 540_795_264 }
     }
-    snap.polish = PolishSnap { available: true, hardware: match twist {
-        // Too little memory for the big one, and a laptop without a graphics card of its own.
-        .Small => PolishHardware { memory_gb: 8, chip: "Apple M2" }
-        .Other => PolishHardware { memory_gb: 16, threads: 16, card: PolishCard { name: "Intel(R) Arc(TM) Graphics", memory_mb: 8_067 } }
-        _ => PolishHardware { memory_gb: 24, chip: "Apple M5 Pro" }
-    } }
-    onb.writing = onb_writing_start(snap.polish)
-    onb.wrote = !(page is .Setup || page is .Models || page is .Demo || page is .Writing)
-    if page is .Ready && !(twist is .Login) { snap.polish.wanted = .Some(MODEL_SLOT_POLISH_4B) }
     onb.dl.stalled = twist is .Stalled
     onb.mic_denied = twist is .Denied
     onb.ax.asked = twist is .Asked || twist is .Stale

@@ -72,6 +72,28 @@ test "the speech model rests only on a computer with little memory" {
     // An unknown size counts as enough, and a clock that ran backwards isn't a pause.
     assert !model_may_rest(0, minute, 90 * minute)
     assert !model_may_rest(8, 90 * minute, minute)
+    // Linux leaves out what the firmware keeps, so 16 GB is reported as 15.2.
+    assert memory_whole_gb(8_589_934_592) == 8 && memory_whole_gb(8_243_650_560) == 8
+    assert memory_whole_gb(16_340_992_000) == 16 && memory_whole_gb(25_769_803_776) == 24
+    assert memory_whole_gb(0) == 0
+}
+
+test "settings of the writing model that older versions saved are ignored" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, hex_host.AsrHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-old-settings-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        for (key, value) in [("polish_model", "qwen3.5-4b"), ("polish_wanted", "1"), ("summary_model_wanted", "qwen3.5-4b"), ("meetings_write_notes", "1"), ("onboarding_step", "writing")] {
+            history_set_setting(mut db, key, value)?
+        }
+        history_set_setting(mut db, "cleanup_enabled", "0")?
+        history_set_setting(mut db, "meetings_enabled", "1")?
+        let app = new_test_app(mut db, tmp.path())
+        assert !app.settings.cleanup_enabled
+        assert load_meeting_settings_checked(mut db, "${tmp.path()}/history.sqlite") is .Ok(m) && m.enabled
+        for key in ["polish_model", "meetings_write_notes"] { assert validate_setting_kv(key, "1") is .Err }
+    }
 }
 
 test "the menu bar icon can be hidden on a Mac" {

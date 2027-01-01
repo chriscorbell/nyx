@@ -18,18 +18,9 @@ pub struct HeardRecord {
     pub wav: str
     /// What the speech model heard, with the vocabulary and the screen to help it.
     pub heard: str = ""
-    /// The writing model's version, empty when it didn't answer.
-    pub rewrite: str = ""
-    /// Why the simpler text was used instead.
-    pub why: str = ""
-    /// Words that could have been meant either way, and what the writing model chose.
-    pub asked: Vec<str> = []
     /// What would have been pasted.
     pub pasted: str = ""
     pub hear_ms: u64 = 0
-    pub rewrite_ms: u64 = 0
-    /// 2 when the first rewrite didn't pass the meaning check.
-    pub tries: u64 = 0
 }
 
 /// What the steps run on.
@@ -37,57 +28,25 @@ priv struct HearTools {
     asr: u64
     rules: Vec<Replacement>
     cleanup: Option<CleanupRuntime>
-    port: u64
-    auth: str
-    /// What a short dictation takes the writing model here, or 0.
-    pace_ms: u64
+    /// Whose mistakes Cleanup v3 should expect.
+    family: CleanupAsr = CleanupAsr.Parakeet
 }
 
 priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
-    needs { std.sys.Fs, hex_host.AsrHost, hex_host.CleanupHost, hex_net.LoopbackHttp }
+    needs { std.sys.Fs, hex_host.AsrHost, hex_host.CleanupHost }
 {
     let terms = extract_screen_terms(job.screen)
     let rules = t.rules.view_of()
     let r = HeardRecord { wav: job.wav.clone(), heard: job.heard.clone() }
     if r.heard.len() == 0 {
         let (pcm, _, _) = read_wav_16k(job.wav)?
-        let vocabulary = if t.port > 0 {
-            build_asr_vocab_tsv(known_clear_rules(rules).view_of(), known_clear_terms(terms.view_of()).view_of())
-        } else {
-            build_asr_vocab_tsv(rules, terms.view_of())
-        }
-        let _ = host_asr_set_vocabulary(t.asr, vocabulary)
+        let _ = host_asr_set_vocabulary(t.asr, build_asr_vocab_tsv(rules, terms.view_of()))
         let start = host_now_ns()
         r.heard = host_asr_offline(t.asr, pcm.view_of())?
-        r.hear_ms = polish_since_ms(start)
+        r.hear_ms = (host_now_ns() - start) / NS_PER_MS
     }
-    let cont = ContinuationState.new()
-    let simple = known_words(clean_text_record(t.cleanup, r.heard).cleaned, rules, terms.view_of()).text
-    let said_words = spoken_signs(r.heard)
-    if t.port > 0 && polish_wants(said_words, t.pace_ms) {
-        let known = known_words(format_spoken_text(said_words), rules, terms.view_of())
-        let ask = PolishAsk { id: 1, text: known.text.clone(), limit_ms: polish_budget_ms(polish_word_count(known.text), known.doubts.len(), t.pace_ms), doubts: known.doubts.clone(), used: known.used.clone() }
-        let sent = PolishJob { id: 1, gen: 0, is_stream: false, heard: known, simpler: simple.clone(), asked_ns: 0, deadline_ns: 0 }
-        let said = polish_rewrite(t.port, t.auth, ask)
-        r.rewrite = said.text.clone()
-        r.rewrite_ms = said.ms
-        r.tries = said.tries
-        for i in 0..sent.heard.doubts.len() {
-            let d = sent.heard.doubts[i]
-            r.asked.push("${d.said} or ${d.term}: ${if i < said.chosen.len() && said.chosen[i] { d.term } else { d.said }}")
-        }
-        match polish_settle(sent, said) {
-            .Pasted { text, declined, .. } => {
-                r.pasted = process_formatted_transcript(format_spoken_text(text), choose_rules(rules, declined.view_of()).view_of(), cont, 0, "cli")
-                return .Ok(r)
-            }
-            .Simpler { text, why } => {
-                simple = text.clone()
-                r.why = why.clone()
-            }
-        }
-    }
-    r.pasted = process_transcript(apply_screen_vocab(format_spoken_text(simple), terms.view_of()), rules, cont, 0, "cli")
+    let said = dictation_said(r.heard, true, .Polished)
+    r.pasted = clean_as_pasted(clean_said(t.cleanup, said, t.family) ?? said, rules, terms.view_of())
     .Ok(r)
 }
 
@@ -109,14 +68,12 @@ priv fn hear_rules(db_path: str) -> Vec<Replacement> needs { std.sys.Fs, std.sys
 /// The files a replay uses.
 priv struct HearWith {
     asr_model: str
-    /// Empty to leave the writing model out.
-    writing_model: str
     /// The history whose vocabulary counts, or empty.
     db_path: str
 }
 
 priv fn cmd_hear(jobs_path: str, with: HearWith, use_gpu: bool) -> u8
-    needs { std.os.Libc, hex_net.LoopbackHttp, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs, std.sys.Stdio }
+    needs { std.os.Libc, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Env, std.sys.Fs, std.sys.Stdio }
 {
     let text = (try std.sys.Fs.read_text(jobs_path)).ok() ?? {
         eprintln("error: cannot read ${jobs_path}")
@@ -139,29 +96,15 @@ priv fn cmd_hear(jobs_path: str, with: HearWith, use_gpu: bool) -> u8
         return 1u8
     }
     defer { if asr != 0 { host_asr_free(asr) } }
-    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load(), port: 0, auth: "", pace_ms: 0 }
-    let l = polish_engine_launch(host_polish_server_path(host_self_path()), with.writing_model)
-    let code = if with.writing_model.len() == 0 {
-        hear_all(t, jobs.view_of())
-    } else if move polish_start_best(l) is .Some((server, timing)) {
-        let PolishServer { child, port, auth } = server
-        t.port = port
-        t.auth = auth
-        t.pace_ms = timing.pace_ms
-        let _ = polish_warm(port, t.auth, l)
-        let done = hear_all(t, jobs.view_of())
-        child.abort()
-        done
-    } else {
-        eprintln("error: the writing model did not start")
-        1u8
-    }
+    let family = if listens { model_cleanup_asr(model_family_from_name(with.asr_model)) } else { CleanupAsr.Parakeet }
+    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load(), family }
+    let code = hear_all(t, jobs.view_of())
     if t.cleanup is .Some(c) { c.close() }
     code
 }
 
 priv fn hear_all(t: HearTools, jobs: [HearJob]) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, hex_host.AsrHost, hex_host.CleanupHost, hex_net.LoopbackHttp }
+    needs { std.sys.Fs, std.sys.Stdio, hex_host.AsrHost, hex_host.CleanupHost }
 {
     let code: u8 = 0
     for job in jobs {

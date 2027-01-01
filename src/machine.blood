@@ -112,7 +112,7 @@ priv enum Event {
     PartialTranscript { gen: u64, text: str }
     StreamFinished { gen: u64, text: str, ok: bool, t_ns: u64 }
     OfflineFinished { gen: u64, ticket: u64 = 0, text: str, ok: bool, t_ns: u64 }
-    PostProcessFinished { gen: u64, is_stream: bool, text: str, formatted: bool, declined: Vec<str>, t_ns: u64 }
+    PostProcessFinished { gen: u64, is_stream: bool, text: str, t_ns: u64 }
     UserInputActivity { t_ns: u64 }
     TargetAppChanged { app_bundle: str, target_pid: i64 = 0, target_supported: bool = true }
     PasteLastRequested { target: PasteTargetAuth, t_ns: u64 }
@@ -242,7 +242,6 @@ priv struct PendingTranscript {
     take_id: u64
     raw: str
     text: str
-    formatted: bool
     duration_ms: u32
     destination: TakeDestination
 }
@@ -259,25 +258,16 @@ priv fn prepare_transcript(
     take: ActiveTake,
     released_ns: u64,
     raw: str,
-    formatted: bool,
-    declined: [str],
     now_ns: u64,
 ) -> PendingTranscript {
     let end_ns = if released_ns > take.started_ns { released_ns } else { now_ns }
     let dur_ms = if end_ns > take.started_ns { ((end_ns - take.started_ns) / NS_PER_MS).to_u32() } else { 0 }
-    let said = if m.accented_letters { raw.clone() } else { typed_plain(raw, m.replacements.view_of()) }
     let target = take_target_app(take.destination)
-    let text = if formatted {
-        process_formatted_transcript(said, choose_rules(m.replacements.view_of(), declined).view_of(), m.continuation, m.activity_rev, target)
-    } else {
-        process_transcript(said, m.replacements.view_of(), m.continuation, m.activity_rev, target)
-    }
-    if m.accented_letters { text = typed_accented(text, m.replacements.view_of()) }
+    let text = dictation_typed(raw, m.replacements.view_of(), m.continuation, m.activity_rev, target, m.accented_letters)
     PendingTranscript {
         take_id: take.take_id,
         raw: raw.clone(),
         text,
-        formatted,
         duration_ms: dur_ms,
         destination: take.destination.clone(),
     }
@@ -696,8 +686,7 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
                     }
                     let trimmed = text.trim()
                     if ok && trimmed.len() > 0 {
-                        let empty_declined: Vec<str> = []
-                        let pt = prepare_transcript(m, take, released_ns, text, false, empty_declined.view_of(), t_ns)
+                        let pt = prepare_transcript(m, take, released_ns, text, t_ns)
                         m.state = .Finalizing { take, released_ns, wait, deadline_ns }
                         pending = .Some(pt)
                     } else {
@@ -721,15 +710,14 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
                         reset_to_error(mut m, "Transcription failed", t_ns, mut cmds)
                         return cmds
                     }
-                    let empty_declined: Vec<str> = []
-                    let pt = prepare_transcript(m, take, released_ns, text, false, empty_declined.view_of(), t_ns)
+                    let pt = prepare_transcript(m, take, released_ns, text, t_ns)
                     m.state = .Finalizing { take, released_ns, wait, deadline_ns }
                     pending = .Some(pt)
                 }
                 other => { m.state = other }
             }
         }
-        Event.PostProcessFinished { gen, is_stream, text, formatted, declined, t_ns } => {
+        Event.PostProcessFinished { gen, is_stream, text, t_ns } => {
             if !(m.state is .Finalizing) { return cmds }
             let prev = std.mem.replace(mut m.state, DictationState.Idle)
             match move prev {
@@ -745,7 +733,7 @@ pub fn DictationMachine.step_until_transcript(mut m: DictationMachine, ev: Event
                         start_offline_decode(mut m, move take, released_ns, t_ns, mut cmds)
                         return cmds
                     }
-                    let pt = prepare_transcript(m, take, released_ns, text, formatted, declined.view_of(), t_ns)
+                    let pt = prepare_transcript(m, take, released_ns, text, t_ns)
                     m.state = .Finalizing { take, released_ns, wait, deadline_ns }
                     pending = .Some(pt)
                 }

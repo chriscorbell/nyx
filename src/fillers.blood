@@ -1,6 +1,8 @@
 /// Sounds people make while they think ("um", "uh") and nobody wants to read. Zero hex_host imports.
 namespace hex
 
+priv const SAID_NUMBERS: str = " zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty "
+
 @budget(max_heap_allocs: 0)
 priv fn ascii_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 
@@ -12,7 +14,7 @@ priv fn is_filler(w: SignWord) -> bool {
     if w.core.len() < 2 || w.lead.len() > 0 || w.trail.contains("\"") || w.trail.contains(")") { return false }
     let second = w.core.byte(1)
     if second >= 'A' && second <= 'Z' { return false }
-    polish_in(" um umm ummm uh uhh uhhh uhm uhmm er erm ", w.low())
+    word_in(" um umm ummm uh uhh uhhh uhm uhmm er erm ", w.low())
 }
 
 /// The sentence mark in `trail`, without what comes before it.
@@ -28,7 +30,7 @@ priv fn words_said_again(kept: [SignWord], words: [SignWord], i: u64) -> u64 {
         let same = n <= kept.len() && i + n <= words.len() && for k in 0..n {
             let had = kept[kept.len() - n + k]
             let w = words[i + k].low()
-            if w.len() == 0 || had.low() != w || sign_ends_sentence(had.trail) || polish_in(POLISH_NUMBER_WORDS, w) || (w.byte(0) >= '0' && w.byte(0) <= '9') { break false }
+            if w.len() == 0 || had.low() != w || sign_ends_sentence(had.trail) || word_in(SAID_NUMBERS, w) || (w.byte(0) >= '0' && w.byte(0) <= '9') { break false }
         } else {
             true
         }
@@ -66,7 +68,7 @@ priv fn line_without_fillers(line: str) -> str {
         }
         let mark = sentence_mark(w.trail)
         // "Can you, um, send" has a comma only because of the pause. "Bread, um, eggs" needs its own.
-        let pause = last.trail == "," && (mark.len() > 0 || i == words.len() || polish_in(SIGN_SMALL, last.low()) || polish_in(" why how to that of ", words[i].low()))
+        let pause = last.trail == "," && (mark.len() > 0 || i == words.len() || word_in(SIGN_SMALL, last.low()) || word_in(" why how to that of ", words[i].low()))
         let trail = if pause { "" } else { last.trail.clone() }
         if !sign_ends_sentence(trail) { trail.push(mark) }
         kept[kept.len() - 1] = SignWord { lead: last.lead, core: last.core, trail }

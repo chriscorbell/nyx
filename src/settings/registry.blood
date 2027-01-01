@@ -28,7 +28,6 @@ pub enum BoolSettingKey {
     MeetingsStopOnEnd
     MeetingsSpeakerNames
     MeetingsDescriptiveFilenames
-    MeetingsWriteNotes
 }
 
 priv struct BoolSettingSpec {
@@ -38,7 +37,7 @@ priv struct BoolSettingSpec {
     is_meeting: bool
 }
 
-/// Authoritative list of all 23 boolean settings and their defaults.
+/// Authoritative list of all 22 boolean settings and their defaults.
 priv fn all_bool_setting_specs() -> Vec<BoolSettingSpec> {
     [
         BoolSettingSpec { id: .Streaming, key: "streaming", default_val: false, is_meeting: false },
@@ -63,7 +62,6 @@ priv fn all_bool_setting_specs() -> Vec<BoolSettingSpec> {
         BoolSettingSpec { id: .MeetingsStopOnEnd, key: "meetings_stop_on_end", default_val: false, is_meeting: true },
         BoolSettingSpec { id: .MeetingsSpeakerNames, key: "meetings_speaker_names", default_val: true, is_meeting: true },
         BoolSettingSpec { id: .MeetingsDescriptiveFilenames, key: "meetings_descriptive_filenames", default_val: true, is_meeting: true },
-        BoolSettingSpec { id: .MeetingsWriteNotes, key: "meetings_write_notes", default_val: true, is_meeting: true },
     ]
 }
 
@@ -181,10 +179,6 @@ priv fn validate_setting_kv(key: str, val: str) -> Result<str, str> {
     if k == "model_lang" {
         if v.len() == 0 || v.len() > 12 { return .Err("expected auto or ISO language code") }
         return .Ok(std.text.lower(v))
-    }
-    if k == "polish_model" {
-        if v.len() == 0 || v == "none" { return .Ok("") }
-        return if polish_slot_from_id(v) is .Some { .Ok(v.clone()) } else { .Err("expected none|qwen3.5-4b|qwen3.5-2b") }
     }
     if k == "meetings_policy" {
         return match MeetingPolicy.from_slug(v) {

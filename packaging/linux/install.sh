@@ -42,7 +42,7 @@ esac
 [ "$HERE" != "$APP" ] || fail "This Orphic is already installed. Run install.sh from a newer download to update it."
 [ -x "$HERE/bin/orphic" ] || fail "There is no Orphic next to this script."
 
-missing="$(ldd "$HERE/bin/orphic" "$HERE"/lib/orphic/polish/llama-server 2>&1 | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p; s/.*\(GLIBC[A-Z]*_[0-9.]*\).* not found.*/  \1 (a newer distribution)/p' | sort -u)"
+missing="$(ldd "$HERE/bin/orphic" 2>&1 | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p; s/.*\(GLIBC[A-Z]*_[0-9.]*\).* not found.*/  \1 (a newer distribution)/p' | sort -u)"
 if [ -n "$missing" ]; then fail "Orphic needs these libraries, and this computer doesn't have them:
 $missing"; fi
 

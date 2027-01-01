@@ -18,7 +18,6 @@ priv enum MeetingCopyKind {
     None
     Transcript
     AgentPrompt
-    Summary
     Markdown
 }
 
@@ -57,7 +56,6 @@ priv enum MeetingUiAction {
     /// Opens the meeting with the question before deleting it.
     AskTrash { index: u64 }
     TrashMeeting { index: u64 }
-    Summary { act: SummaryAct }
     DeleteTurnLine { index: u64, source: MeetingSource, start_ms: u64, end_ms: u64 }
 }
 
@@ -68,7 +66,6 @@ pub struct MeetingUiState {
     /// True once the list has been scanned (tab switches reuse it).
     priv loaded_once: bool = false
     priv ax_active: bool = false
-    priv summary: SummaryUiState = SummaryUiState {}
     priv settings: MeetingSettings = MeetingSettings {}
     priv menu_state: MeetingMenuState = MeetingMenuState.Idle
     priv active_offer: Option<MeetingCandidate> = Option<MeetingCandidate>.None
@@ -774,12 +771,12 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             }
         }
         MeetingUiAction.CancelRename => {
+            if meeting_active_item_index(st) is .Some(idx) { st.meetings.items[idx].edit_error = "" }
             st.meetings.title_field.blur()
             st.meetings.renaming = false
             st.env.fields_dirty = true
             st.dirty = true
         }
-        MeetingUiAction.Summary { act: what } => apply_pure_summary_act(mut st, what)
         MeetingUiAction.DismissOffer => {
             st.meetings.active_offer = .None
             st.dirty = true

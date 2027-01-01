@@ -129,9 +129,7 @@ priv struct LiveRuntime {
     paste_picker: LivePastePickerRuntime = LivePastePickerRuntime {}
     downloads: ModelDownloadRuntime = ModelDownloadRuntime {}
     updater: UpdaterRuntime = UpdaterRuntime {}
-    polish: PolishRuntime = PolishRuntime {}
     word_ask: WordAsk = WordAsk {}
-    summary: SummaryRuntime = SummaryRuntime {}
     status: u64
     menu: LiveStatusState
     running: bool = true
@@ -242,7 +240,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     }
     machine.set_replacements(vocab.clone_rules())
     provide { LivePasteIo } {
-        sync_asr_vocabulary(asr, machine.replacements_view(), VocabularyUse {})
+        sync_asr_vocabulary(asr, machine.replacements_view(), false)
     }
     cleanup_stale_archive_temps(ls.paths.recordings_dir)
 
@@ -262,6 +260,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     ls.login.enabled = host_login_item_enabled()
     ls.login.init_done = true
     ls.host.dock_icon_available = dock_icon_supported(hud.caps)
+    ls.host.memory_gb = host_system_memory_gb()
     ls.host.app_name = hex_bundle_display_name(host_bundle_id())
     let app = LiveRuntime {
         machine: move machine,
@@ -293,9 +292,6 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     app.menu.last_refresh_ns = 0
     init_updater(mut app, mut db, db_path, host_now_ns())
     let upd_child: Option<std.sys.IoChild> = .None
-    let polish_child: Option<std.sys.IoChild> = .None
-    let summary_child: Option<std.sys.IoChild> = .None
-    polish_launch(mut app)
     defer {
         app.panel.close()
         host_download_cancel()
@@ -352,10 +348,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         let dt_s = if now_ns > last_t_ns { (now_ns - last_t_ns).to_f32() / 1_000_000_000.0 } else { 0.008 }
         last_t_ns = now_ns
         let (mic_auth, live_peak, want_mic) = stage_step_audio_and_inputs(mut app, mut poll_out, hk, ctl, now_ns, mut db)
-        let (next_polish, next_summary, next_upd) = stage_step_background(mut app, move polish_child, move summary_child, move upd_child, now_ns, mut db, mut poll_out.events)
-        polish_child = move next_polish
-        summary_child = move next_summary
-        upd_child = move next_upd
+        upd_child = stage_step_background(mut app, move upd_child, now_ns, mut db, mut poll_out.events)
         stage_step_dictation(mut app, move poll_out.events, mic_auth, want_mic, now_ns, mut db)
         stage_render_hud_and_media(mut app, mut loop_st, poll_out.hud_action, poll_out.hud_vsync, poll_out.hud_tick_ns, live_peak, resources, now_ns)
         stage_deferred_quit_and_idle(mut app, mut loop_st, live_peak, dt_s, now_ns, mut db)
@@ -370,7 +363,5 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     host_hotkey_stop(hk)
     if app.history_open { app.companion.close() }
     finish_updater_on_exit(mut app, move upd_child)
-    if move polish_child is .Some(ch) { ch.abort() }
-    if move summary_child is .Some(ch) { ch.abort() }
     0u8
 }

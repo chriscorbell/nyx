@@ -1,4 +1,4 @@
-/// CLI subcommands (`orphic --meetings <list|show|search|summarize|transcribe-tracks|import|import-hex|speaker|rename|delete|prompt|mcp>`)
+/// CLI subcommands (`orphic --meetings <list|show|search|transcribe-tracks|import|import-hex|speaker|rename|delete|prompt|mcp>`)
 /// and control-socket `meeting ...` formatters.
 /// Calls `host_*` wrappers only; zero direct `hex_host.*` calls.
 namespace hex
@@ -63,9 +63,6 @@ priv fn format_meeting_show_json(m: LoadedMeeting, lines: [MeetingLine]) -> str 
     s.push(",\"created_at_ms\":${m.manifest.created_at_ms}")
     if m.manifest.duration_ms is .Some(d) { s.push(",\"duration_ms\":${d}") }
     if m.manifest.app is .Some(a) { s.push(",\"app\":\"${json_escape_str(a)}\"") }
-    if m.manifest.notes is .Some(n) && n.summary.trim().len() > 0 {
-        s.push(",\"summary\":\"${json_escape_str(n.summary.trim())}\"")
-    }
     s.push(",\"turns\":[")
     for i in 0..turns.len() {
         if i > 0 { s.push(",") }
@@ -135,7 +132,6 @@ priv fn meeting_set_speaker_in_dir(dir: str, speaker_spec: str, raw_name: str, d
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
     let m = loaded.manifest.clone()
-    let old_name = match SpeakerId.parse(speaker_spec) { .Some(id) => m.speakers.name_of(id) ?? "", .None => "" }
     let sid = if speaker_spec == "new" {
         m.speakers.add(clean_name, .User)
     } else {
@@ -147,7 +143,6 @@ priv fn meeting_set_speaker_in_dir(dir: str, speaker_spec: str, raw_name: str, d
         }
         parsed_id
     }
-    summary_rename(mut m, old_name, clean_name.text)
     if loaded.source is .Final {
         let _ = meeting_republish(dir, move m, loaded.lines.view_of(), descriptive_filenames, offset_secs)?
     } else {
@@ -365,7 +360,7 @@ priv fn cmd_meetings_cli(
     let use_gpu = flags.use_gpu
     let no_model = flags.no_model
     if sub_args.len() == 0 {
-        eprintln("usage: orphic --meetings <list|show|search|summarize|transcribe-tracks|import|import-hex|speaker|rename|delete|prompt|mcp> [options]")
+        eprintln("usage: orphic --meetings <list|show|search|transcribe-tracks|import|import-hex|speaker|rename|delete|prompt|mcp> [options]")
         return 2u8
     }
     let sub = sub_args[0]
@@ -740,6 +735,6 @@ priv fn cmd_meetings_cli(
         }
     }
 
-    eprintln("error: unknown --meetings subcommand '${sub}' (expected list|show|search|summarize|transcribe-tracks|import|import-hex|speaker|rename|delete|prompt|mcp)")
+    eprintln("error: unknown --meetings subcommand '${sub}' (expected list|show|search|transcribe-tracks|import|import-hex|speaker|rename|delete|prompt|mcp)")
     2u8
 }

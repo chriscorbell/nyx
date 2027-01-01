@@ -131,7 +131,6 @@ priv struct SettingsSnap {
     model_state: AsrReadyState = AsrReadyState.Ready
     cleanup_available: bool = false
     download: ModelDownloadSnap = ModelDownloadSnap {}
-    polish: PolishSnap = PolishSnap {}
     updater: UpdaterSnap = UpdaterSnap {}
     cleanup_enabled: bool = true
     login_available: bool = false
@@ -235,7 +234,6 @@ priv fn general_pref_kind_for(snap: SettingsSnap, i: u64) -> PrefRow {
 @derive(Copy)
 priv struct GeneralOpen {
     model: f32 = 0.0
-    polish: f32 = 0.0
     mic: f32 = 0.0
     sfx: f32 = 0.0
     n_models: u64 = 0
@@ -251,13 +249,13 @@ priv fn on_if(b: bool) -> f32 {
 /// Settled layout inputs (hit-testing): pickers fully open or closed.
 priv fn general_open_target(st: HistoryUiState) -> GeneralOpen {
     let nm = model_picker_row_count(st.general.models.view_of())
-    GeneralOpen { model: on_if(st.general.picker is .Model), polish: on_if(st.general.picker is .Polish), mic: on_if(st.general.picker is .Mic), sfx: on_if(st.general.picker is .Sfx), n_models: nm, n_mics: st.general.mics.len() + 1, scroll: st.page_scroll }
+    GeneralOpen { model: on_if(st.general.picker is .Model), mic: on_if(st.general.picker is .Mic), sfx: on_if(st.general.picker is .Sfx), n_models: nm, n_mics: st.general.mics.len() + 1, scroll: st.page_scroll }
 }
 
 /// Mid-animation layout inputs (drawing).
 priv fn general_open_anim(st: HistoryUiState, anim: CompanionAnim) -> GeneralOpen {
     let nm = model_picker_row_count(st.general.models.view_of())
-    GeneralOpen { model: anim.model_open.x, polish: anim.polish_open.x, mic: anim.mic_open.x, sfx: anim.sfx_open.x, n_models: nm, n_mics: st.general.mics.len() + 1, scroll: st.page_scroll }
+    GeneralOpen { model: anim.model_open.x, mic: anim.mic_open.x, sfx: anim.sfx_open.x, n_models: nm, n_mics: st.general.mics.len() + 1, scroll: st.page_scroll }
 }
 
 /// The General pane: optional banner, the preferences card with inline pickers, the Hotkey stage.
@@ -267,9 +265,6 @@ priv struct GeneralLayout {
     prefs: ui.Rect
     model_row: ui.Rect
     model_list: ui.Rect
-    /// No height without an engine to run the model.
-    polish_row: ui.Rect
-    polish_list: ui.Rect
     mic_row: ui.Rect
     mic_list: ui.Rect
     sfx_row: ui.Rect
@@ -298,16 +293,13 @@ priv fn general_layout(w_pt: f32, snap: SettingsSnap, o: GeneralOpen) -> General
     let inputs_top = stage.y + shortcut_card_h(snap.hotkey) + DS_SECTION_GAP
     let model_row = ui.Rect.new(x, inputs_top, w, DS_ROW_H)
     let model_list = ui.Rect.new(x, inputs_top + DS_ROW_H, w, picker_list_h(o.model, o.n_models))
-    let polishes = snap.polish.available
-    let polish_row = ui.Rect.new(x, model_list.y + model_list.h, w, if polishes { DS_ROW_H } else { 0.0 })
-    let polish_list = ui.Rect.new(x, polish_row.y + polish_row.h, w, if polishes { picker_list_h(o.polish, POLISH_CHOICE_COUNT) } else { 0.0 })
-    let mic_row = ui.Rect.new(x, polish_list.y + polish_list.h, w, DS_ROW_H)
+    let mic_row = ui.Rect.new(x, model_list.y + model_list.h, w, DS_ROW_H)
     let mic_list = ui.Rect.new(x, mic_row.y + DS_ROW_H, w, picker_list_h(o.mic, o.n_mics))
     let sfx_row = ui.Rect.new(x, mic_list.y + mic_list.h, w, DS_ROW_H)
     let sfx_list = ui.Rect.new(x, sfx_row.y + DS_ROW_H, w, picker_list_h(o.sfx, SFX_PRESET_COUNT))
     let rows_top = sfx_list.y + sfx_list.h + DS_SECTION_GAP
     let prefs = ui.Rect.new(x, inputs_top, w, rows_top + general_pref_count(snap).to_f32() * DS_ROW_H - inputs_top)
-    GeneralLayout { banner, prefs, model_row, model_list, polish_row, polish_list, mic_row, mic_list, sfx_row, sfx_list, rows_top, stage, bottom: extra_settings_bottom(prefs, snap) }
+    GeneralLayout { banner, prefs, model_row, model_list, mic_row, mic_list, sfx_row, sfx_list, rows_top, stage, bottom: extra_settings_bottom(prefs, snap) }
 }
 
 /// Unscrolled bottom of the General page at rest (scroll range).
@@ -462,7 +454,6 @@ priv fn picker_click(mut st: HistoryUiState, snap: SettingsSnap, lay: GeneralLay
     if st.general.picker is .Model {
         return model_picker_click(mut st, snap, lay.model_list, x, y)
     }
-    if st.general.picker is .Polish { return polish_picker_click(mut st, snap, lay.polish_list, x, y) }
     if st.general.picker is .Mic {
         for i in 0..(st.general.mics.len() + 1) {
             if rect_contains(picker_row_rect(lay.mic_list, i), x, y) {
@@ -495,7 +486,6 @@ priv fn general_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32
     }
     if picker_click(mut st, snap, lay, x, y) is .Some(act) { return act }
     if rect_contains(lay.model_row, x, y) { return toggle_picker(mut st, .Model) }
-    if snap.polish.available && rect_contains(lay.polish_row, x, y) { return toggle_picker(mut st, .Polish) }
     if rect_contains(lay.mic_row, x, y) { return toggle_picker(mut st, .Mic) }
     if rect_contains(lay.sfx_row, x, y) { return toggle_picker(mut st, .Sfx) }
     if hit_hotkey_section(lay.stage, snap, x, y) is .Some(act) { return act }
@@ -714,18 +704,11 @@ priv fn draw_general_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: H
     draw_group(mut fb, options, clip, pal)
     draw_group_separators(mut fb, options, general_pref_count(snap), DS_ROW_H, clip, pal)
     draw_hover_pill(mut fb, lay.model_row, clip, DS_R_LIST_SEL, ptr.on(lay.model_row), pal)
-    if snap.polish.available { draw_hover_pill(mut fb, lay.polish_row, clip, DS_R_LIST_SEL, ptr.on(lay.polish_row), pal) }
     draw_hover_pill(mut fb, lay.mic_row, clip, DS_R_LIST_SEL, ptr.on(lay.mic_row), pal)
     draw_hover_pill(mut fb, lay.sfx_row, clip, DS_R_LIST_SEL, ptr.on(lay.sfx_row), pal)
     draw_model_row(mut fb, mut tb, st, lay, snap, o.model, model_label, clip, pal)
     draw_model_picker_list(mut fb, mut tb, lay.model_list, clip, st, snap, ptr, pal)
     if lay.model_list.h > 0.5 { draw_hairline(mut fb, lay.prefs.x + 1.0, lay.model_list.y, lay.prefs.w - 2.0, clip, pal.row_sep) }
-    if snap.polish.available {
-        draw_hairline(mut fb, lay.prefs.x + 1.0, lay.polish_row.y, lay.prefs.w - 2.0, clip, pal.row_sep)
-        draw_polish_row(mut fb, mut tb, lay.polish_row, snap, o.polish, clip, pal)
-        draw_polish_picker_list(mut fb, mut tb, lay.polish_list, clip, snap, ptr, pal)
-        if lay.polish_list.h > 0.5 { draw_hairline(mut fb, lay.prefs.x + 1.0, lay.polish_list.y, lay.prefs.w - 2.0, clip, pal.row_sep) }
-    }
     draw_hairline(mut fb, lay.prefs.x + 1.0, lay.mic_row.y, lay.prefs.w - 2.0, clip, pal.row_sep)
     draw_mic_row(mut fb, mut tb, st, lay, snap, o.mic, clip, pal)
     let d_labels: Vec<str> = ["System Default"]
