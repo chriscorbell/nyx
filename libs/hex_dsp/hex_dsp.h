@@ -218,8 +218,10 @@ int64_t  hex_dsp_rnnt_decode_flat(const hex_dsp_rnnt_config *cfg,
  *   - hex_dsp_rnnt_i8_decode_proj: emitted token count (>= 0) on ok.
  *   - Negative errors: HEX_DSP_ERR_HANDLE (-1) invalid/stale/busy handle;
  *     HEX_DSP_ERR_BUFFER (-2) undersized out_tokens buffer;
- *     HEX_DSP_ERR_INPUT (-3) invalid/oversized config, negative frame_offset, unprepared slot
- *     or cfg shape mismatch, undersized slice, short non-empty bias, or iteration-cap overrun.
+ *     HEX_DSP_ERR_INPUT (-3) invalid/oversized config, negative frame_offset, frame_offset +
+ *     t_enc - 1 past INT32_MAX, last token outside the vocabulary, negative duration, unprepared
+ *     slot or cfg shape mismatch, set_joint before every layer was set, undersized slice, short
+ *     non-empty bias, or iteration-cap overrun. The handle stays usable after any of these.
  */
 float    hex_dsp_quantize_vec_i8(const float *x, uint64_t x_len,
                                  int8_t *xq, uint64_t xq_cap, uint64_t cols);

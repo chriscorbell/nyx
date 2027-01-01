@@ -7,6 +7,7 @@
 #include "svf_dsp.h"
 #include <assert.h>
 #include <float.h>
+#include <limits.h>
 #include <stdio.h>
 #include <pthread.h>
 #include <string.h>
@@ -208,6 +209,43 @@ static void decoder_cache(void) {
         assert(run < 2 ? (n == 1 && token.id == 0) : n == 0);
     }
     blood_decoder_reset();
+    blood_decoder_reset();
+}
+
+static void ignore_checkpoint(void *ctx, int idx, int tok, const float *h, const float *c, int L, int H) {
+    (void)ctx; (void)idx; (void)tok; (void)h; (void)c; (void)L; (void)H;
+}
+
+// Every frame emits token 0 and picks the first of two durations. Without a capture the Blood INT8 decoder runs, with one the loop in C does.
+static void decoder_rejects_bad_input(void) {
+    const char *name;
+    transcribe_parakeet_decode_hook_fn decode = blood_decoder_configure(&name);
+    const float zeros[4] = {0}, ones[2] = {1, 1}, weights[] = {1, 0, 0, -1}, *layer[] = {zeros};
+    int durations[2] = {1, 1};
+    struct transcribe_parakeet_decoder_weights_view model = {
+        .d_enc = 1, .pred_hidden = 1, .pred_n_layers = 1, .pred_vocab = 2,
+        .joint_h = 1, .joint_n = 4, .blank_id = 1, .tdt_max_symbols = 4, .n_durations = 2,
+        .tdt_durations = durations, .embed_w = zeros, .lstm_Wx = layer, .lstm_Wh = layer, .lstm_b = layer,
+        .joint_enc_w = ones, .joint_pred_w = ones, .joint_out_w = weights,
+    };
+    struct transcribe_parakeet_decode_capture capture = {.checkpoint_every = 8, .on_checkpoint = ignore_checkpoint};
+    const struct { int first, second, last_token, frame_offset, tokens; } cases[] = {
+        {1, 1, -1, INT_MAX, -1}, {1, 1, -1, -1, -1}, {1, 1, 2, 0, -1}, {-1, 1, -1, 0, -1}, {1, -1, -1, 0, -1},
+        {1, 1, 1, 10, 2}, {1, 1, -1, INT_MAX - 1, 2}, {INT_MAX, 1, -1, 0, 1},
+    };
+    for (int captured = 0; captured < 2; ++captured) {
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            struct transcribe_parakeet_emitted_token out[2];
+            float h[1] = {0}, c[1] = {0};
+            int last = cases[i].last_token, n = -1;
+            durations[0] = cases[i].first;
+            durations[1] = cases[i].second;
+            int rc = decode(&model, ones, 2, h, c, &last, cases[i].frame_offset, out, 2, &n,
+                            captured ? &capture : NULL, &g_test_dsp);
+            assert(rc == (cases[i].tokens < 0 ? -1 : 0) && n == cases[i].tokens);
+            for (int t = 0; t < n; ++t) assert(out[t].id == 0 && out[t].step_at_emit == cases[i].frame_offset + t);
+        }
+    }
     blood_decoder_reset();
 }
 
@@ -426,6 +464,7 @@ int main(void) {
         load_test_dsp();
         quantizer_safety();
         decoder_cache();
+        decoder_rejects_bad_input();
 #if defined(__aarch64__)
         packed_matvec_and_batch_parity();
         lstm_gates_accuracy();

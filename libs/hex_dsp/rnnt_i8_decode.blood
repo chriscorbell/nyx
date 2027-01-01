@@ -15,6 +15,8 @@ priv const RNNT_I8_SLOTS: u64 = 3
 priv struct RnntI8Slot {
     model_key: u64
     ready: bool
+    /// Bit `l` is set once layer `l` was uploaded for `model_key`. `prepare` allows 32 layers at most.
+    layers_set: u64
     cfg: RnntConfig
     wxh_elems: u64
     // Layer 0 stores Wx[0] [4H, H] then Wh[0] [4H, H]; layers 1..L-1 store [Wx | Wh] [4H, 2H].
@@ -62,7 +64,7 @@ priv struct RnntI8Slot {
 
 priv fn RnntI8Slot.new() -> RnntI8Slot {
     RnntI8Slot {
-        model_key: 0, ready: false, cfg: RnntConfig.parakeet_tdt_en(), wxh_elems: 0,
+        model_key: 0, ready: false, layers_set: 0, cfg: RnntConfig.parakeet_tdt_en(), wxh_elems: 0,
         flat_wxh_i8: [], flat_wxh_i8_s: [], wh0_i8_s: [], lstm_b: [],
         pred_w_i8: [], pred_w_i8_s: [], pred_b: [], has_pred_b: false,
         out_w_i8: [], out_w_i8_s: [], out_b: [], has_out_b: false,
@@ -224,6 +226,7 @@ pub fn RnntI8Decoder.prepare(mut d: RnntI8Decoder, model_key: u64, config: RnntC
         return 1i32
     }
     s.ready = false
+    s.layers_set = 0
     s.model_key = model_key
     s.cfg = config
     s.ensure_for(config)
@@ -247,6 +250,11 @@ pub fn RnntI8Decoder.set_layer(
     let layer_elems = half * 2
     let ok = layer < l_cnt && wx.len() >= half && wh.len() >= half && b.len() >= four_h
     if ok {
+        // The slot can't decode with a half-replaced layer, or with anything cached from the old one.
+        let bit: u64 = 1 << layer
+        s.ready = false
+        s.layers_set &= ~bit
+        s.reset_caches()
         let empty: [f32] = wx[0..0]
         if layer == 0 {
             let dq_x = std.buf.slice_mut<i8>(mut s.flat_wxh_i8.items, 0, half)
@@ -263,12 +271,14 @@ pub fn RnntI8Decoder.set_layer(
         }
         let db = std.buf.slice_mut<f32>(mut s.lstm_b.items, layer * four_h, (layer + 1) * four_h)
         copy_slice_f32(b, mut db, four_h)
+        if ok { s.layers_set |= bit }
     }
     d.slots[idx] = move s
     ok
 }
 
 /// Quantizes `joint_pred_w` and `joint_out_w` (plus optional biases) and marks the slot ready.
+/// Fails while any layer is missing, because the slot may still hold another model's weights there.
 pub fn RnntI8Decoder.set_joint(
     mut d: RnntI8Decoder, model_key: u64,
     pred_w: [f32], pred_b: [f32], out_w: [f32], out_b: [f32],
@@ -282,8 +292,10 @@ pub fn RnntI8Decoder.set_joint(
     let jn = s.cfg.joint_n.to_u64()
     let pred_b_ok = pred_b.is_empty() || pred_b.len() >= jh
     let out_b_ok = out_b.is_empty() || out_b.len() >= jn
-    let ok = pred_w.len() >= jh * h && out_w.len() >= jn * jh && pred_b_ok && out_b_ok
+    let all_layers: u64 = (1 << s.cfg.pred_n_layers.to_u64()) - 1
+    let ok = s.layers_set == all_layers && pred_w.len() >= jh * h && out_w.len() >= jn * jh && pred_b_ok && out_b_ok
     if ok {
+        s.reset_caches()
         let empty: [f32] = pred_w[0..0]
         let pq = std.buf.slice_mut<i8>(mut s.pred_w_i8.items, 0, jh * h)
         let ps = std.buf.slice_mut<f32>(mut s.pred_w_i8_s.items, 0, jh)
@@ -669,16 +681,14 @@ pub fn RnntI8Decoder.decode_from_enc_proj(
     mut io_h: [f32], mut io_c: [f32], mut io_last_token: [i32],
     mut out_tokens: [RnntToken],
 ) -> i64 {
-    if model_key == 0 || !rnnt_config_and_offset_ok(config, options.frame_offset) || !rnnt_i8_dims_ok(config) || input.t_enc == 0 || out_tokens.is_empty() { return RNNT_ERR_INPUT }
+    if model_key == 0 || !rnnt_config_and_frames_ok(config, options.frame_offset, input.t_enc) || !rnnt_i8_dims_ok(config) || input.t_enc == 0 || out_tokens.is_empty() { return RNNT_ERR_INPUT }
     let h = config.pred_hidden.to_u64()
     let lh = config.pred_n_layers.to_u64() * h
     let jh = config.joint_h.to_u64()
     let pv = config.pred_vocab.to_u64()
     if input.t_enc > input.enc_proj.len() / jh || pv > input.embed_w.len() / h { return RNNT_ERR_INPUT }
-    if config.head_kind == RNNT_HEAD_TDT && input.tdt_durations.len() < config.n_durations.to_u64() {
-        return RNNT_ERR_INPUT
-    }
-    if options.streaming && (io_h.len() < lh || io_c.len() < lh || io_last_token.is_empty()) {
+    if !rnnt_durations_ok(config, input.tdt_durations) { return RNNT_ERR_INPUT }
+    if options.streaming && (io_h.len() < lh || io_c.len() < lh || io_last_token.is_empty() || !rnnt_last_token_ok(config, io_last_token[0])) {
         return RNNT_ERR_INPUT
     }
     let idx = d.find_slot(model_key)

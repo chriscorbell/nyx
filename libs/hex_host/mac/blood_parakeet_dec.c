@@ -452,6 +452,13 @@ static int decode_locked(
     const bool is_tdt = (w->head_kind == 0);
     if (is_tdt && (n_dur <= 0 || !w->tdt_durations || n_cls + n_dur > jn)) return -1;
     if (!is_tdt && n_cls > jn) return -1;
+    // The same input the Blood decoders turn down. Token times are frame_offset + step, so the
+    // last frame's has to fit in an int.
+    if (frame_offset < 0 || (int64_t)frame_offset + (int64_t)T_enc - 1 > INT32_MAX) return -1;
+    if (io_lstm_h && io_lstm_c && io_last_token && *io_last_token >= n_cls) return -1;
+    for (int i = 0; is_tdt && i < n_dur; ++i) {
+        if (w->tdt_durations[i] < 0) return -1;
+    }
 
     HexBloodDecScratch *sc = scratch_for(w->embed_w);
     if (g_mode == HEX_DEC_MODE_BLOOD_SIMD && capture == NULL) {
@@ -551,8 +558,10 @@ static int decode_locked(
     }
 
     int last_token = streaming ? *io_last_token : -1;
-    int step = 0, new_symbols = 0, emitted = 0, iter = 0;
-    const int max_iters = 16 * T_enc + 1024;
+    int new_symbols = 0, emitted = 0;
+    // 64-bit, because a duration can be anything up to INT_MAX.
+    int64_t step = 0, iter = 0;
+    const int64_t max_iters = 16 * (int64_t)T_enc + 1024;
     bool predictor_dirty = !reuse;
     const size_t sos_elems = state_elems * 2u + (size_t)jh;
     if (!streaming && sc->sos_ready && sc->sos_state_cap >= sos_elems) {
@@ -564,7 +573,8 @@ static int decode_locked(
     const int max_sym = w->tdt_max_symbols > 0 ? w->tdt_max_symbols : 10;
     const bool global_budget = is_tdt && (w->tdt_global_budget != 0);
     int64_t steps_remaining = (int64_t)max_sym * (int64_t)T_enc;
-    int batch_base = -1, batch_len = 0;
+    int64_t batch_base = -1;
+    int batch_len = 0;
 
     while (step < T_enc && iter < max_iters && (!global_budget || steps_remaining > 0)) {
         ++iter;
@@ -640,8 +650,8 @@ static int decode_locked(
         }
 
         if (step < batch_base || step >= batch_base + batch_len) {
-            int rem = T_enc - step;
-            int nb = rem < kBatch ? rem : kBatch;
+            int64_t rem = T_enc - step;
+            int nb = rem < kBatch ? (int)rem : kBatch;
             float hs[4];
             for (int b = 0; b < nb; ++b) {
                 const float *er = sc->enc_proj + (size_t)(step + b) * (size_t)jh;
@@ -689,7 +699,7 @@ static int decode_locked(
                                                          last_token, cur_h, cur_c, L, H)) return -1;
             }
             out_tokens[emitted].id = pred_token;
-            out_tokens[emitted].step_at_emit = step + frame_offset;
+            out_tokens[emitted].step_at_emit = (int)(step + frame_offset);
             out_tokens[emitted].duration_frames = is_tdt ? duration : 1;
             out_tokens[emitted].p = (capture || g_conf_enabled)
                 ? token_confidence_vdsp(cur_logits, n_cls, sc->probs) : 1.0f;

@@ -1,0 +1,157 @@
+/// Input the decoders have to turn down, and that the same decoder still works afterwards.
+namespace hex_dsp
+
+/// Every frame gives token 0 and the first of two durations.
+priv fn safety_cfg(layers: u32) -> RnntConfig {
+    RnntConfig {
+        head_kind: RNNT_HEAD_TDT, d_enc: 1u32, pred_hidden: 1u32, pred_n_layers: layers,
+        pred_vocab: 2u32, joint_h: 1u32, joint_n: 4u32, blank_id: 1u32,
+        activation: RNNT_ACT_RELU, tdt_max_symbols: 4u32, tdt_global_budget: 0u32, n_durations: 2u32,
+    }
+}
+
+priv struct SafetyRun {
+    f32_n: i64
+    i8_n: i64
+    steps: Vec<i32>
+}
+
+/// Decodes two frames as a stream with both decoders. The INT8 one must already hold model `key`.
+priv fn safety_decode(mut dec: RnntI8Decoder, key: u64, durs: [i32], last_token: i32, frame_offset: i32) -> SafetyRun {
+    let cfg = safety_cfg(1u32)
+    let zeros: Vec<f32> = Vec.filled(4, 0.0f32)
+    let ones: Vec<f32> = [1.0f32, 1.0f32]
+    let out_w: Vec<f32> = [1.0f32, 0.0f32, 0.0f32, -1.0f32]
+    let none: Vec<f32> = []
+    let ztok = RnntToken { id: -1i32, step_at_emit: -1i32, duration_frames: -1i32, p: 0.0f32 }
+    let toks: Vec<RnntToken> = Vec.filled(2, ztok)
+    let h: Vec<f32> = [0.0f32]
+    let c: Vec<f32> = [0.0f32]
+    let lt: Vec<i32> = [last_token]
+    let sc = RnntScratch.new()
+    let weights = RnntWeights {
+        embed_w: zeros.view_of(), lstm_wx: zeros.view_of(), lstm_wh: zeros.view_of(), lstm_b: zeros.view_of(),
+        enc_w: ones.view_of(), enc_b: none.view_of(), pred_w: ones.view_of(), pred_b: none.view_of(),
+        out_w: out_w.view_of(), out_b: none.view_of(), tdt_durations: durs,
+    }
+    let f32_n = rnnt_decode_greedy(
+        cfg, weights, ones.view_of(), 2, true, frame_offset,
+        mut std.buf.slice_mut<f32>(mut h.items, 0, 1),
+        mut std.buf.slice_mut<f32>(mut c.items, 0, 1),
+        mut std.buf.slice_mut<i32>(mut lt.items, 0, 1),
+        mut sc, mut std.buf.slice_mut<RnntToken>(mut toks.items, 0, 2),
+    )
+    h[0] = 0.0f32
+    c[0] = 0.0f32
+    lt[0] = last_token
+    let i8_n = dec.decode_from_enc_proj(
+        key, cfg,
+        RnntI8Input { embed_w: zeros.view_of(), tdt_durations: durs, enc_proj: ones.view_of(), t_enc: 2 },
+        RnntI8Options { streaming: true, compute_conf: false, frame_offset },
+        mut std.buf.slice_mut<f32>(mut h.items, 0, 1),
+        mut std.buf.slice_mut<f32>(mut c.items, 0, 1),
+        mut std.buf.slice_mut<i32>(mut lt.items, 0, 1),
+        mut std.buf.slice_mut<RnntToken>(mut toks.items, 0, 2),
+    )
+    SafetyRun { f32_n, i8_n, steps: [toks[0].step_at_emit, toks[1].step_at_emit] }
+}
+
+priv fn safety_decoder(key: u64) -> RnntI8Decoder {
+    let zeros: Vec<f32> = Vec.filled(4, 0.0f32)
+    let ones: Vec<f32> = [1.0f32]
+    let out_w: Vec<f32> = [1.0f32, 0.0f32, 0.0f32, -1.0f32]
+    let none: Vec<f32> = []
+    let dec = RnntI8Decoder.new()
+    assert dec.prepare(key, safety_cfg(1u32)) == 0i32
+    assert dec.set_layer(key, 0, zeros.view_of(), zeros.view_of(), zeros.view_of())
+    assert dec.set_joint(key, ones.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+    dec
+}
+
+test "rnnt: a frame range is valid only while the last token time fits in an i32" {
+    let cfg = safety_cfg(1u32)
+    assert rnnt_config_and_frames_ok(cfg, std.i32.MAX, 0)
+    assert rnnt_config_and_frames_ok(cfg, std.i32.MAX, 1)
+    assert !rnnt_config_and_frames_ok(cfg, std.i32.MAX, 2)
+    assert rnnt_config_and_frames_ok(cfg, std.i32.MAX - 1i32, 2)
+    assert rnnt_config_and_frames_ok(cfg, 0i32, std.i32.MAX.to_u64() + 1)
+    assert !rnnt_config_and_frames_ok(cfg, 0i32, std.i32.MAX.to_u64() + 2)
+    assert !rnnt_config_and_frames_ok(cfg, 0i32, std.u64.MAX)
+    assert !rnnt_config_and_frames_ok(cfg, -1i32, 0)
+}
+
+test "rnnt: f32 and INT8 streams turn down the same bad input, and the INT8 decoder keeps working" {
+    let key: u64 = 0x6001
+    let dec = safety_decoder(key)
+    let good: [i32; 2] = [1i32, 1i32]
+    // (first duration, second duration, last token, frame offset)
+    let bad: [(i32, i32, i32, i32); 6] = [
+        (1i32, 1i32, -1i32, std.i32.MAX),
+        (1i32, 1i32, -1i32, -1i32),
+        (1i32, 1i32, 2i32, 0i32),
+        (1i32, 1i32, std.i32.MAX, 0i32),
+        (-1i32, 1i32, -1i32, 0i32),
+        // No frame would pick this one.
+        (1i32, -1i32, -1i32, 0i32),
+    ]
+    for (first, second, last_token, frame_offset) in bad {
+        let durs: [i32; 2] = [first, second]
+        let refused = safety_decode(mut dec, key, durs, last_token, frame_offset)
+        assert refused.f32_n == RNNT_ERR_INPUT && refused.i8_n == RNNT_ERR_INPUT
+        let after = safety_decode(mut dec, key, good, 1i32, 10i32)
+        assert after.f32_n == 2 && after.i8_n == 2 && after.steps == [10i32, 11i32]
+    }
+    let last = safety_decode(mut dec, key, good, -1i32, std.i32.MAX - 1i32)
+    assert last.f32_n == 2 && last.i8_n == 2 && last.steps == [std.i32.MAX - 1i32, std.i32.MAX]
+}
+
+test "rnnt_i8: a slot is ready only after every layer was uploaded for its model" {
+    let cfg = safety_cfg(2u32)
+    let w: Vec<f32> = Vec.filled(4, 0.5f32)
+    let one: Vec<f32> = [1.0f32]
+    let out_w: Vec<f32> = [1.0f32, 0.0f32, 0.0f32, -1.0f32]
+    let none: Vec<f32> = []
+    let dec = RnntI8Decoder.new()
+    let key: u64 = 0x6002
+    assert dec.prepare(key, cfg) == 0i32
+    assert !dec.set_joint(key, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+    assert dec.set_layer(key, 1, w.view_of(), w.view_of(), w.view_of())
+    assert dec.set_layer(key, 1, w.view_of(), w.view_of(), w.view_of())
+    assert !dec.set_layer(key, 2, w.view_of(), w.view_of(), w.view_of())
+    assert !dec.set_layer(key, 0, one.view_of(), w.view_of(), w.view_of())
+    assert !dec.set_joint(key, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+    assert dec.set_layer(key, 0, w.view_of(), w.view_of(), w.view_of())
+    assert dec.set_joint(key, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+    assert dec.prepare(key, cfg) == 1i32
+
+    // Replacing a layer needs the joint again, so nothing decodes in between.
+    assert dec.set_layer(key, 0, w.view_of(), w.view_of(), w.view_of())
+    assert dec.prepare(key, cfg) == 0i32
+    // Preparing again starts over: the layers from before don't count.
+    assert !dec.set_joint(key, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+
+    // Fill the other slots too, so the next model takes over one that still has weights in it.
+    for k in 1..4u64 {
+        let other = key + k
+        assert dec.prepare(other, cfg) == 0i32
+        assert dec.set_layer(other, 0, w.view_of(), w.view_of(), w.view_of())
+        assert !dec.set_joint(other, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+        assert dec.set_layer(other, 1, w.view_of(), w.view_of(), w.view_of())
+        assert dec.set_joint(other, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+    }
+}
+
+test "rnnt_i8: all 32 layers the decoder allows can be uploaded" {
+    let cfg = safety_cfg(32u32)
+    let w: Vec<f32> = Vec.filled(4, 0.5f32)
+    let one: Vec<f32> = [1.0f32]
+    let out_w: Vec<f32> = [1.0f32, 0.0f32, 0.0f32, -1.0f32]
+    let none: Vec<f32> = []
+    let dec = RnntI8Decoder.new()
+    assert dec.prepare(7, cfg) == 0i32
+    for l in 0..32u64 {
+        assert !dec.set_joint(7, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+        assert dec.set_layer(7, l, w.view_of(), w.view_of(), w.view_of())
+    }
+    assert dec.set_joint(7, one.view_of(), none.view_of(), out_w.view_of(), none.view_of())
+}
