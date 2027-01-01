@@ -284,6 +284,11 @@ test "known words: a word and someone's name don't add up to a tool" {
         ("Ask Lara Vel about the lease.", "Laravel"),
         ("Give Maria DB access to the office.", "MariaDB"),
         ("Ask Maria DB questions.", "MariaDB"),
+        ("I left the keys with Maria D.B.", "MariaDB"),
+        ("Give Maria D.B. access to the office.", "MariaDB"),
+        ("Give María DB access", "MariaDB"),
+        ("Give María D.B. access", "MariaDB"),
+        ("Tell her Óku left the keys.", "Heroku"),
         ("She sold the Lang chain of hotels.", "LangChain"),
     ] {
         assert seen_as(same, []) == same
@@ -376,8 +381,8 @@ test "known words: what is on the screen doesn't join ordinary words" {
         ("We need the fast API.", "FastAPI"),
         ("Give Lena QA access.", "LenaQA"),
         ("Set key_clock to 5.", "keyClock"),
-        ("Run npm install typescript.", "TypeScript"),
-        ("Run docker ps and docker build.", "Docker"),
+        ("Can you open G.L. accounts for the new team?", "OpenGL"),
+        ("Give José Q.A. access.", "JoseQA"),
         ("Ask Linus about it.", "Linux"),
         ("Did you open Ledger yet?", "OpenLedger"),
         ("True Nas called.", "TrueNAS"),
@@ -419,6 +424,65 @@ test "known words: names in code, in files and in commands keep their letters" {
         assert known_words(same, rules.view_of(), []) == same
     }
     assert known_words("Ask for the S.O.W. today.", rules.view_of(), []) == "Ask for the SOW. today."
+}
+
+test "known words: what is typed in a command stays, whatever is on the screen" {
+    for (same, term) in [
+        ("Run apt install nodejs.", "nodejs"),
+        ("Run npm install vscode.", "vscode"),
+        ("Run npm install typescript.", "TypeScript"),
+        ("Run sudo apt-get install -y curl nodejs.", "Node.js"),
+        ("Run npm i vscode.", "VSCode"),
+        ("Run npm install --save-dev typescript eslint.", "ESLint"),
+        ("Run yarn add nextjs.", "NextJS"),
+        ("Run pnpm add nextjs.", "Next.js"),
+        ("Run pip install numpy.", "NumPy"),
+        ("Run uv pip install pytorch.", "PyTorch"),
+        ("Run cargo add tokio.", "Tokyo"),
+        ("Run cargo add webgpu.", "WebGPU"),
+        ("Run brew install postgresql.", "PostgreSQL"),
+        ("Run brew services restart postgresql.", "PostgreSQL"),
+        ("Run winget install vscode.", "VSCode"),
+        ("Run docker ps and docker build.", "Docker"),
+        ("Run docker compose up.", "DockerCompose"),
+        ("Run git status.", "gitStatus"),
+        ("Run npm run build.", "npmRun"),
+        ("Run npm run build.", "runBuild"),
+    ] {
+        assert seen_as(same, []) == same
+        assert seen_as(same, [term.clone()]) == same
+        assert seen_as(same, [std.text.lower(term)]) == same
+    }
+    // No program is a misspelling of something else, also with every tool on the screen.
+    let tools: Vec<str> = []
+    for t in known_terms([], []).all { if !t.alias { tools.push(t.text.clone()) } }
+    for name in std.text.split_whitespace("${COMMAND_NAMES} ${SIGN_TOOLS} ${INSTALLERS}") {
+        let same = "Run ${name} install lodash. Run sudo ${name} -h. Use ${name} for that."
+        assert std.text.eq_fold(known_words(same, [], []), same)
+        assert std.text.eq_fold(seen_as(same, tools.view_of()), same)
+    }
+    for (heard, want) in [
+        ("We use nodejs for that.", "We use Node.js for that."),
+        ("The npm install failed on nodejs.", "The npm install failed on Node.js."),
+        ("Ask npm support to add nodejs.", "Ask npm support to add Node.js."),
+    ] {
+        assert seen_as(heard, ["nodejs"]) == want
+        assert known_words(heard, [], []) == want
+    }
+}
+
+test "known words: digits are never lost or added" {
+    for (same, term) in [("Use python3 for that.", "python2"), ("Use python3 for that.", "Python"), ("Use qwen3 for that.", "qwen2"), ("Ask Tarnwick about it.", "Tarnwick2"), ("Ask Tarnwick2 about it.", "Tarnwick")] {
+        assert seen_as(same, []) == same
+        assert seen_as(same, [term.clone()]) == same
+    }
+}
+
+test "known words: names on the screen keep their accents" {
+    let terms = extract_screen_terms("From: José Núñez, Renée — “Łukasz” naïve café 日本 Jose\u{301}")
+    for t in ["José", "Núñez", "José Núñez", "Renée", "Łukasz"] { assert list_has(terms.view_of(), t) }
+    for t in ["Jos", "Ren", "ukasz", "naïve"] { assert !list_has(terms.view_of(), t) }
+    for heard in ["Ask Jose about it.", "Ask José about it."] { assert seen_as(heard, ["José"]) == "Ask José about it." }
 }
 
 test "known words: without a guess, ordinary words stay whatever is around them" {

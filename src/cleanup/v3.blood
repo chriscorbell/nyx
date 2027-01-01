@@ -210,6 +210,10 @@ priv fn cleanup_v3_decode(
             if tail < kept.len() && kept[tail] == end - 1 {
                 let span_w: Vec<str> = Vec.from_fn(end - i, |k| items[i + k].core.clone())
                 formatted = itn_format_with_punctuation(kind, span_w)
+                // "Npm install typescript eslint" has two packages, not one name in code.
+                let before = if i > 0 { cleanup_norm_word(items[i - 1].core) } else { "" }
+                let packages = before is "install" | "uninstall" || (before == "add" && i > 1 && known_is_command(cleanup_norm_word(items[i - 2].core)))
+                if kind is .Code && packages && formatted is .Some(name) && known_has_hump(name) { formatted = .None }
                 if formatted.is_some() {
                     m = tail
                     i = end - 1

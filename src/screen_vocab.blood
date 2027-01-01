@@ -9,9 +9,13 @@ priv fn sv_is_sep(b: u8) -> bool {
     b == '_' || b == '-'
 }
 
-@inline
-priv fn sv_is_ident_char(b: u8) -> bool {
-    std.text.is_ascii_alnum(b) || sv_is_sep(b)
+/// Where the letter, digit, dash or underscore at `i` ends, or `i` when something else is there. Letters with accents
+/// count: without them "José" would be a "Jos".
+priv fn sv_ident_end(text: str, i: u64) -> u64 {
+    let b = text.byte(i)
+    if b < 0x80u8 { return if std.text.is_ascii_alnum(b) || sv_is_sep(b) { i + 1 } else { i } }
+    let c = std.text.decode_char(text, i)
+    if plain_letter(c.c).is_empty() { i } else { i + c.len }
 }
 
 priv fn sv_is_stopword(low: str) -> bool {
@@ -65,16 +69,16 @@ priv fn extract_screen_terms(context: str) -> Vec<str> {
     let b: [u8] = context
     let i: u64 = 0
     while i < b.len() {
-        while i < b.len() && !sv_is_ident_char(b[i]) { i += 1 }
+        while i < b.len() && sv_ident_end(context, i) == i { i += if b[i] < 0x80u8 { 1 } else { std.text.decode_char(context, i).len } }
         let start = i
-        while i < b.len() && sv_is_ident_char(b[i]) { i += 1 }
+        while i < b.len() && sv_ident_end(context, i) > i { i = sv_ident_end(context, i) }
         // Leave out hyphens and underscores at either end.
         let core = peel_span(context, start, i, "-_", "-_")
         if core.start == core.end { continue }
         let tok: str = context[core.start..core.end].clone()
         if is_distinctive_term(tok) && !sv_is_cut_word(context, i) {
-            let pair = last_end > 0 && core.start == last_end + 1 && b[last_end] == ' ' && std.text.is_ascii_upper(tok.byte(0))
-            if pair && std.text.is_ascii_upper(found[found.len() - 1].byte(0)) && !found[found.len() - 1].contains(" ") {
+            let pair = last_end > 0 && core.start == last_end + 1 && b[last_end] == ' ' && known_has_capital(tok)
+            if pair && known_has_capital(found[found.len() - 1]) && !found[found.len() - 1].contains(" ") {
                 let both = "${found[found.len() - 1]} ${tok}"
                 found.push(tok)
                 found.push(both)
@@ -203,15 +207,17 @@ priv fn sv_is_name(text: str, words: [SvWord], wi: u64, term: str, parts: [str])
     for k in 0..parts.len() {
         if word_in(KNOWN_LITTLE_WORDS, parts[k]) { return false }
         let said = text[words[wi + k].core.start..words[wi + k].core.end]
-        if std.text.is_ascii_lower(said.byte(0)) { small = true } else if k > 0 && sv_has_lower(said) && known_capitals(term) > 0 && !term.contains(said) { return false }
-        if known_is_initials(said) { initials = true } else if std.text.is_ascii_upper(said.byte(0)) && (k > 0 || !sv_opens(text, words, wi)) { named = true }
+        if std.text.is_ascii_lower(known_first_letter(said)) { small = true } else if k > 0 && sv_has_lower(said) && known_capitals(term) > 0 && !term.contains(said) { return false }
+        if known_is_initials(said) { initials = true } else if known_has_capital(said) && (k > 0 || !sv_opens(text, words, wi)) { named = true }
     }
     if !initials { return !(small && named) }
     !small && named && !known_is_someone_and(text[words[wi].core.start..words[wi + parts.len() - 1].core.end])
 }
 
-/// Whether word `w` is in a command, which takes names the way they are: "npm install typescript".
-priv fn sv_is_argument(text: str, w: SvWord) -> bool {
+/// Whether the `n` words from `w` are in a command, which takes names the way they are: "npm install typescript". "Git
+/// status" isn't the gitStatus on the screen.
+priv fn sv_is_typed(text: str, w: SvWord, n: u64) -> bool {
+    if n > 1 && known_is_command(text[w.core.start..w.core.end]) { return true }
     let heard = known_split(text)
     for i in 0..heard.len() { if heard[i].start == w.core.start { return known_is_argument(text, heard, i) } }
     false
@@ -223,11 +229,13 @@ priv fn sv_single_match(core: str, terms: [str], prepared: [SvTerm]) -> Option<u
     if core.len() < 4 || known_is_code(core) { return .None }
     let low = std.text.lower(core)
     if sv_is_stopword(low) { return .None }
+    let digits = known_digits(low)
     let best: Option<u64> = .None
     let best_d: u64 = 99
     for ti in 0..terms.len() {
         let tl = prepared[ti].low
         if low == tl { return .Some(ti) }
+        if digits != known_digits(tl) { continue }
         let tlen = terms[ti].len()
         if tlen >= 5 && low.len() >= 5 && low.byte(0) == tl.byte(0) {
             let max_d: u64 = if tlen >= 8 { 2 } else { 1 }
@@ -242,7 +250,7 @@ priv fn sv_single_match(core: str, terms: [str], prepared: [SvTerm]) -> Option<u
     // An ordinary word or a common name was most likely heard right. A long page always has one spelled almost the same.
     if known_reads_plain(low) || known_in_list(COMMON_NAMES, plain_letters(known_without_s(low))) { return .None }
     // With Kotlin on the screen, "Kotlyn" is still someone.
-    if std.text.is_ascii_upper(core.byte(0)) && known_is_listed(terms[ti]) { return .None }
+    if known_has_capital(core) && known_is_listed(terms[ti]) { return .None }
     best
 }
 
@@ -307,7 +315,7 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
         if hit is .Some(ti) {
             let last = words[wi + used - 1]
             let repl = terms[ti]
-            if text[w.core.start..last.core.end] != repl && !(used == 1 && std.text.eq_fold(core, repl) && sv_is_argument(text, w)) {
+            if text[w.core.start..last.core.end] != repl && !sv_is_typed(text, w, used) {
                 if !changed {
                     out = std.text.with_capacity(text.len() + 8)
                     changed = true

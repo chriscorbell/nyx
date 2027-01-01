@@ -76,3 +76,10 @@ test "notes: a list that is laid out already gets no second bullet" {
     assert pasted("First, paint the fence. Second, mow the lawn. Third, water the roses.", .Notes) == "1. Paint the fence.\n2. Mow the lawn.\n3. Water the roses."
     assert pasted("Call Dana; buy milk.", .Notes) == "- Call Dana\n- buy milk."
 }
+
+test "initials with dots don't end a sentence" {
+    for same in ["We live in the U.S. now.", "The U.K. office is closed.", "Give Maria D.B. access to the office.", "I moved to the U.S. It was hot."] {
+        assert fix_sentence_caps_and_stutters(same) == same
+    }
+    assert fix_sentence_caps_and_stutters("Go with plan B. then call me. it's fine.") == "Go with plan B. Then call me. It's fine."
+}

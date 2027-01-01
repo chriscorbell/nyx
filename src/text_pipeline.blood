@@ -274,7 +274,9 @@ priv fn ends_with_sentence_punct(tok: str) -> bool {
     // Skip decimals / version numbers like "v1." or bare "."
     if last != '.' || end < 2 { return false }
     let prev = tok.byte(end - 2)
-    !std.text.is_ascii_digit(prev) && prev != '.' && (end < tok.len() || !is_common_abbrev(tok))
+    // "The U.S. economy": when a sentence does end there, the speech model writes the next capital itself.
+    let initials = has_byte(tok[..(end - 1)], '.') && known_is_initials(tok[..end])
+    !std.text.is_ascii_digit(prev) && prev != '.' && (end < tok.len() || !(initials || is_common_abbrev(tok)))
 }
 
 /// Commands that are typed in lowercase and aren't English words, so they have no capital anywhere.
