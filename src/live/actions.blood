@@ -232,16 +232,16 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
                     host_play_stop()
                     app.history.list.playing_id = .None
                 }
-                let res: Result<bool, str> = try {
-                    .Ok(history_remove_audio(mut db, del_id, app.settings.paths.recordings_dir)?)
+                let res: Result<HistoryRemoveOutcome, str> = try {
+                    .Ok(history_remove_audio_checked(mut db, del_id, app.settings.paths.recordings_dir)?)
                 } catch {
                     err => .Err(bsqlite.error_text(err))
                 }
                 match res {
-                    .Ok(ok) => {
-                        if ok {
+                    .Ok(outcome) => {
+                        if outcome.removed {
                             app.archive.note_row_deleted(del_id)
-                            app.history.status_note = "Deleted 1 transcript"
+                            app.history.status_note = history_delete_note(outcome)
                             app.menu.recents_dirty = true
                             refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
                         }
@@ -398,7 +398,10 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.OpenPrivacy { pane } => {
             open_privacy(mut app.settings, pane)
         }
-        HistoryUiAction.RefreshDevices => refresh_devices(mut app.history, app.settings, app.audio)
+        HistoryUiAction.RefreshDevices => refresh_devices(mut app.history, app.settings, app.audio, app.models)
+        HistoryUiAction.RemoveModel { path } => {
+            if remove_model(mut app.history, app.settings, app.models, path) { app.menu.last_refresh_ns = 0 }
+        }
         HistoryUiAction.SelectModel { path } => {
             let _ = stage_model_swap(path, mut app.models, mut app.settings, mut app.history)
         }
@@ -466,7 +469,7 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
         HistoryUiAction.SetRetention { retention } => {
             app.settings.retention = retention
             save_setting_quiet(mut db, "history_retention", retention.slug())
-            prune_history(mut db, retention, app.settings.paths.recordings_dir)
+            app.history.list.trouble.pruned(prune_history(mut db, retention, app.settings.paths.recordings_dir))
             app.archive.note_history_pruned(mut db)
             refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
         }
@@ -475,23 +478,26 @@ priv fn apply_history_action(mut app: LiveRuntime, act: HistoryUiAction, now_ns:
                 host_play_stop()
                 app.history.list.playing_id = .None
             }
-            let res: Result<i64, str> = try {
+            let res: Result<HistoryDeleteOutcome, str> = try {
                 .Ok(history_clear_all_audio(mut db, app.settings.paths.recordings_dir)?)
             } catch {
                 err => .Err(bsqlite.error_text(err))
             }
             match res {
                 .Ok(_) => app.archive.note_history_cleared()
-                .Err(_) => ()
+                // The batches before the one that failed are gone.
+                .Err(_) => app.archive.note_history_pruned(mut db)
             }
             match res {
-                .Ok(n) => {
-                    app.history.status_note = "Cleared ${plural(n, "transcript", "transcripts")}"
+                .Ok(outcome) => {
+                    app.history.status_note = history_cleared_note(outcome)
                     app.menu.last_refresh_ns = 0
                     refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
                 }
                 .Err(message) => {
                     app.history.status_note = "Could not clear history: ${message}"
+                    app.menu.last_refresh_ns = 0
+                    refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
                     app.history.dirty = true
                 }
             }
@@ -528,6 +534,14 @@ priv fn resolve_live_words_mode(base: StreamMode, stream_ready: bool, supports_s
     if stream_ready && !supports_streaming { StreamMode.Off } else { base }
 }
 
+/// Loads a separate streaming-capable Parakeet for live words, which leaves the final model free for offline chunks.
+priv fn start_draft_model(mut models: WarmModelPool, ls: LiveSettings) needs { AsrLoadIo, std.sys.Fs } {
+    let .Some(dp) = discover_streaming_draft_path_in(live_hex_models_dir(ls), ls.paths.orphic_home) else { return }
+    if path_eq(dp, models.active_path) { return }
+    let dh = AsrLoadIo.load_async(dp, ls.compute_device)
+    if dh != 0 { models.begin_draft_load(dh, dp) }
+}
+
 /// Use a separate Parakeet handle only when the final model can't stream drafts.
 priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, std.sys.Fs } {
     // All callers, including model-ready callbacks, must preserve the stream of an active take.
@@ -551,15 +565,7 @@ priv fn sync_live_preview_mode(mut app: LiveRuntime) needs { hex_host.AsrHost, s
         let old_draft = app.models.take_draft_handle()
         if old_draft != 0 { host_asr_free(old_draft) }
     } else if app.models.active_handle != 0 && app.models.draft_handle() == 0 && !app.models.draft_failed() {
-        // A separate streaming-capable Parakeet worker leaves the final model free for offline chunks.
-        if discover_streaming_draft_path_in(live_hex_models_dir(app.settings), app.settings.paths.orphic_home) is .Some(dp) {
-            if !path_eq(dp, app.models.active_path) {
-                let dh = host_asr_load_async(dp, app.settings.compute_device.use_gpu(), 0)
-                if dh != 0 {
-                    app.models.begin_draft_load(dh, dp)
-                }
-            }
-        }
+        provide { LiveAsrLoadIo } { start_draft_model(mut app.models, app.settings) }
     }
     let sh = app.models.stream_handle()
     let sh_ready = sh != 0 && host_asr_ready_state(sh) is .Ready

@@ -10,7 +10,13 @@ priv const DETECT_STABLE_BROWSER_MS: u64 = 20_000
 priv const DETECT_DROPOUT_GRACE_MS: u64 = 2_000
 priv const DETECT_MAX_OBS_GAP_MS: u64 = 10_000
 priv const DETECT_ABSENT_RESET_MS: u64 = 60_000
+/// How many calls stay snoozed at once. Past that the oldest is forgotten.
+priv const DETECT_MAX_SNOOZED: u64 = 16
 priv const DETECT_CALL_ENDED_MS: u64 = 3_000
+/// How long a browser that only plays sound counts as a muted call once nothing else shows the call.
+priv const DETECT_BROWSER_SOUND_GRACE_MS: u64 = 60_000
+/// How long a recorded call counts as going on while the system can't say who uses the microphone.
+priv const DETECT_BLIND_GRACE_MS: u64 = 30_000
 /// Stands for every call in a browser, among the settings for each app.
 priv const MEETING_BROWSER_KEY: str = "browser"
 
@@ -22,8 +28,26 @@ priv struct ActiveMicApp {
     display_name: str
     /// A browser on a page that isn't a known call.
     is_browser: bool
-    /// Runs in a browser, on whatever page.
-    in_browser: bool = false
+    /// The browser it runs in, on whatever page, such as `com.google.Chrome`. Empty for an app of its own.
+    browser: str = ""
+    /// `false` for an app that only plays sound. Some let go of the microphone when muted, so that
+    /// keeps a call already heard going, and never starts or offers one.
+    on_mic: bool = true
+    /// The recorded call's own room is open in a window of this browser.
+    on_call_page: bool = false
+}
+
+/// Which service a call is on, and where. Teams in Chrome and the Teams app are two calls, as are two
+/// browsers on the same site, so one never stands for the other. An empty `key` is no call at all.
+@derive(Eq, Show)
+pub struct CallSource {
+    priv key: str = ""
+    /// As in `ActiveMicApp`.
+    priv browser: str = ""
+}
+
+pub fn CallSource.is_app(c: CallSource, app: ActiveMicApp) -> bool {
+    c.key == app.canonical_key && c.browser == app.browser
 }
 
 /// Maps a lowercased Windows `.exe` name to its canonical provider key, display label, and browser flag.
@@ -131,8 +155,9 @@ priv fn canonicalize_call_provider(raw_bundle: str, raw_name: str) -> Option<(st
     canonicalize_linux_bin_provider(low_n)
 }
 
-/// Parses `pid\tbundle_id\tname\n` TSV from `host_active_mic_apps_tsv`, deduplicating helper
-/// processes per canonical provider and ordering native call apps ahead of browsers.
+/// Parses `pid\tbundle_id\tname[\ttag]\n` TSV from `host_active_mic_apps_tsv`, deduplicating helper
+/// processes per canonical provider and ordering native call apps ahead of browsers. The tag is `out`
+/// for an app that only plays sound, or `out_locked` while the screen is locked as well.
 priv fn parse_active_mic_apps_tsv(tsv: str) -> Vec<ActiveMicApp> {
     let apps: Vec<ActiveMicApp> = []
     let start: u64 = 0
@@ -142,11 +167,13 @@ priv fn parse_active_mic_apps_tsv(tsv: str) -> Vec<ActiveMicApp> {
             if line.len() > 0 {
                 let t1: Option<u64> = .None
                 let t2: Option<u64> = .None
+                let t3 = line.len()
                 for k in 0..line.len() {
                     if line.byte(k) == '\t' {
                         if t1 is .None { t1 = .Some(k) }
-                        else if t2 is .None {
-                            t2 = .Some(k)
+                        else if t2 is .None { t2 = .Some(k) }
+                        else {
+                            t3 = k
                             break
                         }
                     }
@@ -154,10 +181,16 @@ priv fn parse_active_mic_apps_tsv(tsv: str) -> Vec<ActiveMicApp> {
                 if t1 is .Some(a) && t2 is .Some(b) {
                     let pid_i = parse_i64_checked(line[0..a]) ?? 0
                     let bundle = line[(a + 1)..b].trim()
-                    let name = line[(b + 1)..line.len()].trim()
-                    if pid_i > 0 && canonicalize_call_provider(bundle, name) is .Some((ckey, label, is_br)) {
-                        let dup = for ex in apps {
-                            if ex.canonical_key == ckey { break true }
+                    let name = line[(b + 1)..t3].trim()
+                    let tag = line[t3..line.len()].trim()
+                    let on_mic = tag != "out" && tag != "out_locked"
+                    // A browser can keep its sound open long after a call while the screen is locked.
+                    if pid_i > 0 && canonicalize_call_provider(bundle, name) is .Some((ckey, label, is_br)) && !(is_br && tag == "out_locked") {
+                        let dup = for ex in mut apps {
+                            if ex.canonical_key == ckey {
+                                if on_mic { ex.on_mic = true }
+                                break true
+                            }
                         } else {
                             false
                         }
@@ -165,10 +198,11 @@ priv fn parse_active_mic_apps_tsv(tsv: str) -> Vec<ActiveMicApp> {
                             apps.push(ActiveMicApp {
                                 pid: pid_i.to_i32(),
                                 bundle_id: bundle.clone(),
+                                browser: if is_br { ckey.clone() } else { "" },
                                 canonical_key: ckey,
                                 display_name: label,
                                 is_browser: is_br,
-                                in_browser: is_br,
+                                on_mic,
                             })
                         }
                     }
@@ -248,7 +282,7 @@ pub fn MeetingSettings.own_policy_for(s: MeetingSettings, key: str) -> Option<Me
 /// A page that may not be a call at all is never recorded without asking.
 pub fn MeetingSettings.policy_for_app(s: MeetingSettings, app: ActiveMicApp) -> MeetingPolicy {
     let own = s.own_policy_for(app.canonical_key)
-    let policy = if own is .None && app.in_browser { s.policy_for(MEETING_BROWSER_KEY) } else { own ?? s.default_policy }
+    let policy = if own is .None && app.browser.len() > 0 { s.policy_for(MEETING_BROWSER_KEY) } else { own ?? s.default_policy }
     if app.is_browser && policy is .AlwaysRecord { .Ask } else { policy }
 }
 
@@ -358,6 +392,12 @@ pub struct MeetingCandidate {
     priv app_label: str
     priv bundle_id: str
     priv is_browser: bool
+    /// As in `ActiveMicApp`.
+    priv browser: str = ""
+}
+
+pub fn MeetingCandidate.source(c: MeetingCandidate) -> CallSource {
+    CallSource { key: c.provider_key.clone(), browser: c.browser.clone() }
 }
 
 pub fn MeetingCandidate.offer_headline(c: MeetingCandidate) -> str {
@@ -378,21 +418,33 @@ priv enum MeetingDetectEvent {
     CallReturned
 }
 
+/// A call that was turned down, or whose recording just stopped. It isn't offered again until it has
+/// stayed off the microphone for `DETECT_ABSENT_RESET_MS`.
+@derive(Eq, Show)
+priv struct SnoozedCall {
+    call: CallSource
+    /// When that will be, from the first look that finds it gone. `.None` until then.
+    until_ms: Option<u64>
+}
+
 pub struct MeetingDetector {
-    priv candidate_key: str = ""
+    /// The call on the microphone that hasn't been there for long enough yet.
+    priv candidate: CallSource = CallSource {}
     priv candidate_since_ms: u64 = 0
     priv candidate_last_seen_ms: u64 = 0
     priv last_obs_ms: u64 = 0
+    /// The last time the system could say which apps use the microphone.
+    priv last_look_ms: u64 = 0
     priv active_offer_id: u64 = 0
-    priv active_offer_key: str = ""
+    priv active_offer: CallSource = CallSource {}
     priv next_offer_id: u64 = 1
-    priv snoozed_key: str = ""
-    priv snoozed_absent_since_ms: u64 = 0
-    /// Active recording call-end tracking.
-    priv rec_watch_key: str = ""
+    priv snoozed: Vec<SnoozedCall> = []
+    /// Active recording call-end tracking. Empty for a recording that belongs to no call.
+    priv rec_watch: CallSource = CallSource {}
     priv rec_watch_label: str = ""
-    priv rec_seen_on_mic: bool = false
     priv rec_absent_since_ms: u64 = 0
+    /// The last sign of the call itself, rather than of some sound from its browser.
+    priv rec_proof_ms: u64 = 0
     priv rec_call_ended_emitted: bool = false
     priv rec_keep_recording: bool = false
 }
@@ -401,37 +453,62 @@ pub fn MeetingDetector.new() -> MeetingDetector {
     MeetingDetector {}
 }
 
-pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, provider_key: str, app_label: str) {
+/// Waits for the end of a call that was just seen on the microphone, which is the only way a recording
+/// gets one. So it ends even if nothing ever sees that call again.
+pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, call: CallSource, app_label: str, now_ms: u64) {
     d.active_offer_id = 0
-    d.active_offer_key = ""
-    d.rec_watch_key = provider_key.clone()
+    d.active_offer = CallSource {}
+    d.rec_watch = call.clone()
     d.rec_watch_label = app_label.clone()
-    d.rec_seen_on_mic = false
     d.rec_absent_since_ms = 0
+    d.rec_proof_ms = now_ms
     d.rec_call_ended_emitted = false
     d.rec_keep_recording = false
 }
 
-pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_ms: u64) {
-    if d.rec_watch_key.len() > 0 {
-        d.snoozed_key = d.rec_watch_key.clone()
-        d.snoozed_absent_since_ms = snooze_at_ms
-    }
-    d.rec_watch_key = ""
+pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector) {
+    d.snooze(d.rec_watch.clone())
+    // Whatever was waiting before the recording has to last long enough again.
+    d.candidate = CallSource {}
+    d.rec_watch = CallSource {}
     d.rec_watch_label = ""
-    d.rec_seen_on_mic = false
     d.rec_absent_since_ms = 0
+    d.rec_proof_ms = 0
     d.rec_call_ended_emitted = false
     d.rec_keep_recording = false
 }
 
-pub fn MeetingDetector.dismiss_offer(mut d: MeetingDetector, now_ms: u64) {
-    if d.active_offer_key.len() > 0 {
-        d.snoozed_key = d.active_offer_key.clone()
-        d.snoozed_absent_since_ms = now_ms
-    }
+pub fn MeetingDetector.dismiss_offer(mut d: MeetingDetector) {
+    d.snooze(d.active_offer.clone())
     d.active_offer_id = 0
-    d.active_offer_key = ""
+    d.active_offer = CallSource {}
+}
+
+priv fn MeetingDetector.snooze(mut d: MeetingDetector, call: CallSource) {
+    if call.key.len() == 0 { return }
+    d.snoozed.retain({ s => s.call != call })
+    if d.snoozed.len() >= DETECT_MAX_SNOOZED { let _ = d.snoozed.remove(0) ?? return }
+    d.snoozed.push(SnoozedCall { call: call.clone(), until_ms: .None })
+}
+
+priv fn MeetingDetector.is_snoozed(d: MeetingDetector, app: ActiveMicApp) -> bool {
+    for s in d.snoozed {
+        if s.call.is_app(app) { return true }
+    }
+    false
+}
+
+/// Forgets each snoozed call that has stayed off the microphone for long enough.
+priv fn MeetingDetector.step_snoozed(mut d: MeetingDetector, apps: [ActiveMicApp], now_ms: u64) {
+    for s in mut d.snoozed {
+        let on_mic = for a in apps {
+            if a.on_mic && s.call.is_app(a) { break true }
+        } else {
+            false
+        }
+        s.until_ms = if on_mic { .None } else { .Some(s.until_ms ?? (now_ms + DETECT_ABSENT_RESET_MS)) }
+    }
+    d.snoozed.retain({ s => !(s.until_ms is .Some(t) && now_ms >= t) })
 }
 
 pub fn MeetingDetector.keep_recording(mut d: MeetingDetector) {
@@ -448,58 +525,20 @@ pub fn MeetingDetector.observe(
     now_ms: u64,
 ) -> MeetingDetectEvent {
     if !settings.enabled { return .None }
-    let sleep_gap = d.last_obs_ms > 0 && now_ms > d.last_obs_ms + DETECT_MAX_OBS_GAP_MS
+    let sleep_gap = d.slept_since_last(now_ms)
     d.last_obs_ms = now_ms
+    d.last_look_ms = now_ms
 
-    // 1. While recording a tracked call app, watch for call end / return.
-    if is_recording {
-        if d.rec_watch_key.len() == 0 { return .None }
-        let present = for a in apps {
-            if a.canonical_key == d.rec_watch_key { break true }
-        } else {
-            false
-        }
-        if present {
-            d.rec_seen_on_mic = true
-            d.rec_absent_since_ms = 0
-            let was_ended = d.rec_call_ended_emitted
-            d.rec_call_ended_emitted = false
-            d.rec_keep_recording = false
-            return if was_ended { .CallReturned } else { .None }
-        }
-        if !d.rec_seen_on_mic { return .None }
-        if d.rec_absent_since_ms == 0 || sleep_gap {
-            d.rec_absent_since_ms = now_ms
-            return .None
-        }
-        if !d.rec_call_ended_emitted && !d.rec_keep_recording && now_ms >= d.rec_absent_since_ms + DETECT_CALL_ENDED_MS {
-            d.rec_call_ended_emitted = true
-            return .CallEnded { app_label: d.rec_watch_label.clone() }
-        }
-        return .None
-    }
+    // 1. Clear a snooze once its app has stayed off the microphone for 60 s, also while another call records.
+    d.step_snoozed(apps, now_ms)
 
-    // 2. Clear snooze once the snoozed app has stayed off the microphone for 60 s.
-    if d.snoozed_key.len() > 0 {
-        let snoozed_present = for a in apps {
-            if a.canonical_key == d.snoozed_key { break true }
-        } else {
-            false
-        }
-        if snoozed_present {
-            d.snoozed_absent_since_ms = 0
-        } else if d.snoozed_absent_since_ms == 0 {
-            d.snoozed_absent_since_ms = now_ms
-        } else if now_ms >= d.snoozed_absent_since_ms + DETECT_ABSENT_RESET_MS {
-            d.snoozed_key = ""
-            d.snoozed_absent_since_ms = 0
-        }
-    }
+    // 2. While recording a tracked call app, watch for call end / return.
+    if is_recording { return d.watch_recording(apps, sleep_gap, now_ms) }
 
     // 3. Withdraw an unanswered offer if its app left the microphone beyond dropout grace.
     if d.active_offer_id != 0 {
         let still_here = for a in apps {
-            if a.canonical_key == d.active_offer_key { break true }
+            if a.on_mic && d.active_offer.is_app(a) { break true }
         } else {
             false
         }
@@ -507,20 +546,13 @@ pub fn MeetingDetector.observe(
             d.candidate_last_seen_ms = now_ms
             return .None
         }
-        if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS {
-            let old_id = d.active_offer_id
-            d.active_offer_id = 0
-            d.active_offer_key = ""
-            d.candidate_key = ""
-            return .OfferWithdrawn { offer_id: old_id }
-        }
-        return .None
+        return if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS { d.withdraw_offer() } else { .None }
     }
 
     // 4. Pick highest-priority eligible active mic app.
     let picked: Option<ActiveMicApp> = .None
     for a in apps {
-        if a.canonical_key != d.snoozed_key {
+        if a.on_mic && !d.is_snoozed(a) {
             if !(settings.policy_for_app(a) is .NeverOffer) {
                 picked = .Some(a.clone())
                 break
@@ -528,14 +560,12 @@ pub fn MeetingDetector.observe(
         }
     }
     let .Some(app) = picked else {
-        if d.candidate_key.len() > 0 && now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS {
-            d.candidate_key = ""
-        }
+        if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS { d.candidate = CallSource {} }
         return .None
     }
 
-    if sleep_gap || d.candidate_key != app.canonical_key {
-        d.candidate_key = app.canonical_key.clone()
+    if sleep_gap || !d.candidate.is_app(app) {
+        d.candidate = CallSource { key: app.canonical_key.clone(), browser: app.browser.clone() }
         d.candidate_since_ms = now_ms
         d.candidate_last_seen_ms = now_ms
         return .None
@@ -552,21 +582,98 @@ pub fn MeetingDetector.observe(
         app_label: app.display_name.clone(),
         bundle_id: app.bundle_id.clone(),
         is_browser: app.is_browser,
+        browser: app.browser.clone(),
     }
     match settings.policy_for_app(app) {
         MeetingPolicy.AlwaysRecord => {
-            d.candidate_key = ""
+            d.candidate = CallSource {}
             .AutoRecord { candidate: cand }
         }
         MeetingPolicy.Ask => {
             let oid = d.next_offer_id
             d.next_offer_id += 1
             d.active_offer_id = oid
-            d.active_offer_key = cand.provider_key.clone()
+            d.active_offer = cand.source()
             .Offer { offer_id: oid, candidate: cand }
         }
         MeetingPolicy.NeverOffer => .None
     }
+}
+
+/// Steps call detection when the system couldn't say which apps use the microphone. That never starts
+/// or offers anything. A recorded call gets `DETECT_BLIND_GRACE_MS` before it counts as gone.
+pub fn MeetingDetector.observe_unknown(mut d: MeetingDetector, settings: MeetingSettings, is_recording: bool, now_ms: u64) -> MeetingDetectEvent {
+    if !settings.enabled { return .None }
+    let sleep_gap = d.slept_since_last(now_ms)
+    d.last_obs_ms = now_ms
+    let blind = now_ms > d.last_look_ms + DETECT_BLIND_GRACE_MS
+    if is_recording {
+        let nobody: Vec<ActiveMicApp> = []
+        return if blind { d.watch_recording(nobody.view_of(), sleep_gap, now_ms) } else { .None }
+    }
+    if d.active_offer_id != 0 { return if blind { d.withdraw_offer() } else { .None } }
+    // What was seen before says nothing about the time in between.
+    if now_ms > d.candidate_last_seen_ms + DETECT_DROPOUT_GRACE_MS { d.candidate = CallSource {} }
+    .None
+}
+
+priv fn MeetingDetector.slept_since_last(d: MeetingDetector, now_ms: u64) -> bool {
+    d.last_obs_ms > 0 && now_ms > d.last_obs_ms + DETECT_MAX_OBS_GAP_MS
+}
+
+priv fn MeetingDetector.withdraw_offer(mut d: MeetingDetector) -> MeetingDetectEvent {
+    let old_id = d.active_offer_id
+    d.active_offer_id = 0
+    d.active_offer = CallSource {}
+    d.candidate = CallSource {}
+    .OfferWithdrawn { offer_id: old_id }
+}
+
+/// The recorded call goes on while its app has the microphone, or plays sound after having had it, as
+/// one that lets go of the microphone when muted does. A browser's sound can come from any tab, so it
+/// counts while the call's own room is open and for a while after, and never brings back a call that ended.
+/// The same service anywhere else says nothing about it.
+priv fn MeetingDetector.watch_recording(mut d: MeetingDetector, apps: [ActiveMicApp], sleep_gap: bool, now_ms: u64) -> MeetingDetectEvent {
+    if d.rec_watch.key.len() == 0 { return .None }
+    let on_mic = false
+    let playing = false
+    let browser_playing = false
+    let on_call_page = false
+    for a in apps {
+        if !d.rec_watch.is_app(a) { continue }
+        if a.on_mic {
+            on_mic = true
+        } else if a.browser.len() > 0 {
+            browser_playing = true
+            on_call_page = on_call_page || a.on_call_page
+        } else {
+            playing = true
+        }
+    }
+    if on_mic || playing {
+        d.rec_proof_ms = now_ms
+        d.rec_absent_since_ms = 0
+        let was_ended = d.rec_call_ended_emitted
+        d.rec_call_ended_emitted = false
+        d.rec_keep_recording = false
+        return if was_ended { .CallReturned } else { .None }
+    }
+    if browser_playing && !d.rec_call_ended_emitted {
+        if on_call_page { d.rec_proof_ms = now_ms }
+        if now_ms <= d.rec_proof_ms + DETECT_BROWSER_SOUND_GRACE_MS {
+            d.rec_absent_since_ms = 0
+            return .None
+        }
+    }
+    if d.rec_absent_since_ms == 0 || sleep_gap {
+        d.rec_absent_since_ms = now_ms
+        return .None
+    }
+    if !d.rec_call_ended_emitted && !d.rec_keep_recording && now_ms >= d.rec_absent_since_ms + DETECT_CALL_ENDED_MS {
+        d.rec_call_ended_emitted = true
+        return .CallEnded { app_label: d.rec_watch_label.clone() }
+    }
+    .None
 }
 
 // --- Idempotent Meeting Control Planner (`Hex/src/control/meetings.rs` parity) ---------------

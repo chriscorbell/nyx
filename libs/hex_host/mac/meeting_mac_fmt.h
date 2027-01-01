@@ -9,10 +9,47 @@
 #include <stdio.h>
 #include <string.h>
 
-// Formats one `pid\tbundle_id\tname\n` TSV row into `out[pos..cap)`, replacing control/tab/newline
+// When the looks at who uses the microphone began and ended, so an old answer never passes for a new
+// one. Times come from a clock that also runs while the Mac sleeps. Starts zeroed.
+typedef struct HexScanClock {
+    uint64_t asked_ns;    // the look under way, or the last one
+    uint64_t finished_ns; // 0 until the first one ends
+    uint64_t answered_ns; // when the last look that got an answer began
+    bool busy;
+    bool ok;              // whether the last finished look got an answer
+} HexScanClock;
+
+#define HEX_SCAN_EVERY_NS 800000000ULL
+#define HEX_SCAN_STUCK_NS 1500000000ULL
+#define HEX_SCAN_FRESH_NS 3000000000ULL
+
+// Claims the next look when one is due.
+static inline bool hex_scan_begin(HexScanClock *c, uint64_t now_ns) {
+    if (c->busy) return false;
+    if (c->finished_ns != 0 && (now_ns < c->finished_ns || now_ns - c->finished_ns < HEX_SCAN_EVERY_NS)) return false;
+    c->busy = true;
+    c->asked_ns = now_ns;
+    return true;
+}
+
+static inline void hex_scan_end(HexScanClock *c, uint64_t now_ns, bool ok) {
+    c->busy = false;
+    c->finished_ns = now_ns;
+    c->ok = ok;
+    if (ok) c->answered_ns = c->asked_ns;
+}
+
+// Whether the last answer still says what goes on now: the last look got one, it isn't old, and the
+// look after it isn't stuck.
+static inline bool hex_scan_is_fresh(const HexScanClock *c, uint64_t now_ns) {
+    if (!c->ok || now_ns < c->answered_ns || now_ns - c->answered_ns >= HEX_SCAN_FRESH_NS) return false;
+    return !c->busy || now_ns < c->asked_ns || now_ns - c->asked_ns < HEX_SCAN_STUCK_NS;
+}
+
+// Formats one `pid\tbundle_id\tname[\ttag]\n` TSV row into `out[pos..cap)`, replacing control/tab/newline
 // bytes with spaces and never writing a partial row or splitting a UTF-8 codepoint.
 // Returns the updated byte offset (`pos` unchanged if the row does not fit).
-static inline uint64_t hex_format_mic_app_row(
+static inline uint64_t hex_format_mic_app_row_tag(
     uint8_t *out,
     uint64_t pos,
     uint64_t cap,
@@ -20,7 +57,8 @@ static inline uint64_t hex_format_mic_app_row(
     const char *bundle,
     uint64_t bundle_len,
     const char *name,
-    uint64_t name_len
+    uint64_t name_len,
+    const char *tag
 ) {
     if (!out || cap <= pos || pid <= 0 || !bundle || bundle_len == 0) return pos;
     char pid_buf[32];
@@ -35,9 +73,9 @@ static inline uint64_t hex_format_mic_app_row(
         nm = bundle;
         n_len = b_len;
     }
-
-    uint64_t needed = (uint64_t)pid_n + b_len + 1u + n_len + 1u;
-    if (pos + needed > cap) return pos;
+    uint64_t t_len = (tag && tag[0]) ? (uint64_t)strlen(tag) : 0u;
+    uint64_t needed = (uint64_t)pid_n + b_len + 1u + n_len + (t_len > 0 ? 1u + t_len : 0u) + 1u;
+    if (needed > cap - pos) return pos;
 
     memcpy(out + pos, pid_buf, (size_t)pid_n);
     pos += (uint64_t)pid_n;
@@ -50,8 +88,20 @@ static inline uint64_t hex_format_mic_app_row(
         uint8_t c = (uint8_t)nm[i];
         out[pos++] = (c < 0x20u || c == '\t') ? (uint8_t)' ' : c;
     }
+    if (t_len > 0) {
+        out[pos++] = (uint8_t)'\t';
+        memcpy(out + pos, tag, (size_t)t_len);
+        pos += t_len;
+    }
     out[pos++] = (uint8_t)'\n';
     return pos;
+}
+
+static inline uint64_t hex_format_mic_app_row(
+    uint8_t *out, uint64_t pos, uint64_t cap, int32_t pid,
+    const char *bundle, uint64_t bundle_len, const char *name, uint64_t name_len
+) {
+    return hex_format_mic_app_row_tag(out, pos, cap, pid, bundle, bundle_len, name, name_len, NULL);
 }
 
 // Downmixes interleaved or planar float32 CoreAudio tap buffers into mono finite samples.

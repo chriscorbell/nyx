@@ -111,6 +111,15 @@ pub fn WarmModelPool.draft_handle(m: WarmModelPool) -> u64 {
     }
 }
 
+/// The file the live words' model was loaded from, or is being loaded from.
+pub fn WarmModelPool.draft_path(m: WarmModelPool) -> str {
+    match m.draft {
+        DraftSlot.Loading { path, .. } => path.clone()
+        DraftSlot.Ready { path, .. } => path.clone()
+        DraftSlot.Empty | DraftSlot.Failed => ""
+    }
+}
+
 @budget(max_heap_allocs: 0)
 pub fn WarmModelPool.draft_ready(m: WarmModelPool) -> bool {
     m.draft is .Ready

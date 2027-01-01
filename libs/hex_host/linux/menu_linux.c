@@ -230,6 +230,46 @@ static bool menu_empty_ids(const HxDbusApi *db, HxDbusIter *into) {
     return db->iter_open(into, 'a', "i", &arr) && db->iter_close(into, &arr);
 }
 
+static const char k_menu_xml[] =
+    "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" "
+    "\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">"
+    "<node><interface name=\"com.canonical.dbusmenu\">"
+    "<property name=\"Version\" type=\"u\" access=\"read\"/>"
+    "<property name=\"Status\" type=\"s\" access=\"read\"/>"
+    "<method name=\"GetLayout\"><arg name=\"parentId\" type=\"i\" direction=\"in\"/>"
+    "<arg name=\"recursionDepth\" type=\"i\" direction=\"in\"/>"
+    "<arg name=\"propertyNames\" type=\"as\" direction=\"in\"/>"
+    "<arg name=\"revision\" type=\"u\" direction=\"out\"/>"
+    "<arg name=\"layout\" type=\"(ia{sv}av)\" direction=\"out\"/></method>"
+    "<method name=\"GetGroupProperties\"><arg name=\"ids\" type=\"ai\" direction=\"in\"/>"
+    "<arg name=\"propertyNames\" type=\"as\" direction=\"in\"/>"
+    "<arg name=\"properties\" type=\"a(ia{sv})\" direction=\"out\"/></method>"
+    "<method name=\"Event\"><arg name=\"id\" type=\"i\" direction=\"in\"/>"
+    "<arg name=\"eventId\" type=\"s\" direction=\"in\"/>"
+    "<arg name=\"data\" type=\"v\" direction=\"in\"/>"
+    "<arg name=\"timestamp\" type=\"u\" direction=\"in\"/></method>"
+    "<method name=\"EventGroup\"><arg name=\"events\" type=\"a(isvu)\" direction=\"in\"/>"
+    "<arg name=\"idErrors\" type=\"ai\" direction=\"out\"/></method>"
+    "<method name=\"AboutToShow\"><arg name=\"id\" type=\"i\" direction=\"in\"/>"
+    "<arg name=\"needUpdate\" type=\"b\" direction=\"out\"/></method>"
+    "<method name=\"AboutToShowGroup\"><arg name=\"ids\" type=\"ai\" direction=\"in\"/>"
+    "<arg name=\"updatesNeeded\" type=\"ai\" direction=\"out\"/>"
+    "<arg name=\"idErrors\" type=\"ai\" direction=\"out\"/></method>"
+    "<signal name=\"ItemsPropertiesUpdated\"><arg name=\"updatedProps\" type=\"a(ia{sv})\"/>"
+    "<arg name=\"removedProps\" type=\"a(ias)\"/></signal>"
+    "<signal name=\"LayoutUpdated\"><arg name=\"revision\" type=\"u\"/><arg name=\"parent\" type=\"i\"/></signal>"
+    "</interface></node>";
+
+// What the menu says about itself: "a{sv}".
+static bool menu_about(const HxDbusApi *db, HxDbusIter *into) {
+    HxDbusIter arr = { 0 };
+    uint32_t version = 3;
+    const char *status = "normal";
+    return db->iter_open(into, 'a', "{sv}", &arr) &&
+           hx_dbus_entry(db, &arr, "Version", 'u', "u", &version) &&
+           hx_dbus_entry(db, &arr, "Status", 's', "s", &status) && db->iter_close(into, &arr);
+}
+
 void *hx_menu_answer(const HxDbusApi *db, const HxMenu *m, uint32_t revision, void *msg, uint32_t *clicked) {
     if (!db->iter_init || !db->iter_next || !db->iter_type || !db->iter_get || !db->iter_recurse) return NULL;
     HxDbusErr err;
@@ -237,9 +277,15 @@ void *hx_menu_answer(const HxDbusApi *db, const HxMenu *m, uint32_t revision, vo
     void *reply = NULL;
     HxDbusIter out = { 0 };
     bool ok = true;
-#define MENU_CALL(name) (db->msg_is_call(msg, HX_MENU_IFACE, name) && (reply = db->msg_ret(msg)) != NULL && \
-                         (db->iter_init_append(reply, &out), true))
-    if (MENU_CALL("GetLayout")) {
+#define ANSWERS(iface, name) (db->msg_is_call(msg, iface, name) && (reply = db->msg_ret(msg)) != NULL && \
+                              (db->iter_init_append(reply, &out), true))
+#define MENU_CALL(name) ANSWERS(HX_MENU_IFACE, name)
+    if (ANSWERS(HX_INTRO_IFACE, "Introspect")) {
+        const char *xml = k_menu_xml;
+        ok = db->iter_append(&out, 's', &xml);
+    } else if (ANSWERS(HX_PROPS_IFACE, "GetAll")) {
+        ok = menu_about(db, &out);
+    } else if (MENU_CALL("GetLayout")) {
         int32_t parent = 0, levels = -1;
         (void)db->msg_get_args(msg, &err, 'i', &parent, 'i', &levels, 0);
         if (parent && !menu_find(m, parent)) parent = 0;
@@ -263,6 +309,7 @@ void *hx_menu_answer(const HxDbusApi *db, const HxMenu *m, uint32_t revision, vo
         ok = menu_empty_ids(db, &out) && menu_empty_ids(db, &out);
     }
 #undef MENU_CALL
+#undef ANSWERS
     if (db->err_free) db->err_free(&err);
     if (reply && !ok) { db->msg_unref(reply); reply = NULL; }
     return reply;

@@ -1,0 +1,579 @@
+/// Calls in a browser: what a recording of one is called, and when it's over.
+namespace hex
+
+priv fn meet_call(bundle_id: str) -> MeetingCandidate {
+    MeetingCandidate { provider_key: "meet.google.com", app_label: "Google Meet", bundle_id: bundle_id.clone(), is_browser: false }
+}
+
+priv fn in_chrome(key: str) -> CallSource {
+    CallSource { key: key.clone(), browser: "com.google.Chrome" }
+}
+
+priv fn page_seen(bundle: str, url: str, title: str, at_ms: u64) -> BrowserPageCache {
+    BrowserPageCache { bundle: bundle.clone(), url: url.clone(), title: title.clone(), updated_ms: at_ms }
+}
+
+test "a recording takes the name in its Google Meet tab, then the calendar's" {
+    let now: u64 = 1_000_000
+    let brave = "com.brave.Browser"
+    let room = "https://meet.google.com/abc-defg-hij"
+    let rt = LiveMeetingRuntime {}
+    rt.browser_page = page_seen(brave, room, "Meet - Design sync - Brave", now)
+    rt.cal.events = [CalendarEvent { id: "e1", title: "Weekly sync", start_ms: now - 60_000, end_ms: now + 600_000 }]
+    let weekly: Option<(str, TitleSource)> = .Some(("Weekly sync", TitleSource.Calendar))
+    let design: Option<(str, TitleSource)> = .Some(("Design sync", TitleSource.Call))
+
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now) == design
+    // Started by hand, with no call yet, or for a call somewhere else: the tab isn't about it.
+    assert meeting_known_title(rt, .None, now) == weekly
+    assert meeting_known_title(rt, .Some(meet_call("com.google.Chrome")), now) == weekly
+    let slack = MeetingCandidate { provider_key: SLACK_BUNDLE_ID, app_label: "Slack huddles", bundle_id: SLACK_BUNDLE_ID, is_browser: false }
+    assert meeting_known_title(rt, .Some(slack), now) == weekly
+
+    // Windows names a browser by its program.
+    rt.browser_page.bundle = "com.microsoft.edgemac"
+    assert meeting_known_title(rt, .Some(meet_call("msedge.exe")), now) == design
+
+    // A tab with no name of its own, one seen too long ago, or another page.
+    for title in ["Meet - abc-defg-hij - Brave", "Meet - Google Meet - Brave", "Project notes - Brave", ""] {
+        rt.browser_page = page_seen(brave, room, title, now)
+        assert meeting_known_title(rt, .Some(meet_call(brave)), now) == weekly
+    }
+    rt.browser_page = page_seen(brave, room, "Meet - Design sync - Brave", now)
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now + BROWSER_PAGE_MEMORY_MS + 1) == weekly
+    rt.cal.events = []
+    rt.browser_page.url = "https://docs.google.com/document/d/1"
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now) is .None
+    // Some browsers only give the title.
+    rt.browser_page.url = ""
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now) == design
+}
+
+test "a recording started by hand takes the name of the Google Meet it joins" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let now: u64 = 1_000_000
+        let rt = LiveMeetingRuntime {}
+        rt.settings.enabled = true
+        rt.capture.started_ns = 1_000_000_000
+        rt.active_manifest = .Some(MeetingManifest { id: "m1", title: "Meeting", created_at_ms: now, title_source: .Some(.Default) })
+        rt.menu_state = MeetingMenuState.Recording { id: "m1", title: "Meeting", started_at_ms: now, app: .None, warning: .None }
+        rt.browser_page = page_seen("com.brave.Browser", "https://meet.google.com/abc-defg-hij", "Meet - Design sync - Brave", now)
+        let on_mic: Vec<ActiveMicApp> = [ActiveMicApp { pid: 8, bundle_id: "com.brave.Browser.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, browser: "com.brave.Browser" }]
+        meeting_link_manual_recording(mut rt, on_mic.view_of(), now, 2_000_000_000)
+        assert rt.active_manifest is .Some(m) && m.title == "Design sync" && m.title_source == .Some(.Call)
+        assert rt.menu_state is .Recording { title, app, .. } && title == "Design sync" && app == .Some("Google Meet")
+        assert rt.detector.rec_watch == CallSource { key: "meet.google.com", browser: "com.brave.Browser" }
+    }
+}
+
+test "a recorded call in a browser goes on while another tab is in front" {
+    let discord_tab = ActiveMicApp { pid: 10, bundle_id: "com.google.Chrome.helper", canonical_key: "com.hnc.Discord", display_name: "Discord", is_browser: false, browser: "com.google.Chrome" }
+
+    let slack = in_chrome(SLACK_BUNDLE_ID)
+    let page = BrowserPageCache {}
+    meeting_remember_browser_call(mut page, slack)
+    let other_tab = discord_tab.clone()
+    meeting_hold_browser_call(mut page, slack, "", mut other_tab)
+    assert other_tab.canonical_key == SLACK_BUNDLE_ID
+
+    // Another browser on the microphone is another call, and so is the same site in it.
+    let brave = discord_tab.clone()
+    brave.browser = "com.brave.Browser"
+    meeting_hold_browser_call(mut page, slack, "", mut brave)
+    assert brave.canonical_key == "com.hnc.Discord"
+    brave.canonical_key = SLACK_BUNDLE_ID
+    assert slack.is_app(other_tab) && !slack.is_app(brave)
+
+    // Nothing to hold without a known call, or for one in an app of its own.
+    for source in [CallSource {}, CallSource { key: SLACK_BUNDLE_ID }] {
+        let unlinked = discord_tab.clone()
+        meeting_hold_browser_call(mut page, source, "", mut unlinked)
+        assert unlinked.canonical_key == "com.hnc.Discord"
+    }
+
+    // The call ends once the browser leaves the microphone, and only then.
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let quiet: Vec<ActiveMicApp> = []
+    let det = MeetingDetector.new()
+    det.begin_recording_watch(slack, "Slack huddles", 0)
+    for s in 1..10u64 {
+        let seen = discord_tab.clone()
+        meeting_hold_browser_call(mut page, slack, "", mut seen)
+        let apps: Vec<ActiveMicApp> = [seen]
+        assert det.observe(apps.view_of(), settings, true, s * 1_000) is .None
+    }
+    assert det.observe(quiet.view_of(), settings, true, 10_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 13_100) is .CallEnded
+}
+
+test "an app that only plays sound keeps a muted call going, and never starts one" {
+    let mixed = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\tout\n11\tcom.google.Chrome.helper\tChrome\tout_locked\n12\tcom.tinyspeck.slackmacgap\tSlack\tout_locked\n13\tus.zoom.xos.helper\tZoom\n")
+    // Zoom's helper has the microphone. Chrome's sound means nothing while the screen is locked.
+    assert mixed.len() == 2
+    assert mixed[0].canonical_key == "us.zoom.xos" && mixed[0].on_mic && mixed[0].display_name == "Zoom"
+    assert mixed[1].canonical_key == SLACK_BUNDLE_ID && !mixed[1].on_mic
+    assert call_with_names("", mixed.view_of()) is .None
+    let page = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
+    assert page.len() == 1 && page[0].canonical_key == "com.google.Chrome" && !page[0].on_mic
+
+    let playing = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\tout\n")
+    let talking = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\n")
+    let quiet: Vec<ActiveMicApp> = []
+    assert first_known_call(playing.view_of()) is .None && first_known_call(talking.view_of()) is .Some
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let det = MeetingDetector.new()
+    for s in 1..9u64 {
+        assert det.observe(playing.view_of(), settings, false, s * 1_000) is .None
+    }
+
+    // A recording that belongs to no call has no end to wait for.
+    assert det.observe(playing.view_of(), settings, true, 10_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 11_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 16_000) is .None
+    det.begin_recording_watch(CallSource { key: "us.zoom.xos" }, "Zoom", 19_000)
+
+    // Muted for 40 seconds: still in the call.
+    assert det.observe(talking.view_of(), settings, true, 20_000) is .None
+    for s in 1..9u64 {
+        assert det.observe(playing.view_of(), settings, true, 20_000 + s * 5_000) is .None
+    }
+    assert det.observe(quiet.view_of(), settings, true, 61_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 64_500) is .CallEnded
+    assert det.observe(playing.view_of(), settings, true, 66_000) is .CallReturned
+}
+
+/// What one look finds while Chrome only plays sound during a recorded call in abc-defg-hij.
+priv fn chrome_playing(pages: str) -> Vec<ActiveMicApp> {
+    chrome_playing_in("meet.google.com", "U\thttps://meet.google.com/abc-defg-hij\n", pages)
+}
+
+/// The same for a call on any site, which had `at_start` open when its recording began and has `pages` now.
+priv fn chrome_playing_in(key: str, at_start: str, pages: str) -> Vec<ActiveMicApp> {
+    let page = BrowserPageCache { bundle: "com.google.Chrome", pages: at_start.clone() }
+    meeting_remember_browser_call(mut page, in_chrome(key))
+    let apps = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
+    for app in mut apps { meeting_hold_playing_browser(page, in_chrome(key), pages, mut app) }
+    apps
+}
+
+priv fn chrome_on_meet() -> Vec<ActiveMicApp> {
+    [ActiveMicApp { pid: 11, bundle_id: "com.google.Chrome.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, browser: "com.google.Chrome" }]
+}
+
+test "leaving a Google Meet ends its recording while another tab plays a video" {
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let video = chrome_playing("U\thttps://www.youtube.com/watch?v=1\nT\tA video - YouTube - Google Chrome\n")
+    assert video.len() == 1 && video[0].canonical_key == "meet.google.com" && !video[0].on_mic && !video[0].on_call_page
+
+    let rt = LiveMeetingRuntime {}
+    rt.settings = settings.clone()
+    rt.menu_state = MeetingMenuState.Recording { id: "m1", title: "Design sync", started_at_ms: 0, app: .Some("Google Meet"), warning: .None }
+    rt.detector.begin_recording_watch(in_chrome("meet.google.com"), "Google Meet", 9_000)
+    let call = chrome_on_meet()
+    assert rt.detector.observe(call.view_of(), settings, true, 10_000) is .None
+    // It may still be a muted call, so the video gets a minute, and no more.
+    for s in 11..72u64 { assert rt.detector.observe(video.view_of(), settings, true, s * 1_000) is .None }
+    assert rt.detector.observe(video.view_of(), settings, true, 73_000) is .None
+    assert rt.detector.observe(video.view_of(), settings, true, 74_000) is .CallEnded
+    meeting_on_call_ended(mut rt, "Google Meet", 74_000 * NS_PER_MS)
+
+    // The video plays on, over the call's page as well. Neither is the call, so the countdown runs out.
+    let left = chrome_playing("U\thttps://meet.google.com/abc-defg-hij\n")
+    assert left[0].on_call_page
+    for s in 75..104u64 {
+        let seen = if s % 2 == 0 { video } else { left }
+        assert rt.detector.observe(seen.view_of(), settings, true, s * 1_000) is .None
+        assert !meeting_call_ended_due(mut rt, s * 1_000 * NS_PER_MS)
+    }
+    assert meeting_call_ended_due(mut rt, 104_000 * NS_PER_MS)
+
+    // Nor does a video started after the call ended bring it back. Talking in it again does.
+    let quiet: Vec<ActiveMicApp> = []
+    let det = MeetingDetector.new()
+    det.begin_recording_watch(in_chrome("meet.google.com"), "Google Meet", 500)
+    assert det.observe(call.view_of(), settings, true, 1_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 2_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 5_000) is .CallEnded
+    for s in 6..20u64 { assert det.observe(video.view_of(), settings, true, s * 1_000) is .None }
+    assert det.observe(call.view_of(), settings, true, 20_000) is .CallReturned
+}
+
+test "a muted call in a browser goes on for as long as its page is open" {
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let muted = chrome_playing("U\thttps://docs.google.com/document/d/1\nU\thttps://meet.google.com/abc-defg-hij\n")
+    let elsewhere = chrome_playing("U\thttps://docs.google.com/document/d/1\n")
+    let call = chrome_on_meet()
+    let det = MeetingDetector.new()
+    det.begin_recording_watch(in_chrome("meet.google.com"), "Google Meet", 500)
+    assert det.observe(call.view_of(), settings, true, 1_000) is .None
+    for s in 2..602u64 { assert det.observe(muted.view_of(), settings, true, s * 1_000) is .None }
+    // A minute in another tab, and back.
+    for s in 602..662u64 { assert det.observe(elsewhere.view_of(), settings, true, s * 1_000) is .None }
+    for s in 662..700u64 { assert det.observe(muted.view_of(), settings, true, s * 1_000) is .None }
+}
+
+test "which room of a call site a page is in" {
+    let room_at: fn(str, str) -> Option<str> = { url, key => meeting_page_room(url, key) }
+    // Another page, or the site's home.
+    for page in ["https://meet.google.com/", "https://meet.google.com/landing", "https://www.youtube.com/watch", "https://app.zoom.us/wc/123/start", ""] {
+        assert room_at(page, "meet.google.com") is .None
+    }
+    // The call's site, but the address doesn't say which call, or whether there is one.
+    for (page, key) in [
+        ("https://discord.com/channels/1/2", "com.hnc.Discord"), ("https://app.slack.com/client/T1/C1", SLACK_BUNDLE_ID),
+        ("https://teams.microsoft.com/v2/", TEAMS_BUNDLE_ID), ("https://teams.microsoft.com/light-meetings/launch", TEAMS_BUNDLE_ID),
+        ("https://acme.webex.com/webappng/sites/acme/meeting/home", "com.webex.meetingmanager"), ("https://meet.jit.si/", "meet.jit.si"),
+        ("https://facetime.apple.com/join", "facetime.apple.com"), ("https://calls.example.com", "calls.example.com"),
+        // What tells these calls apart is a name only one company knows, or comes after the path.
+        ("https://meet.google.com/lookup/standup", "meet.google.com"), ("https://acme.webex.com/acme/j.php?MTID=m1", "com.webex.meetingmanager"),
+        ("https://app.zoom.us/wc/home", "us.zoom.xos"), ("https://teams.live.com/meet/new", TEAMS_BUNDLE_ID), ("https://cal.com/video/meeting-ended/a1", "cal.com"),
+        ("https://calls.example.com/join?room=1", "calls.example.com"), ("https://calls.example.com/room/2", "calls.example.com"),
+    ] {
+        assert room_at(page, key) == .Some("")
+    }
+    for (page, key, want) in [
+        ("https://meet.google.com/abc-defg-hij?authuser=1", "meet.google.com", "meet.google.com/abc-defg-hij"),
+        ("https://us02web.zoom.us/j/8123456789", "us.zoom.xos", "8123456789"), ("https://app.zoom.us/wc/8123456789/start", "us.zoom.xos", "8123456789"),
+        ("https://zoom.us/my/ana", "us.zoom.xos", "zoom.us/my/ana"),
+        ("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0", TEAMS_BUNDLE_ID, "teams.microsoft.com/l/meetup-join/19%3ameeting_x/0"), ("https://teams.live.com/meet/9312?p=x", TEAMS_BUNDLE_ID, "teams.live.com/meet/9312"),
+        ("https://acme.webex.com/meet/ana", "com.webex.meetingmanager", "acme.webex.com/meet/ana"), ("https://other.webex.com/meet/ana", "com.webex.meetingmanager", "other.webex.com/meet/ana"),
+        ("https://acme.webex.com/webappng/sites/acme/meeting/info/77", "com.webex.meetingmanager", "acme.webex.com/webappng/sites/acme/meeting/info/77"),
+        ("https://meet.jit.si/Room", "meet.jit.si", "meet.jit.si/Room"), ("https://acme.daily.co/Team", "daily.co", "acme.daily.co/Team"), ("https://acme.whereby.com/team", "whereby.com", "acme.whereby.com/team"),
+        ("https://cal.com/video/a1B2", "cal.com", "cal.com/video/a1B2"),
+    ] {
+        assert (room_at(page, key) ?? "") == want
+    }
+
+    // One room, however often it's listed. Two, or a page that doesn't say, could each be the call.
+    let meet = "meet.google.com"
+    assert meeting_only_room("U\thttps://meet.google.com/abc-defg-hij\nU\thttps://meet.google.com/abc-defg-hij?pli=1\nU\thttps://docs.google.com/\n", meet) == .Some("meet.google.com/abc-defg-hij")
+    assert meeting_only_room("U\thttps://meet.google.com/abc-defg-hij\nU\thttps://meet.google.com/xyz-abcd-efg\n", meet) == .Some("")
+    assert meeting_only_room("U\thttps://teams.microsoft.com/v2/\n", TEAMS_BUNDLE_ID) == .Some("")
+    assert meeting_only_room("U\thttps://teams.microsoft.com/v2/\nU\thttps://teams.live.com/meet/9312\n", TEAMS_BUNDLE_ID) == .Some("")
+    assert meeting_only_room("U\thttps://docs.google.com/\nT\tMeet - notes\n", meet) is .None && meeting_only_room("", meet) is .None
+    // Some browsers only give titles, and two calls can have the same one. The code is the call's own.
+    assert meeting_only_room("T\tProject notes\nT\tMeet - Design sync - Brave\n", meet) == .Some("")
+    assert meeting_only_room("T\tMeet - Design sync\nT\tMeet - abc-defg-hij\n", meet) == .Some("")
+    assert meeting_only_room("T\tMeet - abc-defg-hij - Brave\n", meet) == .Some("meet.google.com/abc-defg-hij")
+    assert meeting_only_room("T\tMeet - Design sync\nT\tMeet - Budget\n", meet) == .Some("")
+}
+
+test "a page for another call of the same site doesn't keep a call going that was left" {
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let chrome = "com.google.Chrome"
+    let meet = "meet.google.com"
+    let recorded = "U\thttps://meet.google.com/abc-defg-hij\nT\tMeet - Design sync - Google Chrome\n"
+    let next = "U\thttps://meet.google.com/xyz-abcd-efg\nT\tMeet - Budget - Google Chrome\nU\thttps://www.youtube.com/watch\n"
+
+    // The next call's page is open from the start, opens during the call, or opens once it was left.
+    for (opened, at_start) in [(0u64, "${recorded}${next}"), (1u64, recorded.clone()), (2u64, recorded.clone())] {
+        let page = BrowserPageCache {}
+        let _ = meeting_recall_browser_page(mut page, chrome, at_start, 1_000)
+        meeting_remember_browser_call(mut page, in_chrome(meet))
+        let det = MeetingDetector.new()
+        det.begin_recording_watch(in_chrome(meet), "Google Meet", 1_000)
+        for s in 2..12u64 {
+            let call = chrome_on_meet()
+            // The recorded call can be behind another tab while the next one's page is in front.
+            let pages = if opened == 1 && s > 6 { next } else { at_start }
+            for app in mut call { meeting_hold_browser_call(mut page, in_chrome(meet), pages, mut app) }
+            assert det.observe(call.view_of(), settings, true, s * 1_000) is .None
+        }
+
+        // Left, with a video playing next to the other page. It gets the same minute as any other sound.
+        let ended: u64 = 0
+        for s in 12..120u64 {
+            let seen = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
+            for app in mut seen {
+                meeting_hold_playing_browser(page, in_chrome(meet), next, mut app)
+                assert app.canonical_key == meet && !app.on_call_page
+            }
+            if det.observe(seen.view_of(), settings, true, s * 1_000) is .CallEnded && ended == 0 { ended = s }
+        }
+        assert ended == 75
+
+        // Its own page would have kept it, unless it couldn't be told apart from the start.
+        let own = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
+        for app in mut own {
+            meeting_hold_playing_browser(page, in_chrome(meet), "${next}${recorded}", mut app)
+            assert app.on_call_page == (opened != 0)
+        }
+    }
+
+    // A recording started in the same browser later is about its own room.
+    let page = BrowserPageCache {}
+    let _ = meeting_recall_browser_page(mut page, chrome, recorded, 1_000)
+    meeting_remember_browser_call(mut page, in_chrome(meet))
+    assert page.rec_room == .Some("meet.google.com/abc-defg-hij")
+    let _ = meeting_recall_browser_page(mut page, chrome, next, 2_000)
+    meeting_remember_browser_call(mut page, in_chrome(meet))
+    assert page.rec_room == .Some("meet.google.com/xyz-abcd-efg")
+}
+
+test "a page that only looks like the recorded room keeps the call going for a minute, and its own for good" {
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    // The second the call is over, with only sound from Chrome after the start, or 0 for never.
+    for (key, at_start, pages, ends_s) in [
+        // The same room name at another company, and the recorded one.
+        ("com.webex.meetingmanager", "U\thttps://acme.webex.com/meet/ana\n", "U\thttps://other.webex.com/meet/ana\n", 64u64),
+        ("com.webex.meetingmanager", "U\thttps://acme.webex.com/meet/ana\n", "U\thttps://acme.webex.com/meet/ana\n", 0u64),
+        // No host passes on `?room=1`, so both rooms are `/join`.
+        ("calls.example.com", "U\thttps://calls.example.com/join\n", "U\thttps://calls.example.com/join\n", 64u64),
+        ("calls.example.com", "U\thttps://calls.example.com/join?room=1\n", "U\thttps://calls.example.com/join?room=2\n", 64u64),
+        // Two calls in a row that are both called "Design sync", and one known by its code.
+        ("meet.google.com", "T\tMeet - Design sync - Google Chrome\n", "T\tMeet - Design sync - Google Chrome\n", 64u64),
+        ("meet.google.com", "T\tMeet - abc-defg-hij - Google Chrome\n", "T\tMeet - abc-defg-hij - Google Chrome\n", 0u64),
+    ] {
+        let seen = chrome_playing_in(key, at_start, pages)
+        assert seen.len() == 1 && seen[0].canonical_key == key && seen[0].on_call_page == (ends_s == 0)
+        let det = MeetingDetector.new()
+        det.begin_recording_watch(in_chrome(key), "A call", 0)
+        let ended: u64 = 0
+        for s in 1..600u64 {
+            if det.observe(seen.view_of(), settings, true, s * 1_000) is .CallEnded && ended == 0 { ended = s }
+        }
+        assert ended == ends_s
+    }
+}
+
+test "the Teams app doesn't keep a Teams call in Chrome going, and Chrome doesn't keep one in the app going" {
+    let settings = MeetingSettings { enabled: true, default_policy: .AlwaysRecord, stop_when_call_ends: true }
+    let app_talks = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\n")
+    let app_plays = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\tout\n")
+    let web_talks = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\n")
+    for app in mut web_talks {
+        app.canonical_key = TEAMS_BUNDLE_ID
+        app.is_browser = false
+    }
+    let web_plays = chrome_playing_in(TEAMS_BUNDLE_ID, "U\thttps://teams.live.com/meet/9312\n", "U\thttps://teams.live.com/meet/9312\n")
+    assert web_plays[0].on_call_page
+    let quiet: Vec<ActiveMicApp> = []
+
+    for (call, other_talks, other_plays) in [(web_talks.clone(), app_talks.clone(), app_plays), (app_talks, web_talks, web_plays)] {
+        let det = MeetingDetector.new()
+        assert det.observe(call.view_of(), settings, false, 1_000) is .None
+        let MeetingDetectEvent.AutoRecord { candidate } = det.observe(call.view_of(), settings, false, 3_000) else {
+            assert false
+            return
+        }
+        assert candidate.source() == CallSource { key: TEAMS_BUNDLE_ID, browser: call[0].browser.clone() }
+        det.begin_recording_watch(candidate.source(), candidate.app_label, 3_000)
+        // Both at once is still the recorded call. Then it's left, and only the other one goes on.
+        let both: Vec<ActiveMicApp> = [other_plays[0].clone(), call[0].clone()]
+        for s in 4..10u64 { assert det.observe(both.view_of(), settings, true, s * 1_000) is .None }
+        for s in 10..13u64 { assert det.observe(other_plays.view_of(), settings, true, s * 1_000) is .None }
+        assert det.observe(other_plays.view_of(), settings, true, 13_000) is .CallEnded
+        // Neither its sound nor its microphone takes the countdown back. The recorded call's own does.
+        for s in 14..20u64 { assert det.observe(other_plays.view_of(), settings, true, s * 1_000) is .None }
+        for s in 20..25u64 { assert det.observe(other_talks.view_of(), settings, true, s * 1_000) is .None }
+        assert det.observe(call.view_of(), settings, true, 25_000) is .CallReturned
+        assert det.observe(quiet.view_of(), settings, true, 26_000) is .None
+        assert det.observe(quiet.view_of(), settings, true, 29_000) is .CallEnded
+
+        // Once that recording is over, the other one is a call of its own, while this one stays quiet.
+        det.clear_recording_watch()
+        for s in 31..40u64 { assert det.observe(call.view_of(), settings, false, s * 1_000) is .None }
+        assert det.observe(other_talks.view_of(), settings, false, 40_000) is .None
+        assert det.observe(other_talks.view_of(), settings, false, 42_000) is .AutoRecord
+    }
+}
+
+test "the Teams app playing on doesn't stop a recorded Teams call in Chrome from ending" {
+    provide { std.sys.Fs = std.sys.MemFs, hex_host.AudioHost, hex_host.AsrHost } {
+        let rt = LiveMeetingRuntime.new(MeetingSettings { enabled: true, stop_when_call_ends: true }, "/meetings")
+        rt.browser_page = BrowserPageCache { bundle: "com.google.Chrome", pages: "U\thttps://teams.live.com/meet/9312\n" }
+        let call = MeetingCandidate { provider_key: TEAMS_BUNDLE_ID, app_label: "Microsoft Teams", bundle_id: "com.google.Chrome.helper", is_browser: false, browser: "com.google.Chrome" }
+        std.sys.Fs.make_dir_all("/meetings")?
+        assert start_live_meeting(mut rt, true, .None, .Some(call), 1_000, 1_000 * NS_PER_MS) is .Ok
+        defer { let _ = stop_live_meeting(mut rt, 60_000, 60_000 * NS_PER_MS) }
+        assert rt.detector.rec_watch == in_chrome(TEAMS_BUNDLE_ID) && rt.browser_page.rec_room == .Some("teams.live.com/meet/9312")
+
+        // Chrome is gone from the sound system, so the countdown starts after three seconds and runs out.
+        let app_plays: Option<str> = .Some("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\tout\n")
+        for s in 2..5u64 { assert meeting_detect_step(mut rt, app_plays, s * 1_000, s * 1_000 * NS_PER_MS) is .None }
+        assert meeting_detect_step(mut rt, app_plays, 5_000, 5_000 * NS_PER_MS) is .CallEnded
+        meeting_on_call_ended(mut rt, "Microsoft Teams", 5_000 * NS_PER_MS)
+        for s in 6..35u64 {
+            assert meeting_detect_step(mut rt, app_plays, s * 1_000, s * 1_000 * NS_PER_MS) is .None
+            assert !meeting_call_ended_due(mut rt, s * 1_000 * NS_PER_MS)
+        }
+        assert meeting_call_ended_due(mut rt, 35_000 * NS_PER_MS)
+    }
+}
+
+/// Microsoft Teams on the microphone, in Chrome or in its own app.
+priv fn teams_talks(in_browser: bool) -> ActiveMicApp {
+    ActiveMicApp { pid: 7, bundle_id: TEAMS_BUNDLE_ID, canonical_key: TEAMS_BUNDLE_ID, display_name: "Microsoft Teams", is_browser: false, browser: if in_browser { "com.google.Chrome" } else { "" } }
+}
+
+test "a call that moves between Chrome and the Teams app has to last as long as any other before it counts" {
+    let web: Vec<ActiveMicApp> = [teams_talks(true)]
+    let own: Vec<ActiveMicApp> = [teams_talks(false)]
+    for (first, second) in [(web.clone(), own.clone()), (own, web)] {
+        let records = MeetingSettings { enabled: true, default_policy: .AlwaysRecord }
+        let det = MeetingDetector.new()
+        assert det.observe(first.view_of(), records, false, 1_000) is .None
+        assert det.observe(first.view_of(), records, false, 2_000) is .None
+        assert det.observe(second.view_of(), records, false, 3_000) is .None
+        assert det.observe(second.view_of(), records, false, 4_000) is .None
+        assert det.observe(second.view_of(), records, false, 5_000) is .AutoRecord { candidate } && candidate.browser == second[0].browser
+
+        // Going back and forth never gets there.
+        let asks = MeetingSettings { enabled: true }
+        let offers = MeetingDetector.new()
+        for s in 1..20u64 {
+            let seen = if s % 2 == 0 { first } else { second }
+            assert offers.observe(seen.view_of(), asks, false, s * 1_000) is .None
+        }
+    }
+}
+
+test "saying no to two calls at once keeps both quiet, each until it has been gone for a minute" {
+    let asks = MeetingSettings { enabled: true }
+    let both: Vec<ActiveMicApp> = [teams_talks(false), teams_talks(true)]
+    let own: Vec<ActiveMicApp> = [teams_talks(false)]
+    let quiet: Vec<ActiveMicApp> = []
+    let det = MeetingDetector.new()
+    assert det.observe(both.view_of(), asks, false, 1_000) is .None
+    assert det.observe(both.view_of(), asks, false, 3_000) is .Offer { candidate, .. } && candidate.browser == ""
+    det.dismiss_offer()
+    assert det.observe(both.view_of(), asks, false, 4_000) is .None
+    assert det.observe(both.view_of(), asks, false, 6_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
+    det.dismiss_offer()
+    for s in 7..200u64 { assert det.observe(both.view_of(), asks, false, s * 1_000) is .None }
+
+    // Chrome is gone for just under a minute, which changes nothing, and then for a whole one.
+    for s in 200..259u64 { assert det.observe(own.view_of(), asks, false, s * 1_000) is .None }
+    for s in 259..270u64 { assert det.observe(both.view_of(), asks, false, s * 1_000) is .None }
+    for s in 270..331u64 { assert det.observe(own.view_of(), asks, false, s * 1_000) is .None }
+    assert det.observe(both.view_of(), asks, false, 331_000) is .None
+    assert det.observe(both.view_of(), asks, false, 333_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
+    det.dismiss_offer()
+    assert det.snoozed.len() == 2
+    for s in 334..396u64 { assert det.observe(quiet.view_of(), asks, false, s * 1_000) is .None }
+    assert det.snoozed.len() == 0
+
+    // Saying no again to the same call takes no more room, and there is a limit to how many it keeps.
+    for i in 0..40u64 {
+        det.begin_recording_watch(in_chrome("site-${i / 2}.example.com"), "A call", 400_000)
+        det.clear_recording_watch()
+    }
+    assert det.snoozed.len() == DETECT_MAX_SNOOZED && det.snoozed[0].call.key == "site-4.example.com"
+}
+
+test "a call that was turned down stays quiet over a sleep, even when the first look after it misses it" {
+    let asks = MeetingSettings { enabled: true }
+    let call: Vec<ActiveMicApp> = [teams_talks(false)]
+    let quiet: Vec<ActiveMicApp> = []
+    // Turned down, or stopped recording, right before the lid closes for an hour.
+    for stopped in [false, true] {
+        let det = MeetingDetector.new()
+        assert det.observe(call.view_of(), asks, false, 1_000) is .None
+        assert det.observe(call.view_of(), asks, false, 3_000) is .Offer
+        if stopped {
+            det.begin_recording_watch(CallSource { key: TEAMS_BUNDLE_ID }, "Microsoft Teams", 3_000)
+            det.clear_recording_watch()
+        } else {
+            det.dismiss_offer()
+        }
+        assert det.observe(quiet.view_of(), asks, false, 3_600_000) is .None
+        for s in 3_601..3_700u64 { assert det.observe(call.view_of(), asks, false, s * 1_000) is .None }
+
+        // Gone for good this time. The minute starts at the first look that says so.
+        for s in 3_700..3_760u64 { assert det.observe(quiet.view_of(), asks, false, s * 1_000) is .None }
+        assert det.snoozed.len() == 1
+        assert det.observe(quiet.view_of(), asks, false, 3_760_000) is .None
+        assert det.observe(call.view_of(), asks, false, 3_761_000) is .None
+        assert det.observe(call.view_of(), asks, false, 3_763_000) is .Offer
+    }
+}
+
+test "a call that was turned down can come back after it was gone for a minute of another recording" {
+    let asks = MeetingSettings { enabled: true }
+    let zoom = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\n")
+    let teams: Vec<ActiveMicApp> = [teams_talks(false)]
+    let both: Vec<ActiveMicApp> = [zoom[0].clone(), teams[0].clone()]
+    // How long Zoom stays away while the Teams call records, and whether it's offered once it's back.
+    for (away_s, offered) in [(0u64, false), (30u64, false), (70u64, true)] {
+        let det = MeetingDetector.new()
+        assert det.observe(zoom.view_of(), asks, false, 1_000) is .None
+        assert det.observe(zoom.view_of(), asks, false, 3_000) is .Offer
+        det.dismiss_offer()
+        det.begin_recording_watch(CallSource { key: TEAMS_BUNDLE_ID }, "Microsoft Teams", 3_000)
+        for s in 4..100u64 {
+            let seen = if s >= 10 && s < 10 + away_s { teams } else { both }
+            assert det.observe(seen.view_of(), asks, true, s * 1_000) is .None
+        }
+        det.clear_recording_watch()
+        // It has to last as long as any other call, whatever was seen of it before.
+        assert det.observe(zoom.view_of(), asks, false, 100_000) is .None
+        assert (det.observe(zoom.view_of(), asks, false, 102_000) is .Offer) == offered
+    }
+}
+
+test "an offer for a Teams call in Chrome goes away when the call moves to the Teams app" {
+    let asks = MeetingSettings { enabled: true }
+    let app_talks: Vec<ActiveMicApp> = [teams_talks(false)]
+    let web_talks: Vec<ActiveMicApp> = [teams_talks(true)]
+    let det = MeetingDetector.new()
+    assert det.observe(web_talks.view_of(), asks, false, 1_000) is .None
+    assert det.observe(web_talks.view_of(), asks, false, 3_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
+    for s in 4..6u64 { assert det.observe(app_talks.view_of(), asks, false, s * 1_000) is .None }
+    assert det.observe(app_talks.view_of(), asks, false, 6_000) is .OfferWithdrawn
+    assert det.observe(app_talks.view_of(), asks, false, 7_000) is .None
+    assert det.observe(app_talks.view_of(), asks, false, 9_000) is .Offer { candidate, .. } && candidate.browser == ""
+}
+
+test "not knowing who uses the microphone starts nothing, and doesn't keep a call going for long" {
+    let settings = MeetingSettings { enabled: true, default_policy: .AlwaysRecord, stop_when_call_ends: true }
+    let zoom = parse_active_mic_apps_tsv("10\tus.zoom.xos\tZoom\n")
+    let quiet: Vec<ActiveMicApp> = []
+
+    // Seen once, then nothing certain. Two looks that saw the call, close together, start a recording.
+    let det = MeetingDetector.new()
+    assert det.observe(zoom.view_of(), settings, false, 1_000) is .None
+    for s in 2..10u64 { assert det.observe_unknown(settings, false, s * 1_000) is .None }
+    assert det.observe(zoom.view_of(), settings, false, 10_000) is .None
+    assert det.observe_unknown(settings, false, 11_000) is .None
+    assert det.observe(zoom.view_of(), settings, false, 12_000) is .AutoRecord
+
+    // A recorded call survives a short failure and ends after a long one.
+    det.begin_recording_watch(CallSource { key: "us.zoom.xos" }, "Zoom", 12_000)
+    assert det.observe(zoom.view_of(), settings, true, 13_000) is .None
+    for s in 14..44u64 { assert det.observe_unknown(settings, true, s * 1_000) is .None }
+    assert det.observe(zoom.view_of(), settings, true, 44_000) is .None
+    for s in 45..78u64 { assert det.observe_unknown(settings, true, s * 1_000) is .None }
+    assert det.observe_unknown(settings, true, 78_000) is .CallEnded
+    for s in 79..90u64 { assert det.observe_unknown(settings, true, s * 1_000) is .None }
+    assert det.observe(zoom.view_of(), settings, true, 90_000) is .CallReturned
+    // Nobody on the microphone is an answer, so that ends it in the usual three seconds.
+    assert det.observe(quiet.view_of(), settings, true, 91_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 94_000) is .CallEnded
+
+    // The first look after the computer slept can't say yet. The call is still there in the next one.
+    assert det.observe(zoom.view_of(), settings, true, 95_000) is .CallReturned
+    assert det.observe_unknown(settings, true, 3_695_000) is .None
+    assert det.observe(zoom.view_of(), settings, true, 3_696_000) is .None
+
+    // An offer outlasts a short failure too, and not a long one.
+    let asks = MeetingSettings { enabled: true }
+    let offers = MeetingDetector.new()
+    assert offers.observe(zoom.view_of(), asks, false, 1_000) is .None
+    assert offers.observe(zoom.view_of(), asks, false, 3_000) is .Offer
+    for s in 4..34u64 { assert offers.observe_unknown(asks, false, s * 1_000) is .None }
+    assert offers.observe_unknown(asks, false, 34_000) is .OfferWithdrawn
+    assert offers.observe_unknown(asks, false, 35_000) is .None
+}
+
+test "a failed look at the microphone leaves the meeting as it was" {
+    provide { std.sys.Fs = std.sys.MemFs, hex_host.AudioHost } {
+        let rt = LiveMeetingRuntime {}
+        rt.settings = MeetingSettings { enabled: true, default_policy: .AlwaysRecord }
+        rt.browser_page = page_seen("com.brave.Browser", "https://meet.google.com/abc-defg-hij", "Meet - Design sync - Brave", 1_000)
+        for s in 1..9u64 { assert meeting_detect_step(mut rt, .None, s * 1_000, s * 1_000 * NS_PER_MS) is .None }
+        assert rt.menu_state is .Idle && rt.browser_page.title == "Meet - Design sync - Brave"
+        // An empty answer is one: no browser is on the microphone, so its page is forgotten.
+        assert meeting_detect_step(mut rt, .Some(""), 9_000, 9_000 * NS_PER_MS) is .None
+        assert rt.browser_page.title == ""
+    }
+}

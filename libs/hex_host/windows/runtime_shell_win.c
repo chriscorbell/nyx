@@ -442,6 +442,24 @@ uint64_t hex_mac_win_file_dialog(uint64_t mode,
     return req.written;
 }
 
+static wchar_t *dialog_text_to_wide(const uint8_t *text, uint64_t len) {
+    if (!text || len == 0 || len > 4096u || memchr(text, 0, (size_t)len)) return NULL;
+    return hx_utf8_to_wide(text, len);
+}
+
+uint64_t hex_mac_win_show_error(const uint8_t *title, uint64_t title_len, const uint8_t *body, uint64_t body_len) {
+    // In a service or an SSH session nobody would see the box, and it would wait forever.
+    USEROBJECTFLAGS desk = { 0 };
+    HWINSTA station = GetProcessWindowStation();
+    if (!station || !GetUserObjectInformationW(station, UOI_FLAGS, &desk, (DWORD)sizeof(desk), NULL) ||
+        !(desk.dwFlags & WSF_VISIBLE)) return 0;
+    wchar_t *t = dialog_text_to_wide(title, title_len), *b = dialog_text_to_wide(body, body_len);
+    int answer = t && b ? MessageBoxW(NULL, b, t, MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) : 0;
+    free(t);
+    free(b);
+    return answer != 0 ? 1u : 0u;
+}
+
 // ---- Detached relaunch, byte-0 LockFileEx, atomic replace, reparse ----
 
 static wchar_t *build_relaunch_cmdline(const wchar_t *wexe, const wchar_t *wargs) {

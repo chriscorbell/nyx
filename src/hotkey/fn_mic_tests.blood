@@ -243,8 +243,9 @@ test "HotkeyMatcher supports bare Fn in Tap, HoldOrDoubleTap, and DoubleTap with
     assert am.step(.ModifiersChanged { mask: MOD_FN, t_ns: 1000 * ms }, false) is .Start
     assert am.step(.ModifiersChanged { mask: 0, t_ns: 1080 * ms }, true) == .Cancel { swallow: false }
     assert am.step(.ModifiersChanged { mask: MOD_FN, t_ns: 1220 * ms }, false) is .Start
-    assert am.locked_hands_free
+    assert !am.locked_hands_free
     assert am.step(.ModifiersChanged { mask: 0, t_ns: 1280 * ms }, true) is .None
+    assert am.locked_hands_free
     assert am.step(.ModifiersChanged { mask: MOD_FN, t_ns: 2000 * ms }, true) == .Stop { swallow: false }
 
     // Wake filter: idle bare Fn watches MOD_FN; wake_all is true while held and drops back to
@@ -312,9 +313,9 @@ test "HotkeyMatcher clears press_ns on release/cancel so wake_all returns to fal
     let wf_a1 = compute_hotkey_wake_filter(ls_a, false, false)
     assert ls_a.shortcuts.matcher.press_ns == 0 && !wf_a1.wake_all && wf_a1.bare_mod_spec == ropt_spec
     assert ls_a.shortcuts.matcher.step(.ModifiersChanged { mask: MOD_R_OPT, t_ns: 300 * ms }, false) is .Start
-    assert ls_a.shortcuts.matcher.locked_hands_free
+    assert !ls_a.shortcuts.matcher.locked_hands_free
     assert ls_a.shortcuts.matcher.step(.ModifiersChanged { mask: 0, t_ns: 360 * ms }, true) is .None
-    assert ls_a.shortcuts.matcher.press_ns == 0
+    assert ls_a.shortcuts.matcher.locked_hands_free && ls_a.shortcuts.matcher.press_ns == 0
     assert ls_a.shortcuts.matcher.step(.ModifiersChanged { mask: MOD_R_OPT, t_ns: 900 * ms }, true) is .Stop
     assert ls_a.shortcuts.matcher.step(.ModifiersChanged { mask: 0, t_ns: 960 * ms }, false) is .None
     let wf_a2 = compute_hotkey_wake_filter(ls_a, false, false)
@@ -408,10 +409,11 @@ test "KEY_GLOBE (179) is ignored for bare Fn and recorder, but still dirties bar
     assert am.step(.KeyUp { code: KEY_GLOBE, mask: MOD_FN, t_ns: 1020 * ms }, true) is .None
     assert am.step(.ModifiersChanged { mask: 0, t_ns: 1080 * ms }, true) == .Cancel { swallow: false }
     assert am.step(.ModifiersChanged { mask: MOD_FN, t_ns: 1220 * ms }, false) is .Start
-    assert am.locked_hands_free
+    assert !am.locked_hands_free
     assert am.step(.KeyDown { code: KEY_GLOBE, mask: MOD_FN, is_repeat: false, t_ns: 1230 * ms }, true) is .None
     assert am.step(.KeyUp { code: KEY_GLOBE, mask: MOD_FN, t_ns: 1240 * ms }, true) is .None
     assert am.step(.ModifiersChanged { mask: 0, t_ns: 1280 * ms }, true) is .None
+    assert am.locked_hands_free
     assert am.step(.ModifiersChanged { mask: MOD_FN, t_ns: 2000 * ms }, true) == .Stop { swallow: false }
     assert am.step(.KeyDown { code: KEY_GLOBE, mask: MOD_FN, is_repeat: false, t_ns: 2010 * ms }, false) is .None
     assert am.step(.KeyUp { code: KEY_GLOBE, mask: MOD_FN, t_ns: 2020 * ms }, false) is .None
@@ -460,4 +462,61 @@ test "KEY_GLOBE (179) is ignored for bare Fn and recorder, but still dirties bar
         }
         _ => assert false
     }
+}
+
+test "Print Screen works as a shortcut alone and with modifiers" {
+    assert key_code_name(KEY_PRINT_SCREEN) == "PrintScreen" && key_code_from_name("PrintScreen") == .Some(KEY_PRINT_SCREEN)
+    // It has no Fn flag to ignore, unlike the function keys.
+    assert is_bare_hotkey_keycode(KEY_PRINT_SCREEN) && !key_reports_function_flag(KEY_PRINT_SCREEN)
+    for slug in ["custom:tap:PrintScreen", "custom:tap:cmd+PrintScreen", "custom:auto:ctrl+shift+PrintScreen"] {
+        assert HotkeyBinding.from_preset(slug) is .Some(b) && b.key_code == .Some(KEY_PRINT_SCREEN) && b.slug() == slug
+    }
+    let win = HotkeyBinding.from_preset("custom:tap:cmd+PrintScreen") ?? HotkeyBinding {}
+    assert win.short_keys_for(.Windows) == "Win+PrtSc"
+
+    let rec = HotkeyRecorder.new()
+    rec.begin(.Tap)
+    match rec.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: 0, is_repeat: false, t_ns: 10 }) {
+        RecorderResult.Committed { binding } => assert binding.slug() == "custom:tap:PrintScreen"
+        _ => assert false
+    }
+
+    let m = HotkeyMatcher.new(HotkeyBinding { key_code: .Some(KEY_PRINT_SCREEN), mode: .Tap })
+    assert m.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: MOD_L_CTRL, is_repeat: false, t_ns: 10 }, false) is .None
+    assert m.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: 0, is_repeat: false, t_ns: 20 }, false) is .Start { swallow: true, .. }
+    assert m.step(.KeyUp { code: KEY_PRINT_SCREEN, mask: 0, t_ns: 30 }, true) is .None
+    assert m.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: 0, is_repeat: false, t_ns: 40 }, true) is .Stop { swallow: true }
+
+    for label in ["print", "PrintScreen", "Print Screen", "PrtSc"] {
+        assert himp_key_code_from_label(label) == .Some(KEY_PRINT_SCREEN)
+    }
+}
+
+test "one more modifier during a second tap cancels it, and letting go of the modifier first still locks" {
+    let ms = NS_PER_MS
+    let k: u16 = 40u16
+    let chord = HotkeyBinding { key_code: .Some(k), ctrl: .Left, mode: .HoldOrDoubleTap }
+    let down: fn(u64) -> RawKeyEvent = { t => .KeyDown { code: 40u16, mask: MOD_L_CTRL, is_repeat: false, t_ns: t * NS_PER_MS } }
+    let up: fn(u64) -> RawKeyEvent = { t => .KeyUp { code: 40u16, mask: MOD_L_CTRL, t_ns: t * NS_PER_MS } }
+
+    // Tap Ctrl+K, press it again, and add Shift or the other Ctrl while both are down.
+    for extra in [MOD_L_SHIFT, MOD_R_CTRL] {
+        let hm = HotkeyMatcher.new(chord)
+        assert hm.step(down(100), false) is .Start
+        assert hm.step(up(180), true) is .Cancel
+        assert hm.step(down(300), false) is .Start && hm.pending_double_tap
+        assert hm.step(.ModifiersChanged { mask: MOD_L_CTRL | extra, t_ns: 400 * ms }, true) == .Cancel { swallow: false }
+        assert !hm.locked_hands_free && !hm.pending_double_tap && !hm.chord_held && hm.last_tap_ns == 0
+        // Nothing is left over: letting go does nothing, and the next tap is a first one.
+        assert hm.step(up(450), false) is .None
+        assert hm.step(.ModifiersChanged { mask: 0, t_ns: 460 * ms }, false) is .None
+        assert hm.step(down(600), false) is .Start && !hm.pending_double_tap
+        assert hm.step(up(680), true) is .Cancel && !hm.locked_hands_free
+    }
+
+    let hm = HotkeyMatcher.new(chord)
+    assert hm.step(down(100), false) is .Start && hm.step(up(180), true) is .Cancel
+    assert hm.step(down(300), false) is .Start
+    assert hm.step(.ModifiersChanged { mask: 0, t_ns: 400 * ms }, true) is .None
+    assert hm.locked_hands_free
 }

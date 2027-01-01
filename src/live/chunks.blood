@@ -155,9 +155,21 @@ priv fn asr_unavailable_msg(asr: u64, model_path: str) -> str needs { hex_host.A
     }
 }
 
-/// Release-time offline submission for one take. With pre-sealed live chunks already queued and
-/// decoded for `gen`, only `[sealed_until, len)` is submitted (split against the model window),
-/// so a long take never re-decodes its whole clip at release.
+/// Whether what was said after the last sealed piece is only room tone, so decoding it would hold up
+/// the text for nothing. `hex_dsp.SpeechFrames` has to agree that no 20 ms frame stands out, because
+/// `audio_has_speech` alone misses a short, soft last word.
+@budget(max_heap_allocs: 0)
+priv fn chunk_tail_is_silent(tail: [f32]) -> bool {
+    if audio_has_speech(tail) { return false }
+    let frames = hex_dsp.SpeechFrames.new()
+    let off: u64 = 0
+    while off + hex_dsp.FRAME_SAMPLES <= tail.len() {
+        if frames.classify(tail[off..(off + hex_dsp.FRAME_SAMPLES)]).speech { return false }
+        off += hex_dsp.FRAME_SAMPLES
+    }
+    true
+}
+
 priv fn live_text_has_word(s: str) -> bool {
     let i: u64 = 0
     while i < s.len() {
@@ -170,6 +182,9 @@ priv fn live_text_has_word(s: str) -> bool {
     false
 }
 
+/// Release-time offline submission for one take. With pre-sealed live chunks already queued and
+/// decoded for `gen`, only `[sealed_until, len)` is submitted (split against the model window),
+/// so a long take never re-decodes its whole clip at release. A silent rest isn't decoded at all.
 priv fn live_run_offline(mut app: LiveRuntime, gen: u64, now_ns: u64, mut followups: Vec<Event>)
     needs { AsrSubmitIo, PasteIo, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Stdio }
 {
@@ -197,7 +212,7 @@ priv fn live_run_offline(mut app: LiveRuntime, gen: u64, now_ns: u64, mut follow
         if !good {
             followups.push(Event.TakeDecodeFailed { gen, ticket, message: asr_unavailable_msg(asr, app.settings.model_path), t_ns: now_ns })
         } else if already_done {
-            // The final sealed span already decoded and no tail opened: finish without a new job.
+            // Every sealed span already decoded and nothing was said since: finish without a new job.
             live_finish_chunks(mut app, gen, now_ns, mut followups)
         }
         return

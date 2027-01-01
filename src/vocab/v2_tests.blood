@@ -78,3 +78,132 @@ test "edit_vocab_row in Terms succeeds when legacy rules list is empty and heade
     let vm_min = vocab_mode_rect(st)
     assert vm_min.x >= pane_content_x(660.0) + 92.0 && vm_min.x + vm_min.w <= pane_content_x(660.0) + pane_content_w(660.0)
 }
+
+priv fn vv2_pane_text(st: HistoryUiState) -> str {
+    let fb = ui.engine.FrameBuffers.new()
+    let tb: Vec<u8> = []
+    draw_vocab_pane(mut fb, mut tb, st, ui.Rect.new(0.0, 0.0, st.width, st.height), Palette.dark())
+    std.text.from_utf8(tb) ?? ""
+}
+
+priv fn vv2_replacements(move terms: Vec<VocabTerm>, move rules: Vec<Replacement>) -> HistoryUiState {
+    let st = HistoryUiState.new()
+    st.tab = .Vocabulary
+    st.vocab.mode = .Replacements
+    st.vocab.terms = move terms
+    st.vocab.rules = move rules
+    st
+}
+
+test "replacements the terms made aren't listed, and a line below leads to them" {
+    let terms: Vec<VocabTerm> = [VocabTerm { term: "Anomaly Co", sounds_like: ["anomaly company", "a nomaly"] }]
+    let made = vocab_to_replacements(terms.view_of())
+    assert made.len() == 3
+    let st = vv2_replacements(move terms, [made[0].clone(), Replacement { find: "web kit", replace: "WebKit" }, made[1].clone(), made[2].clone()])
+    let rows = vocab_rows(st)
+    assert rows == [1u64] && vocab_from_terms(st, rows.view_of()) == 3
+    assert vocab_row_of(rows.view_of(), 1) == .Some(0) && vocab_row_of(rows.view_of(), 0) is .None
+
+    let drawn = vv2_pane_text(st)
+    assert drawn.contains("web kit") && drawn.contains("1 rule") && !drawn.contains("anomaly company")
+    assert drawn.contains("3 more from Terms") && drawn.contains("View Terms")
+    let list = vocab_layout(st).list
+    let line = vocab_from_terms_rect(list)
+    assert std.f32.abs(list.h - DS_ROW_H) < 0.001 && std.f32.abs(vocab_content_bottom(st) - (line.y + line.h)) < 0.001
+    assert vocab_click(mut st, line.x + 12.0, line.y + line.h * 0.5) == .SetVocabMode { mode: .Terms }
+
+    // Nothing but the terms' own: an empty list that still says where they are.
+    let _ = st.vocab.rules.remove(1)?
+    let empty = vv2_pane_text(st)
+    assert empty.contains("No replacements yet") && empty.contains("3 rules from Terms")
+    assert vocab_from_terms_text(0, 1) == "1 rule from Terms"
+
+    // No terms: no line, and nothing to click where it would be.
+    let plain = vv2_replacements([], [Replacement { find: "web kit", replace: "WebKit" }])
+    let none = vocab_from_terms_rect(vocab_layout(plain).list)
+    assert !vv2_pane_text(plain).contains("View Terms")
+    assert vocab_click(mut plain, none.x + 12.0, none.y + none.h * 0.5) == .None
+}
+
+test "a rule the user changed stays listed, whatever its spelling has in common with a term's" {
+    let terms: Vec<VocabTerm> = [VocabTerm { term: "OpenCode", sounds_like: ["open code"] }]
+    let rules: Vec<Replacement> = [
+        Replacement { find: "OPEN CODE", replace: "OpenCode" },
+        Replacement { find: "open code", replace: "opencode-cli" },
+        Replacement { find: "opencode", replace: "OpenCode", whole_word: false },
+        Replacement { find: "opencode", replace: "OpenCode" },
+    ]
+    assert vocab_own_rules(rules.view_of(), terms.view_of()) == [1u64, 2u64]
+    let none: Vec<VocabTerm> = []
+    assert vocab_own_rules(rules.view_of(), none.view_of()).len() == 4
+}
+
+test "editing, saving and deleting a listed rule leaves the terms' rules around it alone" {
+    let ok = provide { std.sys.Host, hex_host.AsrHost, hex_host.PasteHost } {
+        (try {
+            let db = history_open_memory()?
+            defer { bsqlite.Database.close(move db) }
+            let terms: Vec<VocabTerm> = [VocabTerm { term: "Anomaly Co", sounds_like: ["a nomaly"] }]
+            let made = vocab_to_replacements(terms.view_of())
+            let rules: Vec<Replacement> = [made[0].clone(), Replacement { find: "alpha one", replace: "AlphaOne" }, made[1].clone(), Replacement { find: "beta two", replace: "BetaTwo", whole_word: false }]
+            history_save_replacements(mut db, rules.view_of())?
+            let store = VocabularyStore.load(mut db)
+            let machine = DictationMachine.new(DictationConfig.default())
+            let st = vv2_replacements(move terms, store.clone_rules())
+
+            let lay = vocab_layout(st)
+            let second = group_row_rect(lay.list, 1, DS_ROW_H)
+            assert vocab_click(mut st, lay.replace.x + 6.0, second.y + second.h * 0.5) == .None
+            assert st.vocab.edit is .Some(e) && e.index == 3 && e.spoken == "beta two" && !e.whole_word
+            assert std.f32.abs(active_vocab_layout(st).replace.y - (second.y + (second.h - DS_FIELD_H) * 0.5)) < 0.001
+            let save = vocab_edit_rect(second)
+            st.vocab.replace.set("Beta2")
+            assert vocab_click(mut st, save.x + 6.0, save.y + 6.0) == .AddReplacement
+            commit_replacement(mut store, mut st, mut machine, 0, mut db)
+            assert st.vocab.edit is .None && st.vocab.rules.len() == 4
+            assert st.vocab.rules[1].replace == "AlphaOne" && st.vocab.rules[2].replace == "Anomaly Co"
+            assert st.vocab.rules[3].replace == "Beta2" && !st.vocab.rules[3].whole_word
+
+            // A phrase that's taken by a hidden rule says where to find it.
+            st.vocab.spoken.set("A NOMALY")
+            st.vocab.replace.set("Other")
+            assert !st.validate_vocab() && st.status_note.contains("Terms")
+            st.vocab.spoken.set("alpha one")
+            assert !st.validate_vocab() && st.status_note.contains("already in use")
+            st.vocab.spoken.set("")
+            st.vocab.replace.set("")
+
+            let trash = vocab_trash_rect(group_row_rect(lay.list, 0, DS_ROW_H))
+            assert vocab_click(mut st, trash.x + 6.0, trash.y + 6.0) == .DeleteReplacement { index: 1 }
+            true
+        }).ok() ?? false
+    }
+    assert ok
+}
+
+test "the first use of a spelling wins, and letters count as equal the way eq_fold has it" {
+    let terms: Vec<VocabTerm> = [
+        VocabTerm { term: "Café", sounds_like: ["shared", "ſong", "λόγος", "µs", "İstanbul"] },
+        VocabTerm { term: "CAFÉ", sounds_like: ["SHARED", "song", "λόγοσ", "μs", "istanbul"] },
+        VocabTerm { term: "Straße", sounds_like: ["STRAẞE", "STRASSE"] },
+        VocabTerm { term: "Shared", sounds_like: ["café"] },
+    ]
+    let made = vocab_to_replacements(terms.view_of())
+    let want = [("café", "Café"), ("straße", "Straße"), ("shared", "Shared"), ("ſong", "Café"), ("λόγος", "Café"), ("µs", "Café"), ("İstanbul", "Café"), ("istanbul", "CAFÉ"), ("STRASSE", "Straße")]
+    assert made.len() == want.len()
+    for i in 0..want.len() { assert made[i].find == want[i].0 && made[i].replace == want[i].1 }
+    for a in made { for b in made { assert std.text.eq_fold(a.find, b.find) == (vv2_fold_key(a.find) == vv2_fold_key(b.find)) } }
+}
+
+test "a full list of terms is told from the user's own rules" {
+    let terms: Vec<VocabTerm> = Vec.with_capacity(450)
+    for i in 0..450u64 {
+        let sounds: Vec<str> = ["alias ${i} one", "alias ${i} two", "alias ${i} three", "alias ${i} four", "alias ${i} five", "alias ${i} six"]
+        terms.push(VocabTerm { term: "TermWord${i}", sounds_like: sounds })
+    }
+    let rules = vocab_to_replacements(terms.view_of())
+    assert rules.len() == 3_150
+    rules.push(Replacement { find: "ALIAS 7 ONE", replace: "Mine" })
+    rules.push(Replacement { find: "custom", replace: "Custom" })
+    assert vocab_own_rules(rules.view_of(), terms.view_of()) == [3_150u64, 3_151u64]
+}

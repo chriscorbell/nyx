@@ -655,9 +655,10 @@ priv fn meeting_speakers_stop(mut rt: LiveMeetingRuntime) needs { std.sys.Fs, he
 
 /// Which call shows its speakers' names: `true` for Teams, `false` for Slack. `linked` is the call this
 /// recording belongs to, and the only one that knows about calls in a browser.
-priv fn call_with_names(linked: str, on_mic: [ActiveMicApp]) -> Option<bool> {
+priv fn call_with_names(linked: str, apps: [ActiveMicApp]) -> Option<bool> {
     if linked == SLACK_BUNDLE_ID || linked == TEAMS_BUNDLE_ID { return .Some(linked == TEAMS_BUNDLE_ID) }
-    for a in on_mic {
+    for a in apps {
+        if !a.on_mic { continue }
         if a.canonical_key == SLACK_BUNDLE_ID || a.canonical_key == TEAMS_BUNDLE_ID { return .Some(a.canonical_key == TEAMS_BUNDLE_ID) }
     }
     .None
@@ -673,10 +674,12 @@ priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { s
     if rt.speakers.waiting_for_app {
         let apps: Vec<ActiveMicApp> = []
         if now_ns >= rt.speakers.next_probe_ns {
-            rt.speakers.next_probe_ns = now_ns + SPEAKER_CALL_APP_WAIT_NS
-            apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
+            let seen = host_active_mic_apps_tsv()
+            // Asking has the system look again, so the next answer is a second away.
+            rt.speakers.next_probe_ns = now_ns + (if seen is .Some { SPEAKER_CALL_APP_WAIT_NS } else { 1_000_000_000 })
+            apps = parse_active_mic_apps_tsv(seen ?? "")
         }
-        let .Some(is_teams) = call_with_names(rt.detector.rec_watch_key, apps.view_of()) else { return }
+        let .Some(is_teams) = call_with_names(rt.detector.rec_watch.key, apps.view_of()) else { return }
         rt.speakers.waiting_for_app = false
         meeting_speakers_watch(mut rt, is_teams)
     }

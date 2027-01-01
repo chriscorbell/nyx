@@ -1,4 +1,4 @@
-/// Narrow Blood effect seams for ASR event polling and clipboard/paste operations
+/// Narrow Blood effect seams for loading models, ASR event polling and clipboard/paste operations
 /// (matching `AudioDevIo` in `src/audio_pipe.blood`). Production code provides
 /// `LiveAsrPollIo` and `LivePasteIo`; test suites inject `MemAsrPollIo` and `MemPasteIo`
 /// without any `in_memory: bool` flags or fake state in production builds.
@@ -20,6 +20,16 @@ priv layer LiveAsrSubmitIo: AsrSubmitIo needs { hex_host.AsrHost } {
     fn submit_offline(handle: u64, job_id: u64, pcm: [f32]) -> bool {
         host_asr_submit_offline(handle, job_id, pcm)
     }
+}
+
+/// Starts loading a speech model in the background. Takes the device the user chose, so `Auto` can
+/// never turn into a plain "use the graphics card", which would rule out finishing on the processor.
+priv service AsrLoadIo {
+    fn load_async(path: str, device: ComputeDevice) -> u64
+}
+
+priv layer LiveAsrLoadIo: AsrLoadIo needs { hex_host.AsrHost } {
+    fn load_async(path: str, device: ComputeDevice) -> u64 { host_asr_load_async_device(path, device, 0) }
 }
 
 priv service PasteIo {

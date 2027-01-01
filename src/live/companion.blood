@@ -99,11 +99,18 @@ priv fn refresh_history_state(mut st: HistoryUiState, mut db: bsqlite.Database, 
     }
 }
 
-priv fn prune_history(mut db: bsqlite.Database, r: HistoryRetention, recordings_dir: str) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
-    let _pruned: i64 = try { history_prune_before_audio(mut db, r.cutoff_ms(host_epoch_ms()), recordings_dir)? } catch {
+/// Deletes what the retention window no longer covers. Returns why it couldn't, if it couldn't.
+priv fn prune_history(mut db: bsqlite.Database, r: HistoryRetention, recordings_dir: str) -> Option<str> needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let outcome = history_prune_before_audio(mut db, r.cutoff_ms(host_epoch_ms()), recordings_dir)?
+        let left = outcome.cleanup.failed.len() + outcome.cleanup.skipped.len()
+        if left > 0 { std.sys.Stdio.eprintln("warning: history prune left ${plural(left.to_i64(), "audio file", "audio files")} behind") }
+        .None
+    } catch {
         err => {
-            std.sys.Stdio.eprintln("warning: history prune failed: ${bsqlite.error_text(err)}")
-            0
+            let why = bsqlite.error_text(err)
+            std.sys.Stdio.eprintln("warning: history prune failed: ${why}")
+            .Some(why)
         }
     }
 }
@@ -184,8 +191,8 @@ priv fn refresh_perms(mut ls: LiveSettings, now_ns: u64) -> bool needs { hex_hos
 }
 
 /// Rescans local models and CoreAudio inputs for the inline pickers.
-priv fn refresh_devices(mut hist_st: HistoryUiState, ls: LiveSettings, audio: AudioPipeline) needs { hex_host.AudioHost, std.sys.Fs } {
-    hist_st.general.models = discover_models_in(ls.model_path, live_hex_models_dir(ls), ls.paths.orphic_home)
+priv fn refresh_devices(mut hist_st: HistoryUiState, ls: LiveSettings, audio: AudioPipeline, models: WarmModelPool) needs { hex_host.AudioHost, std.sys.Fs } {
+    refresh_models(mut hist_st, ls, models)
     hist_st.general.mics = host_audio_list_inputs()
     hist_st.general.mic_uid = audio.device_uid.clone()
     hist_st.dirty = true
@@ -414,7 +421,7 @@ priv fn open_companion_window(mut app: LiveRuntime, tab: WindowTab, mut db: bsql
         app.history.appearance.seeded = false
         app.history.dirty = true
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
-        refresh_devices(mut app.history, app.settings, app.audio)
+        refresh_devices(mut app.history, app.settings, app.audio, app.models)
         if tab is .General && app.history.general.models.len() == 0 { app.history.general.picker = .Model }
         app.history.vocab.rules = app.vocab.clone_rules()
         app.settings.login.available = host_login_item_available()

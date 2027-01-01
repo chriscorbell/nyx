@@ -1,0 +1,515 @@
+/// Tests for relative `--db` recordings-directory resolution, symlink/traversal guards, and
+/// incomplete archived-audio deletion reporting + retry queueing.
+namespace hex
+
+/// Wraps `std.sys.Fs` so `remove` fails with `Denied` on one target path (simulating a file held
+/// open without delete sharing on Windows, or a read-only parent directory on POSIX).
+priv layer DenyRemoveFs(move blocked: str): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path_eq(path, blocked) {
+            fail std.sys.IoError { kind: .Denied, path: path.clone() }
+        }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+priv fn insert_audio_test_row(mut db: bsqlite.Database, text: str, audio_path: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = history_record(mut db, HistoryInsert {
+        created_ms: 1_700_000_500_000,
+        raw_text: text.clone(),
+        final_text: text.clone(),
+        app_bundle: "app",
+        model_name: "m",
+        duration_ms: 1_000,
+        asr_ms: 10,
+    })?
+    if audio_path.len() > 0 {
+        history_set_audio(mut db, id, audio_path, 4, 0)?
+    }
+    id
+}
+
+test "resolve_recordings_dir_with_cwd handles bare, relative, absolute, and rejected paths" {
+    // POSIX flavor
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "hist.sqlite") == "/work/hex/recordings"
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "./hist.sqlite") == "/work/hex/recordings"
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "sub/../hist.sqlite") == "/work/hex/recordings"
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "sub/hist.sqlite") == "/work/hex/sub/recordings"
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "/data/app/hist.sqlite") == "/data/app/recordings"
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "/data/sub/../app/hist.sqlite") == "/data/app/recordings"
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", ":memory:") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", ".") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "..") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "/") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "/work/hex", "/hist.sqlite") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "/", "hist.sqlite") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "", "hist.sqlite") == ""
+    assert resolve_recordings_dir_with_cwd(.Posix, "rel/cwd", "hist.sqlite") == ""
+
+    // Windows flavor (runs on every host OS)
+    let wcwd = "C:\\Users\\example\\hex"
+    let wrec = "C:\\Users\\example\\hex\\recordings"
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "hist.sqlite") == wrec
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, ".\\hist.sqlite") == wrec
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "./hist.sqlite") == wrec
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "sub\\..\\hist.sqlite") == wrec
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "sub/hist.sqlite") == "C:\\Users\\example\\hex\\sub\\recordings"
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "D:\\data\\app\\hist.sqlite") == "D:\\data\\app\\recordings"
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "\\data\\app\\hist.sqlite") == "C:\\data\\app\\recordings"
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "") == ""
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, ":memory:") == ""
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "C:\\") == ""
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "C:\\hist.sqlite") == ""
+    assert resolve_recordings_dir_with_cwd(.Windows, "C:\\", "hist.sqlite") == ""
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "C:hist.sqlite") == ""
+    assert resolve_recordings_dir_with_cwd(.Windows, wcwd, "C:sub\\hist.sqlite") == ""
+
+    // Mixed-separator & trailing-slash Windows safe-path checks
+    assert is_safe_recording_path_in(.Windows, "${wrec}\\", "c:/Users/example/hex/recordings/rec-7.wav")
+    assert is_safe_recording_path_in(.Windows, wrec, "${wrec}/rec-7.wav")
+    assert !is_safe_recording_path_in(.Windows, wrec, "${wrec}\\rec-.wav")
+    assert !is_safe_recording_path_in(.Windows, wrec, "${wrec}\\rec-7.wav\\")
+    assert !is_safe_recording_path_in(.Windows, wrec, "${wrec}\\..\\recordings\\rec-7.wav")
+    assert !is_safe_recording_path_in(.Windows, wrec, "${wrec}\\rec-7.wav:ads")
+    assert !is_safe_recording_path_in(.Windows, ".", "./rec-7.wav")
+}
+
+test "resolve_recordings_dir_for_db unlinks stored absolute WAV for bare and dot-relative db paths" {
+    provide { std.sys.Host } {
+        let rel_root = ".blood/rel-db-test"
+        let _ = try std.sys.Fs.remove_tree(rel_root)
+        std.sys.Fs.make_dir_all("${rel_root}/recordings")?
+        defer { let _ = try std.sys.Fs.remove_tree(rel_root) }
+
+        let abs_root = std.sys.Fs.resolve(rel_root)?
+        let abs_rec = path_join(abs_root, "recordings")
+        let cwd = std.sys.Fs.resolve(".")?
+
+        // Bare filename resolves against cwd and matches ./hist.sqlite.
+        assert resolve_recordings_dir_for_db("hist.sqlite") == path_join(cwd, "recordings")
+        assert resolve_recordings_dir_for_db("./hist.sqlite") == path_join(cwd, "recordings")
+        assert resolve_recordings_dir_for_db("") == ""
+        assert resolve_recordings_dir_for_db(":memory:") == ""
+
+        let rel_db = "${rel_root}/hist.sqlite"
+        let dot_db = "./${rel_root}/sub/../hist.sqlite"
+        let resolved_rel = resolve_recordings_dir_for_db(rel_db)
+        let resolved_dot = resolve_recordings_dir_for_db(dot_db)
+        assert path_eq(resolved_rel, abs_rec)
+        assert path_eq(resolved_dot, abs_rec)
+
+        let db = history_open(rel_db)?
+        defer { bsqlite.Database.close(move db) }
+
+        let wav1 = path_join(abs_rec, "rec-1.wav")
+        let wav2 = path_join(abs_rec, "rec-2.wav")
+        let wav3 = path_join(abs_rec, "rec-3.wav")
+        std.sys.Fs.write(wav1, [1u8, 2u8, 3u8, 4u8])?
+        std.sys.Fs.write(wav2, [5u8, 6u8, 7u8, 8u8])?
+        std.sys.Fs.write(wav3, [9u8, 0u8, 1u8, 2u8])?
+
+        let id1 = insert_audio_test_row(mut db, "one", wav1)?
+        let id2 = insert_audio_test_row(mut db, "two", wav2)?
+        let id3 = insert_audio_test_row(mut db, "three", wav3)?
+
+        assert history_remove_audio(mut db, id1, resolved_rel)?
+        assert !std.sys.Fs.exists(wav1)?
+
+        assert history_remove_audio(mut db, id2, resolved_dot)?
+        assert !std.sys.Fs.exists(wav2)?
+
+        // Bare filename resolved via cwd helper also unlinks the absolute stored WAV.
+        let bare_rec = resolve_recordings_dir_with_cwd(std.path.host_flavor(), abs_root, "hist.sqlite")
+        assert history_remove_audio(mut db, id3, bare_rec)?
+        assert !std.sys.Fs.exists(wav3)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None
+    }
+}
+
+test "deleting a transcript whose WAV is already missing succeeds with nothing queued" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-wav-missing-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+
+        let missing = path_join(rec_dir, "rec-404.wav")
+        let id = insert_audio_test_row(mut db, "gone", missing)?
+        let out = history_remove_audio_checked(mut db, id, rec_dir)?
+        assert out.removed
+        assert out.cleanup.removed == 0
+        assert out.cleanup.failed.len() == 0
+        assert out.cleanup.skipped.len() == 0
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None
+    }
+}
+
+test "unremovable safe WAV is reported, queued for retry, and drained once removable" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-wav-locked-")?
+        defer { let _ = try td.close() }
+        let db_path = path_join(td.path(), "hist.sqlite")
+        let rec_dir = resolve_recordings_dir_for_db(db_path)
+        std.sys.Fs.make_dir_all(rec_dir)?
+
+        let wav1 = path_join(rec_dir, "rec-91.wav")
+        let wav2 = path_join(rec_dir, "rec-92.wav")
+        std.sys.Fs.write(wav1, [1u8, 2u8, 3u8, 4u8])?
+        std.sys.Fs.write(wav2, [5u8, 6u8, 7u8, 8u8])?
+
+        let id2 = {
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            let id1 = insert_audio_test_row(mut db, "locked ctl", wav1)?
+            let second = insert_audio_test_row(mut db, "locked cli", wav2)?
+
+            // Simulate wav1 held open: delete_history_ctl deletes the row, reports err, and queues it.
+            let ctl_reply = provide { DenyRemoveFs(wav1.clone()) } {
+                delete_history_ctl(mut db, id1, rec_dir)
+            }
+            assert ctl_reply.starts_with("err deleted #${id1} ")
+            assert ctl_reply.contains("queued for retry")
+            assert history_get(mut db, id1)? is .None
+            assert std.sys.Fs.exists(wav1)?
+            assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-91.wav")
+            second
+        }
+
+        // Simulate wav2 held open via CLI: cmd_history exits 1 and queues rec-92.wav,
+        // while draining the now-unlocked rec-91.wav.
+        let rc_locked = provide { DenyRemoveFs(wav2.clone()), std.sys.Stdio.Null } {
+            cmd_history(db_path, "", .Some(id2))
+        }
+        assert rc_locked == 1u8
+        assert !std.sys.Fs.exists(wav1)?
+        assert std.sys.Fs.exists(wav2)?
+
+        {
+            let db2 = history_open(db_path)?
+            defer { bsqlite.Database.close(move db2) }
+            assert history_get(mut db2, id2)? is .None
+            assert history_get_setting(mut db2, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-92.wav")
+        }
+
+        // Once wav2 is released, reopening via cmd_history drains and clears pending_audio_deletes.
+        let rc_list = provide { std.sys.Stdio.Null } {
+            cmd_history(db_path, "", .None)
+        }
+        assert rc_list == 0u8
+        assert !std.sys.Fs.exists(wav2)?
+
+        let db3 = history_open(db_path)?
+        defer { bsqlite.Database.close(move db3) }
+        assert history_get_setting(mut db3, PENDING_AUDIO_DELETES_KEY)? is .None
+    }
+}
+
+test "unsafe, traversal, external, and symlink audio paths are never unlinked or queued" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-wav-unsafe-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        let outside_dir = path_join(td.path(), "outside")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        std.sys.Fs.make_dir_all(outside_dir)?
+
+        let ext_wav = path_join(outside_dir, "rec-1.wav")
+        std.sys.Fs.write(ext_wav, [1u8, 2u8, 3u8, 4u8])?
+        let traversal = "${rec_dir}/../outside/rec-1.wav"
+
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+
+        let id_ext = insert_audio_test_row(mut db, "ext", ext_wav)?
+        let out_ext = history_remove_audio_checked(mut db, id_ext, rec_dir)?
+        assert out_ext.removed
+        assert out_ext.cleanup.removed == 0
+        assert out_ext.cleanup.failed.len() == 0
+        assert out_ext.cleanup.skipped.len() == 1
+        assert std.sys.Fs.exists(ext_wav)?
+
+        let id_trav = insert_audio_test_row(mut db, "trav", traversal)?
+        let out_trav = history_remove_audio_checked(mut db, id_trav, rec_dir)?
+        assert out_trav.removed
+        assert out_trav.cleanup.failed.len() == 0
+        assert out_trav.cleanup.skipped.len() == 1
+        assert std.sys.Fs.exists(ext_wav)?
+
+        // Symlink inside recordings_dir is never unlinked or queued (ENOSYS on Windows).
+        if !std.os.windows() {
+            let sym_wav = path_join(rec_dir, "rec-77.wav")
+            std.sys.Fs.symlink(ext_wav, sym_wav)?
+            let id_sym = insert_audio_test_row(mut db, "sym", sym_wav)?
+            let out_sym = history_remove_audio_checked(mut db, id_sym, rec_dir)?
+            assert out_sym.removed
+            assert out_sym.cleanup.removed == 0
+            assert out_sym.cleanup.failed.len() == 0
+            assert out_sym.cleanup.skipped.len() == 1
+            assert std.sys.Fs.exists(sym_wav)?
+            assert std.sys.Fs.exists(ext_wav)?
+        }
+
+        // Poisoned pending_audio_deletes entries are dropped without touching external files.
+        history_set_setting(mut db, PENDING_AUDIO_DELETES_KEY, "../outside/rec-1.wav\n${ext_wav}\nrec-1:ads.wav")?
+        let drained = drain_pending_audio_deletes(mut db, rec_dir)
+        assert drained.removed == 0 && drained.failed.len() == 0
+        assert std.sys.Fs.exists(ext_wav)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None
+    }
+}
+
+test "clearing History says which recordings it couldn't remove, and goes back for them" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-clear-locked-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let free = path_join(rec_dir, "rec-1.wav")
+        let held = path_join(rec_dir, "rec-2.wav")
+        for wav in [free.clone(), held.clone()] {
+            std.sys.Fs.write(wav, [1u8, 2u8, 3u8, 4u8])?
+            let _ = insert_audio_test_row(mut db, "row", wav)?
+        }
+
+        let out = provide { DenyRemoveFs(held.clone()) } { history_clear_all_audio(mut db, rec_dir)? }
+        assert out.deleted == 2 && out.cleanup.removed == 1 && out.cleanup.failed == [held.clone()]
+        assert !std.sys.Fs.exists(free)? && std.sys.Fs.exists(held)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-2.wav")
+        assert history_cleared_note(out) == "Cleared 2 transcripts, but could not remove 1 audio file (will retry)"
+        assert format_clear_history_ctl(out) == "err cleared 2 but failed to remove archived audio (1 left; queued for retry)\n"
+
+        // Still held with nothing left to clear: it says so again.
+        let again = provide { DenyRemoveFs(held.clone()) } { history_clear_all_audio(mut db, rec_dir)? }
+        assert again.deleted == 0 && again.cleanup.failed == [held.clone()]
+
+        let last = history_clear_all_audio(mut db, rec_dir)?
+        assert last.cleanup.failed.is_empty() && !std.sys.Fs.exists(held)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None
+        assert history_cleared_note(last) == "Cleared 0 transcripts" && format_clear_history_ctl(last) == "ok cleared 0\n"
+    }
+}
+
+test "a queued recording that had to be left alone stays queued, and clearing History says so" {
+    // Needs a link, which Windows only lets some accounts make.
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-clear-skipped-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        let moved = path_join(td.path(), "moved")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let held = path_join(rec_dir, "rec-2.wav")
+        std.sys.Fs.write(held, [1u8, 2u8, 3u8, 4u8])?
+        let _ = insert_audio_test_row(mut db, "row", held)?
+        let first = provide { DenyRemoveFs(held.clone()) } { history_clear_all_audio(mut db, rec_dir)? }
+        assert first.deleted == 1 && first.cleanup.failed == [held.clone()]
+
+        // The folder is a link to somewhere else for a while, and nothing behind one is removed.
+        std.sys.Fs.rename(rec_dir, moved)?
+        std.sys.Fs.symlink(moved, rec_dir)?
+        for _ in 0..2 {
+            let again = history_clear_all_audio(mut db, rec_dir)?
+            assert again.deleted == 0 && again.cleanup.failed.is_empty() && again.cleanup.skipped == [held.clone()]
+            assert format_clear_history_ctl(again) == "err cleared 0 but skipped unsafe or unmatched archived audio (1 left)\n"
+            assert history_cleared_note(again) != "Cleared 0 transcripts"
+            assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-2.wav")
+        }
+
+        std.sys.Fs.remove(rec_dir)?
+        std.sys.Fs.rename(moved, rec_dir)?
+        let last = history_clear_all_audio(mut db, rec_dir)?
+        assert last.cleanup.skipped.is_empty() && !std.sys.Fs.exists(held)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None && format_clear_history_ctl(last) == "ok cleared 0\n"
+    }
+}
+
+/// Where SQLite's write lock for a database in WAL mode is, in its `-shm` file.
+priv const WAL_WRITE_LOCK_BYTE: u64 = 120
+
+/// Lets another connection add `add` to the recordings to remove just before this one gets the write
+/// lock for the first time, which is as late as anybody else can.
+priv layer QueueBeforeWriteLock(
+    other: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
+    add: str,
+    done: std.sync.Shared<std.sync.Mutex<bool>>,
+): std.sys.Fs needs { std.sys.Fs } {
+    fn lock(fd: std.os.Fd, mode: std.os.FlockMode) fails { std.sys.IoError } {
+        if mode is .RangeExclusive { start, .. } && start == WAL_WRITE_LOCK_BYTE {
+            let first = done.with_mutex { mut d => !std.mem.replace(mut d, true) }
+            if first {
+                let added = other.with_mutex { mut db => (try update_pending_audio_deletes(mut db, [], [add.clone()])).is_ok() }
+                assert added
+            }
+        }
+        std.sys.Fs.lock(fd, mode)?
+    }
+    ..
+}
+
+test "two copies of Orphic that change the recordings to remove at once don't undo each other" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/recordings")?
+        for n in 1..3u64 { std.sys.Fs.write("/h/recordings/rec-${n}.wav", [1u8, 2u8, 3u8, 4u8])? }
+        let db = history_open("/h/hist.sqlite")?
+        defer { bsqlite.Database.close(move db) }
+        update_pending_audio_deletes(mut db, [], ["rec-1.wav"])?
+        // On Windows the first copy keeps the other one out for as long as it's open.
+        if second_connection_refused("/h/hist.sqlite") { return }
+
+        let other = std.sync.Shared.new_mutex(history_open("/h/hist.sqlite")?)
+        defer std.sync.Shared.release_mutex_with(move other) { move o => bsqlite.Database.close(move o) }
+        let done = std.sync.Shared.new_mutex(false)
+        defer std.sync.Shared.release_mutex(move done)
+        provide { QueueBeforeWriteLock(other, "rec-2.wav", done) } {
+            assert drain_pending_audio_deletes(mut db, "/h/recordings").removed == 1
+        }
+        assert done.with_mutex { d => d }
+        // One removed its recording, the other still has one to go.
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-2.wav")
+        assert !std.sys.Fs.exists("/h/recordings/rec-1.wav")? && std.sys.Fs.exists("/h/recordings/rec-2.wav")?
+        assert drain_pending_audio_deletes(mut db, "/h/recordings").removed == 1
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None && !db.is_in_transaction()
+    }
+}
+
+test "a transcript stays when the recording to remove can't be written down" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-queue-fail-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let wav = path_join(rec_dir, "rec-1.wav")
+        std.sys.Fs.write(wav, [1u8, 2u8, 3u8, 4u8])?
+        let id = insert_audio_test_row(mut db, "row", wav)?
+        let _ = db.exec("CREATE TRIGGER no_list BEFORE INSERT ON settings WHEN new.key = '${PENDING_AUDIO_DELETES_KEY}' BEGIN SELECT RAISE(ABORT, 'full'); END")?
+
+        assert (try history_remove_audio_checked(mut db, id, rec_dir)) is .Err
+        assert (try history_clear_all_audio(mut db, rec_dir)) is .Err
+        assert (try history_prune_before_audio(mut db, 1_800_000_000_000, rec_dir)) is .Err
+        assert !db.is_in_transaction() && history_get(mut db, id)? is .Some && std.sys.Fs.exists(wav)?
+
+        let _ = db.exec("DROP TRIGGER no_list")?
+        assert history_remove_audio_checked(mut db, id, rec_dir)?.cleanup.removed == 1
+        assert !std.sys.Fs.exists(wav)? && history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None
+    }
+}
+
+test "recordings are never removed inside a transaction that could bring their transcripts back" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-nested-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let wav = path_join(rec_dir, "rec-1.wav")
+        let queued = path_join(rec_dir, "rec-7.wav")
+        for file in [wav.clone(), queued.clone()] { std.sys.Fs.write(file, [1u8, 2u8, 3u8, 4u8])? }
+        let id = insert_audio_test_row(mut db, "row", wav)?
+
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        history_set_setting(mut db, PENDING_AUDIO_DELETES_KEY, "rec-7.wav")?
+        assert (try history_clear_all_audio(mut db, rec_dir)) is .Err
+        assert (try history_prune_before_audio(mut db, 1_800_000_000_000, rec_dir)) is .Err
+        assert (try history_remove_audio_checked(mut db, id, rec_dir)) is .Err
+        assert db.is_in_transaction()
+        let _ = db.exec("ROLLBACK")?
+        assert history_get(mut db, id)? is .Some && std.sys.Fs.exists(wav)? && std.sys.Fs.exists(queued)?
+
+        assert history_clear_all_audio(mut db, rec_dir)?.cleanup.removed == 1
+        assert !std.sys.Fs.exists(wav)?
+    }
+}
+
+test "old relative recording paths are removed when they can only mean Orphic's folder" {
+    let posix = "/home/me/.orphic/recordings"
+    for path in ["recordings/rec-5.wav", "./recordings/rec-5.wav", "././recordings/rec-5.wav", ".orphic/recordings/rec-5.wav", "rec-5.wav"] {
+        assert relative_recording_leaf_in(.Posix, posix, path) == .Some("rec-5.wav")
+    }
+    for path in [
+        "", "./", "recordings/", "recordings/notes.wav", "other/rec-5.wav", "ordings/rec-5.wav", "../recordings/rec-5.wav",
+        "x/../recordings/rec-5.wav", "recordings/./rec-5.wav", "recordings/sub/rec-5.wav", "/recordings/rec-5.wav", "Recordings/rec-5.wav",
+        "/home/me/.orphic/recordings/recordings/rec-5.wav",
+    ] {
+        assert relative_recording_leaf_in(.Posix, posix, path) is .None
+    }
+    let win = "C:\\Users\\me\\orphic\\recordings"
+    for path in ["recordings\\rec-5.wav", ".\\Recordings/rec-5.wav", "orphic/recordings/rec-5.wav"] {
+        assert relative_recording_leaf_in(.Windows, win, path) == .Some("rec-5.wav")
+    }
+    for path in ["C:recordings\\rec-5.wav", "C:rec-5.wav", "\\recordings\\rec-5.wav", "recordings\\rec-5.wav:ads"] {
+        assert relative_recording_leaf_in(.Windows, win, path) is .None
+    }
+
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-relative-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        let other_dir = path_join(td.path(), "other")
+        for dir in [rec_dir.clone(), other_dir.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        for n in 1..5u64 { std.sys.Fs.write(path_join(rec_dir, "rec-${n}.wav"), [1u8, 2u8, 3u8, 4u8])? }
+        let foreign = path_join(other_dir, "rec-9.wav")
+        std.sys.Fs.write(foreign, [1u8, 2u8, 3u8, 4u8])?
+
+        let one = insert_audio_test_row(mut db, "one", "recordings/rec-1.wav")?
+        assert history_remove_audio_checked(mut db, one, rec_dir)?.cleanup.removed == 1
+        assert !std.sys.Fs.exists(path_join(rec_dir, "rec-1.wav"))?
+
+        // One of them is held, and it's tried again like any other.
+        let held = path_join(rec_dir, "rec-3.wav")
+        let _ = insert_audio_test_row(mut db, "two", "./recordings/rec-2.wav")?
+        let _ = insert_audio_test_row(mut db, "three", "recordings/rec-3.wav")?
+        let _ = insert_audio_test_row(mut db, "other", "other/rec-9.wav")?
+        let out = provide { DenyRemoveFs(held.clone()) } { history_clear_all_audio(mut db, rec_dir)? }
+        assert out.deleted == 3 && out.cleanup.removed == 1 && out.cleanup.failed == [held.clone()]
+        // A file in another folder stays, and Orphic says so.
+        assert out.cleanup.skipped == ["other/rec-9.wav"] && std.sys.Fs.exists(foreign)?
+        assert history_cleared_note(out) == "Cleared 3 transcripts, but left 2 audio files (will retry what it can)"
+        assert format_clear_history_ctl(out) == "err cleared 3 but failed to remove or skipped archived audio (2 left; 1 queued for retry, 1 unsafe or unmatched)\n"
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-3.wav")
+        assert history_cleared_note(HistoryDeleteOutcome { deleted: 1, cleanup: AudioCleanup { skipped: ["other/rec-9.wav"] } }) == "Cleared 1 transcript, but left 1 audio file outside Orphic's folder"
+        let _ = drain_pending_audio_deletes(mut db, rec_dir)
+        assert !std.sys.Fs.exists(held)? && std.sys.Fs.exists(path_join(rec_dir, "rec-4.wav"))?
+    }
+}
+
+test "a clear in batches keeps the list of recordings to remove right between them" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-batch-list-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let first = path_join(rec_dir, "rec-1.wav")
+        let second = path_join(rec_dir, "rec-2.wav")
+        let last = path_join(rec_dir, "rec-3.wav")
+        for wav in [first.clone(), second.clone(), last.clone()] { std.sys.Fs.write(wav, [1u8, 2u8, 3u8, 4u8])? }
+        let _ = insert_audio_test_row(mut db, "first", first)?
+        let _ = insert_audio_test_row(mut db, "second", second)?
+        insert_bulk_transcripts(mut db, 600, 1_000, "middle")?
+        let id = insert_audio_test_row(mut db, "last", last)?
+        let _ = db.exec("CREATE TRIGGER keep_last BEFORE DELETE ON transcripts WHEN old.id = ${id} BEGIN SELECT RAISE(ABORT, 'kept'); END")?
+
+        // The second batch fails. The list still names the one file that the first couldn't remove.
+        let res = provide { DenyRemoveFs(second.clone()) } { try history_clear_all_audio(mut db, rec_dir) }
+        assert res is .Err && !std.sys.Fs.exists(first)? && std.sys.Fs.exists(second)? && std.sys.Fs.exists(last)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-2.wav")
+        let _ = db.exec("DROP TRIGGER keep_last")?
+        assert history_clear_all_audio(mut db, rec_dir)?.cleanup.removed == 1
+        assert !std.sys.Fs.exists(second)? && !std.sys.Fs.exists(last)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None
+    }
+}

@@ -63,6 +63,13 @@ test "AppActivity centralizes quit, update, model promotion, rest, and admission
     assert idle.can_apply_update() && idle.can_promote_model() && idle.can_rest_model()
     assert idle.can_run_meeting_asr()
     assert idle.allows_idle_housekeeping(false) && !idle.allows_idle_housekeeping(true)
+    assert idle.can_take_cleanup_model(false) && !idle.can_take_cleanup_model(true)
+    for busy in [
+        AppActivity { dictation_active: true }, AppActivity { pending_cleanup: true }, AppActivity { pending_paste: true },
+        AppActivity { paste_restore: true }, AppActivity { meeting_recording: true },
+    ] {
+        assert !busy.can_take_cleanup_model(false)
+    }
 
     // Meeting transcription blocks quit, installer quit, update apply, and model rest.
     let mtg_tx = AppActivity { meeting_transcribing: true }
@@ -84,6 +91,28 @@ test "AppActivity centralizes quit, update, model promotion, rest, and admission
     // Pending audio archive write blocks quit and update apply.
     let arch = AppActivity { archive_writes_pending: true }
     assert arch.blocks_quit() && !arch.can_apply_update()
+}
+
+test "an update waits for everything in progress, and so does quitting" {
+    for busy in [
+        AppActivity { dictation_active: true },
+        AppActivity { pending_cleanup: true },
+        AppActivity { pending_paste: true },
+        AppActivity { paste_restore: true },
+        AppActivity { retranscribe_active: true },
+        AppActivity { archive_writes_pending: true },
+        AppActivity { meeting_recording: true },
+        AppActivity { meeting_transcribing: true },
+        AppActivity { meeting_publishing: true },
+        AppActivity { meeting_asr_in_flight: true },
+        AppActivity { meeting_chunks_pending: true },
+    ] {
+        assert !busy.can_apply_update() && busy.blocks_quit()
+    }
+    // Transcribing an old dictation again comes before a meeting's next part, which waits its turn.
+    assert AppActivity { meeting_asr_in_flight: true }.can_start_retranscribe()
+    assert !AppActivity { retranscribe_active: true }.can_run_meeting_asr()
+    assert !AppActivity { retranscribe_active: true }.can_start_retranscribe()
 }
 
 test "quitting while a meeting is transcribing defers exit until chunks finish and publish Complete" {

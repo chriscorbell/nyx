@@ -279,67 +279,71 @@ uint64_t hex_mac_sys_audio_close(uint64_t handle) {
     }
 }
 
-static uint64_t hex_scan_active_mic_apps(uint8_t *out, uint64_t out_cap) {
-    if (!out || out_cap == 0) return 0;
+// False when Core Audio wouldn't say, which isn't the same as nobody using the microphone.
+static bool hex_scan_active_mic_apps(uint8_t *out, uint64_t out_cap, uint64_t *out_len) {
+    if (!out || out_cap == 0 || !out_len) return false;
     @autoreleasepool {
         size_t count = 0;
-        AudioObjectID *procs = hex_copy_process_list(&count);
-        if (!procs) return 0;
+        AudioObjectID *procs = NULL;
+        if (!hex_read_process_list(&procs, &count)) return false;
         uint64_t pos = 0; pid_t self_pid = getpid();
-        const AudioObjectPropertyAddress in_a = { kAudioProcessPropertyIsRunningInput, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+        const char *out_tag = hex_audio_session_is_locked() ? "out_locked" : "out";
         const AudioObjectPropertyAddress pid_a = { kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
         const AudioObjectPropertyAddress bid_a = { kAudioProcessPropertyBundleID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-        for (size_t i = 0; i < count; i++) {
-            UInt32 running = 0, bytes = sizeof(running);
-            if (AudioObjectGetPropertyData(procs[i], &in_a, 0, NULL, &bytes, &running) != noErr || running == 0) continue;
-            pid_t pid = 0; bytes = sizeof(pid);
-            if (AudioObjectGetPropertyData(procs[i], &pid_a, 0, NULL, &bytes, &pid) != noErr || pid <= 0 || pid == self_pid) continue;
-            CFStringRef cf_bundle = NULL; bytes = sizeof(cf_bundle); NSString *bundle = nil;
-            if (AudioObjectGetPropertyData(procs[i], &bid_a, 0, NULL, &bytes, &cf_bundle) == noErr && cf_bundle) bundle = CFBridgingRelease(cf_bundle);
-            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-            if ((!bundle || bundle.length == 0) && app.bundleIdentifier.length > 0) bundle = app.bundleIdentifier;
-            if (!bundle || bundle.length == 0 || hex_recorder_bundle(bundle)) continue;
-            NSString *name = app.localizedName.length > 0 ? app.localizedName : bundle;
-            const char *b_u = bundle.UTF8String, *n_u = name.UTF8String ?: b_u;
-            if (!b_u) continue;
-            pos = hex_format_mic_app_row(out, pos, out_cap, (int32_t)pid, b_u, (uint64_t)strlen(b_u), n_u, (uint64_t)strlen(n_u));
+        // Pass 0 emits mic-active rows first so output-only rows (pass 1) never crowd them out.
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t i = 0; i < count; i++) {
+                bool in_on = hex_audio_proc_running(procs[i], kAudioProcessPropertyIsRunningInput);
+                if (pass == 0 ? !in_on : (in_on || !hex_audio_proc_running(procs[i], kAudioProcessPropertyIsRunningOutput))) continue;
+                pid_t pid = 0; UInt32 bytes = sizeof(pid);
+                if (AudioObjectGetPropertyData(procs[i], &pid_a, 0, NULL, &bytes, &pid) != noErr || pid <= 0 || pid == self_pid) continue;
+                CFStringRef cf_bundle = NULL; bytes = sizeof(cf_bundle); NSString *bundle = nil;
+                if (AudioObjectGetPropertyData(procs[i], &bid_a, 0, NULL, &bytes, &cf_bundle) == noErr && cf_bundle) bundle = CFBridgingRelease(cf_bundle);
+                NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+                if ((!bundle || bundle.length == 0) && app.bundleIdentifier.length > 0) bundle = app.bundleIdentifier;
+                if (!bundle || bundle.length == 0 || hex_recorder_bundle(bundle)) continue;
+                NSString *name = app.localizedName.length > 0 ? app.localizedName : bundle;
+                const char *b_u = bundle.UTF8String, *n_u = name.UTF8String ?: b_u;
+                if (b_u) pos = hex_format_mic_app_row_tag(out, pos, out_cap, (int32_t)pid, b_u, (uint64_t)strlen(b_u), n_u, (uint64_t)strlen(n_u), pass == 0 ? NULL : out_tag);
+            }
         }
         free(procs);
-        return pos;
+        *out_len = pos;
+        return true;
     }
 }
 
 static pthread_mutex_t g_mic_apps_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t g_mic_apps_buf[4096];
-static uint64_t g_mic_apps_len = 0, g_mic_apps_req_ns = 0;
-static bool g_mic_apps_busy = false;
+static uint64_t g_mic_apps_len = 0;
+static HexScanClock g_mic_apps_clock;
 
-// Returns the latest cached active-mic TSV without blocking on CoreAudio HAL IPC, scheduling an async refresh on a utility queue.
+// Returns what the last look found without waiting for Core Audio, and has a utility queue look again.
 uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap) {
     if (!out || out_cap == 0) return 0;
-    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), n = 0;
-    bool kick = false;
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), n = HEX_MIC_APPS_UNKNOWN;
     pthread_mutex_lock(&g_mic_apps_mu);
-    n = g_mic_apps_len;
-    if (n > out_cap) {
-        n = out_cap;
-        while (n > 0 && g_mic_apps_buf[n - 1] != (uint8_t)'\n') n--;
+    if (hex_scan_is_fresh(&g_mic_apps_clock, now_ns)) {
+        n = g_mic_apps_len;
+        if (n > out_cap) {
+            n = out_cap;
+            while (n > 0 && g_mic_apps_buf[n - 1] != (uint8_t)'\n') n--;
+        }
+        if (n > 0) memcpy(out, g_mic_apps_buf, (size_t)n);
     }
-    if (n > 0) memcpy(out, g_mic_apps_buf, (size_t)n);
-    if (!g_mic_apps_busy && (g_mic_apps_req_ns == 0 || (now_ns > g_mic_apps_req_ns && now_ns - g_mic_apps_req_ns >= 800000000ULL))) {
-        g_mic_apps_busy = true; g_mic_apps_req_ns = now_ns; kick = true;
-    }
+    bool kick = hex_scan_begin(&g_mic_apps_clock, now_ns);
     pthread_mutex_unlock(&g_mic_apps_mu);
     if (kick) {
         static dispatch_queue_t q = nil; static dispatch_once_t once;
         dispatch_once(&once, ^{ q = dispatch_queue_create("hex.mic.apps", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)); });
         dispatch_async(q, ^{
             uint8_t tmp[sizeof(g_mic_apps_buf)];
-            uint64_t len = hex_scan_active_mic_apps(tmp, sizeof(tmp));
+            uint64_t len = 0;
+            bool ok = hex_scan_active_mic_apps(tmp, sizeof(tmp), &len);
             pthread_mutex_lock(&g_mic_apps_mu);
-            if (len > sizeof(g_mic_apps_buf)) len = sizeof(g_mic_apps_buf);
-            if (len > 0) memcpy(g_mic_apps_buf, tmp, (size_t)len);
-            g_mic_apps_len = len; g_mic_apps_req_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); g_mic_apps_busy = false;
+            g_mic_apps_len = ok ? len : 0;
+            if (g_mic_apps_len > 0) memcpy(g_mic_apps_buf, tmp, (size_t)g_mic_apps_len);
+            hex_scan_end(&g_mic_apps_clock, clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), ok);
             pthread_mutex_unlock(&g_mic_apps_mu);
         });
     }

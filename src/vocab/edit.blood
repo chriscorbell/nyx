@@ -8,6 +8,7 @@ priv struct VocabDraft {
 }
 
 priv struct VocabEdit {
+    /// Where it is in `VocabUiState.rules` or `terms`, which isn't its row: see `vocab_rows`.
     index: u64
     spoken: str
     output: str
@@ -15,8 +16,26 @@ priv struct VocabEdit {
     draft: VocabDraft
 }
 
-priv fn vocab_count(st: HistoryUiState) -> u64 {
-    if st.vocab.mode is .Terms { st.vocab.terms.len() } else { st.vocab.rules.len() }
+/// What each row of the list shows, as an index into the terms or the replacements. Replacements
+/// that a term made aren't listed: they change with the term.
+priv fn vocab_rows(st: HistoryUiState) -> Vec<u64> {
+    if st.vocab.mode is .Replacements { return vocab_own_rules(st.vocab.rules.view_of(), st.vocab.terms.view_of()) }
+    let out: Vec<u64> = Vec.with_capacity(st.vocab.terms.len())
+    for i in 0..st.vocab.terms.len() { out.push(i) }
+    out
+}
+
+/// How many replacements the terms made, if that's the list on show.
+@budget(max_heap_allocs: 0)
+priv fn vocab_from_terms(st: HistoryUiState, rows: [u64]) -> u64 {
+    if st.vocab.mode is .Terms { 0 } else { st.vocab.rules.len() - rows.len() }
+}
+
+/// The row that shows entry `index`.
+@budget(max_heap_allocs: 0)
+priv fn vocab_row_of(rows: [u64], index: u64) -> Option<u64> {
+    for row in 0..rows.len() { if rows[row] == index { return .Some(row) } }
+    .None
 }
 
 priv fn vocab_draft(st: HistoryUiState) -> VocabDraft {
@@ -66,8 +85,10 @@ pub fn HistoryUiState.leave_vocab_row(mut st: HistoryUiState) -> bool {
     true
 }
 
-pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, i: u64, field: VocabField) {
-    if i >= vocab_count(st) || !st.leave_vocab_row() { return }
+pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, row: u64, field: VocabField) {
+    let rows = vocab_rows(st)
+    if row >= rows.len() || !st.leave_vocab_row() { return }
+    let i = rows[row]
     let terms = st.vocab.mode is .Terms
     let spoken = if terms { st.vocab.terms[i].term.clone() } else { st.vocab.rules[i].find.clone() }
     let output = if terms { vocab_join_sounds_like(st.vocab.terms[i].sounds_like.view_of()) } else { st.vocab.rules[i].replace.clone() }
@@ -89,18 +110,17 @@ pub fn HistoryUiState.edit_vocab_row(mut st: HistoryUiState, i: u64, field: Voca
 
 priv fn vocab_row_matches(st: HistoryUiState, edit: VocabEdit) -> bool {
     let i = edit.index
-    if i >= vocab_count(st) { return false }
     if st.vocab.mode is .Terms {
-        st.vocab.terms[i].term == edit.spoken && vocab_join_sounds_like(st.vocab.terms[i].sounds_like.view_of()) == edit.output
+        i < st.vocab.terms.len() && st.vocab.terms[i].term == edit.spoken && vocab_join_sounds_like(st.vocab.terms[i].sounds_like.view_of()) == edit.output
     } else {
-        st.vocab.rules[i].find == edit.spoken && st.vocab.rules[i].replace == edit.output && st.vocab.rules[i].whole_word == edit.whole_word
+        i < st.vocab.rules.len() && st.vocab.rules[i].find == edit.spoken && st.vocab.rules[i].replace == edit.output && st.vocab.rules[i].whole_word == edit.whole_word
     }
 }
 
 /// A blank replacement removes the phrase.
 pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
     let key = st.vocab.spoken.value.trim().clone()
-    let skip = vocab_count(st)
+    let skip = st.vocab.rules.len()
     if st.vocab.edit is .Some(edit) {
         if !vocab_row_matches(st, edit) {
             st.vocab_warning("This entry changed elsewhere. Cancel and reopen it.")
@@ -114,12 +134,13 @@ pub fn HistoryUiState.validate_vocab(mut st: HistoryUiState) -> bool {
         return false
     }
     let norm = std.text.lower(key)
-    for i in 0..vocab_count(st) {
+    for i in 0..st.vocab.rules.len() {
         if i == skip { continue }
         if std.text.lower(st.vocab.rules[i].find) == norm {
             st.focus_vocab(.Spoken)
             st.vocab.spoken.select_all()
-            st.vocab_warning("That phrase is already in use. Edit the existing row or use another phrase.")
+            let by_term = TermRules.of(st.vocab.terms.view_of()).made(st.vocab.rules[i])
+            st.vocab_warning(if by_term { "That phrase belongs to a term. Edit it in Terms or use another phrase." } else { "That phrase is already in use. Edit the existing row or use another phrase." })
             return false
         }
     }

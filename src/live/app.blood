@@ -109,6 +109,8 @@ priv struct LiveRuntime {
     models: WarmModelPool
     cleanup: Option<CleanupRuntime>
     cleanup_loader: CleanupLoader = CleanupLoader {}
+    /// Models that were closed while a thread still used them.
+    cleanup_closing: Vec<u64> = []
     finishing: FinishingPipeline
     audio: AudioPipeline
     retranscribe: Option<HistoryDecode> = Option<HistoryDecode>.None
@@ -154,6 +156,8 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     } catch {
         err => {
             std.sys.Stdio.eprintln("error: failed to open history database ${db_path}: ${bsqlite.error_text(err)}")
+            let (title, body) = history_trouble_dialog(db_path, err)
+            let _ = host_show_error(title, body)
             return 1u8
         }
     }
@@ -197,7 +201,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         std.sys.Env.var("KDE_FULL_SESSION") ?? "",
     )
     if init_layer_shell { hs.caption_above = !hs.layer.top }
-    let cleanup_loader = if no_model { CleanupLoader {} } else { cleanup_start(live_model_dirs(ls)) }
+    let cleanup_loader = if no_model { CleanupLoader {} } else { begin_cleanup_model(mut ls) }
 
     desktop_resume(ls)
     let hk = if std.os.macos() && !may_listen() { 0 } else { host_hotkey_start() }
@@ -222,7 +226,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
                 0
             }
             .Ok(_) => {
-                let ah = host_asr_load_async(model_path, ls.compute_device.use_gpu(), 0)
+                let ah = host_asr_load_async_device(model_path, ls.compute_device, 0)
                 if ah == 0 { std.sys.Stdio.eprintln("error: failed to start ASR loader for ${model_path}: ${host_asr_last_error()}") }
                 else { let _ = host_asr_set_language(ah, ls.model_lang) }
                 ah
@@ -303,8 +307,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     }
     defer {
         cancel_pending_cleanup(mut app)
-        if app.cleanup is .Some(rt) { rt.close() }
-        app.cleanup_loader.close()
+        end_cleanup_model(mut app.cleanup, mut app.cleanup_loader, mut app.cleanup_closing)
         host_asr_free(app.models.active_handle)
     }
     defer {
@@ -327,6 +330,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     let last_t_ns = host_now_ns()
     let last_hk_active = false
     let _ = refresh_perms(mut app.settings, 1)
+    app.history.list.trouble.pruned(prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir))
     let first_launch = is_first_launch(mut db)
     let launch_policy = LaunchWindowPolicy { open_settings, first_launch, no_model, has_model: app.models.active_handle != 0, perms: app.settings.host.perms }
     let onb_open = init_live_onboarding(mut app, launch_policy, mut db)

@@ -140,8 +140,8 @@ pub fn FinishingPipeline.feed_pauses(
     live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, use_screen, now_ns, mut followups)
 }
 
-/// Seals any remaining unsubmitted tail samples at release and submits them under `ticket`.
-/// Returns `(submitted_ok, all_already_decoded)`.
+/// Seals any remaining unsubmitted tail samples at release and submits them under `ticket`, unless
+/// they are silent. Returns `(submitted_ok, all_already_decoded)`.
 pub fn FinishingPipeline.submit_release_tail(
     mut f: FinishingPipeline,
     asr: u64,
@@ -153,7 +153,13 @@ pub fn FinishingPipeline.submit_release_tail(
     now_ns: u64,
     mut followups: Vec<Event>,
 ) -> (bool, bool) needs { AsrSubmitIo, PasteIo, hex_host.AsrHost } {
+    let take = f.pauses.gen
     let _ = live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, use_screen, now_ns, mut followups)
+    if f.chunks.gen != take {
+        // A piece sealed just now was refused, which `live_feed_pauses` has already reported.
+        f.pauses.reset()
+        return (true, false)
+    }
     let start = if f.pauses.planner.pending() > 0 {
         match f.pauses.planner.take_tail() { .Some(t) => t.start, .None => f.pauses.planner.sealed_until() }
     } else {
@@ -161,7 +167,8 @@ pub fn FinishingPipeline.submit_release_tail(
     }
     f.pauses.recording = false
     let good = true
-    if cap.len() > start {
+    let has_tail = cap.len() > start && !chunk_tail_is_silent(cap[start..cap.len()])
+    if has_tail {
         for ts in plan_audio_chunks(cap[start..cap.len()], max_win) {
             let sp = AudioChunkSpan { start: start + ts.start, end: start + ts.end }
             f.chunks.spans.push(sp)
@@ -177,7 +184,7 @@ pub fn FinishingPipeline.submit_release_tail(
         f.pauses.reset()
         return (false, false)
     }
-    let already_done = cap.len() <= start && f.chunks.parts.len() == f.chunks.spans.len()
+    let already_done = !has_tail && f.chunks.parts.len() == f.chunks.spans.len()
     (true, already_done)
 }
 

@@ -35,6 +35,8 @@ void    hx_sanitize_tsv(char *s);
 size_t  hx_scan_mic_apps(char *out, size_t cap);
 
 // Process-lifetime state anchor & optional X11/XTest dlopen helpers called by linux_*.blood.
+uint64_t hex_mac_linux_wake_fd(void);
+uint64_t hex_mac_linux_wake_take(void);
 void     hex_mac_linux_anchor_lock(void);
 void     hex_mac_linux_anchor_unlock(void);
 uint64_t hex_mac_linux_anchor_get(void);

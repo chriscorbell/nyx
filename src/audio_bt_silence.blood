@@ -1,0 +1,220 @@
+/// Recovery for Bluetooth microphones that say they're running but never open a voice link and only send
+/// zeros, and the choice of a stand-in when a microphone fails. Pure Blood with no system calls.
+///
+/// A muted headset sends the same zeros. So one that has been heard is only reopened, never traded for
+/// another microphone, and during a meeting no other microphone ever takes over: that would record a
+/// room whose people think they're muted.
+namespace hex
+
+priv const AUDIO_BT_SILENCE_NS: u64 = 2_000_000_000
+priv const AUDIO_BT_SILENCE_MAX_REOPENS: u32 = 2u32
+
+@derive(Copy, Eq, Show)
+priv enum BtSilenceAction {
+    Keep
+    Reopen
+    Fallback
+    GiveUp
+}
+
+@derive(Copy, Eq, Show)
+priv enum BtSilenceNotice {
+    None
+    Reopened(u32)
+    FellBack
+    Exhausted
+}
+
+/// Follows an unbroken run of exact zeros on an open Bluetooth input. Other inputs are ignored, and a
+/// single sample that isn't zero starts the count over.
+@derive(Copy)
+priv struct BtSilenceGuard {
+    priv zero_since_ns: u64 = 0
+    priv reopens: u32 = 0
+    /// It has sent sound since it was chosen, so its link works and silence means it's muted.
+    priv heard: bool = false
+    /// Another microphone stands in until the devices change or one is picked.
+    priv fallback_active: bool = false
+    priv exhausted: bool = false
+    priv notice: BtSilenceNotice = .None
+}
+
+/// Forgets everything, including the stand-in.
+@budget(max_heap_allocs: 0)
+priv fn bt_silence_reset(mut g: BtSilenceGuard) {
+    g = BtSilenceGuard {}
+}
+
+/// Starts over for the next recording and keeps the stand-in, so a headset that stayed silent doesn't
+/// cost the first seconds of every dictation.
+@budget(max_heap_allocs: 0)
+priv fn bt_silence_rest(mut g: BtSilenceGuard) {
+    g = BtSilenceGuard { fallback_active: g.fallback_active, notice: g.notice }
+}
+
+/// Notes one batch of samples as they came from the device.
+@budget(max_heap_allocs: 0)
+priv fn bt_silence_observe(mut g: BtSilenceGuard, is_bt: bool, all_zero: bool, now_ns: u64) {
+    if !is_bt {
+        g.zero_since_ns = 0
+        return
+    }
+    if !all_zero {
+        g.zero_since_ns = 0
+        g.reopens = 0u32
+        g.exhausted = false
+        g.heard = true
+        return
+    }
+    if g.zero_since_ns == 0 { g.zero_since_ns = now_ns }
+}
+
+/// What to do about a Bluetooth input that sends only zeros: leave it open, reopen it, let another
+/// microphone stand in (only if `may_switch`), or stop trying.
+@budget(max_heap_allocs: 0)
+priv fn bt_silence_step(g: BtSilenceGuard, is_bt: bool, may_switch: bool, now_ns: u64, reopen_after_ns: u64) -> BtSilenceAction {
+    if !is_bt || g.exhausted || g.zero_since_ns == 0 || now_ns < reopen_after_ns { return .Keep }
+    if now_ns < g.zero_since_ns || now_ns - g.zero_since_ns < AUDIO_BT_SILENCE_NS { return .Keep }
+    if g.reopens < AUDIO_BT_SILENCE_MAX_REOPENS { return .Reopen }
+    if may_switch && !g.heard { .Fallback } else { .GiveUp }
+}
+
+/// Prints the warning the last step left behind, once.
+priv fn bt_silence_flush_notice(mut g: BtSilenceGuard) needs { std.sys.Stdio } {
+    let notice = g.notice
+    g.notice = .None
+    match notice {
+        .None => ()
+        .Reopened(n) => std.sys.Stdio.eprintln("[orphic] audio: the Bluetooth microphone sent only silence for 2 s; reopening it (${n}/${AUDIO_BT_SILENCE_MAX_REOPENS})")
+        .FellBack => std.sys.Stdio.eprintln("[orphic] audio: the Bluetooth microphone stayed silent; using another one until the devices change")
+        .Exhausted => std.sys.Stdio.eprintln("[orphic] audio: the Bluetooth microphone stayed silent; leaving it open")
+    }
+}
+
+/// True when every sample is exactly zero.
+@budget(max_heap_allocs: 0)
+priv fn audio_samples_all_zero(samples: [f32]) -> bool {
+    for s in samples {
+        if s != 0.0f32 { return false }
+    }
+    true
+}
+
+/// True when the input that was opened (`""` is the system's default) is a Bluetooth one.
+priv fn audio_device_is_bt(devices: [AudioDevice], opened_uid: str) -> bool {
+    for d in devices {
+        if opened_uid.len() == 0 {
+            if d.is_default { return d.is_bluetooth }
+        } else if d.uid == opened_uid {
+            return d.is_bluetooth
+        }
+    }
+    false
+}
+
+/// The system's default input, or empty when the list doesn't name one.
+priv fn audio_default_uid(devices: [AudioDevice]) -> str {
+    for d in devices {
+        if d.is_default { return d.uid.clone() }
+    }
+    ""
+}
+
+priv fn audio_device_listed(devices: [AudioDevice], uid: str) -> bool {
+    for d in devices {
+        if d.uid == uid { return true }
+    }
+    false
+}
+
+priv const AUDIO_MAX_FAILED_AUTO_UIDS: u64 = 16
+
+priv fn audio_uid_in(uids: [str], uid: str) -> bool {
+    for u in uids {
+        if u == uid { return true }
+    }
+    false
+}
+
+/// Remembers a stand-in that didn't open. Returns false when there's nothing to remember or no room left,
+/// so callers stop looping.
+priv fn audio_record_failed_uid(mut uids: Vec<str>, uid: str) -> bool {
+    if uid.len() == 0 { return false }
+    if audio_uid_in(uids.view_of(), uid) { return true }
+    if uids.len() >= AUDIO_MAX_FAILED_AUTO_UIDS { return false }
+    uids.push(uid.clone())
+    true
+}
+
+/// The best microphone to stand in for `failed_uid`, leaving out everything in `excluded` and what
+/// `audio_skip_auto_pick` names. Empty means the system's default when `failed_uid` is empty, and none otherwise.
+priv fn audio_fallback_uid_excluding(
+    devices: [AudioDevice],
+    failed_uid: str,
+    excluded: [str],
+    avoid_bt_hfp: bool,
+) -> str {
+    let picked = pick_hfp_safe_mic_uid(devices, avoid_bt_hfp)
+    if picked.len() == 0 {
+        if failed_uid.len() == 0 { return "" }
+    } else if picked != failed_uid && !audio_uid_in(excluded, picked) {
+        return picked
+    }
+    let ext_uid = ""
+    let builtin_uid = ""
+    for d in devices {
+        if d.uid == failed_uid || audio_uid_in(excluded, d.uid) { continue }
+        if (avoid_bt_hfp && d.is_bluetooth) || audio_skip_auto_pick(d) { continue }
+        if d.is_default { return d.uid.clone() }
+        if !d.is_builtin {
+            if ext_uid.len() == 0 { ext_uid = d.uid.clone() }
+        } else if builtin_uid.len() == 0 {
+            builtin_uid = d.uid.clone()
+        }
+    }
+    if ext_uid.len() > 0 { ext_uid } else { builtin_uid }
+}
+
+/// Looks after a Bluetooth microphone that sends only zeros. True when the input has to be opened again:
+/// the same one, or the stand-in if it's time for that.
+priv fn audio_recover_silent_io(mut ap: AudioPipeline, now_ns: u64) -> bool needs { AudioDevIo } {
+    let may_switch = ap.device_uid.len() == 0 && !ap.tap_open
+    let act = bt_silence_step(ap.bt_silence, ap.opened_is_bt, may_switch, now_ns, ap.reopen_after_ns)
+    if act is .Keep { return false }
+    ap.bt_silence.zero_since_ns = 0
+    if act is .Reopen {
+        ap.bt_silence.reopens += 1u32
+        ap.reopening_uid = ap.opened_device.clone()
+        ap.bt_silence.notice = .Reopened(ap.bt_silence.reopens)
+        return true
+    }
+    if act is .Fallback {
+        let devs = AudioDevIo.list_inputs()
+        if audio_fallback_uid_excluding(devs.view_of(), "", ap.failed_auto_uids.view_of(), true).len() > 0 {
+            ap.bt_silence.fallback_active = true
+            ap.bt_silence.notice = .FellBack
+            return true
+        }
+    }
+    ap.bt_silence.exhausted = true
+    ap.bt_silence.notice = .Exhausted
+    false
+}
+
+/// Opens the microphone to listen to next. One closed for its silence comes back itself or not at all,
+/// however often that takes: another one in its place would record a room whose people think they're
+/// muted. Only one that was never heard, wasn't picked and isn't in a meeting gives way.
+priv fn audio_reopen_io(mut ap: AudioPipeline) -> (u64, u32) needs { AudioDevIo } {
+    if ap.reopening_uid.len() == 0 { return audio_open_effective_io(mut ap) }
+    let (h, sr) = AudioDevIo.open_device(ap.reopening_uid)
+    if h != 0 {
+        ap.opened_uid = ap.reopening_uid.clone()
+        ap.opened_device = ap.reopening_uid.clone()
+        ap.opened_is_bt = true
+        ap.reopening_uid = ""
+        return (h, sr)
+    }
+    if ap.device_uid.len() > 0 || ap.tap_open || ap.bt_silence.heard { return (0, 0u32) }
+    ap.reopening_uid = ""
+    audio_open_effective_io(mut ap)
+}

@@ -84,6 +84,13 @@ priv fn host_pick_save_file(title: str, default_name: str, exts_csv: str) -> Opt
     }
 }
 
+/// Shows an error in a window of the system's own, for when Orphic can't open one. Waits until it's closed.
+priv fn host_show_error(title: str, body: str) -> bool needs { hex_host.StatusHost } {
+    let tb = std.bytes.of_str(title)
+    let bb = std.bytes.of_str(body)
+    hex_host.StatusHost.show_error(tb.view_of(), bb.view_of()) != 0
+}
+
 priv fn host_download_start(
     job_id: u64,
     slot: u64,

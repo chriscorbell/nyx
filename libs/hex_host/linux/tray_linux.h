@@ -48,6 +48,8 @@ typedef struct {
 bool hx_dbus_variant(const HxDbusApi *db, HxDbusIter *it, int type, const char *sig, const void *val);
 bool hx_dbus_entry(const HxDbusApi *db, HxDbusIter *arr, const char *key, int type, const char *sig, const void *val);
 
+#define HX_PROPS_IFACE "org.freedesktop.DBus.Properties"
+#define HX_INTRO_IFACE "org.freedesktop.DBus.Introspectable"
 #define HX_MENU_PATH  "/MenuBar"
 #define HX_MENU_IFACE "com.canonical.dbusmenu"
 

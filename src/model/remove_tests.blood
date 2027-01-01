@@ -1,0 +1,252 @@
+/// Which speech models can go to the Trash, and the question the model list asks first.
+namespace hex
+
+priv const RM_PARAKEET: str = DEFAULT_MODEL_FILE
+priv const RM_COHERE: str = "cohere-transcribe-2.0-Q8_0.gguf"
+
+priv fn rm_model(path: str, active: bool, removable: bool) -> InstalledModel {
+    InstalledModel { path: path.clone(), filename: path_basename(path), display_name: model_display_name(path), size_mb: 700, active, removable }
+}
+
+test "only an unused model that Orphic downloaded can go" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-remove-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let own = path_join(path_join(tmp.path(), "state"), "models")
+        let hex_dir = path_join(tmp.path(), "hex-models")
+        std.sys.Fs.make_dir_all(own)?
+        std.sys.Fs.make_dir_all(hex_dir)?
+        let mine = path_join(own, RM_COHERE)
+        let past = path_join(own, "parakeet-unified-en-0.6b-Q8_0.gguf")
+        let both = path_join(own, RM_PARAKEET)
+        let theirs = path_join(hex_dir, RM_PARAKEET)
+        for f in [mine.clone(), past.clone(), both.clone(), theirs.clone()] { std.sys.write_text(f, "model")? }
+
+        let keep = ModelKeep { own_dir: own.clone(), hex_dirs: ["", hex_dir.clone()], linked_dirs: ["", own.clone()] }
+        assert model_removable(mine, keep) && model_removable(past, keep)
+        // Put there by hand: another model, or the same one packed another way.
+        for name in ["my-own-model-Q8_0.gguf", "cohere-transcribe-2.0-Q4_custom.gguf", "cohere-transcribe-2.0-Q4_0.gguf",
+            "parakeet-unified-en-0.6b-F16_mine.gguf", "silero-vad-v6.2-F32.gguf"]
+        {
+            std.sys.write_text(path_join(own, name), "model")?
+            assert !model_removable(path_join(own, name), keep)
+        }
+        // In Hex's folder, or linked from it or the installed app and back at the next launch.
+        assert !model_removable(theirs, keep)
+        assert !model_removable(both, keep)
+        assert !model_removable(both, ModelKeep { own_dir: own.clone(), linked_dirs: [hex_dir.clone()] })
+        std.sys.Fs.remove(theirs)?
+        assert model_removable(both, keep)
+        // Gone, a folder, or a path that leads somewhere else.
+        std.sys.Fs.remove(both)?
+        assert !model_removable(both, keep)
+        std.sys.Fs.make_dir_all(both)?
+        assert !model_removable(both, keep)
+        assert !model_removable("${own}/../models/${RM_COHERE}", keep)
+        assert !model_removable("", keep) && !model_removable(mine, ModelKeep { own_dir: "" })
+        if !std.os.windows() {
+            std.sys.Fs.remove_tree(both)?
+            std.sys.Fs.symlink(mine, both)?
+            assert !model_removable(both, keep)
+        }
+        keep.in_use = ["", mine.clone()]
+        assert !model_removable(mine, keep) && model_removable(past, keep)
+    }
+}
+
+test "nothing goes from a folder that is Hex's or a link to another one" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-remove-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let state = path_join(tmp.path(), "state")
+        let own = path_join(state, "models")
+        std.sys.Fs.make_dir_all(own)?
+        let mine = path_join(own, RM_COHERE)
+        std.sys.write_text(mine, "model")?
+        assert model_removable(mine, ModelKeep { own_dir: own.clone() })
+        // `ORPHIC_HOME` and `HEX_APPLICATION_SUPPORT_DIR` name one folder.
+        assert !model_removable(mine, ModelKeep { own_dir: own.clone(), hex_dirs: [own.clone()] })
+        if std.os.windows() { return }
+        // So they do by another path, and the one Hex uses has the link.
+        let hex_link = path_join(tmp.path(), "hex-link")
+        std.sys.Fs.symlink(state, hex_link)?
+        assert !model_removable(mine, ModelKeep { own_dir: own.clone(), hex_dirs: [path_join(hex_link, "models")] })
+        // Orphic's models folder is a link, and so is its state folder.
+        let other = path_join(tmp.path(), "other")
+        std.sys.Fs.make_dir_all(other)?
+        let linked_own = path_join(other, "models")
+        std.sys.Fs.symlink(own, linked_own)?
+        assert !model_removable(path_join(linked_own, RM_COHERE), ModelKeep { own_dir: linked_own.clone() })
+        let under_link = path_join(hex_link, "models")
+        assert !model_removable(path_join(under_link, RM_COHERE), ModelKeep { own_dir: under_link.clone() })
+    }
+}
+
+test "a model in use under another name or path stays" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-remove-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let own = path_join(path_join(tmp.path(), "state"), "models")
+        let elsewhere = path_join(tmp.path(), "elsewhere")
+        std.sys.Fs.make_dir_all(own)?
+        std.sys.Fs.make_dir_all(elsewhere)?
+        let mine = path_join(own, RM_COHERE)
+        std.sys.write_text(mine, "model")?
+        let copy = path_join(elsewhere, "copy.gguf")
+        std.sys.write_text(copy, "model")?
+        let keep = ModelKeep { own_dir: own.clone(), in_use: [copy.clone(), path_join(elsewhere, "gone.gguf")] }
+        assert model_removable(mine, keep)
+        keep.in_use = [path_join(path_join(elsewhere, ".."), "state/models/${RM_COHERE}")]
+        assert !model_removable(mine, keep)
+        // A second name for the same file, as Orphic gives Hex's models.
+        let second = path_join(elsewhere, "second.gguf")
+        assert link_file(mine, second)
+        keep.in_use = [second]
+        assert !model_removable(mine, keep)
+        if std.os.windows() { return }
+        // The chosen model and a folder above it can be links.
+        let by_file = path_join(elsewhere, "by-file.gguf")
+        std.sys.Fs.symlink(mine, by_file)?
+        keep.in_use = [by_file]
+        assert !model_removable(mine, keep)
+        let by_folder = path_join(elsewhere, "folder")
+        std.sys.Fs.symlink(own, by_folder)?
+        keep.in_use = [path_join(by_folder, RM_COHERE)]
+        assert !model_removable(mine, keep)
+    }
+}
+
+test "the chosen model, the live words' and a download in progress are in use" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, hex_host.AsrHost, hex_host.PasteHost } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-remove-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let flags = LiveStartupFlags { model_pinned: false, no_model: true, shader_pending: false, cleanup_available: false }
+        let (_, ls, _) = load_live_startup_settings(mut db, "", tmp.path(), "${tmp.path()}/h.sqlite", .None, .None, "", flags)
+        let own = own_models_dir(ls.paths.orphic_home)
+        assert path_eq(own, path_join(tmp.path(), "models"))
+        std.sys.Fs.make_dir_all(own)?
+        let parakeet = path_join(own, RM_PARAKEET)
+        let cohere = path_join(own, RM_COHERE)
+        mdt_write_sparse(parakeet, 2_000_000)?
+        mdt_write_sparse(cohere, 3_000_000)?
+
+        ls.hud_visible = true
+        ls.live_preview = false
+        ls.model_path = cohere.clone()
+        let pool = WarmModelPool.new(0, cohere, .Auto, "auto")
+        let st = HistoryUiState.new()
+        st.general.removing = parakeet.clone()
+        refresh_models(mut st, ls, pool)
+        assert st.general.models.len() == 2 && st.general.removing == ""
+        assert st.general.models[0].active && !st.general.models[0].removable
+        assert st.general.models[1].path == parakeet && st.general.models[1].removable
+
+        // Cohere can't write words while someone speaks, so Parakeet does.
+        ls.live_preview = true
+        refresh_models(mut st, ls, pool)
+        assert !st.general.models[1].removable
+        ls.live_preview = false
+        ls.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET }
+        refresh_models(mut st, ls, pool)
+        assert !st.general.models[1].removable
+
+        // The live words' model is in use from the moment it starts loading until it's let go, whatever
+        // the settings say by then, and wherever another one would be found.
+        ls.download = ModelDownloadSnap {}
+        for ready in [false, true] {
+            pool.begin_draft_load(9, parakeet)
+            if ready { pool.mark_draft_ready() }
+            refresh_models(mut st, ls, pool)
+            assert pool.draft_path() == parakeet && !st.general.models[1].removable
+        }
+        // The question was asked before it loaded: the answer looks again.
+        st.general.models[1].removable = true
+        assert !remove_model(mut st, ls, pool, parakeet) && std.sys.Fs.exists(parakeet)?
+        let _ = pool.take_draft_handle()
+        assert pool.draft_path() == ""
+        refresh_models(mut st, ls, pool)
+        assert st.general.models[1].removable
+        // With Hex's folder set to the same one, none of them are Orphic's alone.
+        ls.paths.hex_models_dir = own.clone()
+        refresh_models(mut st, ls, pool)
+        assert !st.general.models[1].removable && !remove_model(mut st, ls, pool, parakeet)
+        assert std.sys.Fs.exists(parakeet)?
+        ls.paths.hex_models_dir = ""
+        ls.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_PARAKEET }
+
+        // The list can be older than what is in use, and nothing is moved then.
+        st.general.models[1].removable = true
+        assert !remove_model(mut st, ls, pool, parakeet)
+        assert std.sys.Fs.exists(parakeet)? && !st.general.models[1].removable
+        assert st.status_note.ends_with("is in use") && st.dirty
+    }
+}
+
+test "moving a model to the Trash takes two clicks, and any other takes the question back" {
+    let st = HistoryUiState.new()
+    let snap = tip_test_snap()
+    st.general.picker = .Model
+    st.general.models = [rm_model("/m/a.gguf", true, false), rm_model("/m/b.gguf", false, true), rm_model("/m/c.gguf", false, true)]
+    let rows = general_layout(st.width, snap, general_open_target(st)).model_list
+    let (a, b, c) = (picker_row_rect(rows, 0), picker_row_rect(rows, 1), picker_row_rect(rows, 2))
+    let mid_y = b.y + b.h * 0.5
+    let trash = model_trash_rect(b)
+    let sure = model_remove_rect(b)
+    let trash_x = trash.x + trash.w * 0.5
+
+    // The button names itself, and the chosen model has none.
+    assert general_tip_at(st, snap, trash_x, mid_y) is .Some(tip) && tip.label == MeetingTool.Trash.label()
+    assert general_tip_at(st, snap, trash_x, a.y + a.h * 0.5) is .None
+
+    assert general_click(mut st, snap, trash_x, mid_y) == .None
+    assert st.general.removing == "/m/b.gguf" && st.general.picker is .Model
+    assert general_tip_at(st, snap, trash_x, mid_y) is .None
+    assert general_click(mut st, snap, sure.x + sure.w * 0.5, mid_y) == .RemoveModel { path: "/m/b.gguf" }
+    assert st.general.removing == ""
+
+    // The rest of the row takes it back without choosing the model.
+    let _ = general_click(mut st, snap, trash_x, mid_y)
+    assert general_click(mut st, snap, b.x + 60.0, mid_y) == .None
+    assert st.general.removing == "" && st.general.picker is .Model
+    // Another trash asks about its own model.
+    let _ = general_click(mut st, snap, trash_x, mid_y)
+    assert general_click(mut st, snap, trash_x, c.y + c.h * 0.5) == .None
+    assert st.general.removing == "/m/c.gguf"
+    // Esc takes back the question, then closes the list.
+    assert general_key(mut st, snap, 27i32) == .None
+    assert st.general.removing == "" && st.general.picker is .Model
+    assert general_key(mut st, snap, 27i32) == .None && st.general.picker is .Closed
+    // So does going to another page.
+    st.general.removing = "/m/b.gguf"
+    let _ = set_tab(mut st, .History)
+    assert st.general.removing == ""
+}
+
+/// The rows are as wide as Settings really makes them, from the smallest window up: the button that asks
+/// says more on Windows, where the smallest window is wider too.
+test "a model's name and size keep clear of the buttons" {
+    let snap = tip_test_snap()
+    let st = HistoryUiState.new()
+    st.general.picker = .Model
+    for slot in 0..MODEL_SPEECH_CATALOG_COUNT {
+        let .Some(m) = core_download_model(slot) else {
+            assert false
+            return
+        }
+        for win in [DS_WINDOW_MIN_W, DS_WINDOW_W, 1400.0] {
+            st.general.models = [rm_model("/m/${m.filename}", false, true)]
+            let row = picker_row_rect(general_layout(win, snap, general_open_target(st)).model_list, 0)
+            for asks in [false, true] {
+                let button = if asks { model_remove_rect(row) } else { model_trash_rect(row) }
+                let (name_x, name_w, size_x, size_w) = model_picker_installed_cols(model_text_rect(row, st.general.models.view_of(), asks), m.size_label)
+                assert name_w >= approx_text_w(st.general.models[0].display_name, DS_FONT_BODY)
+                assert name_x + name_w <= size_x && size_x + size_w <= button.x
+                assert button.x + button.w <= row.x + row.w
+            }
+            st.general.models[0].removable = false
+            assert model_text_rect(row, st.general.models.view_of(), false).w == row.w
+        }
+    }
+}

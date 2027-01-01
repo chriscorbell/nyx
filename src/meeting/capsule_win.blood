@@ -8,7 +8,7 @@ namespace hex
 @budget(max_heap_allocs: 0)
 priv fn blood_capsule_enabled_for(on_mac: bool, env_val: str) -> bool {
     if !on_mac { return true }
-    let t = env_val.trim()
+    let t = std.text.trim_view(env_val)
     !t.is_empty() && t != "0" && t != "false"
 }
 
@@ -534,6 +534,8 @@ priv fn meeting_capsule_next_deadline_ns(rt: LiveMeetingRuntime) -> u64 {
         .None => 0
     }
 }
+
+priv fn meeting_capsule_is_open(rt: LiveMeetingRuntime) -> bool { rt.cap.win is .Some(cw) && cw.open && cw.visible }
 
 priv fn meeting_capsule_poll_tag(mut rt: LiveMeetingRuntime, now_ns: u64) -> u64 needs { ui.WindowHost } {
     let opt = std.mem.replace(mut rt.cap.win, .None)

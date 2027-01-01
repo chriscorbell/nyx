@@ -263,7 +263,7 @@ priv fn ppa_load_vocab_terms(mut db: bsqlite.Database) -> Result<Vec<VocabTerm>,
 priv fn ppa_commit_vocab_terms_locked(mut db: bsqlite.Database, old_terms: [VocabTerm], next_terms: [VocabTerm]) -> Result<(), str> needs { std.sys.Fs } {
     let serialized = hexwords_v1_serialize(next_terms)
     let reps = vocab_to_replacements(next_terms)
-    let old_reps = vocab_to_replacements(old_terms)
+    let old_rules = TermRules.of(old_terms)
     let raw_existing = match history_load_replacements_checked(mut db) {
         .Ok(v) => v
         .Err(err) => {
@@ -271,22 +271,16 @@ priv fn ppa_commit_vocab_terms_locked(mut db: bsqlite.Database, old_terms: [Voca
             return .Err(err)
         }
     }
-    let existing: Vec<Replacement> = []
+    let existing: Vec<Replacement> = Vec.with_capacity(raw_existing.len() + reps.len())
+    let taken: Map<str, bool> = Map.with_capacity(raw_existing.len())
     for e in raw_existing {
-        let was_managed = for o in old_reps {
-            if vocab_rule_matches_exact(o, e) { break true }
-        } else {
-            false
-        }
-        if !was_managed { existing.push(e.clone()) }
+        if old_rules.made(e) { continue }
+        taken.insert(vv2_fold_key(e.find), true)
+        existing.push(e.clone())
     }
+    // `reps` never has a spelling twice, so only the user's own rules can be in the way.
     for r in reps {
-        let conflict = for i in 0..existing.len() {
-            if std.text.eq_fold(existing[i].find, r.find) { break true }
-        } else {
-            false
-        }
-        if !conflict { existing.push(r.clone()) }
+        if !taken.contains_str(vv2_fold_key(r.find)) { existing.push(r.clone()) }
     }
     match (try {
         history_set_setting(mut db, "vocab_v2_hexwords", serialized)?

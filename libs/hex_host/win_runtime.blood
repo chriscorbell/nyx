@@ -419,6 +419,11 @@ pub fn win_memory_bytes() -> u64 {
     }
 }
 
+/// Nothing to do: the Windows heap gives big blocks back as soon as they're freed.
+@target(os: "windows")
+@export("hex_mac_memory_trim")
+pub fn win_memory_trim() {}
+
 @target(os: "windows")
 @export("hex_mac_system_is_dark")
 pub fn win_system_is_dark() -> u64 {
@@ -448,6 +453,14 @@ pub fn win_pick_save_file(title: [u8], default_name: [u8], exts_csv: [u8], mut o
     if out.len() < 2 { return 0 }
     provide { WinShim } {
         WinShim.file_dialog(2, title, default_name, exts_csv, mut out)
+    }
+}
+
+@target(os: "windows")
+@export("hex_mac_show_error")
+pub fn win_show_error(title: [u8], body: [u8]) -> u64 {
+    provide { WinShim } {
+        WinShim.show_error(title, body)
     }
 }
 

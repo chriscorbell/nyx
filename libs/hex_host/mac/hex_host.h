@@ -213,6 +213,9 @@ uint64_t hex_mac_sys_audio_sample_rate(uint64_t handle);
 uint64_t hex_mac_sys_audio_drain(uint64_t handle, float *out, uint64_t out_cap);
 uint64_t hex_mac_sys_audio_dropped(uint64_t handle);
 uint64_t hex_mac_sys_audio_close(uint64_t handle);
+// What `hex_mac_active_mic_apps` returns when it can't tell, which isn't the same as nobody using the
+// microphone: 0 bytes.
+#define HEX_MIC_APPS_UNKNOWN UINT64_MAX
 uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_browser_call_pages(const uint8_t *bundle, uint64_t bundle_len, uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_slack_speakers_start(uint64_t teams);
@@ -256,6 +259,8 @@ uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap);
 // ---- The computer ----
 // Memory in bytes, or 0 if it can't be found out.
 uint64_t hex_mac_memory_bytes(void);
+// Hands freed memory the allocator still holds back to the system.
+void hex_mac_memory_trim(void);
 
 // ---- System appearance, file pickers ----
 uint64_t hex_mac_system_is_dark(void);
@@ -263,6 +268,7 @@ uint64_t hex_mac_system_has_backdrop(void);
 uint64_t hex_mac_wayland_focused_output(uint8_t *out_name, uint64_t name_cap, uint64_t *out_idx, uint64_t idx_cap);
 uint64_t hex_mac_pick_open_file(const uint8_t *title, uint64_t title_len, const uint8_t *exts_csv, uint64_t exts_len, uint8_t *out, uint64_t cap);
 uint64_t hex_mac_pick_save_file(const uint8_t *title, uint64_t title_len, const uint8_t *default_name, uint64_t name_len, const uint8_t *exts_csv, uint64_t exts_len, uint8_t *out, uint64_t cap);
+uint64_t hex_mac_show_error(const uint8_t *title, uint64_t title_len, const uint8_t *body, uint64_t body_len);
 // ---- Verified HTTPS model downloader (flock-coordinated with regular Hex's models folder) ----
 uint64_t hex_mac_download_start(uint64_t job_id, uint64_t slot, uint64_t kind,
                                 const uint8_t *url, uint64_t url_len,

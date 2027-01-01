@@ -370,10 +370,13 @@ priv fn model_picker_installed_cols(r: ui.Rect, size_label: str) -> (f32, f32, f
     (name_x, name_w, size_x, size_w)
 }
 
-/// Click hit-test for the expanded Speech model picker (installed rows + downloadable rows).
-priv fn model_picker_click(mut st: HistoryUiState, snap: SettingsSnap, list: ui.Rect, x: f32, y: f32) -> Option<HistoryUiAction> {
+/// Click hit-test for the expanded Speech model picker (installed rows + downloadable rows). `asked`
+/// is the model whose row was asking whether to remove it.
+priv fn model_picker_click(mut st: HistoryUiState, snap: SettingsSnap, list: ui.Rect, asked: str, x: f32, y: f32) -> Option<HistoryUiAction> {
     for i in 0..st.general.models.len() {
-        if rect_contains(picker_row_rect(list, i), x, y) {
+        let row = picker_row_rect(list, i)
+        if rect_contains(row, x, y) {
+            if model_remove_click(mut st, row, i, asked, x, y) is .Some(act) { return .Some(act) }
             st.general.picker = .Closed
             st.dirty = true
             return .Some(.SelectModel { path: st.general.models[i].path.clone() })
@@ -409,7 +412,12 @@ priv fn draw_model_picker_list(
     fill_rect(mut fb, clip, clip, 0.0, pal.picker_well)
     for i in 0..st.general.models.len() {
         let r = picker_row_rect(list, i)
-        let fx = if rect_contains(clip, ptr.hover_x, ptr.hover_y) { ptr.on(r) } else { Interact.Idle }
+        let removable = st.general.models[i].removable
+        let asks = removable && st.general.removing == st.general.models[i].path
+        let button = if asks { model_remove_rect(r) } else { model_trash_rect(r) }
+        let inside = rect_contains(clip, ptr.hover_x, ptr.hover_y)
+        let on_button = if removable && inside { ptr.on(button) } else { Interact.Idle }
+        let fx = if inside && !asks && on_button is .Idle { ptr.on(r) } else { Interact.Idle }
         draw_hover_pill(mut fb, r, clip, DS_R_BADGE, fx, pal)
         let cy = r.y + r.h * 0.5
         let x = r.x + DS_ROW_PX
@@ -419,10 +427,15 @@ priv fn draw_model_picker_list(
         }
         let face = if is_act { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         let sz_lbl = format_model_size(st.general.models[i].size_mb)
-        let (name_x, name_w, size_x, size_w) = model_picker_installed_cols(r, sz_lbl)
+        let (name_x, name_w, size_x, size_w) = model_picker_installed_cols(model_text_rect(r, st.general.models.view_of(), asks), sz_lbl)
         push_text(mut fb, mut tb, text_line(name_x, cy, name_w, DS_FONT_BODY), clip, st.general.models[i].display_name, DS_FONT_BODY, face, TEXT_ALIGN_LEFT, pal.label_primary)
         if size_w > 0.0 {
             push_text(mut fb, mut tb, text_line(size_x, cy, size_w, DS_FONT_CAPTION), clip, sz_lbl, DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_RIGHT, pal.label_tertiary)
+        }
+        if asks {
+            draw_push_button(mut fb, mut tb, button, clip, "", MeetingTool.Trash.label(), ButtonTone.Danger, on_button, pal)
+        } else if removable {
+            draw_icon_action(mut fb, mut tb, button, clip, "trash", on_button, pal.label_tertiary, pal)
         }
     }
     let miss_n = missing_core_speech_count(st.general.models.view_of())

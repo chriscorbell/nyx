@@ -23,8 +23,9 @@ priv fn audio_target_uid(ap: AudioPipeline, devices: [AudioDevice]) -> str {
     for d in devices {
         if ap.device_uid.len() > 0 && d.uid == ap.device_uid { return d.uid.clone() }
     }
-    if ap.device_uid.len() == 0 && !ap.avoid_bt_hfp { return "" }
-    audio_fallback_uid(devices, ap.device_uid, ap.avoid_bt_hfp)
+    let avoid_bt = ap.avoid_bt_hfp || ap.bt_silence.fallback_active
+    if ap.device_uid.len() == 0 && !avoid_bt { return "" }
+    audio_fallback_uid_excluding(devices, ap.device_uid, ap.failed_auto_uids.view_of(), avoid_bt)
 }
 
 /// Keeps a microphone ready while nothing records. Cheap enough for every turn of the idle loop.
@@ -51,10 +52,6 @@ priv fn audio_get_ready_io(mut ap: AudioPipeline, now_ns: u64) needs { AudioDevI
     ap.ready.uid = move uid
 }
 
-priv fn audio_get_ready(mut ap: AudioPipeline, now_ns: u64) needs { hex_host.AudioHost } {
-    provide { LiveAudioDevIo } { audio_get_ready_io(mut ap, now_ns) }
-}
-
 /// Starts the microphone that is ready. None when there isn't one, or it no longer works.
 priv fn audio_use_ready_io(mut ap: AudioPipeline) -> Option<(u64, u32)> needs { AudioDevIo } {
     ap.ready.in_use = false
@@ -68,6 +65,9 @@ priv fn audio_use_ready_io(mut ap: AudioPipeline) -> Option<(u64, u32)> needs { 
     }
     ap.ready.in_use = true
     ap.opened_uid = ap.ready.uid.clone()
+    ap.opened_device = ap.ready.uid.clone()
+    // A Bluetooth microphone is never set up ahead.
+    ap.opened_is_bt = false
     .Some((handle, rate))
 }
 

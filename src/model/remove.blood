@@ -1,0 +1,171 @@
+/// Moving a speech model that nothing uses to the Trash, from the model list in General.
+namespace hex
+
+/// What keeps a speech model where it is.
+priv struct ModelKeep {
+    /// The only folder Orphic takes models out of.
+    own_dir: str
+    /// Hex's folders. What's in them is never Orphic's to remove, whatever path leads there.
+    hex_dirs: Vec<str> = []
+    /// Folders whose models are linked into `own_dir` at launch, along with Hex's. A model that is there
+    /// too would be back the next time, and removing it here would free nothing.
+    linked_dirs: Vec<str> = []
+    in_use: Vec<str> = []
+}
+
+/// Names Orphic downloaded models under before, for copies that are still around.
+priv const PAST_SPEECH_DOWNLOADS: [str; 1] = ["parakeet-unified-en-0.6b-Q8_0.gguf"]
+
+/// Everything in use right now: the chosen model, one being loaded, the one that writes the live
+/// words or would be loaded for them, and where a download is headed.
+priv fn live_model_keep(ls: LiveSettings, pool: WarmModelPool) -> ModelKeep needs { std.sys.Fs } {
+    let own_dir = own_models_dir(ls.paths.orphic_home)
+    let hex_dir = live_hex_models_dir(ls)
+    let installed = if ls.paths.home_dir.len() > 0 { own_models_dir(default_home_dir_for_exe_channel(ls.paths.home_dir, "", "release")) } else { "" }
+    let in_use: Vec<str> = [ls.model_path.clone(), pool.active_path.clone(), pool.staging_path(), pool.draft_path()]
+    if ls.hud_visible && ls.live_preview && !pool.active_streams {
+        if discover_streaming_draft_path_in(hex_dir, ls.paths.orphic_home) is .Some(draft) { in_use.push(move draft) }
+    }
+    if ls.download.is_active() && core_download_model(ls.download.slot) is .Some(m) {
+        in_use.push(path_join(own_dir, m.filename))
+    }
+    // Hex's usual folder counts even when another one was named for it.
+    let usual = if ls.paths.home_dir.len() > 0 { shared_models_dir(ls.paths.home_dir) } else { "" }
+    ModelKeep { own_dir, hex_dirs: [move hex_dir, move usual], linked_dirs: [installed], in_use }
+}
+
+/// True for a file name Orphic downloads a speech model under, or once did. Anything else in the folder
+/// was put there by hand and stays, even the same model packed another way.
+priv fn is_orphic_download(filename: str) -> bool {
+    for s in 0..MODEL_SPEECH_CATALOG_COUNT {
+        if core_download_model(s) is .Some(m) && m.filename == filename { return true }
+    }
+    for past in PAST_SPEECH_DOWNLOADS {
+        if past == filename { return true }
+    }
+    false
+}
+
+/// What's at `path` itself, if it's `kind` and can be told from other files. A link is neither a file nor
+/// a folder here.
+priv fn path_identity(path: str, kind: std.sys.FileKind) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        if st.kind == kind { st.file_id() } else { Option<std.sys.FileId>.None }
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether `path` leads to the file or folder `id`, by its own name, a link or another disk path. Yes when
+/// something is there and can't be told apart.
+priv fn path_may_lead_to(path: str, id: std.sys.FileId) -> bool needs { std.sys.Fs } {
+    if path.len() == 0 { return false }
+    try {
+        let st = std.sys.Fs.lstat(std.sys.Fs.resolve(path)?)?
+        (st.file_id() ?? id) == id
+    } catch { std.sys.IoError { kind, .. } => !(kind is .NotFound || kind is .NotDir) }
+}
+
+/// Whether the file at `path` is a model of Orphic's own that nothing uses.
+priv fn model_removable(path: str, keep: ModelKeep) -> bool needs { std.sys.Fs } {
+    let name = path_basename(path)
+    if keep.own_dir.len() == 0 || path_has_dot_segment(std.path.host_flavor(), path) { return false }
+    if !path_eq(path_dirname(path), keep.own_dir) || !is_orphic_download(name) { return false }
+    // A models folder, or the state folder around it, that is a link to somewhere else isn't Orphic's own.
+    let .Some(dir_id) = path_identity(keep.own_dir, .Dir) else { return false }
+    if path_identity(path_dirname(keep.own_dir), .Dir) is .None { return false }
+    let .Some(file_id) = path_identity(path, .File) else { return false }
+    for dir in keep.hex_dirs {
+        if path_may_lead_to(dir, dir_id) || dir.len() > 0 && model_file_there(path_join(dir, name)) { return false }
+    }
+    for dir in keep.linked_dirs {
+        if dir.len() > 0 && !path_eq(dir, keep.own_dir) && model_file_there(path_join(dir, name)) { return false }
+    }
+    for used in keep.in_use {
+        if path_may_lead_to(used, file_id) { return false }
+    }
+    true
+}
+
+/// Lists the installed speech models again and marks the ones that can go.
+priv fn refresh_models(mut st: HistoryUiState, ls: LiveSettings, pool: WarmModelPool) needs { std.sys.Fs } {
+    st.general.models = discover_models_in(ls.model_path, live_hex_models_dir(ls), ls.paths.orphic_home)
+    let keep = live_model_keep(ls, pool)
+    for i in 0..st.general.models.len() {
+        st.general.models[i].removable = model_removable(st.general.models[i].path, keep)
+    }
+    st.general.removing = ""
+    st.dirty = true
+}
+
+/// Moves the model at `path` to the Trash and says how it went. The list may be older than what is in
+/// use, so it checks again first. Returns whether the model is gone.
+priv fn remove_model(mut st: HistoryUiState, ls: LiveSettings, pool: WarmModelPool, path: str) -> bool needs { hex_host.PasteHost, std.sys.Fs, std.sys.Stdio } {
+    let file = path_basename(path)
+    let name = for m in st.general.models {
+        if path_eq(m.path, path) { break m.display_name.clone() }
+    } else {
+        model_display_name(file)
+    }
+    let bin = if std.os.windows() { "Recycle Bin" } else { "Trash" }
+    let can = model_removable(path, live_model_keep(ls, pool))
+    let gone = can && host_trash_path(path)
+    // The note that its checksum was right is no use without it.
+    let note_gone = gone && try {
+        std.sys.Fs.remove("${path}.verified.json")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    std.sys.Stdio.eprintln("[orphic] model_removed file=${file} ok=${gone} note_removed=${note_gone}")
+    refresh_models(mut st, ls, pool)
+    st.status_note = if gone { "Moved ${name} to the ${bin}" } else if can { "Could not move ${name} to the ${bin}" } else { "${name} is in use" }
+    gone
+}
+
+// --- The model list's buttons --------------------------------------------------------------
+
+/// The trash button at the end of a model row; its glyph ends on the row's text rail.
+@budget(max_heap_allocs: 0)
+priv fn model_trash_rect(row: ui.Rect) -> ui.Rect {
+    ui.Rect.new(row.x + row.w - DS_ROW_PX - 19.0, row.y + (row.h - DS_ICON_HIT) * 0.5, DS_ICON_HIT, DS_ICON_HIT)
+}
+
+/// The button that takes its place, and asks.
+priv fn model_remove_rect(row: ui.Rect) -> ui.Rect {
+    let w = push_button_w("", MeetingTool.Trash.label())
+    ui.Rect.new(row.x + row.w - DS_ROW_PX - w, row.y + (row.h - DS_SEG_COMPACT_H) * 0.5, w, DS_SEG_COMPACT_H)
+}
+
+/// The part of a model row its name and size have: all of it, or what the buttons leave.
+priv fn model_text_rect(row: ui.Rect, models: [InstalledModel], asks: bool) -> ui.Rect {
+    let any = for m in models {
+        if m.removable { break true }
+    } else {
+        false
+    }
+    let used = if asks { row.x + row.w - model_remove_rect(row).x - DS_SPACE_2 } else if any { DS_ICON_HIT } else { 0.0 }
+    ui.Rect.new(row.x, row.y, hex_dsp.f32_max(row.w - used, 0.0), row.h)
+}
+
+/// A click on a model row's button: the first asks, the second answers. `.None` when it hit neither.
+priv fn model_remove_click(mut st: HistoryUiState, row: ui.Rect, i: u64, asked: str, x: f32, y: f32) -> Option<HistoryUiAction> {
+    if !st.general.models[i].removable { return .None }
+    let path = st.general.models[i].path.clone()
+    if asked == path {
+        // Anywhere else on the row takes the question back.
+        return .Some(if rect_contains(model_remove_rect(row), x, y) { .RemoveModel { path } } else { .None })
+    }
+    if !rect_contains(model_trash_rect(row), x, y) { return .None }
+    st.general.removing = move path
+    st.dirty = true
+    .Some(.None)
+}
+
+/// The trash button under `(x, y)` in the open model list.
+priv fn model_trash_at(st: HistoryUiState, list: ui.Rect, x: f32, y: f32) -> Option<ui.Rect> {
+    if !(st.general.picker is .Model) { return .None }
+    for i in 0..st.general.models.len() {
+        let m = st.general.models[i]
+        let button = model_trash_rect(picker_row_rect(list, i))
+        if m.removable && st.general.removing != m.path && rect_contains(button, x, y) { return .Some(button) }
+    }
+    .None
+}

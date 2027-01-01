@@ -546,6 +546,9 @@ static void test_displays_theme_and_self(void) {
     uint8_t tiny[1] = { 0 };
     assert(hex_mac_win_file_dialog(0, NULL, 0, NULL, 0, NULL, 0, tiny, 1) == 0);
     assert(hex_mac_win_file_dialog(9, NULL, 0, NULL, 0, NULL, 0, id, sizeof(id)) == 0);
+    const uint8_t *ok = (const uint8_t *)"ok";
+    assert(hex_mac_win_show_error(NULL, 0, ok, 2) == 0 && hex_mac_win_show_error(ok, 2, NULL, 0) == 0);
+    assert(hex_mac_win_show_error((const uint8_t *)"a\0b", 3, ok, 2) == 0 && hex_mac_win_show_error(ok, 2, ok, 4097) == 0);
     assert(hex_mac_win_relaunch(NULL, 0, NULL, 0) == 0 && hex_mac_win_relaunch((const uint8_t *)"a\"b.exe", 7, NULL, 0) == 0);
 }
 

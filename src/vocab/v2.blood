@@ -46,26 +46,58 @@ priv fn vv2_push_sound(mut sounds: Vec<str>, term: str, raw: str) {
     for i in 0..sounds.len() { if std.text.eq_fold(sounds[i], s) { return } }
     sounds.push(s)
 }
-priv fn vv2_push_replacement(mut out: Vec<Replacement>, find: str, replace: str) {
+/// The same key for every spelling `std.text.eq_fold` calls equal. `std.text.lower` differs on a few
+/// letters, such as `ς`.
+priv fn vv2_fold_key(s: str) -> str {
+    if std.text.is_ascii(s) { return std.text.ascii_lower_str(s) }
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { std.text.push_char(mut out, std.text.fold_char(c)) }
+    out
+}
+/// The replacements the terms stand for: what each spelling turns into, and the order they came in.
+/// The first use of a spelling wins, and the terms themselves come before what they sound like.
+pub struct TermRules {
+    priv rules: Vec<Replacement>
+    priv by_find: Map<str, str>
+}
+priv fn vv2_push_replacement(mut out: TermRules, find: str, replace: str) {
     if find.len() == 0 || replace.len() == 0 { return }
-    for i in 0..out.len() { if std.text.eq_fold(out[i].find, find) { return } }
-    out.push(Replacement { find: find.clone(), replace: replace.clone(), whole_word: true })
+    let key = vv2_fold_key(find)
+    if out.by_find.contains_str(key) { return }
+    out.by_find.insert(move key, replace.clone())
+    out.rules.push(Replacement { find: find.clone(), replace: replace.clone(), whole_word: true })
+}
+pub fn TermRules.of(terms: [VocabTerm]) -> TermRules {
+    let n = terms.len()
+    for t in terms { n += t.sounds_like.len() }
+    let out = TermRules { rules: Vec.with_capacity(n), by_find: Map.with_capacity(n) }
+    let names: Vec<str> = Vec.with_capacity(terms.len())
+    for t in terms {
+        let name = vocab_normalize_term(t.term)
+        vv2_push_replacement(mut out, std.text.lower(name), name)
+        names.push(move name)
+    }
+    for i in 0..terms.len() {
+        if names[i].len() == 0 { continue }
+        for s in terms[i].sounds_like { vv2_push_replacement(mut out, vocab_normalize_term(s), names[i]) }
+    }
+    out
+}
+/// Whether a term made this rule. One the user made for the same spelling, with another result or
+/// that also matches inside words, is theirs.
+pub fn TermRules.made(t: TermRules, r: Replacement) -> bool {
+    r.whole_word && t.by_find.get_view_str(vv2_fold_key(r.find)) is .Some(replace) && replace == r.replace
 }
 priv fn vocab_to_replacements(terms: [VocabTerm]) -> Vec<Replacement> {
-    let out: Vec<Replacement> = []
-    for i in 0..terms.len() {
-        let term = vocab_normalize_term(terms[i].term)
-        if term.len() == 0 { continue }
-        vv2_push_replacement(mut out, std.text.lower(term), term)
-    }
-    for i in 0..terms.len() {
-        let term = vocab_normalize_term(terms[i].term)
-        if term.len() == 0 { continue }
-        for j in 0..terms[i].sounds_like.len() {
-            let sound = vocab_normalize_term(terms[i].sounds_like[j])
-            if sound.len() > 0 { vv2_push_replacement(mut out, sound, term) }
-        }
-    }
+    let made = TermRules.of(terms)
+    move made.rules
+}
+/// Which of `rules` the user made, in order.
+priv fn vocab_own_rules(rules: [Replacement], terms: [VocabTerm]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(rules.len())
+    if rules.is_empty() { return out }
+    let made = TermRules.of(terms)
+    for i in 0..rules.len() { if !made.made(rules[i]) { out.push(i) } }
     out
 }
 priv fn vv2_csv_field(s: str) -> str {

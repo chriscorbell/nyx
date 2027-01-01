@@ -50,13 +50,15 @@ priv fn stage_poll_windows(
     pre_ns: u64,
     mut db: bsqlite.Database,
 ) -> TickPollOutcome
-    needs { ui.WindowHost, CompanionResizeSym, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, hex_net.Ctl, std.sys.Fs, std.sys.Stdio }
+    needs { ui.WindowHost, CompanionResizeSym, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_net.Ctl, std.sys.Fs, std.sys.Stdio }
 {
     let out = TickPollOutcome {}
     let comp_open = app.history_open && app.companion.is_open()
     let snap = if comp_open { companion_snap(app.hud, app.settings, app.models.active_handle, pre_ns) } else { SettingsSnap {} }
     let ctl_busy = host_ctl_busy(ctl)
-    let wake = collect_live_wake_plan(app, loop_st.anim_live, ctl_busy, comp_open, pre_ns)
+    let on_comp = waits_on_settings(comp_open, app.hud.visible)
+    let has_ui_wake = loop_st.ui_wake.follow(if on_comp { app.companion.host_handle() } else { app.panel.host_handle() })
+    let wake = collect_live_wake_plan(app, loop_st.anim_live, ctl_busy, comp_open, has_ui_wake, pre_ns)
     provide { Arena } {
         let hud_evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(32, zero_host_event())
         let comp_evs: [ui.engine.HostEvent] = std.slice.new<ui.engine.HostEvent>(if comp_open { 32 } else { 0 }, zero_host_event())
@@ -66,6 +68,7 @@ priv fn stage_poll_windows(
             poll_hud_and_companion_live(
                 app.panel.host_handle(),
                 wake.wait_ms,
+                on_comp,
                 mut hud_evs,
                 mut comp_evs,
                 mut app.companion,
@@ -80,6 +83,7 @@ priv fn stage_poll_windows(
         } else {
             (app.panel.poll(wake.wait_ms, mut hud_evs), 0u64)
         }
+        loop_st.ui_wake.take()
         if app.hud.shader_pending {
             let msg: [u8] = std.slice.new<u8>(1, 0)
             let st = app.panel.shader_reload_status(mut msg)
@@ -127,17 +131,10 @@ priv fn stage_step_audio_and_inputs(
     let mtg_rec = app.meetings.menu_state is .Recording
     let rec_mic_guard = live_mic_active(app)
     let want_mic = app.settings.keep_mic_open || rec_mic_guard
-    let mic_auth = if want_mic {
-        audio_ensure_open_at(mut app.audio, rec_mic_guard, now_ns)
-    } else {
-        if app.audio.handle != 0 { audio_close_idle(mut app.audio) }
-        if std.os.windows() { audio_get_ready(mut app.audio, now_ns) }
-        // audio_start_error re-queries mic auth on demand when !keep_mic_open.
-        MicAuth.NotDetermined
-    }
+    let mic_auth = audio_follow(mut app.audio, mtg_rec, rec_mic_guard, now_ns)
     app.settings.host.secure_input_active = host_hotkey_secure_input_active()
-    app.audio.tap_open = mtg_rec
     let live_peak = audio_drain_tick(mut app.audio, is_rec, now_ns, mut out.events)
+    app.settings.host.mic_level = live_mic_level(app.settings.host.mic_level, live_peak, app.history_open || mtg_rec)
     if mtg_rec { capture_meeting_audio(mut app, is_rec, now_ns) }
     if app.history_open {
         apply_history_action(mut app, out.hist_action, now_ns, mut db, mut out.events)
@@ -298,12 +295,15 @@ priv fn stage_deferred_quit_and_idle(
     // off both animations and the deferred paste/return path.
     sync_live_status_visibility(mut app)
     let no_evs: Vec<Event> = []
-    let idle = live_activity(app, no_evs.view_of()).allows_idle_housekeeping(app.hud.visible)
+    let act = live_activity(app, no_evs.view_of())
+    let idle = act.allows_idle_housekeeping(app.hud.visible)
     if idle {
         idle_tick(mut app, now_ns, mut db)
     }
+    step_cleanup_model(mut app, act)
 
     if app.history_open {
+        surface_history_trouble(mut app.history)
         if app.history.onboarding.active { step_live_onboarding(mut app, now_ns, mut db) }
         live_step_companion(mut app, mut loop_st, idle, live_peak, dt_s, now_ns)
     }

@@ -1,0 +1,49 @@
+/// The error shown when Orphic can't open a window of its own. Stand-ins take the place of the
+/// dialog programs, so nothing appears on the screen.
+namespace hex_host
+
+priv fn write_stand_in(dir: str, name: str, exit_code: u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let path = "${dir}/${name}"
+    std.sys.write_text(path, "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" >> \"$(dirname \"$0\")/asked\"\nexit ${exit_code}\n")?
+    let args: Vec<str> = ["755", path]
+    assert linux_spawn_wait("/bin/chmod", args.view_of(), 5_000)
+}
+
+test "linux host: an error is shown once, by the first program that can" {
+    if !std.os.linux() { return }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, StatusHost } {
+        let td = std.r#test.TempDir.with_prefix("orphic-dialog-")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = td.path()
+        let long = Vec.filled<u8>(4097, 'a')
+        let screen = std.sys.EnvPatch.new().set("DISPLAY", ":0")?.set("WAYLAND_DISPLAY", "")?.set("PATH", "${dir}:/usr/bin:/bin")?
+        let bare = std.sys.EnvPatch.new().set("DISPLAY", ":0")?.set("WAYLAND_DISPLAY", "")?.set("PATH", dir)?
+        let no_screen = std.sys.EnvPatch.new().set("DISPLAY", "")?.set("WAYLAND_DISPLAY", "")?.set("PATH", dir)?
+
+        // No program to show it with.
+        provide { std.sys.Env.Overlay(move bare) } {
+            assert linux_show_error_impl("Title", "Body") == 0
+        }
+        write_stand_in(dir, "zenity", 1)?
+        write_stand_in(dir, "kdialog", 0)?
+        write_stand_in(dir, "notify-send", 0)?
+        provide { std.sys.Env.Overlay(move no_screen) } {
+            assert linux_show_error_impl("Title", "Body") == 0
+        }
+        provide { std.sys.Env.Overlay(move screen) } {
+            assert linux_show_error_impl("", "Body") == 0
+            assert linux_show_error_impl("Title", "a\0b") == 0
+            assert linux_show_error_impl("Title", long.view_of()) == 0
+            assert !std.sys.Fs.exists("${dir}/asked")?
+            // Closed without its button: seen, so the next program doesn't show it again.
+            assert linux_show_error_impl("Can't open <it>", "One\nTwo") == 1
+            let asked = std.sys.Fs.read_text("${dir}/asked")?
+            assert asked == "${dir}/zenity\n--error\n--no-markup\n--width=440\n--title=Can't open <it>\n--text=One\nTwo\n"
+            // One that breaks leaves it to the next.
+            write_stand_in(dir, "zenity", 255)?
+            assert linux_show_error_impl("Title", "Body") == 1
+            let again = std.sys.Fs.read_text("${dir}/asked")?
+            assert again.contains("${dir}/kdialog\n--title\nTitle\n--error\nBody\n") && !again.contains("notify-send")
+        }
+    }
+}

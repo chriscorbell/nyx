@@ -138,6 +138,54 @@ static void test_glass_helpers(void) {
     hg_gfx_free(&g);
 }
 
+static bool draw_sample(HgGfx *g, HgSurface *s, const wchar_t *text) {
+    if (!hg_gfx_begin(g, s, 96.0f)) return false;
+    hg_fill_rrect(g, hg_rc(4, 4, 56, 24), 6, hg_gray(40, 1));
+    hg_draw_text(g, text, hg_rc(6, 6, 50, 20), 12, 500u, hg_gray(250, 1), HG_AL_LEFT, HG_VA_CENTER, HG_TF_ELLIPSIS | HG_TF_CLIP, 0);
+    return hg_gfx_end(g);
+}
+// Drawing again into the same surface doesn't bind it again, and a new or lost one does.
+static void test_glass_bind_once(void) {
+    HgGfx g = { 0 }; HgSurface s = { 0 };
+    CHECK(hg_surf_ensure(&s, 64, 32) && s.id != 0u);
+    CHECK(draw_sample(&g, &s, L"One") && g.binds == 1u);
+    size_t n = (size_t)s.w * (size_t)s.h * 4u;
+    uint8_t *first = (uint8_t *)malloc(n);
+    CHECK(first != NULL);
+    memcpy(first, s.bits, n);
+    CHECK(draw_sample(&g, &s, L"Other") && g.binds == 1u && memcmp(first, s.bits, n) != 0);
+    CHECK(draw_sample(&g, &s, L"One") && g.binds == 1u && memcmp(first, s.bits, n) == 0);
+    // Windows may reuse the handles of the one just freed.
+    uint64_t id = s.id;
+    hg_surf_free(&s);
+    CHECK(hg_surf_ensure(&s, 64, 32) && s.id != id);
+    CHECK(draw_sample(&g, &s, L"One") && g.binds == 2u && memcmp(first, s.bits, n) == 0);
+    CHECK(hg_surf_ensure(&s, 80, 32) && draw_sample(&g, &s, L"One") && g.binds == 3u);
+    hg_gfx_drop_rt(&g);
+    CHECK(draw_sample(&g, &s, L"One") && g.binds == 4u && s.bits[(16 * 80 + 30) * 4 + 3] > 200);
+    free(first); hg_surf_free(&s); hg_gfx_free(&g);
+}
+
+static void test_glass_text_formats(void) {
+    HgGfx g = { 0 };
+    CHECK(hg_text_format(&g, 12.0f, 400u, 0, 0, 0, 0.0f) == NULL);
+    CHECK(hg_gfx_ensure(&g));
+    CHECK(hg_text_format(&g, 0.0f, 400u, 0, 0, 0, 0.0f) == NULL && hg_text_format(&g, NAN, 400u, 0, 0, 0, 0.0f) == NULL);
+    HgCom *a = hg_text_format(&g, 12.5f, 500u, HG_AL_RIGHT, HG_VA_CENTER, 0, 0.0f);
+    CHECK(a && hg_text_format(&g, 12.5f, 500u, HG_AL_RIGHT, HG_VA_CENTER, HG_TF_CLIP, -1.0f) == a);
+    CHECK(hg_text_format(&g, 12.5f, 500u, HG_AL_LEFT, HG_VA_CENTER, 0, 0.0f) != a);
+    CHECK(hg_text_format(&g, 12.5f, 500u, HG_AL_RIGHT, HG_VA_CENTER, HG_TF_ELLIPSIS, 0.0f) != a);
+    CHECK(hg_text_format(&g, 12.5f, 600u, HG_AL_RIGHT, HG_VA_CENTER, 0, 0.0f) != a);
+    CHECK(hg_text_format(&g, 12.5f, 500u, HG_AL_RIGHT, HG_VA_CENTER, HG_TF_ICON, 0.0f) != a);
+    CHECK(hg_text_format(&g, 12.5f, 500u, HG_AL_RIGHT, HG_VA_CENTER, 0, 0.0f) == a);
+    // More than fit: the oldest go, and every slot stays in use.
+    for (uint32_t i = 0; i < HG_FMT_CAP + 4u; i++) CHECK(hg_text_format(&g, 20.0f + (float)i, 400u, 0, 0, HG_TF_WRAP, 24.0f) != NULL);
+    for (uint32_t i = 0; i < HG_FMT_CAP; i++) CHECK(g.fmts[i].tf != NULL);
+    hg_gfx_free(&g);
+    CHECK(g.fmt_next == 0u);
+    for (uint32_t i = 0; i < HG_FMT_CAP; i++) CHECK(g.fmts[i].tf == NULL);
+}
+
 static void test_paste_picker_contract(void) {
     uint64_t out[2] = { 99, 99 };
     CHECK(hex_mac_paste_picker_open(NULL, 10, 0, 0) == 0);
@@ -398,6 +446,8 @@ int main(int argc, char **argv) {
     }
     if (live_ms > 0) { run_live_show(live_ms); if (SUCCEEDED(chr)) CoUninitialize(); return 0; }
     test_glass_helpers();
+    test_glass_bind_once();
+    test_glass_text_formats();
     test_paste_picker_contract();
     test_handle_leaks();
     if (out_dir) render_all(out_dir);

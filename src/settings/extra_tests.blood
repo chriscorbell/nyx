@@ -243,6 +243,21 @@ test "keep_mic_open defaults false, round-trips, gates idle close, and opens on 
     }
 }
 
+test "the Appearance preview holds still while another window is in use" {
+    provide { ui.WindowHost } {
+        let st = HistoryUiState.new()
+        let snap = SettingsSnap {}
+        st.tab = .AppIcon
+        assert appearance_scope_visible(st, true, true) && appearance_scope_visible(st, true, false)
+        st.dirty = false
+        assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a: 0, b: 0, t_ns: 0 }) == .None
+        assert st.dirty && !appearance_scope_visible(st, true, true) && !appearance_scope_visible(st, true, false)
+        st.dirty = false
+        assert companion_handle_event(mut st, snap, ui.engine.HostEvent { kind: ui.engine.EV_FOCUS, mods: 0, a: 0, b: 0, t_ns: 0 }) == .None
+        assert st.dirty && appearance_scope_visible(st, true, true) && appearance_scope_visible(st, true, false)
+    }
+}
+
 test "hud_visible defaults true, Off collapses Appearance and preserves live_preview, Error stays visible" {
     assert (SettingsSnap {}).hud_visible
     assert validate_setting_kv("hud_visible", "off") == .Ok("0")

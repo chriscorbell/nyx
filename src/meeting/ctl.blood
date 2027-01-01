@@ -54,7 +54,11 @@ priv fn handle_live_meeting_ctl(
             }
             match plan_meeting_control(app.meetings.menu_state, false, title, .None) {
                 MeetingControlPlan.Start { title: clean_t } => {
-                    match start_live_meeting(mut app.meetings, allow, clean_t, .None, "", now_ms, now_ns) {
+                    let typed: Option<(str, TitleSource)> = match clean_t {
+                        .Some(t) => .Some((t, TitleSource.User))
+                        .None => .None
+                    }
+                    match start_live_meeting(mut app.meetings, allow, typed, .None, now_ms, now_ns) {
                         .Ok(id) => {
                             app.history.meetings.needs_refresh = true
                             .Some("ok recording id=${id}\n")
@@ -173,7 +177,7 @@ priv fn step_meeting_calendar_and_capsule(
                 if app.meetings.offer.active is .Some {
                     apply_meeting_ui_action(mut app, .AcceptOffer, now_ns, mut db)
                 } else if app.meetings.cal.active_reminder.clone() is .Some(ev) {
-                    match start_live_meeting(mut app.meetings, allow_new, .Some(ev.title.clone()), .None, "", now_ms, now_ns) {
+                    match start_live_meeting(mut app.meetings, allow_new, .Some((ev.title.clone(), TitleSource.Calendar)), .None, now_ms, now_ns) {
                         .Ok(_) => {
                             app.meetings.cal.dismissed_reminders.push(ev.id.clone())
                             app.meetings.cal.active_reminder = .None
@@ -320,7 +324,10 @@ priv fn step_meeting_calendar_and_capsule(
             let cmd = if app.history.meetings.is_copied_at(rt_id, .Markdown, now_ns) { CAPSULE_FLAG_COPIED_MD } else { 0u64 }
             let cpr = if app.history.meetings.is_copied_at(rt_id, .AgentPrompt, now_ns) { CAPSULE_FLAG_COPIED_PROMPT } else { 0u64 }
             cflags = meeting_capsule_flags(rec_mute) | cmd | cpr | CAPSULE_FLAG_SHOW_SWITCHES
-            level = meeting_capsule_level(rec_mute, app.settings.host.mic_level, app.meetings.capture.sys_level)
+            // What's dictated isn't recorded in the meeting, so it doesn't move the meeting's meter.
+            let dictating = app.machine.phase() is .Recording || app.machine.phase() is .ReleaseTail
+            let mic = if dictating { 0.0f32 } else { app.settings.host.mic_level }
+            level = meeting_capsule_level(rec_mute, mic, app.meetings.capture.sys_level)
         }
     } else if app.meetings.offer.active.clone() is .Some(c) {
         kind = CapsuleKind.Offer

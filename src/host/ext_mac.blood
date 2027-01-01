@@ -199,6 +199,11 @@ priv fn host_system_memory_gb() -> u64 needs { hex_host.StatusHost } {
     memory_whole_gb(hex_host.StatusHost.memory_bytes())
 }
 
+/// Gives memory that was just freed back to the system, which the allocator may otherwise keep.
+priv fn host_memory_trim() needs { hex_host.StatusHost } {
+    hex_host.StatusHost.memory_trim()
+}
+
 /// Returns `CFBundleShortVersionString` when running inside an `.app` bundle, else `HEX_VERSION`.
 priv fn host_app_version() -> str needs { hex_host.PasteHost } {
     provide { Arena } {
@@ -338,11 +343,14 @@ priv fn host_sys_audio_close(handle: u64) needs { hex_host.AudioHost } {
     if handle != 0 { let _ = hex_host.AudioHost.sys_audio_close(handle) }
 }
 
-priv fn host_active_mic_apps_tsv() -> str needs { hex_host.AudioHost } {
+/// The apps that use the microphone or play sound, one line each. `.None` when the system couldn't say
+/// lately, which isn't the same as an empty list.
+priv fn host_active_mic_apps_tsv() -> Option<str> needs { hex_host.AudioHost } {
     provide { Arena } {
         let buf: [u8] = std.slice.new<u8>(4096, 0u8)
         let n = hex_host.AudioHost.active_mic_apps(mut buf)
-        hex_host.slice_to_str_exact(buf, n) ?? ""
+        if n > buf.len() { return .None }
+        .Some(hex_host.slice_to_str_exact(buf, n) ?? "")
     }
 }
 

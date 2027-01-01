@@ -1,0 +1,137 @@
+/// What a long take decodes once the key is let go, after the pieces sealed while it was spoken.
+namespace hex
+
+priv const FT_TAKE: u64 = 7
+priv const FT_ASR: u64 = 1
+priv const FT_TICKET: u64 = 70
+priv const FT_WINDOW: u64 = 480_000
+
+priv fn ft_zeros(mut dst: Vec<f32>, ms: u64) {
+    for _ in 0..ms * 16 { dst.push(0.0f32) }
+}
+
+priv fn ft_sine(mut dst: Vec<f32>, ms: u64, amp: f32) {
+    for i in 0..ms * 16 { dst.push(amp * std.f32.sin(0.18f32 * i.to_f32())) }
+}
+
+/// A take whose first piece, 12.4 s and a pause, was sealed and sent while it was spoken.
+priv fn ft_sealed(mut pcm: Vec<f32>) -> FinishingPipeline needs { AsrSubmitIo, PasteIo, hex_host.AsrHost, hex_host.CleanupHost } {
+    let f = FinishingPipeline.new()
+    f.reset_for_take(FT_TAKE, true)
+    pp_speech(mut pcm, 12_400, 91)
+    ft_zeros(mut pcm, 1_400)
+    let none: Vec<Replacement> = []
+    let evs: Vec<Event> = []
+    let sealed = f.feed_pauses(FT_ASR, FT_TICKET, pcm.view_of(), none.view_of(), false, 0, mut evs)
+    if !sealed || evs.len() > 0 { f.clear_chunks_and_pauses() }
+    f
+}
+
+priv fn ft_release(mut f: FinishingPipeline, pcm: [f32], mut evs: Vec<Event>) -> (bool, bool) needs { AsrSubmitIo, PasteIo, hex_host.AsrHost } {
+    let none: Vec<Replacement> = []
+    f.submit_release_tail(FT_ASR, FT_TICKET, pcm, FT_WINDOW, none.view_of(), false, 0, mut evs)
+}
+
+priv fn ft_accept(st: std.sync.Shared<std.sync.Mutex<MemAsrSubmitState>>, accept: bool) {
+    std.sync.Shared.with_mutex(st) { mut s => s.accept = accept }
+}
+
+test "a silent rest is told from a short, soft last word" {
+    let pcm: Vec<f32> = []
+    assert chunk_tail_is_silent(pcm.view_of())
+    ft_zeros(mut pcm, 1_400)
+    assert chunk_tail_is_silent(pcm.view_of())
+    // Silence on a microphone with an offset, room tone and mains hum.
+    let offset: Vec<f32> = Vec.filled(22_400, 0.42f32)
+    assert chunk_tail_is_silent(offset.view_of())
+    let room: Vec<f32> = []
+    pp_noise(mut room, 1_400, -60.0, 41)
+    assert chunk_tail_is_silent(room.view_of())
+    let hum: Vec<f32> = []
+    ft_sine(mut hum, 1_400, 0.0008f32)
+    assert chunk_tail_is_silent(hum.view_of())
+
+    // 60 ms at about -51 dBFS is too short for `audio_has_speech`.
+    let soft: Vec<f32> = []
+    ft_zeros(mut soft, 320)
+    ft_sine(mut soft, 60, 0.004f32)
+    ft_zeros(mut soft, 200)
+    assert !audio_has_speech(soft.view_of()) && !chunk_tail_is_silent(soft.view_of())
+    // A quiet word right at the start, with no silence before it to compare with.
+    let word: Vec<f32> = []
+    ft_sine(mut word, 150, 0.010f32)
+    assert !chunk_tail_is_silent(word.view_of())
+}
+
+test "silence after the last sealed piece isn't decoded, and anything said is" {
+    provide { hex_host.AsrHost, hex_host.CleanupNone } {
+        let clip = new_mem_clipboard("")
+        defer release_mem_clipboard(move clip)
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            // The sealed piece is already back: the take is finished the moment the key is let go.
+            let pcm: Vec<f32> = []
+            let done = ft_sealed(mut pcm)
+            assert done.has_pre_sealed(FT_TAKE) && mem_asr_submit_snap(sub).len() == 1
+            assert done.on_offline_piece(FT_TAKE, "First sentence.", 90, pcm.view_of(), false) is .WaitMore
+            pp_noise(mut pcm, 1_000, -60.0, 52)
+            let evs: Vec<Event> = []
+            assert ft_release(mut done, pcm.view_of(), mut evs) == (true, true)
+            assert mem_asr_submit_snap(sub).len() == 1 && evs.len() == 0 && !done.pauses_recording()
+            assert done.take_joined_transcript() == ("First sentence.", 90)
+
+            // It's still being decoded: the take is finished when it comes back.
+            let wait_pcm: Vec<f32> = []
+            let waits = ft_sealed(mut wait_pcm)
+            assert ft_release(mut waits, wait_pcm.view_of(), mut evs) == (true, false)
+            assert mem_asr_submit_snap(sub).len() == 2 && evs.len() == 0
+            assert waits.on_offline_piece(FT_TAKE, "In flight.", 95, wait_pcm.view_of(), false) is .FinishJoined
+            assert waits.take_joined_transcript() == ("In flight.", 95)
+
+            // A soft last word is sent, with all the audio since the seal.
+            let soft_pcm: Vec<f32> = []
+            let soft = ft_sealed(mut soft_pcm)
+            assert soft.on_offline_piece(FT_TAKE, "First part.", 90, soft_pcm.view_of(), false) is .WaitMore
+            let sealed_end = soft.last_span_end() ?? 0
+            ft_sine(mut soft_pcm, 60, 0.004f32)
+            ft_zeros(mut soft_pcm, 200)
+            assert ft_release(mut soft, soft_pcm.view_of(), mut evs) == (true, false)
+            let sent = mem_asr_submit_snap(sub)
+            assert sent.len() == 4 && sent[3].1 == offline_padded_len(soft_pcm.len() - sealed_end)
+            assert soft.last_span_end() == .Some(soft_pcm.len())
+        }
+    }
+}
+
+test "a refused last piece is reported once, and never as an empty dictation" {
+    provide { hex_host.AsrHost, hex_host.CleanupNone } {
+        let clip = new_mem_clipboard("")
+        defer release_mem_clipboard(move clip)
+        let sub = new_mem_asr_submit(true)
+        defer release_mem_asr_submit(move sub)
+        provide { MemPasteIo(clip.share()), MemAsrSubmitIo(sub.share()) } {
+            // The rest is refused: the caller reports it.
+            let pcm: Vec<f32> = []
+            let f = ft_sealed(mut pcm)
+            assert f.on_offline_piece(FT_TAKE, "Earlier.", 90, pcm.view_of(), false) is .WaitMore
+            pp_speech(mut pcm, 800, 92)
+            ft_accept(sub, false)
+            let evs: Vec<Event> = []
+            assert ft_release(mut f, pcm.view_of(), mut evs) == (false, false) && evs.len() == 0
+            assert f.pauses_gen() == 0 && !f.has_pre_sealed(FT_TAKE)
+
+            // A second piece sealed in the last tick is refused, and already reported.
+            ft_accept(sub, true)
+            let long_pcm: Vec<f32> = []
+            let g = ft_sealed(mut long_pcm)
+            assert g.on_offline_piece(FT_TAKE, "Earlier.", 90, long_pcm.view_of(), false) is .WaitMore
+            pp_speech(mut long_pcm, 12_400, 93)
+            ft_zeros(mut long_pcm, 1_400)
+            ft_accept(sub, false)
+            assert ft_release(mut g, long_pcm.view_of(), mut evs) == (true, false)
+            assert evs.len() == 1 && evs[0] is Event.TakeDecodeFailed
+            assert g.pauses_gen() == 0 && !g.has_pre_sealed(FT_TAKE)
+        }
+    }
+}
