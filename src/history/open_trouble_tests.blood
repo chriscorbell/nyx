@@ -46,7 +46,9 @@ test "the error names the file, the reason and what to do" {
     let (title, damaged) = history_trouble_dialog(path, .Corrupt)
     assert title == "Orphic can't open its history"
     assert damaged.contains(path) && damaged.contains(bsqlite.error_text(.Corrupt))
-    assert damaged.contains("left the file as it is") && damaged.contains("-wal or -shm")
+    // Only this history's own files: another app's next to it aren't Orphic's to move.
+    assert damaged.contains("left the file as it is")
+    assert damaged.contains("along with orphic.sqlite-wal and orphic.sqlite-shm if they're next to it")
     let (_, busy) = history_trouble_dialog(path, .Busy)
     assert busy.contains("Another copy of Orphic") && !busy.contains("damaged")
     let (_, full) = history_trouble_dialog(path, .Full)
