@@ -1,0 +1,161 @@
+/// Times and amounts the way people type them: "3pm" and "3 p.m." are "3 PM", "45000 dollars" is "$45,000" and
+/// "14 percent" is "14%". Works on digits only; Cleanup v3 writes the ones that were spelled out. Pure text.
+namespace hex
+
+priv const CALENDAR_WORDS: str = "|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|"
+
+/// "AM" or "PM" when one is at `at` in any spelling, and how many bytes it takes.
+@budget(max_heap_allocs: 0)
+priv fn meridiem_at(s: str, at: u64) -> Option<(bool, u64)> {
+    if at + 1 >= s.len() { return .None }
+    let half = std.text.ascii_lower(s.byte(at))
+    if half != 'a' && half != 'p' { return .None }
+    let i = at + 1
+    let dotted = s.byte(i) == '.'
+    if dotted { i += 1 }
+    if i >= s.len() || std.text.ascii_lower(s.byte(i)) != 'm' { return .None }
+    i += 1
+    if dotted && i < s.len() && s.byte(i) == '.' { i += 1 }
+    if i < s.len() && !is_space_byte(s.byte(i)) && !byte_in(s.byte(i), ".,;:!?)]\"'") { return .None }
+    .Some((half == 'p', i - at))
+}
+
+/// End of a clock time at `at` such as "3", "10:30" or the "9-5" of a range, or `at` when there is none.
+@budget(max_heap_allocs: 0)
+priv fn clock_end(s: str, at: u64) -> u64 {
+    let digits = s.skip_bytes(at, std.text.is_ascii_digit)
+    if digits == at || digits - at > 2 { return at }
+    let hour = parse_small(s[at..digits]) ?? 0
+    if hour < 1 || hour > 12 { return at }
+    let end = digits
+    if end + 2 < s.len() && s.byte(end) == ':' && s.byte(end + 1) < '6' && s.skip_bytes(end + 1, std.text.is_ascii_digit) == end + 3 { end += 3 }
+    if end < s.len() && s.byte(end) == '-' {
+        let after = clock_end(s, end + 1)
+        if after > end + 1 { return after }
+    }
+    end
+}
+
+/// Whether the dot of "p.m." also ends the sentence, going by the word after it. Days, months and "I" have a
+/// capital anywhere, so "At 9 a.m. I left" goes on: the sentence only `opens` with the time.
+priv fn meridiem_ends(next: str, opens: bool) -> bool {
+    if next.len() == 0 { return true }
+    let low = std.text.lower(trim_to_alnum(next))
+    if low is "i" | "i'm" | "i'll" | "i've" | "i'd" { return !opens }
+    std.text.is_ascii_upper(next.byte(0)) && !in_table(CALENDAR_WORDS, low)
+}
+
+/// `text` with "3pm", "3 pm" and "3 p.m." as "3 PM".
+priv fn typed_times(text: str) -> str {
+    if !cpost_has_ascii_digit(text) { return text.clone() }
+    let e = CpostEdit {}
+    let at: u64 = 0
+    // How many words the sentence had before this one.
+    let said: u64 = 0
+    while at < text.len() {
+        let w = next_space_word(text, at)
+        if w.start == w.end { break }
+        at = w.end
+        let opens = said < 2
+        said = if is_sentence_punct(text.byte(w.end - 1)) { 0 } else { said + 1 }
+        let from = peel_span(text, w.start, w.end, "([\"'", "").start
+        let digits = clock_end(text, from)
+        if digits == from { continue }
+        let half = if digits == w.end { text.skip_bytes(digits, |b| b == ' ') } else { digits }
+        if digits == w.end && half == digits { continue }
+        let .Some((late, len)) = meridiem_at(text, half) else { continue }
+        let end = half + len
+        let next = next_space_word(text, end)
+        let word = text[next.start..next.end]
+        // "At 10 am I still asleep?"
+        if half > digits && text[half..end] == "am" && word.starts_with("I") { continue }
+        let closes = end == text.len() || is_space_byte(text.byte(end))
+        let stop = if text.byte(end - 1) == '.' && closes && meridiem_ends(word, opens) { "." } else { "" }
+        cpost_replace(mut e, text, digits, end, "${if late { " PM" } else { " AM" }}${stop}")
+        at = end
+        if stop.len() > 0 { said = 0 }
+    }
+    cpost_finish(move e, text.clone())
+}
+
+/// `text` with "2 and a half percent" as "2.5 percent".
+priv fn typed_halves(text: str) -> str {
+    let half = " and a half "
+    let e = CpostEdit {}
+    let at: u64 = 0
+    while std.text.find_sub_in(text, at, text.len(), half) is .Some(found) {
+        at = found + half.len()
+        let start = found
+        while start > 0 && std.text.is_ascii_digit(text.byte(start - 1)) { start -= 1 }
+        let whole = start < found && (start == 0 || is_space_byte(text.byte(start - 1)))
+        let unit = next_space_word(text, at)
+        let name = trim_to_alnum(text[unit.start..unit.end])
+        if whole && in_table("|percent|thousand|million|billion|hours|minutes|seconds|days|weeks|months|years|miles|feet|inches|pounds|times|", name) { cpost_replace(mut e, text, found, at, ".5 ") }
+    }
+    cpost_finish(move e, text.clone())
+}
+
+/// A number such as "45000", "1.5" or "2,000" the way it's written after a dollar sign.
+priv fn amount_digits(s: str) -> str {
+    let whole = index_of_byte(s, '.')
+    let out = ""
+    let plain = has_byte(s, ',') || whole < 4 || s.byte(0) == '0'
+    for i in 0..s.len() {
+        if !plain && i > 0 && i < whole && (whole - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+/// Where " and 50 cents" ends when it follows `at`, and how many cents it says.
+priv fn cents_after(text: str, at: u64) -> Option<(str, u64)> {
+    let and = next_space_word(text, at)
+    let number = next_space_word(text, and.end)
+    let unit = next_space_word(text, number.end)
+    let core = peel_span(text, unit.start, unit.end, "", ".,;:!?)\"")
+    if text[and.start..and.end] != "and" || !(text[core.start..core.end] is "cent" | "cents") { return .None }
+    let digits = text[number.start..number.end]
+    if !is_digits(digits) || digits.len() > 2 { return .None }
+    .Some((itn_pad2(parse_small(digits)?), core.end))
+}
+
+/// `text` with "20 dollars" as "$20" and "14 percent" as "14%".
+priv fn typed_amounts(text: str) -> str {
+    if !cpost_has_ascii_digit(text) { return text.clone() }
+    let e = CpostEdit {}
+    let shared = false
+    let at: u64 = 0
+    while at < text.len() {
+        let w = next_space_word(text, at)
+        if w.start == w.end { break }
+        at = w.end
+        let number = text[w.start..w.end]
+        // "5 or 6 dollars" says dollars once for both.
+        let again = shared
+        shared = number is "or" | "to" | "and" | "between"
+        if !itn_is_integer(number) && !itn_is_decimal(number) { continue }
+        let unit = next_space_word(text, w.end)
+        let scale = ""
+        if text[unit.start..unit.end] is "thousand" | "million" | "billion" | "trillion" {
+            scale = " ${text[unit.start..unit.end]}"
+            unit = next_space_word(text, unit.end)
+        }
+        let core = peel_span(text, unit.start, unit.end, "", ".,;:!?)\"")
+        let name = text[core.start..core.end]
+        if name == "percent" && scale.len() == 0 {
+            cpost_replace(mut e, text, w.end, core.end, "%")
+        } else if name == "dollars" && !again {
+            let cents: Option<(str, u64)> = if scale.len() == 0 && core.end == unit.end && !has_byte(number, '.') { cents_after(text, core.end) } else { .None }
+            if cents is .Some((small, end)) {
+                cpost_replace(mut e, text, w.start, end, "$$${amount_digits(number)}.${small}")
+                at = end
+                continue
+            }
+            cpost_replace(mut e, text, w.start, core.end, "$$${amount_digits(number)}${scale}")
+        } else {
+            continue
+        }
+        at = core.end
+    }
+    cpost_finish(move e, text.clone())
+}

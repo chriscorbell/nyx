@@ -4,16 +4,18 @@
 /// `format_spoken_text` and `dictation_on_screen`. Zero hex_host imports.
 namespace hex
 
-/// What was heard, with the signs that were said out loud in place. Cleanup reads this.
+/// What was heard, with the signs that were said out loud in place and times the way people type them. Cleanup
+/// reads this, and would take the dots of "p.m." for the end of a sentence.
 priv fn dictation_said(raw: str, english: bool, style: DictationStyle) -> str {
-    if english && !(style is .Verbatim) { spoken_signs(raw) } else { raw.clone() }
+    if english && !(style is .Verbatim) { typed_times(spoken_signs(raw)) } else { raw.clone() }
 }
 
-/// Takes out "um" where the text may be tidied, and fixes the names and tech words the speech model clearly
-/// misspelled.
+/// Fixes the names and tech words the speech model clearly misspelled. Where the text may be tidied, it also takes
+/// out "um" and writes amounts the short way.
 priv fn dictation_known(cleaned: str, english: bool, tidy: bool, rules: [Replacement], screen: [str]) -> str {
     if !english { return cleaned.clone() }
-    known_words(if tidy { without_fillers(cleaned) } else { cleaned.clone() }, rules, screen)
+    if !tidy { return known_words(cleaned, rules, screen) }
+    known_words(typed_amounts(typed_times(without_fillers(cleaned))), rules, screen)
 }
 
 /// Applies the user's words and the rules for capitals and spaces. `cont` is what was typed in `app` before.
