@@ -182,6 +182,9 @@ priv fn history_cleared_note(outcome: HistoryDeleteOutcome) -> str {
     let cleared = "Cleared ${plural(outcome.deleted, "transcript", "transcripts")}"
     let failed = outcome.cleanup.failed.len().to_i64()
     let skipped = outcome.cleanup.skipped.len().to_i64()
+    if failed > 0 && skipped > 0 {
+        return "${cleared}, but left ${plural(failed + skipped, "audio file", "audio files")} (will retry what it can)"
+    }
     if failed > 0 { return "${cleared}, but could not remove ${plural(failed, "audio file", "audio files")} (will retry)" }
     if skipped > 0 { return "${cleared}, but left ${plural(skipped, "audio file", "audio files")} outside Orphic's folder" }
     cleared

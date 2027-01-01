@@ -351,11 +351,16 @@ priv fn format_delete_history_ctl(id: i64, outcome: HistoryRemoveOutcome) -> str
 
 /// Shared control-socket response formatter for `clear`.
 priv fn format_clear_history_ctl(outcome: HistoryDeleteOutcome) -> str {
-    if outcome.cleanup.failed.len() > 0 {
-        return "err cleared ${outcome.deleted} but failed to remove archived audio (${outcome.cleanup.failed.len()} left; queued for retry)\n"
+    let failed = outcome.cleanup.failed.len()
+    let skipped = outcome.cleanup.skipped.len()
+    if failed > 0 && skipped > 0 {
+        return "err cleared ${outcome.deleted} but failed to remove or skipped archived audio (${failed + skipped} left; ${failed} queued for retry, ${skipped} unsafe or unmatched)\n"
     }
-    if outcome.cleanup.skipped.len() > 0 {
-        return "err cleared ${outcome.deleted} but skipped unsafe or unmatched archived audio (${outcome.cleanup.skipped.len()} left)\n"
+    if failed > 0 {
+        return "err cleared ${outcome.deleted} but failed to remove archived audio (${failed} left; queued for retry)\n"
+    }
+    if skipped > 0 {
+        return "err cleared ${outcome.deleted} but skipped unsafe or unmatched archived audio (${skipped} left)\n"
     }
     "ok cleared ${outcome.deleted}\n"
 }

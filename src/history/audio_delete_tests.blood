@@ -474,6 +474,8 @@ test "old relative recording paths are removed when they can only mean Orphic's 
         assert out.deleted == 3 && out.cleanup.removed == 1 && out.cleanup.failed == [held.clone()]
         // A file in another folder stays, and Orphic says so.
         assert out.cleanup.skipped == ["other/rec-9.wav"] && std.sys.Fs.exists(foreign)?
+        assert history_cleared_note(out) == "Cleared 3 transcripts, but left 2 audio files (will retry what it can)"
+        assert format_clear_history_ctl(out) == "err cleared 3 but failed to remove or skipped archived audio (2 left; 1 queued for retry, 1 unsafe or unmatched)\n"
         assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-3.wav")
         assert history_cleared_note(HistoryDeleteOutcome { deleted: 1, cleanup: AudioCleanup { skipped: ["other/rec-9.wav"] } }) == "Cleared 1 transcript, but left 1 audio file outside Orphic's folder"
         let _ = drain_pending_audio_deletes(mut db, rec_dir)
