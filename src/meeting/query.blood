@@ -29,6 +29,8 @@ priv struct LoadedMeeting {
     /// False for header-only rows from `meeting_list_headers`; `meeting_ensure_lines` hydrates them.
     lines_loaded: bool = true
     tz_offset_secs: i64 = 0
+    /// Why the last rename or line deletion didn't work, until the next try.
+    edit_error: str = ""
 }
 
 /// Reads `manifest.json`, live status, and transcript availability without parsing any transcript.
@@ -174,20 +176,23 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
 }
 
 /// Writes a finished meeting's files again after its title or speakers changed. An exported copy moves along
-/// when its name comes from the title.
+/// when its name comes from the title. Nothing changes when that copy has an old summary that can't be kept.
 priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [MeetingLine], descriptive_filenames: bool, offset_secs: i64) -> Result<MeetingManifest, str>
     needs { std.sys.Fs }
 {
     let m = move changed
-    let old_export = m.export_path.clone()
-    let _ = publish_meeting_transcript_files(dir, m, lines)?
-    if old_export is .Some(ep) && ep.len() > 0 {
-        let eff_off = meeting_effective_tz_offset(m, offset_secs)
-        if export_meeting_markdown(path_dirname(ep), mut m, lines, descriptive_filenames, eff_off) is .Ok(new_ep) {
-            meeting_remove_replaced_export(ep, new_ep)
-        }
+    let old_export = (m.export_path ?? "").clone()
+    let export_dir = path_dirname(old_export)
+    let old_notes = if old_export.len() > 0 && !m.old_notes.is_empty() {
+        old_notes_to_keep([old_export.clone(), meeting_export_path(export_dir, m, descriptive_filenames, offset_secs)])?
+    } else {
+        ""
     }
+    let _ = publish_meeting_transcript_files(dir, m, lines)?
+    let exported = old_export.len() > 0 && export_meeting_markdown(export_dir, mut m, lines, descriptive_filenames, offset_secs, old_notes) is .Ok
     let _ = write_meeting_manifest(dir, m)?
+    // Only now: until the manifest names the new file, the old one is the one that counts.
+    if exported { meeting_remove_replaced_export(old_export, m.export_path ?? old_export) }
     .Ok(m)
 }
 
@@ -216,8 +221,9 @@ priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std
     }
 }
 
-/// Deletes selected transcript lines by `MeetingLineKey` and republishes `transcript.ndjson` + `transcript.md`.
-/// A summary from an older version goes too: it may repeat what the deleted lines said.
+/// Deletes selected transcript lines by `MeetingLineKey` from the exported file and the meeting's own files.
+/// A summary from an older version goes too: it may repeat what the deleted lines said. `transcript.ndjson` is
+/// written last, so after an error the lines are still there to delete again.
 priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], offset_secs: i64) -> Result<u64, str> needs { std.sys.Fs } {
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
@@ -237,12 +243,16 @@ priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], off
     if removed.len() > 0 {
         let m = loaded.manifest
         m.old_notes = MeetingOldNotes {}
-        let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
         if m.export_path is .Some(ep) && ep.len() > 0 {
             let eff_off = meeting_effective_tz_offset(m, offset_secs)
-            let _ = meeting_write_text_atomic(ep, render_meeting_document_offset(m, kept.view_of(), eff_off))
+            let written = meeting_write_text_atomic(ep, render_meeting_document_offset(m, kept.view_of(), eff_off)) is .Ok
+            // A copy that was moved or deleted has nothing left to take out.
+            if !written && (std.sys.Fs.exists(ep) ?? true) {
+                return .Err("Nothing was deleted, because this meeting's exported file can't be changed. Close it in other apps or move it, then try again: ${ep}")
+            }
         }
         let _ = write_meeting_manifest(dir, m)?
+        let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
     }
     .Ok(removed.len())
 }

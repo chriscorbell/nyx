@@ -456,14 +456,26 @@ priv fn sanitize_export_filename(title: str) -> str {
     if s.len() == 0 { "Meeting" } else { s }
 }
 
+/// Where the Markdown file of a meeting goes in `export_dir`.
+priv fn meeting_export_path(export_dir: str, manifest: MeetingManifest, descriptive_filenames: bool, offset_secs: i64) -> str {
+    let date_s = format_meeting_date_iso_offset(manifest.created_at_ms, meeting_effective_tz_offset(manifest, offset_secs))
+    let stem = if descriptive_filenames {
+        "${date_s} - ${sanitize_export_filename(meeting_display_title(manifest))} (${manifest.id})"
+    } else {
+        "${date_s}-${manifest.id}"
+    }
+    "${export_dir}/${stem}.md"
+}
+
 /// Exports the full speaker-turn Markdown file into `export_dir`, updating `manifest.export_path`. A summary from
-/// an older version moves along from the last export.
+/// an older version goes along in `old_notes`.
 priv fn export_meeting_markdown(
     export_dir: str,
     mut manifest: MeetingManifest,
     lines: [MeetingLine],
     descriptive_filenames: bool,
     offset_secs: i64,
+    old_notes: str = "",
 ) -> Result<str, str> needs { std.sys.Fs } {
     if export_dir.trim().len() == 0 { return .Err("empty export directory") }
     try {
@@ -471,16 +483,8 @@ priv fn export_meeting_markdown(
     } catch {
         std.sys.IoError { .. } => return .Err("could not create export folder ${export_dir}")
     }
-    let eff_off = meeting_effective_tz_offset(manifest, offset_secs)
-    let date_s = format_meeting_date_iso_offset(manifest.created_at_ms, eff_off)
-    let stem = if descriptive_filenames {
-        "${date_s} - ${sanitize_export_filename(meeting_display_title(manifest))} (${manifest.id})"
-    } else {
-        "${date_s}-${manifest.id}"
-    }
-    let out_path = "${export_dir}/${stem}.md"
-    let old_notes = if manifest.old_notes.is_empty() { "" } else { old_notes_markdown(meeting_read_text(manifest.export_path ?? out_path)) }
-    let doc = render_meeting_document_offset(manifest, lines, eff_off, old_notes)
+    let out_path = meeting_export_path(export_dir, manifest, descriptive_filenames, offset_secs)
+    let doc = render_meeting_document_offset(manifest, lines, meeting_effective_tz_offset(manifest, offset_secs), old_notes)
     let _ = meeting_write_text_atomic(out_path, doc)?
     manifest.export_path = .Some(out_path.clone())
     manifest.export_error = .None

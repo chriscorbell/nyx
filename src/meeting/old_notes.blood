@@ -41,23 +41,77 @@ pub fn MeetingOldNotes.json(n: MeetingOldNotes) -> str {
     s
 }
 
-/// The summary in an exported meeting, with whatever the user changed in it: everything from its first heading
-/// to the transcript. Empty when `doc` has none.
-priv fn old_notes_markdown(doc: str) -> str {
-    let start: Option<u64> = .None
-    let at: u64 = 0
+/// How the lines under the title start, which Orphic writes again itself.
+priv const MEETING_DOC_DETAILS: [str; 5] = ["- **Date:**", "- **Duration:**", "- **App:**", "- **Calendar:**", "- **Attendees:**"]
+
+/// What an exported meeting still has of its old summary.
+@derive(Eq, Show)
+priv enum OldNotesExport {
+    /// There is no file, so nothing in it can be lost.
+    Missing
+    /// The summary with whatever the user changed in it, or empty when the file has none.
+    Found { notes: str }
+    /// The file is there but can't be read, or isn't UTF-8.
+    ReadError
+    /// The file has text, but not the one `## Transcript` line that ends the summary.
+    AmbiguousFormat
+}
+
+priv fn old_notes_in_export(path: str) -> OldNotesExport needs { std.sys.Fs } {
+    try {
+        old_notes_split(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Missing } else { .ReadError }
+        std.Malformed { .. } => .ReadError
+    }
+}
+
+/// Everything above the transcript that Orphic doesn't write again itself, so a heading the user renamed or a
+/// line they added stays too.
+priv fn old_notes_split(doc: str) -> OldNotesExport {
+    if doc.trim().len() == 0 { return .Found { notes: "" } }
+    let notes = ""
+    let titled = false
+    let in_notes = false
+    let in_transcript = false
+    let at: u64 = if doc.starts_with("\u{feff}") { 3 } else { 0 }
     while at < doc.len() {
         let end = at
         while end < doc.len() && doc.byte(end) != '\n' { end += 1 }
         let line = doc[at..end].trim()
-        if line == "## Transcript" {
-            return match start {
-                .Some(s) => "\n${doc[s..at].trim()}\n"
-                .None => ""
-            }
+        if in_transcript {
+            // A summary that was moved below the transcript would be lost with it.
+            if line == "## Transcript" || list_has(OLD_NOTES_HEADINGS, line) { return .AmbiguousFormat }
+        } else if line == "## Transcript" {
+            in_transcript = true
+        } else {
+            if line.starts_with("## ") { in_notes = true }
+            let title = !in_notes && !titled && line.starts_with("# ")
+            if title { titled = true }
+            let detail = !in_notes && (for d in MEETING_DOC_DETAILS {
+                if line.starts_with(d) { break true }
+            } else {
+                false
+            })
+            if !title && !detail { notes.push("${doc[at..end]}\n") }
         }
-        if start is .None && list_has(OLD_NOTES_HEADINGS, line) { start = .Some(at) }
         at = end + 1
     }
-    ""
+    if !in_transcript { return .AmbiguousFormat }
+    let kept = notes.trim()
+    .Found { notes: if kept.len() == 0 { "" } else { "\n${kept}\n" } }
+}
+
+/// The old summary for the next exported file, from the first of `paths` that exists. On an error none of them may
+/// be replaced or removed: one may hold the only copy of what the user changed.
+priv fn old_notes_to_keep(paths: [str]) -> Result<str, str> needs { std.sys.Fs } {
+    for path in paths {
+        match old_notes_in_export(path) {
+            OldNotesExport.Missing => {}
+            OldNotesExport.Found { notes } => return .Ok(notes.clone())
+            OldNotesExport.ReadError => return .Err("Nothing was renamed, because Orphic can't read the file with this meeting's old summary. Fix or move the file, then try again: ${path}")
+            OldNotesExport.AmbiguousFormat => return .Err("Nothing was renamed, because Orphic can't tell where this meeting's old summary ends. Put one \"## Transcript\" line right after it, or move the file, then try again: ${path}")
+        }
+    }
+    .Ok("")
 }
