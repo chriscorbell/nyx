@@ -44,23 +44,39 @@ lower. Read what it prints, not only the totals: a list of words can't notice ev
 
 ## Results, January 1, 2027
 
-Cleanup v3 on a Linux PC, from `heard.jsonl`.
+Cleanup v3 on a Linux PC, from `heard.jsonl`. "Before" is the first version without a language model, before the rules
+for lists, emails, amounts and false starts.
 
-| | Right | Meaning kept |
-|---|---:|---:|
-| Short | 100 of 124 | 124 of 124 |
-| Rambling | 16 of 28 | 27 of 28 |
-| Fresh short | 32 of 45 | 45 of 45 |
-| Fresh rambling | 13 of 14 | 14 of 14 |
-| All | 161 of 211 (76%) | 210 of 211 |
+| | Right | Before | Meaning kept | Before |
+|---|---:|---:|---:|---:|
+| Short | 112 of 124 | 100 | 124 of 124 | 124 |
+| Rambling | 19 of 28 | 16 | 28 of 28 | 27 |
+| Fresh short | 34 of 45 | 32 | 45 of 45 | 45 |
+| Fresh rambling | 13 of 14 | 13 | 14 of 14 | 14 |
+| All | 178 of 211 (84%) | 161 (76%) | 211 of 211 | 210 |
 
-The one marked as a change of meaning kept what was said: "I'm blocked on, well, not blocked, but I'm waiting for".
+The rules were written from the dictations for tuning, so go by the fresh ones for what to expect: 47 of 59, from 45. Only
+their totals were looked at.
 
 What cleanup leaves as it was said, in the dictations for tuning:
 
-- **Grammar.** "Me and him was" stays. That is 11 of the 24 short ones it gets wrong.
-- **Layout.** Most lists and emails stay one paragraph (10 of the 24).
-- **Rambling.** It takes out fillers and repeats, but it doesn't shorten what is left (11 of the 12 rambling ones).
+- **Grammar.** "Me and him was" stays. That is 11 of the 12 short ones it gets wrong. In the other one, something is ordered
+  and then taken back a sentence later.
+- **Rambling.** It takes out fillers, repeats and false starts, but it doesn't shorten what is left (all 9 rambling ones).
+
+### Time
+
+From what was heard to what gets pasted, per dictation, on the same PC, a fast desktop. It is the time between two lines that
+`orphic --hear` prints, the best of 7 runs for each dictation. Speech recognition isn't in it.
+
+| | Median | 95% are under | Slowest |
+|---|---:|---:|---:|
+| These 211 dictations | 3.9 ms | 5.9 ms | 6.4 ms |
+| Before | 5.4 ms | 10.4 ms | 11.9 ms |
+| The 97 sentences of the names benchmark | 2.1 ms | 3.7 ms | 3.8 ms |
+| Before | 5.1 ms | 5.4 ms | 5.5 ms |
+
+Nearly all of it is the cleanup model. The rules take about 0.3 ms.
 
 Results from before January 2027, when Orphic had a language model, are in this file's history.
 

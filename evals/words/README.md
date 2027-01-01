@@ -35,14 +35,23 @@ benchmark](../writing/README.md) too: ordinary dictations shouldn't change.
 
 Cleanup v3 on a Linux PC, from `heard.jsonl`, which is what Parakeet Unified heard.
 
-| Sentences | Words right | Sentences right |
-|---|---:|---:|
-| All | 120 of 142 | 75 of 97 |
-| Fresh | 28 of 32 | 20 of 24 |
+| Sentences | Words right | Before | Sentences right | Before |
+|---|---:|---:|---:|---:|
+| For tuning | 105 of 110 | 92 | 68 of 73 | 55 |
+| Fresh | 29 of 32 | 28 | 21 of 24 | 20 |
+| All | 134 of 142 | 120 | 89 of 97 | 75 |
 
-What goes wrong is a word heard as something that sounds different ("Gruffanouf" for Grafana, "V" for Vite), or as
-ordinary words that could be meant as they are ("prettier", "traffic" for Traefik). Orphic leaves those alone instead of
-guessing. Teaching it the word helps, because the speech model then listens for it.
+"Before" is the first version without a language model. The rules since then go by the sentence around a word: "red ice"
+is Redis next to "database", and stays ice in a drink. They were written from the sentences for tuning, so the fresh ones
+say more about what to expect. Only their totals were looked at.
+
+What goes wrong in the sentences for tuning is a word heard as something that sounds different ("Gruffanouf" for Grafana,
+"V" for Vite), or as ordinary words or names that could be meant as they are ("posters" for Postgres, "Sophia" for Safiya).
+Orphic leaves those alone instead of guessing. Teaching it the word helps, because the speech model then listens for it.
+
+None of the sentences for tuning has an ordinary word turned into a name anymore. One of the fresh ones still does, as
+before. The [writing
+benchmark](../writing/README.md#time) has the times.
 
 Until January 2027 a language model chose when a word could be meant either way, and Orphic got 133 words and 88
 sentences right.
