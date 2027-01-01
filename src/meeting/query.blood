@@ -187,12 +187,12 @@ priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [Meeti
     let old_notes = ""
     if old_export.len() > 0 {
         let new_export = meeting_export_path(export_dir, m, descriptive_filenames, offset_secs)
-        match meeting_file_pair(old_export, new_export) {
-            MeetingFilePair.Same | MeetingFilePair.Missing => {}
-            MeetingFilePair.Distinct => return .Err("Nothing was renamed, because this meeting's exported file would replace another one. Move that file or choose another title, then try again: ${new_export}")
-            MeetingFilePair.Unknown => return .Err("Nothing was renamed, because Orphic can't tell whether this meeting's exported file would replace another one: ${new_export}")
+        match meeting_export_spot(old_export, new_export) {
+            MeetingExportSpot.Free | MeetingExportSpot.Same => {}
+            MeetingExportSpot.Other => return .Err("Nothing was renamed, because this meeting's exported file would replace another one. Move that file or choose another title, then try again: ${new_export}")
+            MeetingExportSpot.Unknown => return .Err("Nothing was renamed, because Orphic can't tell whether this meeting's exported file would replace another one: ${new_export}")
         }
-        if !m.old_notes.is_empty() { old_notes = old_notes_to_keep([old_export.clone(), new_export])? }
+        if !m.old_notes.is_empty() { old_notes = old_notes_to_keep(old_export)? }
     }
     let _ = publish_meeting_transcript_files(dir, m, lines)?
     let exported = old_export.len() > 0 && export_meeting_markdown(export_dir, mut m, lines, descriptive_filenames, offset_secs, old_notes) is .Ok
@@ -202,37 +202,38 @@ priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [Meeti
     .Ok(m)
 }
 
+/// What is at the path an exported file is about to move to.
 @derive(Copy, Eq, Show)
-priv enum MeetingFilePair {
+priv enum MeetingExportSpot {
+    Free
+    /// The exported file itself, under the same name or one the disk takes for the same.
     Same
-    Distinct
-    /// At least one of the two isn't there.
-    Missing
-    /// One of them can't be looked at, or only one has a file ID.
+    /// Another file. Also when the exported file is gone, because nothing tells whose file this is then.
+    Other
+    /// That can't be looked at, or the file system doesn't tell files apart.
     Unknown
 }
 
-/// Tells whether two paths name the same file. Uses `Stat.file_id()` (device + 128-bit file index, which sees
-/// through case-insensitive and Unicode-normalized names across POSIX and NTFS/ReFS) and falls back to ASCII
-/// case-insensitive comparison only when both `stat` calls report no file ID.
-priv fn meeting_file_pair(a: str, b: str) -> MeetingFilePair needs { std.sys.Fs } {
-    if path_eq(a, b) { return .Same }
-    try {
-        let sa = std.sys.Fs.stat(a)?
-        let sb = std.sys.Fs.stat(b)?
-        match (sa.file_id(), sb.file_id()) {
-            (.Some(ia), .Some(ib)) => if ia == ib { .Same } else { .Distinct }
-            (.None, .None) => if std.text.eq_ignore_ascii_case(a, b) { .Same } else { .Distinct }
-            _ => .Unknown
-        }
-    } catch {
-        std.sys.IoError { kind, .. } => if kind is .NotFound { .Missing } else { .Unknown }
+/// Uses `Stat.file_id()` (device + 128-bit file index), which sees through case-insensitive and Unicode-normalized
+/// names across POSIX and NTFS/ReFS, and also through Windows folders that do tell `Plan` from `PLAN`.
+priv fn meeting_export_spot(old_path: str, new_path: str) -> MeetingExportSpot needs { std.sys.Fs } {
+    if old_path == new_path { return .Same }
+    let new_st = try { std.sys.Fs.stat(new_path)? } catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Free } else { .Unknown }
+    }
+    let old_st = try { std.sys.Fs.stat(old_path)? } catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Other } else { .Unknown }
+    }
+    match (old_st.file_id(), new_st.file_id()) {
+        (.Some(oid), .Some(nid)) => if oid == nid { .Same } else { .Other }
+        (.None, .None) => if path_eq(old_path, new_path) || std.text.eq_ignore_ascii_case(old_path, new_path) { .Unknown } else { .Other }
+        _ => .Unknown
     }
 }
 
 /// Removes `old_path` only when it is a distinct file in the same export directory.
 priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std.sys.Fs } {
-    if !path_eq(path_dirname(old_path), path_dirname(new_path)) || !(meeting_file_pair(old_path, new_path) is .Distinct) { return }
+    if !path_eq(path_dirname(old_path), path_dirname(new_path)) || !(meeting_export_spot(old_path, new_path) is .Other) { return }
     let _ = try {
         std.sys.Fs.remove(old_path)?
         true

@@ -131,10 +131,15 @@ test "meetings: a summary from an older version outlives new names, and goes whe
         assert meeting_rename_in_dir(dir, "New home", true) is .Ok(m) && meeting_file_exists(m.export_path ?? "")
         assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
 
-        // A file the user already gave the new name counts too.
-        std.sys.Fs.remove("/mem/out/2025-12-31 - New home (m-old).md")?
+        // A file the user gave the new name themselves isn't touched: it could be any file. Under the name Orphic
+        // knows, it moves along again.
+        let known = "/mem/out/2025-12-31 - New home (m-old).md"
         let third = "/mem/out/2025-12-31 - Home (m-old).md"
+        std.sys.Fs.remove(known)?
         std.sys.write_text(third, moved)?
+        assert meeting_rename_in_dir(dir, "Home", true) is .Err(e) && e.starts_with("Nothing was renamed") && e.ends_with(third)
+        assert meeting_read_text(third) == moved && !meeting_file_exists(known)
+        std.sys.Fs.rename(third, known)?
         assert meeting_rename_in_dir(dir, "Home", true) is .Ok && meeting_read_text(third).contains(OLD_MEETING_SUMMARY)
 
         assert meeting_delete_lines_in_dir(dir, [MeetingLineKey.of(lines[2])]) == .Ok(1)
@@ -192,9 +197,10 @@ test "meetings: a new title never replaces another file, with or without an old 
     let dir = "/mem/old/m-old"
     let export = "/mem/out${OLD_MEETING_EXPORT}"
     let taken = "/mem/out/2025-12-31 - Our new home (m-old).md"
-    for has_notes in [true, false] {
+    for (has_notes, has_export) in [(true, true), (false, true), (true, false), (false, false)] {
         provide { std.sys.Fs = std.sys.MemFs } {
             let _ = write_old_meeting(dir, "/mem/out")?
+            if !has_export { std.sys.Fs.remove(export)? }
             if !has_notes { std.sys.write_text("${dir}/manifest.json", old_meeting_json("call", export).replace(OLD_MEETING_NOTES, ""))? }
             std.sys.write_text(taken, "My own notes\n")?
             let doc = meeting_read_text(export)
@@ -208,7 +214,7 @@ test "meetings: a new title never replaces another file, with or without an old 
             assert give_old_meeting_a_new_name(dir, true) == "" && meeting_read_text(taken) == "My own notes\n"
             std.sys.Fs.rename(taken, "/mem/kept.md")?
             assert give_old_meeting_a_new_name(dir, false) == ""
-            assert !meeting_file_exists(export) && meeting_read_text(taken).contains(OLD_MEETING_SUMMARY) == has_notes
+            assert !meeting_file_exists(export) && meeting_read_text(taken).contains(OLD_MEETING_SUMMARY) == (has_notes && has_export)
         }
     }
 }

@@ -107,16 +107,13 @@ priv fn old_notes_split(doc: str) -> OldNotesExport {
     .Found { notes: if kept.len() == 0 { "" } else { "\n${kept}\n" } }
 }
 
-/// The old summary for the next exported file, from the first of `paths` that exists. On an error none of them may
-/// be replaced or removed: one may hold the only copy of what the user changed.
-priv fn old_notes_to_keep(paths: [str]) -> Result<str, str> needs { std.sys.Fs } {
-    for path in paths {
-        match old_notes_in_export(path) {
-            OldNotesExport.Missing => {}
-            OldNotesExport.Found { notes } => return .Ok(notes.clone())
-            OldNotesExport.ReadError => return .Err("Nothing was renamed, because Orphic can't read the file with this meeting's old summary. Fix or move the file, then try again: ${path}")
-            OldNotesExport.AmbiguousFormat => return .Err("Nothing was renamed, because Orphic can't tell where this meeting's old summary ends. Put the \"## Transcript\" line after it with no other heading below, or move the file, then try again: ${path}")
-        }
+/// The old summary in the exported file at `path`, for the next one. On an error that file may not be replaced or
+/// removed: it may hold the only copy of what the user changed.
+priv fn old_notes_to_keep(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    match old_notes_in_export(path) {
+        OldNotesExport.Missing => .Ok("")
+        OldNotesExport.Found { notes } => .Ok(notes.clone())
+        OldNotesExport.ReadError => .Err("Nothing was renamed, because Orphic can't read the file with this meeting's old summary. Fix or move the file, then try again: ${path}")
+        OldNotesExport.AmbiguousFormat => .Err("Nothing was renamed, because Orphic can't tell where this meeting's old summary ends. Put the \"## Transcript\" line after it with no other heading below, or move the file, then try again: ${path}")
     }
-    .Ok("")
 }
