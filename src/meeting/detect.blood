@@ -10,6 +10,8 @@ priv const DETECT_STABLE_BROWSER_MS: u64 = 20_000
 priv const DETECT_DROPOUT_GRACE_MS: u64 = 2_000
 priv const DETECT_MAX_OBS_GAP_MS: u64 = 10_000
 priv const DETECT_ABSENT_RESET_MS: u64 = 60_000
+/// How many calls stay snoozed at once. Past that the oldest is forgotten.
+priv const DETECT_MAX_SNOOZED: u64 = 16
 priv const DETECT_CALL_ENDED_MS: u64 = 3_000
 /// How long a browser that only plays sound counts as a muted call once nothing else shows the call.
 priv const DETECT_BROWSER_SOUND_GRACE_MS: u64 = 60_000
@@ -416,6 +418,15 @@ priv enum MeetingDetectEvent {
     CallReturned
 }
 
+/// A call that was turned down, or whose recording just stopped. It isn't offered again until it has
+/// stayed off the microphone for `DETECT_ABSENT_RESET_MS`.
+@derive(Eq, Show)
+priv struct SnoozedCall {
+    call: CallSource
+    /// When that will be. `.None` while it's on the microphone.
+    until_ms: Option<u64>
+}
+
 pub struct MeetingDetector {
     /// The call on the microphone that hasn't been there for long enough yet.
     priv candidate: CallSource = CallSource {}
@@ -427,8 +438,7 @@ pub struct MeetingDetector {
     priv active_offer_id: u64 = 0
     priv active_offer: CallSource = CallSource {}
     priv next_offer_id: u64 = 1
-    priv snoozed: CallSource = CallSource {}
-    priv snoozed_absent_since_ms: u64 = 0
+    priv snoozed: Vec<SnoozedCall> = []
     /// Active recording call-end tracking. Empty for a recording that belongs to no call.
     priv rec_watch: CallSource = CallSource {}
     priv rec_watch_label: str = ""
@@ -457,10 +467,7 @@ pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, call: CallS
 }
 
 pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_ms: u64) {
-    if d.rec_watch.key.len() > 0 {
-        d.snoozed = d.rec_watch.clone()
-        d.snoozed_absent_since_ms = snooze_at_ms
-    }
+    d.snooze(d.rec_watch.clone(), snooze_at_ms)
     d.rec_watch = CallSource {}
     d.rec_watch_label = ""
     d.rec_absent_since_ms = 0
@@ -470,12 +477,36 @@ pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_m
 }
 
 pub fn MeetingDetector.dismiss_offer(mut d: MeetingDetector, now_ms: u64) {
-    if d.active_offer.key.len() > 0 {
-        d.snoozed = d.active_offer.clone()
-        d.snoozed_absent_since_ms = now_ms
-    }
+    d.snooze(d.active_offer.clone(), now_ms)
     d.active_offer_id = 0
     d.active_offer = CallSource {}
+}
+
+priv fn MeetingDetector.snooze(mut d: MeetingDetector, call: CallSource, now_ms: u64) {
+    if call.key.len() == 0 { return }
+    d.snoozed.retain({ s => s.call != call })
+    if d.snoozed.len() >= DETECT_MAX_SNOOZED { let _ = d.snoozed.remove(0) ?? return }
+    d.snoozed.push(SnoozedCall { call: call.clone(), until_ms: .Some(now_ms + DETECT_ABSENT_RESET_MS) })
+}
+
+priv fn MeetingDetector.is_snoozed(d: MeetingDetector, app: ActiveMicApp) -> bool {
+    for s in d.snoozed {
+        if s.call.is_app(app) { return true }
+    }
+    false
+}
+
+/// Forgets each snoozed call that has stayed off the microphone for long enough.
+priv fn MeetingDetector.step_snoozed(mut d: MeetingDetector, apps: [ActiveMicApp], now_ms: u64) {
+    for s in mut d.snoozed {
+        let on_mic = for a in apps {
+            if a.on_mic && s.call.is_app(a) { break true }
+        } else {
+            false
+        }
+        s.until_ms = if on_mic { .None } else { .Some(s.until_ms ?? (now_ms + DETECT_ABSENT_RESET_MS)) }
+    }
+    d.snoozed.retain({ s => !(s.until_ms is .Some(t) && now_ms >= t) })
 }
 
 pub fn MeetingDetector.keep_recording(mut d: MeetingDetector) {
@@ -499,22 +530,8 @@ pub fn MeetingDetector.observe(
     // 1. While recording a tracked call app, watch for call end / return.
     if is_recording { return d.watch_recording(apps, sleep_gap, now_ms) }
 
-    // 2. Clear snooze once the snoozed app has stayed off the microphone for 60 s.
-    if d.snoozed.key.len() > 0 {
-        let snoozed_present = for a in apps {
-            if a.on_mic && d.snoozed.is_app(a) { break true }
-        } else {
-            false
-        }
-        if snoozed_present {
-            d.snoozed_absent_since_ms = 0
-        } else if d.snoozed_absent_since_ms == 0 {
-            d.snoozed_absent_since_ms = now_ms
-        } else if now_ms >= d.snoozed_absent_since_ms + DETECT_ABSENT_RESET_MS {
-            d.snoozed = CallSource {}
-            d.snoozed_absent_since_ms = 0
-        }
-    }
+    // 2. Clear a snooze once its app has stayed off the microphone for 60 s.
+    d.step_snoozed(apps, now_ms)
 
     // 3. Withdraw an unanswered offer if its app left the microphone beyond dropout grace.
     if d.active_offer_id != 0 {
@@ -533,7 +550,7 @@ pub fn MeetingDetector.observe(
     // 4. Pick highest-priority eligible active mic app.
     let picked: Option<ActiveMicApp> = .None
     for a in apps {
-        if a.on_mic && !d.snoozed.is_app(a) {
+        if a.on_mic && !d.is_snoozed(a) {
             if !(settings.policy_for_app(a) is .NeverOffer) {
                 picked = .Some(a.clone())
                 break

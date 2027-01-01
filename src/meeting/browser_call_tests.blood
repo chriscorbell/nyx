@@ -428,6 +428,39 @@ test "a call that moves between Chrome and the Teams app has to last as long as 
     }
 }
 
+test "saying no to two calls at once keeps both quiet, each until it has been gone for a minute" {
+    let asks = MeetingSettings { enabled: true }
+    let both: Vec<ActiveMicApp> = [teams_talks(false), teams_talks(true)]
+    let own: Vec<ActiveMicApp> = [teams_talks(false)]
+    let quiet: Vec<ActiveMicApp> = []
+    let det = MeetingDetector.new()
+    assert det.observe(both.view_of(), asks, false, 1_000) is .None
+    assert det.observe(both.view_of(), asks, false, 3_000) is .Offer { candidate, .. } && candidate.browser == ""
+    det.dismiss_offer(3_500)
+    assert det.observe(both.view_of(), asks, false, 4_000) is .None
+    assert det.observe(both.view_of(), asks, false, 6_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
+    det.dismiss_offer(6_500)
+    for s in 7..200u64 { assert det.observe(both.view_of(), asks, false, s * 1_000) is .None }
+
+    // Chrome is gone for just under a minute, which changes nothing, and then for a whole one.
+    for s in 200..259u64 { assert det.observe(own.view_of(), asks, false, s * 1_000) is .None }
+    for s in 259..270u64 { assert det.observe(both.view_of(), asks, false, s * 1_000) is .None }
+    for s in 270..331u64 { assert det.observe(own.view_of(), asks, false, s * 1_000) is .None }
+    assert det.observe(both.view_of(), asks, false, 331_000) is .None
+    assert det.observe(both.view_of(), asks, false, 333_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
+    det.dismiss_offer(333_500)
+    assert det.snoozed.len() == 2
+    for s in 334..396u64 { assert det.observe(quiet.view_of(), asks, false, s * 1_000) is .None }
+    assert det.snoozed.len() == 0
+
+    // Saying no again to the same call takes no more room, and there is a limit to how many it keeps.
+    for i in 0..40u64 {
+        det.begin_recording_watch(in_chrome("site-${i / 2}.example.com"), "A call", 400_000)
+        det.clear_recording_watch(400_000)
+    }
+    assert det.snoozed.len() == DETECT_MAX_SNOOZED && det.snoozed[0].call.key == "site-4.example.com"
+}
+
 test "an offer for a Teams call in Chrome goes away when the call moves to the Teams app" {
     let asks = MeetingSettings { enabled: true }
     let app_talks: Vec<ActiveMicApp> = [teams_talks(false)]

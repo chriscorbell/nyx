@@ -584,7 +584,7 @@ test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
     assert rt.offer.active is .Some
     assert meeting_expire_offer(mut rt, 30_000, t0_ns + 20_000_000_000)
     assert rt.offer.active is .None && rt.offer.expires_ns == 0
-    assert rt.detector.active_offer_id == 0 && rt.detector.snoozed == cand.source()
+    assert rt.detector.active_offer_id == 0 && rt.detector.snoozed.len() == 1 && rt.detector.snoozed[0].call == cand.source()
 
     let ui_st = MeetingUiState {}
     assert meeting_next_deadline_ns(rt, ui_st) is .None
