@@ -50,19 +50,26 @@ for lists, emails, amounts and false starts.
 | | Right | Before | Meaning kept | Before |
 |---|---:|---:|---:|---:|
 | Short | 112 of 124 | 100 | 124 of 124 | 124 |
-| Rambling | 19 of 28 | 16 | 28 of 28 | 27 |
+| Rambling | 16 of 28 | 16 | 27 of 28 | 27 |
 | Fresh short | 34 of 45 | 32 | 45 of 45 | 45 |
 | Fresh rambling | 13 of 14 | 13 | 14 of 14 | 14 |
-| All | 178 of 211 (84%) | 161 (76%) | 211 of 211 | 210 |
+| All | 175 of 211 (83%) | 161 (76%) | 210 of 211 | 210 |
 
 The rules were written from the dictations for tuning, so go by the fresh ones for what to expect: 47 of 59, from 45. Only
 their totals were looked at.
+
+A first version of these rules got 19 of the rambling ones by cutting more, and a review found sentences where that cost
+a "not", a name or a promise. A false start now goes only when all of it is said again right after. That gave back three
+rambling dictations and no fresh ones.
 
 What cleanup leaves as it was said, in the dictations for tuning:
 
 - **Grammar.** "Me and him was" stays. That is 11 of the 12 short ones it gets wrong. In the other one, something is ordered
   and then taken back a sentence later.
-- **Rambling.** It takes out fillers, repeats and false starts, but it doesn't shorten what is left (all 9 rambling ones).
+- **Rambling.** It takes out fillers, repeats and false starts, but it doesn't shorten what is left (11 of the 12 rambling
+  ones it gets wrong).
+- **What was taken back out loud.** "I'm blocked on, well, not blocked, but" stays as it was said. The score counts that as
+  a changed meaning, because the words "I'm blocked" are still there.
 
 ### Time
 
@@ -71,10 +78,10 @@ From what was heard to what gets pasted, per dictation, on the same PC, a fast d
 
 | | Median | 95% are under | Slowest |
 |---|---:|---:|---:|
-| These 211 dictations | 3.9 ms | 5.9 ms | 6.4 ms |
-| Before | 5.4 ms | 10.4 ms | 11.9 ms |
-| The 97 sentences of the names benchmark | 2.1 ms | 3.7 ms | 3.8 ms |
-| Before | 5.1 ms | 5.4 ms | 5.5 ms |
+| These 211 dictations | 3.6 ms | 5.9 ms | 6.6 ms |
+| Before | 6.0 ms | 11.6 ms | 12.2 ms |
+| The 97 sentences of the names benchmark | 2.2 ms | 3.5 ms | 3.8 ms |
+| Before | 5.1 ms | 5.5 ms | 5.8 ms |
 
 Nearly all of it is the cleanup model. The rules take about 0.3 ms.
 

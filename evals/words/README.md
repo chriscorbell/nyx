@@ -37,16 +37,21 @@ Cleanup v3 on a Linux PC, from `heard.jsonl`, which is what Parakeet Unified hea
 
 | Sentences | Words right | Before | Sentences right | Before |
 |---|---:|---:|---:|---:|
-| For tuning | 105 of 110 | 92 | 68 of 73 | 55 |
+| For tuning | 103 of 110 | 92 | 66 of 73 | 55 |
 | Fresh | 29 of 32 | 28 | 21 of 24 | 20 |
-| All | 134 of 142 | 120 | 89 of 97 | 75 |
+| All | 132 of 142 | 120 | 87 of 97 | 75 |
 
 "Before" is the first version without a language model. The rules since then go by the sentence around a word: "red ice"
-is Redis next to "database", and stays ice in a drink. They were written from the sentences for tuning, so the fresh ones
-say more about what to expect. Only their totals were looked at.
+is Redis next to "database", and stays ice in a drink or before "cream". They were written from the sentences for tuning,
+so the fresh ones say more about what to expect. Only their totals were looked at.
+
+A first version got two more of the tuning words by taking "commit" or "render" for a sign of software. A review found
+ordinary sentences it broke, such as "I won't commit to buying red ice cream", so now only words that mean nothing else
+count. The fresh ones came out the same.
 
 What goes wrong in the sentences for tuning is a word heard as something that sounds different ("Gruffanouf" for Grafana,
-"V" for Vite), or as ordinary words or names that could be meant as they are ("posters" for Postgres, "Sophia" for Safiya).
+"V" for Vite), or as ordinary words or names that could be meant as they are ("posters" for Postgres, "Sophia" for Safiya,
+"hex map" for hexmap).
 Orphic leaves those alone instead of guessing. Teaching it the word helps, because the speech model then listens for it.
 
 None of the sentences for tuning has an ordinary word turned into a name anymore. One of the fresh ones still does, as
