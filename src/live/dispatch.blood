@@ -294,9 +294,8 @@ priv fn poll_cleanup_startup(mut app: LiveRuntime) needs { std.sys.Fs, std.sys.E
 /// fixes the names and tech words the speech model clearly misspelled.
 priv fn live_finish_text(app: LiveRuntime, cleaned: str, gen: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>) {
     let english = cleanup_is_english(app.settings.model_lang, app.settings.model_label)
-    let tidy = english && app.settings.cleanup_enabled && app.finishing.may_tidy()
-    let plain = if tidy { without_fillers(cleaned) } else { cleaned.clone() }
-    let text = if english { known_words(plain, app.machine.replacements_view(), app.finishing.screen_names()) } else { plain }
+    let tidy = app.settings.cleanup_enabled && app.finishing.may_tidy()
+    let text = dictation_known(cleaned, english, tidy, app.machine.replacements_view(), app.finishing.screen_names())
     events.push(Event.PostProcessFinished { gen, is_stream, text, t_ns: now_ns })
 }
 
@@ -325,8 +324,7 @@ priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is
         current_gen: job_id == app.machine.take_id(),
     }
     app.finishing.set_tidy(mode_allows && !(mi.style is .Verbatim))
-    let signs = cleanup_is_english(app.settings.model_lang, app.settings.model_label) && !(mi.style is .Verbatim)
-    let said = if signs { spoken_signs(raw) } else { raw.clone() }
+    let said = dictation_said(raw, cleanup_is_english(app.settings.model_lang, app.settings.model_label), mi.style)
     if !cleanup_should_run(gate, app.settings.model_lang, app.settings.model_label, said) {
         app.hud.telemetry.last_cleanup_ms = 0
         live_finish_text(app, said, job_id, is_stream, now_ns, mut events)
@@ -426,11 +424,7 @@ priv fn live_shape_text(text: str, rules: [Replacement], app_bundle: str, settin
     let shaped = format_spoken_text(text)
     if settings.screen_vocab_enabled && shaped.len() > 0 {
         if PasteIo.ax_screen_context() is .Some(sc_ctx) && sc_ctx.len() > 0 {
-            let terms = extract_screen_terms(sc_ctx)
-            if terms.len() > 0 {
-                let named = apply_screen_vocab(shaped, terms.view_of())
-                shaped = if settings.accented_letters { named } else { typed_plain(named, rules) }
-            }
+            shaped = dictation_on_screen(shaped, rules, extract_screen_terms(sc_ctx).view_of(), settings.accented_letters)
         }
     }
     if settings.app_modes_enabled && shaped.len() > 0 {

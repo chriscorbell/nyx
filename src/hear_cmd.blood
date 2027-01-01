@@ -28,6 +28,8 @@ priv struct HearTools {
     asr: u64
     rules: Vec<Replacement>
     cleanup: Option<CleanupRuntime>
+    /// Whose mistakes Cleanup v3 should expect.
+    family: CleanupAsr = CleanupAsr.Parakeet
 }
 
 priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
@@ -43,9 +45,8 @@ priv fn hear_one(t: HearTools, job: HearJob) -> Result<HeardRecord, str>
         r.heard = host_asr_offline(t.asr, pcm.view_of())?
         r.hear_ms = (host_now_ns() - start) / NS_PER_MS
     }
-    let cont = ContinuationState.new()
-    let simple = known_words(clean_text_record(t.cleanup, r.heard).cleaned, rules, terms.view_of())
-    r.pasted = process_transcript(apply_screen_vocab(format_spoken_text(simple), terms.view_of()), rules, cont, 0, "cli")
+    let said = dictation_said(r.heard, true, .Polished)
+    r.pasted = clean_as_pasted(clean_said(t.cleanup, said, t.family) ?? said, rules, terms.view_of())
     .Ok(r)
 }
 
@@ -95,7 +96,8 @@ priv fn cmd_hear(jobs_path: str, with: HearWith, use_gpu: bool) -> u8
         return 1u8
     }
     defer { if asr != 0 { host_asr_free(asr) } }
-    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load() }
+    let family = if listens { model_cleanup_asr(model_family_from_name(with.asr_model)) } else { CleanupAsr.Parakeet }
+    let t = HearTools { asr, rules: hear_rules(with.db_path), cleanup: clean_cmd_load(), family }
     let code = hear_all(t, jobs.view_of())
     if t.cleanup is .Some(c) { c.close() }
     code

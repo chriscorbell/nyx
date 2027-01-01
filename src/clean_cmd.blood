@@ -8,7 +8,8 @@ priv struct CleanTextRecord {
     text: str
     rules: str
     cleaned: str
-    /// False when Cleanup v3 is missing or gave up on this line; `cleaned` then equals `rules`.
+    /// False when Cleanup v3 is missing, gave up on this line or has no business with it, like a number on its
+    /// own; `cleaned` then equals `rules`.
     model_ran: bool
     model_us: u64
 }
@@ -29,23 +30,31 @@ priv fn clean_cmd_load() -> Option<CleanupRuntime>
     .None
 }
 
-priv fn clean_text_record(rt: Option<CleanupRuntime>, line: str) -> CleanTextRecord needs { hex_host.CleanupHost, hex_host.AsrHost } {
-    let said = spoken_signs(line)
-    let rules = process_transcript(without_fillers(said), [], ContinuationState.new(), 0, "cli")
-    let t0 = host_now_ns()
-    let tagged: Option<str> = match rt {
-        .Some(r) => match r.clean(said, CleanupAsr.Parakeet, false) {
-            .Ok(s) => .Some(s)
-            .Err(_) => .None
-        }
+/// Cleanup v3's text for what was `said`, or `.None` where a live dictation goes on without it.
+priv fn clean_said(rt: Option<CleanupRuntime>, said: str, asr: CleanupAsr) -> Option<str> needs { hex_host.CleanupHost, hex_host.AsrHost } {
+    if !cleanup_should_run(CleanupGateInput { enabled: true, ready: rt is .Some }, "en", "", said) { return .None }
+    match rt {
+        .Some(r) => r.clean(said, asr, false).ok()
         .None => .None
     }
+}
+
+/// What a live dictation in English pastes for a text that has been through cleanup, with the settings Orphic
+/// starts with and nothing typed before it.
+priv fn clean_as_pasted(cleaned: str, rules: [Replacement], screen: [str]) -> str {
+    let known = dictation_known(cleaned, true, true, rules, screen)
+    let typed = dictation_typed(known, rules, ContinuationState.new(), 0, "", false)
+    dictation_on_screen(format_spoken_text(typed), rules, screen, false)
+}
+
+priv fn clean_text_record(rt: Option<CleanupRuntime>, line: str) -> CleanTextRecord needs { hex_host.CleanupHost, hex_host.AsrHost } {
+    let said = dictation_said(line, true, .Polished)
+    let rules = clean_as_pasted(said, [], [])
+    let t0 = host_now_ns()
+    let tagged = clean_said(rt, said, .Parakeet)
     let model_us = (host_now_ns() - t0) / 1_000
     match tagged {
-        .Some(s) => CleanTextRecord {
-            text: line.clone(), rules, cleaned: process_transcript(without_fillers(s), [], ContinuationState.new(), 0, "cli"),
-            model_ran: true, model_us,
-        }
+        .Some(s) => CleanTextRecord { text: line.clone(), rules, cleaned: clean_as_pasted(s, [], []), model_ran: true, model_us }
         .None => CleanTextRecord { text: line.clone(), rules: rules.clone(), cleaned: rules, model_ran: false, model_us }
     }
 }

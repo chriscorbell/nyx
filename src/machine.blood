@@ -262,10 +262,8 @@ priv fn prepare_transcript(
 ) -> PendingTranscript {
     let end_ns = if released_ns > take.started_ns { released_ns } else { now_ns }
     let dur_ms = if end_ns > take.started_ns { ((end_ns - take.started_ns) / NS_PER_MS).to_u32() } else { 0 }
-    let said = if m.accented_letters { raw.clone() } else { typed_plain(raw, m.replacements.view_of()) }
     let target = take_target_app(take.destination)
-    let text = process_transcript(said, m.replacements.view_of(), m.continuation, m.activity_rev, target)
-    if m.accented_letters { text = typed_accented(text, m.replacements.view_of()) }
+    let text = dictation_typed(raw, m.replacements.view_of(), m.continuation, m.activity_rev, target, m.accented_letters)
     PendingTranscript {
         take_id: take.take_id,
         raw: raw.clone(),
