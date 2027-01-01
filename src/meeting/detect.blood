@@ -468,6 +468,8 @@ pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, call: CallS
 
 pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector) {
     d.snooze(d.rec_watch.clone())
+    // Whatever was waiting before the recording has to last long enough again.
+    d.candidate = CallSource {}
     d.rec_watch = CallSource {}
     d.rec_watch_label = ""
     d.rec_absent_since_ms = 0
@@ -527,11 +529,11 @@ pub fn MeetingDetector.observe(
     d.last_obs_ms = now_ms
     d.last_look_ms = now_ms
 
-    // 1. While recording a tracked call app, watch for call end / return.
-    if is_recording { return d.watch_recording(apps, sleep_gap, now_ms) }
-
-    // 2. Clear a snooze once its app has stayed off the microphone for 60 s.
+    // 1. Clear a snooze once its app has stayed off the microphone for 60 s, also while another call records.
     d.step_snoozed(apps, now_ms)
+
+    // 2. While recording a tracked call app, watch for call end / return.
+    if is_recording { return d.watch_recording(apps, sleep_gap, now_ms) }
 
     // 3. Withdraw an unanswered offer if its app left the microphone beyond dropout grace.
     if d.active_offer_id != 0 {
