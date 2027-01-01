@@ -275,6 +275,13 @@ priv fn meeting_countdown_sec(deadline_ns: u64, now_ns: u64) -> u64 {
     }
 }
 
+/// The microphone's level one tick later, for the meters in the settings window and the meeting pill.
+/// Zero while neither is shown, so the next one doesn't open on an old sound.
+@budget(max_heap_allocs: 0)
+priv fn live_mic_level(prev: f32, peak: f32, shown: bool) -> f32 {
+    if shown { hex_dsp.f32_max(peak, prev * 0.82f32) } else { 0.0f32 }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn meeting_capsule_level(mute: MeetingMute, mic_level: f32, sys_level: f32) -> f32 {
     if mute.paused {

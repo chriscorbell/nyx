@@ -324,7 +324,10 @@ priv fn step_meeting_calendar_and_capsule(
             let cmd = if app.history.meetings.is_copied_at(rt_id, .Markdown, now_ns) { CAPSULE_FLAG_COPIED_MD } else { 0u64 }
             let cpr = if app.history.meetings.is_copied_at(rt_id, .AgentPrompt, now_ns) { CAPSULE_FLAG_COPIED_PROMPT } else { 0u64 }
             cflags = meeting_capsule_flags(rec_mute) | cmd | cpr | CAPSULE_FLAG_SHOW_SWITCHES
-            level = meeting_capsule_level(rec_mute, app.settings.host.mic_level, app.meetings.capture.sys_level)
+            // What's dictated isn't recorded in the meeting, so it doesn't move the meeting's meter.
+            let dictating = app.machine.phase() is .Recording || app.machine.phase() is .ReleaseTail
+            let mic = if dictating { 0.0f32 } else { app.settings.host.mic_level }
+            level = meeting_capsule_level(rec_mute, mic, app.meetings.capture.sys_level)
         }
     } else if app.meetings.offer.active.clone() is .Some(c) {
         kind = CapsuleKind.Offer

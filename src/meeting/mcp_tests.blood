@@ -604,6 +604,11 @@ test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
     assert meeting_capsule_level(MeetingMute { paused: false, mic_muted: false }, 0.2f32, 0.35f32) == 0.35f32
     assert meeting_capsule_level(MeetingMute { paused: false, mic_muted: false }, 0.6f32, 0.35f32) == 0.6f32
     assert meeting_capsule_level(MeetingMute { paused: true, mic_muted: false }, 0.6f32, 0.35f32) == 0.0f32
+    // The microphone's part rises at once, falls slowly, and starts over when nothing shows it.
+    assert live_mic_level(0.0f32, 0.25f32, true) == 0.25f32
+    let falling = live_mic_level(0.25f32, 0.0f32, true)
+    assert falling > 0.20f32 && falling < 0.21f32
+    assert live_mic_level(falling, 0.25f32, false) == 0.0f32
 }
 
 // UTC-only test helpers (kept in *_tests.blood so production unwired_export lint stays strict

@@ -142,6 +142,7 @@ priv fn stage_step_audio_and_inputs(
     app.settings.host.secure_input_active = host_hotkey_secure_input_active()
     app.audio.tap_open = mtg_rec
     let live_peak = audio_drain_tick(mut app.audio, is_rec, now_ns, mut out.events)
+    app.settings.host.mic_level = live_mic_level(app.settings.host.mic_level, live_peak, app.history_open || mtg_rec)
     if mtg_rec { capture_meeting_audio(mut app, is_rec, now_ns) }
     if app.history_open {
         apply_history_action(mut app, out.hist_action, now_ns, mut db, mut out.events)
