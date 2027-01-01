@@ -1,0 +1,38 @@
+/// Checks on the Metal shader that don't need a Mac.
+namespace hex
+
+priv fn msl_ident_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (s.byte(i) == '_' || (s.byte(i) >= 'a' && s.byte(i) <= 'z') || (s.byte(i) >= 'A' && s.byte(i) <= 'Z') || (s.byte(i) >= '0' && s.byte(i) <= '9')) {
+        i += 1
+    }
+    i
+}
+
+/// The names in `struct name { type field; ... };`.
+priv fn msl_struct_fields(source: str, name: str) -> Vec<str> fails { NotFound } {
+    let head = "struct ${name} {"
+    let body = source[(source.find(head)? + head.len())..source.len()]
+    let out: Vec<str> = []
+    for raw in body[0..body.find("};")?].lines() {
+        let line = raw.trim()
+        if line.starts_with("//") || !line.ends_with(";") { continue }
+        let at = msl_ident_end(line, 0)
+        while at < line.len() && line.byte(at) == ' ' { at += 1 }
+        out.push(line[at..msl_ident_end(line, at)].clone())
+    }
+    out
+}
+
+// Metal leaves an output that isn't set undefined. Orphic replaces the shared vertex function for
+// glyphs, so a field that a newer `pkg/ui` adds has to be set here too, or color emoji disappear.
+test "metal shader: glyphs set every field the shared renderer reads" {
+    provide { std.sys.SystemFs } {
+        let fields = msl_struct_fields(std.sys.Fs.read_text("pkg/ui/mac/shaders.metal.inc")?, "GlyphVOut")?
+        assert fields.len() >= 8 && fields.contains("cell")
+        let hud = std.sys.Fs.read_text("shaders/hex_hud.metal")?
+        let rest = hud[hud.find("vertex GlyphVOut glyph_vs(")?..hud.len()]
+        let body = rest[0..rest.find("return out;")?]
+        for field in fields { assert body.contains("out.${field} =") }
+    }
+}
