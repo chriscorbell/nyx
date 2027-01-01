@@ -16,12 +16,15 @@ priv struct VocabLayout {
 
 /// Empty-state card height (two centered lines).
 priv const VOCAB_EMPTY_H: f32 = 84.0
+/// The line under the replacements about the ones the terms made.
+priv const VOCAB_FROM_TERMS_H: f32 = 20.0
+
+priv fn vocab_layout(st: HistoryUiState) -> VocabLayout { vocab_layout_of(st, vocab_rows(st).len()) }
 
 @budget(max_heap_allocs: 0)
-priv fn vocab_layout(st: HistoryUiState) -> VocabLayout {
+priv fn vocab_layout_of(st: HistoryUiState, n: u64) -> VocabLayout {
     let bar = vocab_add_bar(st.width)
     let add = bar.bar
-    let n = vocab_count(st)
     let list_h = if n == 0 { VOCAB_EMPTY_H } else { n.to_f32() * DS_ROW_H }
     let list = ui.Rect.new(add.x, add.y + add.h + DS_SECTION_GAP + DS_SPACE_6 - st.page_scroll, add.w, list_h)
     VocabLayout { add, spoken: bar.left, replace: bar.right, arrow_x: bar.arrow_x, add_btn: bar.add_btn, list }
@@ -33,23 +36,40 @@ priv fn vocab_add_bar(w_pt: f32) -> AddBar {
     add_bar_layout(w_pt, DS_ADD_ARROW_W + DS_SPACE_2 * 2.0, true)
 }
 
+/// The line about the replacements the terms made, which leads to the terms.
+@budget(max_heap_allocs: 0)
+priv fn vocab_from_terms_rect(list: ui.Rect) -> ui.Rect {
+    ui.Rect.new(list.x + DS_ROW_PX, list.y + list.h + DS_SPACE_2, list.w - DS_ROW_PX * 2.0, VOCAB_FROM_TERMS_H)
+}
+
+priv fn vocab_from_terms_text(own: u64, from_terms: u64) -> str {
+    if own > 0 { "${from_terms} more from Terms" } else { "${plural(from_terms.to_i64(), "rule", "rules")} from Terms" }
+}
+
 /// The editor and the list use the same column geometry. Only the rows scroll.
+@budget(max_heap_allocs: 0)
+priv fn VocabLayout.fields_in(lay: VocabLayout, row: ui.Rect) -> VocabLayout {
+    let out = lay
+    out.spoken.y = row.y + (row.h - DS_FIELD_H) * 0.5
+    out.replace.y = out.spoken.y
+    out
+}
+
 priv fn active_vocab_layout(st: HistoryUiState) -> VocabLayout {
-    let lay = vocab_layout(st)
-    if st.vocab.edit is .Some(e) && e.index < vocab_count(st) {
-        let row = group_row_rect(lay.list, e.index, DS_ROW_H)
-        let y = row.y + (row.h - DS_FIELD_H) * 0.5
-        lay.spoken.y = y
-        lay.replace.y = y
-    }
-    lay
+    let rows = vocab_rows(st)
+    let lay = vocab_layout_of(st, rows.len())
+    let .Some(e) = st.vocab.edit else { return lay }
+    let .Some(row) = vocab_row_of(rows.view_of(), e.index) else { return lay }
+    lay.fields_in(group_row_rect(lay.list, row, DS_ROW_H))
 }
 
 pub fn HistoryUiState.reveal_vocab_row(mut st: HistoryUiState) {
     if st.vocab.edit is .Some(e) {
-        let lay = vocab_layout(st)
+        let rows = vocab_rows(st)
+        let .Some(at) = vocab_row_of(rows.view_of(), e.index) else { return }
+        let lay = vocab_layout_of(st, rows.len())
         let top = lay.list.y + st.page_scroll
-        let row = group_row_rect(lay.list, e.index, DS_ROW_H)
+        let row = group_row_rect(lay.list, at, DS_ROW_H)
         let bottom = st.height - DS_BOTTOM_MARGIN
         if row.y < top { st.page_scroll -= top - row.y }
         else if row.y + row.h > bottom { st.page_scroll += row.y + row.h - bottom }
@@ -86,8 +106,10 @@ priv fn vocab_mode_rect(st: HistoryUiState) -> ui.Rect {
 
 /// Unscrolled bottom of the Vocabulary page (scroll range).
 priv fn vocab_content_bottom(st: HistoryUiState) -> f32 {
-    let lay = vocab_layout(st)
-    lay.list.y + lay.list.h + st.page_scroll
+    let rows = vocab_rows(st)
+    let list = vocab_layout_of(st, rows.len()).list
+    let note = if vocab_from_terms(st, rows.view_of()) > 0 { DS_SPACE_2 + VOCAB_FROM_TERMS_H } else { 0.0 }
+    list.y + list.h + note + st.page_scroll
 }
 
 priv fn clamp_vocab_scroll(mut st: HistoryUiState) {
@@ -101,18 +123,19 @@ priv fn vocab_trash_rect(row: ui.Rect) -> ui.Rect {
     ui.Rect.new(row.x + row.w - DS_ROW_PX - 19.0, row.y + (row.h - DS_ICON_HIT) * 0.5, DS_ICON_HIT, DS_ICON_HIT)
 }
 
-/// The saved row under `(x, y)`.
-priv fn vocab_row_at(st: HistoryUiState, lay: VocabLayout, x: f32, y: f32) -> Option<u64> {
+/// The saved row under `(x, y)`, of `n`.
+priv fn vocab_row_at(st: HistoryUiState, lay: VocabLayout, n: u64, x: f32, y: f32) -> Option<u64> {
     if !rect_contains(vocab_list_clip(st, lay), x, y) || !rect_contains(lay.list, x, y) { return .None }
     let i = ((y - lay.list.y) / DS_ROW_H).to_u64()
-    if i < vocab_count(st) { .Some(i) } else { .None }
+    if i < n { .Some(i) } else { .None }
 }
 
 priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
     if segment_at(slop(vocab_mode_rect(st), 2.0), vocab_mode_labels(), x, y) is .Some(mi) {
         return .SetVocabMode { mode: if mi == 0 { .Terms } else { .Replacements } }
     }
-    let lay = vocab_layout(st)
+    let rows = vocab_rows(st)
+    let lay = vocab_layout_of(st, rows.len())
     let is_terms = st.vocab.mode is .Terms
     let add_act = if is_terms { HistoryUiAction.VocabV2 { act: .AddTerm } } else { HistoryUiAction.AddReplacement }
     if rect_contains(lay.add, x, y) {
@@ -127,8 +150,12 @@ priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
     if is_terms {
         if vocab_v2_toolbar_click(lay.list, st.page_scroll, x, y) is .Some(va) { return .VocabV2 { act: va } }
     }
-    let .Some(i) = vocab_row_at(st, lay, x, y) else { return .None }
-    let row = group_row_rect(lay.list, i, DS_ROW_H)
+    if vocab_from_terms(st, rows.view_of()) > 0 && rect_contains(vocab_list_clip(st, lay), x, y) && rect_contains(vocab_from_terms_rect(lay.list), x, y) {
+        return .SetVocabMode { mode: .Terms }
+    }
+    let .Some(at) = vocab_row_at(st, lay, rows.len(), x, y) else { return .None }
+    let i = rows[at]
+    let row = group_row_rect(lay.list, at, DS_ROW_H)
     let last = rect_contains(vocab_trash_rect(row), x, y)
     let edit = rect_contains(vocab_edit_rect(row), x, y)
     if st.vocab.edit is .Some(e) && e.index == i {
@@ -140,7 +167,7 @@ priv fn vocab_click(mut st: HistoryUiState, x: f32, y: f32) -> HistoryUiAction {
         if !st.leave_vocab_row() { return .None }
         return if is_terms { .VocabV2 { act: .DeleteTerm { index: i } } } else { .DeleteReplacement { index: i } }
     }
-    st.edit_vocab_row(i, if x < lay.arrow_x { .Spoken } else { .Replace })
+    st.edit_vocab_row(at, if x < lay.arrow_x { .Spoken } else { .Replace })
     .None
 }
 
@@ -191,9 +218,18 @@ priv fn draw_vocab_pair(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: His
     draw_text_field(mut fb, mut tb, lay.replace, clip, st.vocab.replace, right, st.env.blink.focus(st.env.window_active && st.vocab.focus is .Replace), ptr.on(lay.replace), pal)
 }
 
-priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, lay: VocabLayout, ptr: Pointer, page: ui.Rect, pal: Palette) {
+priv fn draw_vocab_from_terms(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, list: ui.Rect, own: u64, from_terms: u64, ptr: Pointer, clip: ui.Rect, pal: Palette) {
+    if from_terms == 0 { return }
+    let r = vocab_from_terms_rect(list)
+    let cy = r.y + r.h * 0.5
+    let ink = if ptr.on(r) is .Idle { pal.label_tertiary } else { pal.label_primary }
+    push_text(mut fb, mut tb, text_line(r.x, cy, r.w * 0.5, DS_FONT_CAPTION), clip, vocab_from_terms_text(own, from_terms), DS_FONT_CAPTION, ui.FACE_REGULAR, TEXT_ALIGN_LEFT, pal.label_tertiary)
+    push_text(mut fb, mut tb, text_line(r.x + r.w * 0.5, cy, r.w * 0.5, DS_FONT_CAPTION), clip, "View Terms", DS_FONT_CAPTION, ui.FACE_MEDIUM, TEXT_ALIGN_RIGHT, ink)
+}
+
+priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, lay: VocabLayout, rows: [u64], ptr: Pointer, page: ui.Rect, pal: Palette) {
     let is_terms = st.vocab.mode is .Terms
-    let n = vocab_count(st)
+    let n = rows.len()
     let list = lay.list
     let heading = list
     heading.y += st.page_scroll
@@ -201,6 +237,7 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
     if is_terms { draw_vocab_v2_toolbar(mut fb, mut tb, list, st.page_scroll, ptr, page, pal) }
     let clip = vocab_list_clip(st, lay)
     draw_group(mut fb, list, clip, pal)
+    draw_vocab_from_terms(mut fb, mut tb, list, n, vocab_from_terms(st, rows), ptr, clip, pal)
     if n == 0 {
         let cy = list.y + list.h * 0.5
         let empty_t = if is_terms { "No vocabulary terms yet" } else { "No replacements yet" }
@@ -214,10 +251,11 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
         push_text(mut fb, mut tb, text_line(list.x + list.w * 0.5, heading.y - DS_SECTION_DY, list.w * 0.5, DS_FONT_MICRO), page, count, DS_FONT_MICRO, ui.FACE_TABULAR_MONO, TEXT_ALIGN_RIGHT, pal.label_tertiary)
     }
     let first = (st.page_scroll / DS_ROW_H).to_u64()
-    for i in first..n {
-        let row = group_row_rect(list, i, DS_ROW_H)
+    for at in first..n {
+        let row = group_row_rect(list, at, DS_ROW_H)
         if row.y >= st.height { break }
-        if i > 0 { draw_hairline(mut fb, row.x + 1.0, row.y, row.w - 2.0, clip, pal.row_sep) }
+        let i = rows[at]
+        if at > 0 { draw_hairline(mut fb, row.x + 1.0, row.y, row.w - 2.0, clip, pal.row_sep) }
         let rfx = ptr.on(row)
         draw_hover_pill(mut fb, row, clip, DS_R_LIST_SEL, rfx, pal)
         let cy = row.y + row.h * 0.5
@@ -225,7 +263,7 @@ priv fn draw_vocab_rules(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: Hi
         let last = vocab_trash_rect(row)
         push_symbol(mut fb, mut tb, ui.Rect.new(lay.arrow_x + 2.0, cy - 6.0, 12.0, 12.0), clip, "arrow.right", DS_FONT_MICRO, pal.label_tertiary)
         if st.vocab.edit is .Some(e) && e.index == i {
-            draw_vocab_pair(mut fb, mut tb, st, active_vocab_layout(st), ptr, clip, pal)
+            draw_vocab_pair(mut fb, mut tb, st, lay.fields_in(row), ptr, clip, pal)
             draw_icon_action(mut fb, mut tb, edit, clip, "checkmark.circle.fill", ptr.on(edit), pal.accent_ink, pal)
             draw_icon_action(mut fb, mut tb, last, clip, "xmark", ptr.on(last), pal.label_secondary, pal)
             continue
@@ -250,7 +288,8 @@ priv fn draw_vocab_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: His
     let v_hov: Option<u64> = if st.pointer.on(vm_r) is .Idle { .None } else { segment_at(vm_r, vocab_mode_labels(), st.pointer.hover_x, st.pointer.hover_y) }
     draw_segmented(mut fb, mut tb, vm_r, full, vocab_mode_labels(), v_idx, Option<u64>.None, v_hov, pal.control_well, pal)
 
-    let lay = vocab_layout(st)
+    let rows = vocab_rows(st)
+    let lay = vocab_layout_of(st, rows.len())
     let clip = page_clip(st.width, st.height)
     let ptr = page_pointer(st)
 
@@ -274,11 +313,11 @@ priv fn draw_vocab_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: His
         "Add a name or term, plus any spellings it gets mistaken for."
     } else if st.vocab.spoken.value.len() > 0 && st.vocab.replace.value.len() == 0 {
         "Leave the second field empty to remove the phrase."
-    } else if st.vocab.rules.len() == 0 {
+    } else if rows.len() == 0 {
         "Set how a name or phrase should be spelled."
     } else {
         "Click either side of a replacement to edit it."
     }
     draw_card_note(mut fb, mut tb, lay.add, clip, note, pal.label_tertiary)
-    draw_vocab_rules(mut fb, mut tb, st, lay, ptr, clip, pal)
+    draw_vocab_rules(mut fb, mut tb, st, lay, rows.view_of(), ptr, clip, pal)
 }

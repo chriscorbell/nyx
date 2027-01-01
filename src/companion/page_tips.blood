@@ -31,11 +31,12 @@ priv fn history_tool_label(st: HistoryUiState, entry: TranscriptEntry, t: Histor
 
 /// Edit and delete on a saved row. The row being edited has save and cancel there instead.
 priv fn vocab_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
-    let lay = vocab_layout(st)
+    let rows = vocab_rows(st)
+    let lay = vocab_layout_of(st, rows.len())
     if rect_contains(lay.add, x, y) { return .None }
-    let .Some(i) = vocab_row_at(st, lay, x, y) else { return .None }
-    let row = group_row_rect(lay.list, i, DS_ROW_H)
-    let editing = st.vocab.edit is .Some(e) && e.index == i
+    let .Some(at) = vocab_row_at(st, lay, rows.len(), x, y) else { return .None }
+    let row = group_row_rect(lay.list, at, DS_ROW_H)
+    let editing = st.vocab.edit is .Some(e) && e.index == rows[at]
     let last = vocab_trash_rect(row)
     if rect_contains(last, x, y) { return .Some(Tip { button: last, label: if editing { "Cancel" } else { "Delete" } }) }
     let edit = vocab_edit_rect(row)
