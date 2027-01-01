@@ -104,7 +104,11 @@ pub struct Tagger {
     pub turn_sin: Vec<f32>
 }
 
-/// A table isn't where it should be, or isn't as long as it should be.
+/// What a table's header calls its numbers: 32-bit floats or signed bytes.
+priv const KIND_F32: u32 = 2
+priv const KIND_I8: u32 = 4
+
+/// A table isn't where it should be, isn't what it should be, or holds something that isn't a number.
 @derive(Copy)
 priv enum LoadError {
     Malformed { at: u64 }
@@ -116,8 +120,8 @@ priv fn u32_at(b: [u8], at: u64) -> u32 {
 
 /// The bytes of the table whose 64-byte header is at `at`. The header holds a marker, the kind
 /// of number, how many bytes there are, and where they start.
-priv fn table(file: [u8], at: u64, want: u64) -> [u8] fails { LoadError } {
-    if at + 24 > file.len() || u32_at(file, at) != 0xdead_beef { fail LoadError.Malformed { at } }
+priv fn table(file: [u8], at: u64, want: u64, kind: u32) -> [u8] fails { LoadError } {
+    if at + 24 > file.len() || u32_at(file, at) != 0xdead_beef || u32_at(file, at + 4) != kind { fail LoadError.Malformed { at } }
     let bytes = u32_at(file, at + 8).to_u64()
     let start = u32_at(file, at + 16).to_u64()
     if bytes != want || u32_at(file, at + 12) != 0 || u32_at(file, at + 20) != 0 { fail LoadError.Malformed { at } }
@@ -126,9 +130,13 @@ priv fn table(file: [u8], at: u64, want: u64) -> [u8] fails { LoadError } {
 }
 
 priv fn floats(file: [u8], at: u64, n: u64) -> Vec<f32> fails { LoadError } {
-    let b = table(file, at, n * 4)?
+    let b = table(file, at, n * 4, KIND_F32)?
     let out: Vec<f32> = Vec.with_capacity(n)
-    for i in 0..n { out.push(std.f32.from_bits(u32_at(b, i * 4))) }
+    for i in 0..n {
+        let x = std.f32.from_bits(u32_at(b, i * 4))
+        if !std.f32.is_finite(x) { fail LoadError.Malformed { at } }
+        out.push(x)
+    }
     out
 }
 
@@ -139,14 +147,16 @@ priv fn signed(b: u8) -> f32 {
     (if v > 127 { v - 256 } else { v }).to_f32()
 }
 
-/// Room for `rows` outputs of `cols` inputs in panels, with zeros in the rest of the last panel.
-priv fn packed_empty(rows: u64, cols: u64) -> Packed {
+/// Room for `rows` outputs of `cols` inputs in panels, with zeros in the rest of the last panel. Inputs are stored
+/// two by two.
+priv fn packed_empty(rows: u64, cols: u64) -> Packed requires cols % 2 == 0 {
     let panels = round_up(rows, PANEL) / PANEL
     Packed { cols, panels, data: Vec.filled(panels * cols * PANEL, 0u8), scale: Vec.filled(panels * PANEL, 0.0f32) }
 }
 
 priv fn packed(file: [u8], at: u64, scale_at: u64, rows: u64, cols: u64) -> Packed fails { LoadError } {
-    let q = table(file, at, rows * cols)?
+    if cols % 2 != 0 { fail LoadError.Malformed { at } }
+    let q = table(file, at, rows * cols, KIND_I8)?
     let scale = floats(file, scale_at, rows)?
     let m = packed_empty(rows, cols)
     for r in 0..rows {
@@ -208,7 +218,7 @@ priv fn load_tables(file: [u8]) -> Tagger fails { LoadError } {
     let casing_bias: Vec<f32> = Vec.with_capacity(CASINGS)
     for b in CASING_BIAS { casing_bias.push(b) }
     Tagger {
-        embed: table(file, AT_EMBED, VOCAB * DIM)?.to_vec(),
+        embed: table(file, AT_EMBED, VOCAB * DIM, KIND_I8)?.to_vec(),
         embed_scale: floats(file, AT_EMBED_SCALE, VOCAB)?,
         embed_norm: floats(file, AT_EMBED_NORM, DIM)?,
         layers,
