@@ -58,7 +58,7 @@ priv fn handle_live_meeting_ctl(
                         .Some(t) => .Some((t, TitleSource.User))
                         .None => .None
                     }
-                    match start_live_meeting(mut app.meetings, allow, typed, .None, "", now_ms, now_ns) {
+                    match start_live_meeting(mut app.meetings, allow, typed, .None, now_ms, now_ns) {
                         .Ok(id) => {
                             app.history.meetings.needs_refresh = true
                             .Some("ok recording id=${id}\n")
@@ -177,7 +177,7 @@ priv fn step_meeting_calendar_and_capsule(
                 if app.meetings.offer.active is .Some {
                     apply_meeting_ui_action(mut app, .AcceptOffer, now_ns, mut db)
                 } else if app.meetings.cal.active_reminder.clone() is .Some(ev) {
-                    match start_live_meeting(mut app.meetings, allow_new, .Some((ev.title.clone(), TitleSource.Calendar)), .None, "", now_ms, now_ns) {
+                    match start_live_meeting(mut app.meetings, allow_new, .Some((ev.title.clone(), TitleSource.Calendar)), .None, now_ms, now_ns) {
                         .Ok(_) => {
                             app.meetings.cal.dismissed_reminders.push(ev.id.clone())
                             app.meetings.cal.active_reminder = .None

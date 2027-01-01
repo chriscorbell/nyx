@@ -401,7 +401,7 @@ test "meetings: call detector stability/snooze/auto-stop, control planner, preem
     assert det.observe(zoom_only.view_of(), settings, false, 92_100) is MeetingDetectEvent.Offer
 
     // Call-end triggers CallEnded after 3 s absence; detector never owns an auto-stop timer.
-    det.begin_recording_watch("com.tinyspeck.slackmacgap", "Slack huddles", 99_000)
+    det.begin_recording_watch(CallSource { key: "com.tinyspeck.slackmacgap" }, "Slack huddles", 99_000)
     assert det.observe(slack_only.view_of(), settings, true, 100_000) is .None
     assert det.observe(empty_apps.view_of(), settings, true, 101_000) is .None
     assert det.observe(empty_apps.view_of(), settings, true, 104_100) == MeetingDetectEvent.CallEnded { app_label: "Slack huddles" }

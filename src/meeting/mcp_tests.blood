@@ -575,7 +575,7 @@ test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
         is_browser: false,
     }
     rt.detector.active_offer_id = 1
-    rt.detector.active_offer_key = "us.zoom.xos"
+    rt.detector.active_offer = cand.source()
     let t0_ns: u64 = 100_000_000_000
     meeting_set_offer(mut rt, cand, t0_ns)
     assert rt.offer.active is .Some
@@ -584,7 +584,7 @@ test "mmcpt: offer timeout expires at 20s and preserves muted system meter" {
     assert rt.offer.active is .Some
     assert meeting_expire_offer(mut rt, 30_000, t0_ns + 20_000_000_000)
     assert rt.offer.active is .None && rt.offer.expires_ns == 0
-    assert rt.detector.active_offer_id == 0 && rt.detector.snoozed_key == "us.zoom.xos"
+    assert rt.detector.active_offer_id == 0 && rt.detector.snoozed == cand.source()
 
     let ui_st = MeetingUiState {}
     assert meeting_next_deadline_ns(rt, ui_st) is .None

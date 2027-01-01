@@ -383,7 +383,7 @@ priv fn apply_meeting_ui_action(
                 return
             }
             let title = meeting_known_title(app.meetings, .None, now_ms)
-            match start_live_meeting(mut app.meetings, allow, title, .None, "", now_ms, now_ns) {
+            match start_live_meeting(mut app.meetings, allow, title, .None, now_ms, now_ns) {
                 .Ok(_) => {
                     app.history.status_note = ""
                     refresh_meetings_ui_with_tz(mut app, now_ms)
@@ -404,13 +404,8 @@ priv fn apply_meeting_ui_action(
             }
             let offer = app.meetings.offer.active.clone()
             let title = meeting_known_title(app.meetings, offer, now_ms)
-            let (app_opt, pkey, bundle): (Option<str>, str, str) = match offer {
-                .Some(c) => (.Some(c.app_label), c.provider_key, c.bundle_id)
-                .None => (.None, "", "")
-            }
-            match start_live_meeting(mut app.meetings, allow, title, app_opt, pkey, now_ms, now_ns) {
+            match start_live_meeting(mut app.meetings, allow, title, offer, now_ms, now_ns) {
                 .Ok(_) => {
-                    meeting_remember_browser_call(mut app.meetings.browser_page, bundle, pkey)
                     app.history.status_note = ""
                     refresh_meetings_ui_with_tz(mut app, now_ms)
                 }

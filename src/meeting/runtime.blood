@@ -491,13 +491,13 @@ pub fn LiveMeetingRuntime.new(settings: MeetingSettings, meetings_root: str) -> 
     }
 }
 
-/// Starts recording. `title` comes with where it was found, and without one the call or the time names it.
+/// Starts recording, of `call` when it belongs to one, which it then ends with. `title` comes with where
+/// it was found, and without one the call or the time names it.
 priv fn start_live_meeting(
     mut rt: LiveMeetingRuntime,
     allow_start: bool,
     title: Option<(str, TitleSource)>,
-    app: Option<str>,
-    provider_key: str,
+    call: Option<MeetingCandidate>,
     now_ms: u64,
     now_ns: u64,
 ) -> Result<str, str> needs { std.sys.Fs, hex_host.AudioHost, hex_host.AsrHost } {
@@ -511,6 +511,7 @@ priv fn start_live_meeting(
     let dir = "${rt.meetings_root}/${id}"
     let writer = reserve_meeting_dir(dir)?
     let tz_off = host_local_tz_offset_secs(now_ms)
+    let app: Option<str> = if call is .Some(c) { .Some(c.app_label.clone()) } else { .None }
 
     let (resolved_title, title_src) = match title {
         .Some((t, source)) => if t.trim().len() > 0 { (t.trim().clone(), source) } else { (default_meeting_title_offset(app, now_ms, tz_off), TitleSource.Default) }
@@ -565,8 +566,11 @@ priv fn start_live_meeting(
     rt.pub_retry.attempts = 0
     rt.last_sys_text = ""
     rt.last_mic_text = ""
-    if provider_key.len() > 0 { rt.detector.begin_recording_watch(provider_key, app ?? "", now_ms) }
-    meeting_speakers_start(mut rt, provider_key)
+    if call is .Some(c) {
+        rt.detector.begin_recording_watch(c.source(), c.app_label, now_ms)
+        meeting_remember_browser_call(mut rt.browser_page, c.source())
+    }
+    meeting_speakers_start(mut rt, if call is .Some(c) { c.provider_key.clone() } else { "" })
     rt.menu_state = MeetingMenuState.Recording {
         id: id.clone(),
         title: resolved_title,
@@ -674,9 +678,7 @@ priv fn step_live_meeting(
             MeetingDetectEvent.AutoRecord { candidate } => {
                 if allow_new_meeting && (rt.menu_state is .Idle) {
                     let title = meeting_known_title(rt, .Some(candidate.clone()), now_ms)
-                    if start_live_meeting(mut rt, allow_new_meeting, title, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns) is .Ok {
-                        meeting_remember_browser_call(mut rt.browser_page, candidate.bundle_id, candidate.provider_key)
-                    }
+                    let _ = start_live_meeting(mut rt, allow_new_meeting, title, .Some(candidate), now_ms, now_ns)
                 }
             }
             MeetingDetectEvent.None => ()

@@ -14,8 +14,6 @@ priv struct BrowserPageCache {
     /// Everything `bundle` had open then, as `host_browser_call_pages_tsv` lists it.
     pages: str = ""
     updated_ms: u64 = 0
-    rec_bundle: str = ""
-    rec_key: str = ""
     /// The room of the recorded call, once its site was seen open. Empty when more than one was, or
     /// the address doesn't say which, so no page can be told to be that call's.
     rec_room: Option<str> = .None
@@ -282,30 +280,20 @@ priv fn meeting_recall_browser_page(mut cache: BrowserPageCache, bundle: str, ra
     ("", "")
 }
 
-/// Remembers which browser and room a new recording's call is in, so moving to another tab before the
-/// next look at the microphone doesn't read as the call ending.
-priv fn meeting_remember_browser_call(mut page: BrowserPageCache, bundle_id: str, call_key: str) {
-    page.rec_room = .None
-    if call_key.len() == 0 { return }
-    if canonicalize_call_provider(bundle_id, "") is .Some((browser, _, is_browser)) && is_browser {
-        if page.bundle == browser { page.rec_room = meeting_only_room(page.pages, call_key) }
-        page.rec_bundle = browser
-        page.rec_key = call_key.clone()
-    }
+/// Remembers which room a new recording's call is in, so moving to another tab before the next look at
+/// the microphone doesn't read as the call ending.
+priv fn meeting_remember_browser_call(mut page: BrowserPageCache, call: CallSource) {
+    let seen = call.browser.len() > 0 && page.bundle == call.browser
+    page.rec_room = if seen { meeting_only_room(page.pages, call.key) } else { .None }
 }
 
-/// While a browser with a recorded call stays on the microphone, it's still in that call, whatever
+/// While the browser with the recorded call stays on the microphone, it's still in that call, whatever
 /// tab is in front, even one on another call site such as `discord.com`. `pages` is what it has open
 /// now. The first room seen stays the recorded one, because one that opens later can be another call.
-priv fn meeting_hold_browser_call(mut page: BrowserPageCache, browser: str, call_key: str, pages: str, mut app: ActiveMicApp) {
-    if call_key.len() == 0 { return }
-    if app.canonical_key == call_key {
-        page.rec_bundle = browser.clone()
-        page.rec_key = call_key.clone()
-        if page.rec_room is .None { page.rec_room = meeting_only_room(pages, call_key) }
-    } else if page.rec_bundle == browser && page.rec_key == call_key {
-        app.canonical_key = call_key.clone()
-    }
+priv fn meeting_hold_browser_call(mut page: BrowserPageCache, call: CallSource, pages: str, mut app: ActiveMicApp) {
+    if call.key.len() == 0 || app.browser != call.browser { return }
+    if page.rec_room is .None && app.canonical_key == call.key { page.rec_room = meeting_only_room(pages, call.key) }
+    app.canonical_key = call.key.clone()
 }
 
 /// The room a page of `call_key`'s site is in, and `.None` for any other page. Empty when its address
@@ -388,27 +376,23 @@ priv fn meeting_only_room(tsv: str, call_key: str) -> Option<str> {
 /// A browser that only plays sound may be in the recorded call with its microphone muted, or playing
 /// anything else. `pages` is what it has open now, and only the recorded room counts: another one of the
 /// same site can be open for the next call.
-priv fn meeting_hold_playing_browser(page: BrowserPageCache, browser: str, call_key: str, pages: str, mut app: ActiveMicApp) {
-    if call_key.len() == 0 || page.rec_bundle != browser || page.rec_key != call_key { return }
-    app.canonical_key = call_key.clone()
-    app.on_call_page = page.rec_room is .Some(room) && room.len() > 0 && meeting_open_rooms(pages, call_key).contains(room)
+priv fn meeting_hold_playing_browser(page: BrowserPageCache, call: CallSource, pages: str, mut app: ActiveMicApp) {
+    if call.key.len() == 0 || app.browser != call.browser { return }
+    app.canonical_key = call.key.clone()
+    app.on_call_page = page.rec_room is .Some(room) && room.len() > 0 && meeting_open_rooms(pages, call.key).contains(room)
 }
 
 /// Resolves active browser mic entries to their website host or known call service.
 priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<ActiveMicApp>, now_ms: u64) needs { hex_host.AudioHost } {
     let is_rec = rt.menu_state is .Recording
-    if !is_rec {
-        rt.browser_page.rec_bundle = ""
-        rt.browser_page.rec_key = ""
-        rt.browser_page.rec_room = .None
-    }
+    if !is_rec { rt.browser_page.rec_room = .None }
     let has_browser = false
     for app in mut apps {
         if !app.is_browser { continue }
         let raw_bundle = app.canonical_key.clone()
         if !app.on_mic {
-            if is_rec && rt.browser_page.rec_bundle == raw_bundle {
-                meeting_hold_playing_browser(rt.browser_page, raw_bundle, rt.detector.rec_watch_key, host_browser_call_pages_tsv(raw_bundle), mut app)
+            if is_rec && rt.detector.rec_watch.browser == app.browser {
+                meeting_hold_playing_browser(rt.browser_page, rt.detector.rec_watch, host_browser_call_pages_tsv(raw_bundle), mut app)
             }
             continue
         }
@@ -429,7 +413,7 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
             app.display_name = "Google Meet"
             app.is_browser = false
         }
-        if is_rec { meeting_hold_browser_call(mut rt.browser_page, raw_bundle, rt.detector.rec_watch_key, raw_tsv, mut app) }
+        if is_rec { meeting_hold_browser_call(mut rt.browser_page, rt.detector.rec_watch, raw_tsv, mut app) }
     }
     if !has_browser {
         rt.browser_page.bundle = ""
@@ -457,11 +441,12 @@ priv const MEETING_LINK_WINDOW_NS: u64 = 60_000_000_000
 /// Ties a recording started by hand to the call on the microphone, so it takes the call's name and
 /// ends with it, as one started from an offer does. A web page only counts when it is a known call site.
 priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveMicApp], now_ms: u64, now_ns: u64) needs { std.sys.Fs } {
-    if rt.detector.rec_watch_key.len() > 0 || now_ns > meeting_sat_add_u64(rt.capture.started_ns, MEETING_LINK_WINDOW_NS) { return }
+    if rt.detector.rec_watch.key.len() > 0 || now_ns > meeting_sat_add_u64(rt.capture.started_ns, MEETING_LINK_WINDOW_NS) { return }
     let MeetingMenuState.Recording { id, title, started_at_ms, warning, .. } = rt.menu_state.clone() else { return }
     let .Some(call) = first_known_call(apps) else { return }
-    rt.detector.begin_recording_watch(call.canonical_key, call.display_name, now_ms)
-    meeting_remember_browser_call(mut rt.browser_page, call.bundle_id, call.canonical_key)
+    let source = CallSource { key: call.canonical_key.clone(), browser: call.browser.clone() }
+    rt.detector.begin_recording_watch(source, call.display_name, now_ms)
+    meeting_remember_browser_call(mut rt.browser_page, source)
     let app: Option<str> = .Some(call.display_name.clone())
     let named = meeting_tab_title(rt.browser_page, call.canonical_key, call.bundle_id, now_ms)
     if rt.active_manifest.clone() is .Some(m) {
@@ -658,9 +643,9 @@ test "meeting_offer: a recording started by hand joins the call on the microphon
         if rt.active_manifest.clone() is .Some(before) { assert write_meeting_manifest(rt.active_dir, before) is .Ok }
         meeting_link_manual_recording(mut rt, quiet.view_of(), 60_000, 2_000_000_000)
         meeting_link_manual_recording(mut rt, page.view_of(), 60_000, 2_000_000_000)
-        assert rt.detector.rec_watch_key == ""
+        assert rt.detector.rec_watch.key == ""
         meeting_link_manual_recording(mut rt, teams.view_of(), 60_000, 3_000_000_000)
-        assert rt.detector.rec_watch_key == "com.microsoft.teams2"
+        assert rt.detector.rec_watch.key == "com.microsoft.teams2"
         let .Ok(saved) = read_meeting_manifest(rt.active_dir) else {
             assert false
             return
@@ -683,10 +668,10 @@ test "meeting_offer: a recording started by hand joins the call on the microphon
         // A typed title stays, and a call that starts long after an in-person recording never claims it.
         let named = by_hand("Budget review", .User)
         meeting_link_manual_recording(mut named, teams.view_of(), 60_000, 2_000_000_000)
-        assert named.detector.rec_watch_key == "com.microsoft.teams2"
+        assert named.detector.rec_watch.key == "com.microsoft.teams2"
         assert named.active_manifest is .Some(kept) && kept.title == "Budget review"
         let room = by_hand("Meeting — 12:01 AM", .Default)
         meeting_link_manual_recording(mut room, teams.view_of(), 60_000, 1_000_000_001 + MEETING_LINK_WINDOW_NS)
-        assert room.detector.rec_watch_key == ""
+        assert room.detector.rec_watch.key == ""
     }
 }

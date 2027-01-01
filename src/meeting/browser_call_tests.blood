@@ -5,6 +5,10 @@ priv fn meet_call(bundle_id: str) -> MeetingCandidate {
     MeetingCandidate { provider_key: "meet.google.com", app_label: "Google Meet", bundle_id: bundle_id.clone(), is_browser: false }
 }
 
+priv fn in_chrome(key: str) -> CallSource {
+    CallSource { key: key.clone(), browser: "com.google.Chrome" }
+}
+
 priv fn page_seen(bundle: str, url: str, title: str, at_ms: u64) -> BrowserPageCache {
     BrowserPageCache { bundle: bundle.clone(), url: url.clone(), title: title.clone(), updated_ms: at_ms }
 }
@@ -54,47 +58,47 @@ test "a recording started by hand takes the name of the Google Meet it joins" {
         rt.active_manifest = .Some(MeetingManifest { id: "m1", title: "Meeting", created_at_ms: now, title_source: .Some(.Default) })
         rt.menu_state = MeetingMenuState.Recording { id: "m1", title: "Meeting", started_at_ms: now, app: .None, warning: .None }
         rt.browser_page = page_seen("com.brave.Browser", "https://meet.google.com/abc-defg-hij", "Meet - Design sync - Brave", now)
-        let on_mic: Vec<ActiveMicApp> = [ActiveMicApp { pid: 8, bundle_id: "com.brave.Browser.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, in_browser: true }]
+        let on_mic: Vec<ActiveMicApp> = [ActiveMicApp { pid: 8, bundle_id: "com.brave.Browser.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, browser: "com.brave.Browser" }]
         meeting_link_manual_recording(mut rt, on_mic.view_of(), now, 2_000_000_000)
         assert rt.active_manifest is .Some(m) && m.title == "Design sync" && m.title_source == .Some(.Call)
         assert rt.menu_state is .Recording { title, app, .. } && title == "Design sync" && app == .Some("Google Meet")
+        assert rt.detector.rec_watch == CallSource { key: "meet.google.com", browser: "com.brave.Browser" }
     }
 }
 
 test "a recorded call in a browser goes on while another tab is in front" {
-    let chrome = "com.google.Chrome"
-    let discord_tab = ActiveMicApp { pid: 10, bundle_id: "com.google.Chrome.helper", canonical_key: "com.hnc.Discord", display_name: "Discord", is_browser: false, in_browser: true }
+    let discord_tab = ActiveMicApp { pid: 10, bundle_id: "com.google.Chrome.helper", canonical_key: "com.hnc.Discord", display_name: "Discord", is_browser: false, browser: "com.google.Chrome" }
 
-    // Remembered as the recording starts, so a tab changed right after it makes no difference.
+    let slack = in_chrome(SLACK_BUNDLE_ID)
     let page = BrowserPageCache {}
-    meeting_remember_browser_call(mut page, "com.google.Chrome.helper", SLACK_BUNDLE_ID)
-    assert page.rec_bundle == chrome && page.rec_key == SLACK_BUNDLE_ID
+    meeting_remember_browser_call(mut page, slack)
     let other_tab = discord_tab.clone()
-    meeting_hold_browser_call(mut page, chrome, SLACK_BUNDLE_ID, "", mut other_tab)
+    meeting_hold_browser_call(mut page, slack, "", mut other_tab)
     assert other_tab.canonical_key == SLACK_BUNDLE_ID
 
-    // Another browser on the microphone is another call.
+    // Another browser on the microphone is another call, and so is the same site in it.
     let brave = discord_tab.clone()
-    brave.bundle_id = "com.brave.Browser"
-    meeting_hold_browser_call(mut page, "com.brave.Browser", SLACK_BUNDLE_ID, "", mut brave)
+    brave.browser = "com.brave.Browser"
+    meeting_hold_browser_call(mut page, slack, "", mut brave)
     assert brave.canonical_key == "com.hnc.Discord"
+    brave.canonical_key = SLACK_BUNDLE_ID
+    assert slack.is_app(other_tab) && !slack.is_app(brave)
 
-    // Nothing to hold without a known call, and an app of its own has no tabs.
-    let unlinked = discord_tab.clone()
-    meeting_hold_browser_call(mut page, chrome, "", "", mut unlinked)
-    assert unlinked.canonical_key == "com.hnc.Discord"
-    let zoom = BrowserPageCache {}
-    meeting_remember_browser_call(mut zoom, "us.zoom.xos", "us.zoom.xos")
-    assert zoom.rec_bundle == "" && zoom.rec_key == ""
+    // Nothing to hold without a known call, or for one in an app of its own.
+    for source in [CallSource {}, CallSource { key: SLACK_BUNDLE_ID }] {
+        let unlinked = discord_tab.clone()
+        meeting_hold_browser_call(mut page, source, "", mut unlinked)
+        assert unlinked.canonical_key == "com.hnc.Discord"
+    }
 
     // The call ends once the browser leaves the microphone, and only then.
     let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
     let quiet: Vec<ActiveMicApp> = []
     let det = MeetingDetector.new()
-    det.begin_recording_watch(SLACK_BUNDLE_ID, "Slack huddles", 0)
+    det.begin_recording_watch(slack, "Slack huddles", 0)
     for s in 1..10u64 {
         let seen = discord_tab.clone()
-        meeting_hold_browser_call(mut page, chrome, SLACK_BUNDLE_ID, "", mut seen)
+        meeting_hold_browser_call(mut page, slack, "", mut seen)
         let apps: Vec<ActiveMicApp> = [seen]
         assert det.observe(apps.view_of(), settings, true, s * 1_000) is .None
     }
@@ -126,7 +130,7 @@ test "an app that only plays sound keeps a muted call going, and never starts on
     assert det.observe(playing.view_of(), settings, true, 10_000) is .None
     assert det.observe(quiet.view_of(), settings, true, 11_000) is .None
     assert det.observe(quiet.view_of(), settings, true, 16_000) is .None
-    det.begin_recording_watch("us.zoom.xos", "Zoom", 19_000)
+    det.begin_recording_watch(CallSource { key: "us.zoom.xos" }, "Zoom", 19_000)
 
     // Muted for 40 seconds: still in the call.
     assert det.observe(talking.view_of(), settings, true, 20_000) is .None
@@ -140,15 +144,20 @@ test "an app that only plays sound keeps a muted call going, and never starts on
 
 /// What one look finds while Chrome only plays sound during a recorded call in abc-defg-hij.
 priv fn chrome_playing(pages: str) -> Vec<ActiveMicApp> {
-    let page = BrowserPageCache { bundle: "com.google.Chrome", pages: "U\thttps://meet.google.com/abc-defg-hij\n" }
-    meeting_remember_browser_call(mut page, "com.google.Chrome.helper", "meet.google.com")
+    chrome_playing_in("meet.google.com", "U\thttps://meet.google.com/abc-defg-hij\n", pages)
+}
+
+/// The same for a call on any site, which had `at_start` open when its recording began and has `pages` now.
+priv fn chrome_playing_in(key: str, at_start: str, pages: str) -> Vec<ActiveMicApp> {
+    let page = BrowserPageCache { bundle: "com.google.Chrome", pages: at_start.clone() }
+    meeting_remember_browser_call(mut page, in_chrome(key))
     let apps = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
-    for app in mut apps { meeting_hold_playing_browser(page, "com.google.Chrome", "meet.google.com", pages, mut app) }
+    for app in mut apps { meeting_hold_playing_browser(page, in_chrome(key), pages, mut app) }
     apps
 }
 
 priv fn chrome_on_meet() -> Vec<ActiveMicApp> {
-    [ActiveMicApp { pid: 11, bundle_id: "com.google.Chrome.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, in_browser: true }]
+    [ActiveMicApp { pid: 11, bundle_id: "com.google.Chrome.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, browser: "com.google.Chrome" }]
 }
 
 test "leaving a Google Meet ends its recording while another tab plays a video" {
@@ -159,7 +168,7 @@ test "leaving a Google Meet ends its recording while another tab plays a video" 
     let rt = LiveMeetingRuntime {}
     rt.settings = settings.clone()
     rt.menu_state = MeetingMenuState.Recording { id: "m1", title: "Design sync", started_at_ms: 0, app: .Some("Google Meet"), warning: .None }
-    rt.detector.begin_recording_watch("meet.google.com", "Google Meet", 9_000)
+    rt.detector.begin_recording_watch(in_chrome("meet.google.com"), "Google Meet", 9_000)
     let call = chrome_on_meet()
     assert rt.detector.observe(call.view_of(), settings, true, 10_000) is .None
     // It may still be a muted call, so the video gets a minute, and no more.
@@ -181,7 +190,7 @@ test "leaving a Google Meet ends its recording while another tab plays a video" 
     // Nor does a video started after the call ended bring it back. Talking in it again does.
     let quiet: Vec<ActiveMicApp> = []
     let det = MeetingDetector.new()
-    det.begin_recording_watch("meet.google.com", "Google Meet", 500)
+    det.begin_recording_watch(in_chrome("meet.google.com"), "Google Meet", 500)
     assert det.observe(call.view_of(), settings, true, 1_000) is .None
     assert det.observe(quiet.view_of(), settings, true, 2_000) is .None
     assert det.observe(quiet.view_of(), settings, true, 5_000) is .CallEnded
@@ -195,7 +204,7 @@ test "a muted call in a browser goes on for as long as its page is open" {
     let elsewhere = chrome_playing("U\thttps://docs.google.com/document/d/1\n")
     let call = chrome_on_meet()
     let det = MeetingDetector.new()
-    det.begin_recording_watch("meet.google.com", "Google Meet", 500)
+    det.begin_recording_watch(in_chrome("meet.google.com"), "Google Meet", 500)
     assert det.observe(call.view_of(), settings, true, 1_000) is .None
     for s in 2..602u64 { assert det.observe(muted.view_of(), settings, true, s * 1_000) is .None }
     // A minute in another tab, and back.
@@ -254,14 +263,14 @@ test "a page for another call of the same site doesn't keep a call going that wa
     for (opened, at_start) in [(0u64, "${recorded}${next}"), (1u64, recorded.clone()), (2u64, recorded.clone())] {
         let page = BrowserPageCache {}
         let _ = meeting_recall_browser_page(mut page, chrome, at_start, 1_000)
-        meeting_remember_browser_call(mut page, "com.google.Chrome.helper", meet)
+        meeting_remember_browser_call(mut page, in_chrome(meet))
         let det = MeetingDetector.new()
-        det.begin_recording_watch(meet, "Google Meet", 1_000)
+        det.begin_recording_watch(in_chrome(meet), "Google Meet", 1_000)
         for s in 2..12u64 {
             let call = chrome_on_meet()
             // The recorded call can be behind another tab while the next one's page is in front.
             let pages = if opened == 1 && s > 6 { next } else { at_start }
-            for app in mut call { meeting_hold_browser_call(mut page, chrome, meet, pages, mut app) }
+            for app in mut call { meeting_hold_browser_call(mut page, in_chrome(meet), pages, mut app) }
             assert det.observe(call.view_of(), settings, true, s * 1_000) is .None
         }
 
@@ -270,7 +279,7 @@ test "a page for another call of the same site doesn't keep a call going that wa
         for s in 12..120u64 {
             let seen = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
             for app in mut seen {
-                meeting_hold_playing_browser(page, chrome, meet, next, mut app)
+                meeting_hold_playing_browser(page, in_chrome(meet), next, mut app)
                 assert app.canonical_key == meet && !app.on_call_page
             }
             if det.observe(seen.view_of(), settings, true, s * 1_000) is .CallEnded && ended == 0 { ended = s }
@@ -280,7 +289,7 @@ test "a page for another call of the same site doesn't keep a call going that wa
         // Its own page would have kept it, unless it couldn't be told apart from the start.
         let own = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\tout\n")
         for app in mut own {
-            meeting_hold_playing_browser(page, chrome, meet, "${next}${recorded}", mut app)
+            meeting_hold_playing_browser(page, in_chrome(meet), "${next}${recorded}", mut app)
             assert app.on_call_page == (opened != 0)
         }
     }
@@ -288,11 +297,90 @@ test "a page for another call of the same site doesn't keep a call going that wa
     // A recording started in the same browser later is about its own room.
     let page = BrowserPageCache {}
     let _ = meeting_recall_browser_page(mut page, chrome, recorded, 1_000)
-    meeting_remember_browser_call(mut page, chrome, meet)
+    meeting_remember_browser_call(mut page, in_chrome(meet))
     assert page.rec_room == .Some("meet.google.com/abc-defg-hij")
     let _ = meeting_recall_browser_page(mut page, chrome, next, 2_000)
-    meeting_remember_browser_call(mut page, chrome, meet)
+    meeting_remember_browser_call(mut page, in_chrome(meet))
     assert page.rec_room == .Some("meet.google.com/xyz-abcd-efg")
+}
+
+test "the Teams app doesn't keep a Teams call in Chrome going, and Chrome doesn't keep one in the app going" {
+    let settings = MeetingSettings { enabled: true, default_policy: .AlwaysRecord, stop_when_call_ends: true }
+    let app_talks = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\n")
+    let app_plays = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\tout\n")
+    let web_talks = parse_active_mic_apps_tsv("11\tcom.google.Chrome.helper\tChrome\n")
+    for app in mut web_talks {
+        app.canonical_key = TEAMS_BUNDLE_ID
+        app.is_browser = false
+    }
+    let web_plays = chrome_playing_in(TEAMS_BUNDLE_ID, "U\thttps://teams.live.com/meet/9312\n", "U\thttps://teams.live.com/meet/9312\n")
+    assert web_plays[0].on_call_page
+    let quiet: Vec<ActiveMicApp> = []
+
+    for (call, other_talks, other_plays) in [(web_talks.clone(), app_talks.clone(), app_plays), (app_talks, web_talks, web_plays)] {
+        let det = MeetingDetector.new()
+        assert det.observe(call.view_of(), settings, false, 1_000) is .None
+        let MeetingDetectEvent.AutoRecord { candidate } = det.observe(call.view_of(), settings, false, 3_000) else {
+            assert false
+            return
+        }
+        assert candidate.source() == CallSource { key: TEAMS_BUNDLE_ID, browser: call[0].browser.clone() }
+        det.begin_recording_watch(candidate.source(), candidate.app_label, 3_000)
+        // Both at once is still the recorded call. Then it's left, and only the other one goes on.
+        let both: Vec<ActiveMicApp> = [other_plays[0].clone(), call[0].clone()]
+        for s in 4..10u64 { assert det.observe(both.view_of(), settings, true, s * 1_000) is .None }
+        for s in 10..13u64 { assert det.observe(other_plays.view_of(), settings, true, s * 1_000) is .None }
+        assert det.observe(other_plays.view_of(), settings, true, 13_000) is .CallEnded
+        // Neither its sound nor its microphone takes the countdown back. The recorded call's own does.
+        for s in 14..20u64 { assert det.observe(other_plays.view_of(), settings, true, s * 1_000) is .None }
+        for s in 20..25u64 { assert det.observe(other_talks.view_of(), settings, true, s * 1_000) is .None }
+        assert det.observe(call.view_of(), settings, true, 25_000) is .CallReturned
+        assert det.observe(quiet.view_of(), settings, true, 26_000) is .None
+        assert det.observe(quiet.view_of(), settings, true, 29_000) is .CallEnded
+
+        // Once that recording is over, the other one is a call of its own, while this one stays quiet.
+        det.clear_recording_watch(30_000)
+        for s in 31..40u64 { assert det.observe(call.view_of(), settings, false, s * 1_000) is .None }
+        assert det.observe(other_talks.view_of(), settings, false, 40_000) is .None
+        assert det.observe(other_talks.view_of(), settings, false, 42_000) is .AutoRecord
+    }
+}
+
+test "the Teams app playing on doesn't stop a recorded Teams call in Chrome from ending" {
+    provide { std.sys.Fs = std.sys.MemFs, hex_host.AudioHost, hex_host.AsrHost } {
+        let rt = LiveMeetingRuntime.new(MeetingSettings { enabled: true, stop_when_call_ends: true }, "/meetings")
+        rt.browser_page = BrowserPageCache { bundle: "com.google.Chrome", pages: "U\thttps://teams.live.com/meet/9312\n" }
+        let call = MeetingCandidate { provider_key: TEAMS_BUNDLE_ID, app_label: "Microsoft Teams", bundle_id: "com.google.Chrome.helper", is_browser: false, browser: "com.google.Chrome" }
+        std.sys.Fs.make_dir_all("/meetings")?
+        assert start_live_meeting(mut rt, true, .None, .Some(call), 1_000, 1_000 * NS_PER_MS) is .Ok
+        defer { let _ = stop_live_meeting(mut rt, 60_000, 60_000 * NS_PER_MS) }
+        assert rt.detector.rec_watch == in_chrome(TEAMS_BUNDLE_ID) && rt.browser_page.rec_room == .Some("9312")
+
+        // Chrome is gone from the sound system, so the countdown starts after three seconds and runs out.
+        let app_plays: Option<str> = .Some("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\tout\n")
+        for s in 2..5u64 { assert meeting_detect_step(mut rt, app_plays, s * 1_000, s * 1_000 * NS_PER_MS) is .None }
+        assert meeting_detect_step(mut rt, app_plays, 5_000, 5_000 * NS_PER_MS) is .CallEnded
+        meeting_on_call_ended(mut rt, "Microsoft Teams", 5_000 * NS_PER_MS)
+        for s in 6..35u64 {
+            assert meeting_detect_step(mut rt, app_plays, s * 1_000, s * 1_000 * NS_PER_MS) is .None
+            assert !meeting_call_ended_due(mut rt, s * 1_000 * NS_PER_MS)
+        }
+        assert meeting_call_ended_due(mut rt, 35_000 * NS_PER_MS)
+    }
+}
+
+test "an offer for a Teams call in Chrome goes away when the call moves to the Teams app" {
+    let asks = MeetingSettings { enabled: true }
+    let app_talks = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\n")
+    let web_talks = app_talks.clone()
+    web_talks[0].browser = "com.google.Chrome"
+    let det = MeetingDetector.new()
+    assert det.observe(web_talks.view_of(), asks, false, 1_000) is .None
+    assert det.observe(web_talks.view_of(), asks, false, 3_000) is .Offer { candidate, .. } && candidate.browser == "com.google.Chrome"
+    for s in 4..6u64 { assert det.observe(app_talks.view_of(), asks, false, s * 1_000) is .None }
+    assert det.observe(app_talks.view_of(), asks, false, 6_000) is .OfferWithdrawn
+    assert det.observe(app_talks.view_of(), asks, false, 7_000) is .None
+    assert det.observe(app_talks.view_of(), asks, false, 9_000) is .Offer { candidate, .. } && candidate.browser == ""
 }
 
 test "not knowing who uses the microphone starts nothing, and doesn't keep a call going for long" {
@@ -309,7 +397,7 @@ test "not knowing who uses the microphone starts nothing, and doesn't keep a cal
     assert det.observe(zoom.view_of(), settings, false, 12_000) is .AutoRecord
 
     // A recorded call survives a short failure and ends after a long one.
-    det.begin_recording_watch("us.zoom.xos", "Zoom", 12_000)
+    det.begin_recording_watch(CallSource { key: "us.zoom.xos" }, "Zoom", 12_000)
     assert det.observe(zoom.view_of(), settings, true, 13_000) is .None
     for s in 14..44u64 { assert det.observe_unknown(settings, true, s * 1_000) is .None }
     assert det.observe(zoom.view_of(), settings, true, 44_000) is .None
