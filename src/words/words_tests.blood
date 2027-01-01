@@ -75,29 +75,73 @@ test "known words: ordinary words stay, even when they sound like a known one" {
     }
 }
 
-test "known words: tools said as ordinary words are fixed where the sentence is about software" {
+test "known words: tools said as ordinary words are fixed where nothing else can be meant" {
     let cases = [
         ("Push it to git hub and git lab.", "Push it to GitHub and GitLab."),
         ("The Docker file is wrong.", "The Dockerfile is wrong."),
         ("Create a work tree and rebase it.", "Create a worktree and rebase it."),
         ("Put red ice in front of the database.", "Put Redis in front of the database."),
+        ("The red ice cache is full, so the API is slow.", "The Redis cache is full, so the API is slow."),
         ("Tail scale is up, but SSH times out.", "Tailscale is up, but SSH times out."),
         ("Run the playwright tests.", "Run the Playwright tests."),
+        ("The playwright tests time out on the API.", "The playwright tests time out on the API."),
+        ("The playwright tests and the API are slow.", "The Playwright tests and the API are slow."),
         ("Write a react component for it.", "Write a React component for it."),
-        ("Check the Jason file.", "Check the JSON file."),
-        ("Format it with prettier.", "Format it with Prettier."),
+        ("Parse the Jason payload.", "Parse the JSON payload."),
+        ("The API returns a Jason file.", "The API returns a JSON file."),
+        ("Format the repo with prettier.", "Format the repo with Prettier."),
+        ("Write it, then format it with prettier.", "Write it, then format it with Prettier."),
         ("Open it in VS code with Claude code.", "Open it in VS Code with Claude Code."),
         ("Rewrite it with Django or jango two.", "Rewrite it with Django or Django two."),
-        ("Look at the Jupiter notebook.", "Look at the Jupyter notebook."),
-        ("The elastic search query is slow.", "The Elasticsearch query is slow."),
+        ("Run the SQL in the Jupiter notebook.", "Run the SQL in the Jupyter notebook."),
+        ("The elastic search index is behind the API.", "The Elasticsearch index is behind the API."),
         ("Swap post grass for SQLite.", "Swap Postgres for SQLite."),
         ("Ask cloud code to look at the read me.", "Ask Claude Code to look at the README."),
         ("Add a use effect hook here.", "Add a useEffect hook here."),
+        ("It's in package dot Jason.", "It's in package.json."),
     ]
     for (heard, want) in cases {
         assert known_words(heard, [], []) == want
     }
+}
+
+test "known words: ordinary English stays, also next to words that software uses" {
     for same in [
+        "Please deliver the package Jason left on the porch.",
+        "I suggest that Jason file the claim.",
+        "I won't commit to buying red ice cream.",
+        "Can you commit to selling my sequel this fall?",
+        "I use Cloud Code for Google Cloud.",
+        "Ask Cloud Code to deploy it to Google Cloud.",
+        "The playwright tests each line at rehearsal.",
+        "The package Jason@example.com ordered is here.",
+        "The API team had red ice cream.",
+        "The API team slipped on the red ice.",
+        "My sequel is about a database.",
+        "Our sales force needs the API docs.",
+        "It's true NAS boxes run Linux.",
+        "This is BS code, and the API is worse.",
+        "The API returns code X when it fails.",
+        "These calls are sync, and the API is not.",
+        "Flush the queue when the API returns.",
+        "Does C make sense for the API?",
+        "Compare system C and system D on the GPU.",
+        "Set min IO to 5 in the config.",
+        "The drone's test flight failed because of the GPU.",
+        "Ray cast against the mesh on the GPU.",
+        "Send it to the bit bucket on Linux.",
+        "I type script names into the CLI.",
+        "Did she get lab results from the database?",
+        "We had a tail wind, says the database.",
+        "Did Claude code this API?",
+        "Did our Jason file the API bug?",
+        "Did our Jason file for a refund over the API?",
+        "The Jason file is on my desk.",
+        "Jason's response broke the API.",
+        "The sentry alerts the camp when the API is down.",
+        "The cypress tests positive for blight in the database.",
+        "We use state hooks from the API.",
+        "The psychic that read me was wrong.",
         "The tail scales are small.",
         "We had red ice. The database is down.",
         "He put red ice in the drink.",
@@ -111,6 +155,8 @@ test "known words: tools said as ordinary words are fixed where the sentence is 
         "The playwright wrote a new act.",
         "How did they react? Components were late.",
         "Make the room prettier.",
+        "Of the two rugs, I'd go with prettier.",
+        "Jenkins and Gemma skated on red ice.",
         "Paint it with prettier colors.",
         "Read me the commit message.",
         "The cloud code is a mess.",
@@ -123,20 +169,64 @@ test "known words: tools said as ordinary words are fixed where the sentence is 
         "Restart the service now.",
         "Is there a fast API?",
         "The red is too dark in the render.",
+        "Run the SQL, train the ML model, and call the API over SSH.",
     ] {
         assert known_words(same, [], []) == same
+    }
+}
+
+test "known words: only spaces join a name, and what is around it stays" {
+    for same in ["git\nhub", "git\thub", "git \n hub", "git, hub", "git 🙂 hub", "git—hub"] {
+        assert known_words(same, [], []) == same
+    }
+    for (heard, want) in [
+        ("git  hub", "GitHub"),
+        ("“git hub” 🙂", "“GitHub” 🙂"),
+        ("🙂git hub🙂", "🙂GitHub🙂"),
+        ("It’s on ‘git hub’…", "It’s on ‘GitHub’…"),
+        ("(git hub)—now", "(GitHub)—now"),
+        ("Use “postgers”.", "Use “Postgres”."),
+    ] {
+        assert known_words(heard, [], []) == want
+    }
+}
+
+test "known words: addresses, paths and code are never changed" {
+    let rules = own_rules()
+    for same in [
+        "Mail postgers@example.com or keelan@example.com.",
+        "See https://postgers.example.com/keelan/git?x=postgers.",
+        "Look in ~/postgers/keelan and C:\\postgers.",
+        "Set $$POSTGERS and run postgers(1) --postgers=on.",
+        "Open postgers.example.com or postgers_keelan.",
+        "Push to @keelan and #moonrigg.",
+    ] {
+        assert known_words(same, rules.view_of(), []) == same
+    }
+}
+
+test "known words: without a guess, ordinary words stay whatever is around them" {
+    for (heard, want) in [
+        ("Push it to git hub and postgers.", "Push it to GitHub and Postgres."),
+        ("Put red ice in front of the database.", "Put red ice in front of the database."),
+        ("Run the playwright tests against the API.", "Run the playwright tests against the API."),
+        ("Parse the Jason payload.", "Parse the Jason payload."),
+        ("Ask cloud code to look at the read me.", "Ask cloud code to look at the read me."),
+        ("Draw the hex map on the GPU.", "Draw the hex map on the GPU."),
+    ] {
+        assert known_words(heard, [], ["hexmap"], false) == want
     }
 }
 
 test "known words: a name on the screen that was heard as two words or more" {
     let screen = ["hexmap", "rollback", "login", "Tobiah", "Lund", "Tobiah Lund"]
     for (heard, want) in [
-        ("Render the hex map at half size.", "Render the hexmap at half size."),
+        ("Draw the hex map on the GPU.", "Draw the hexmap on the GPU."),
         ("It was late, so to buy a Lund called support.", "It was late, so Tobiah Lund called support."),
     ] {
         assert known_words(heard, [], screen) == want
     }
-    for same in ["She drew the hex map by hand.", "Roll back the deploy.", "Log in to the server.", "We went to buy a lamp."] {
+    for same in ["She drew the hex map by hand.", "Roll back the API.", "Log in to the database.", "We went to buy a lamp.", "We went to buy a Lund.", "I want to buy a Lund boat."] {
         assert known_words(same, [], screen) == same
     }
 }

@@ -11,10 +11,11 @@ priv fn dictation_said(raw: str, english: bool, style: DictationStyle) -> str {
 }
 
 /// Fixes the names and tech words the speech model clearly misspelled. Where the text may be tidied, it also takes
-/// out "um", writes amounts the short way, and lays out lists and emails.
+/// out "um", writes amounts the short way, lays out lists and emails, and goes by the words around a name to know
+/// it. Verbatim keeps ordinary words the way they were said.
 priv fn dictation_known(cleaned: str, english: bool, tidy: bool, rules: [Replacement], screen: [str]) -> str {
     if !english { return cleaned.clone() }
-    if !tidy { return known_words(cleaned, rules, screen) }
+    if !tidy { return known_words(cleaned, rules, screen, false) }
     laid_out(known_words(typed_amounts(typed_halves(typed_times(without_restarts(without_fillers(cleaned))))), rules, screen))
 }
 

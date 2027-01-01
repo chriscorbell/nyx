@@ -1,17 +1,17 @@
 /// Names from software and computing that speech recognition tends to misspell, spelled the way their makers
 /// do. One per line, with other ways they come out after the "=":
-///   +git hub    means nothing else, so it's always the name
-///   ?red ice    is ordinary English, and the name only in a sentence about software
-///   read me     could be meant as it is even there, and is the name only when it has capitals or is one odd word
+///   +git hub     means nothing else, so it's always the name
+///   ?tail scale  nobody says about software unless it's the name, so it takes software next to it
+///   test flight  is said as it is even there, so it stays unless something more is known about it
 /// Leave out names that are everyday words ("Rust", "Slack"): nothing here can tell which one was meant.
 namespace hex
 
-priv const TECH_WORDS: str = "GitHub = +git hub, ?get hub
-GitLab = +git lab, ?get lab
+priv const TECH_WORDS: str = "GitHub = +git hub, get hub
+GitLab = +git lab, get lab
 Bitbucket = ?bit bucket
 TypeScript = ?type script
 JavaScript = +java script
-CoffeeScript = +coffee script
+CoffeeScript = ?coffee script
 Python
 Kotlin
 Elixir
@@ -74,13 +74,13 @@ Helm
 Terraform = ?terra form
 Pulumi
 Ansible
-Grafana = ?grow fauna, ?graph fauna, ?graph Anna
+Grafana = ?grow fauna, ?graph fauna
 Prometheus
 Datadog = ?data dog
 Sentry
 Splunk
-systemd = ?system D
-nginx = ?engine X, ?engine ex, +N jinx
+systemd = system D
+nginx = engine X, ?engine ex, +N jinx
 Caddy
 Traefik
 HAProxy
@@ -93,7 +93,7 @@ Heroku
 DigitalOcean = ?digital ocean
 Postgres = ?post grass, +post gres, ?post gress
 PostgreSQL = +post gres SQL
-MySQL = ?my sequel
+MySQL
 MariaDB = +Maria DB
 SQLite = +SQL lite, ?sequel light, ?sequel lite, +SQL light
 Redis = red is, ?red ice
@@ -115,15 +115,15 @@ WebRTC = +web RTC
 WebGL = +web GL
 WebAssembly = +web assembly
 LLVM
-rsync = +R sync, ?are sync
+rsync = +R sync
 ffmpeg = +FF MPEG
 tmux = +T mux, +tee mux
 Neovim = +neo vim
 Emacs
-VS Code = ?BS code, +VS code
+VS Code = BS code, +VS code
 Xcode
 JetBrains = ?jet brains
-Homebrew = ?home brew
+Homebrew = home brew
 Ubuntu
 Debian
 Fedora
@@ -146,22 +146,22 @@ llama-server = ?lama server
 Ollama = ?oh llama, +O llama
 vLLM
 GGUF
-PyTorch = +pie torch, ?pi torch
+PyTorch = ?pie torch, ?pi torch
 TensorFlow = ?tensor flow
 NumPy = +num pie, +num pi, ?numb pie
 LangChain = +lang chain
-Qwen = Quinn, quen, +Q wen, ?queue when
+Qwen = Quinn, quen, +Q wen
 Gemma
 Mistral
 DeepSeek = ?deep seek
-Claude Code = cloud code, +clod code, +Claude code
+Claude Code = cloud code, +clod code
 Claude
-Codex = ?code X
+Codex = code X
 ChatGPT = +chat GPT
 OpenAI = open AI
 OpenCode = open code
 Copilot = ?co pilot
-Anthropic = ?and tropic
+Anthropic = and tropic
 Parakeet
 Whisper
 Firecrawl = ?fire crawl
@@ -171,25 +171,25 @@ monorepo = +mono repo
 README = read me
 AGENTS.md = +agents MD, +agents dot MD
 CLAUDE.md = ?cloud MD, +Claude dot MD
-package.json = +package Jason, +package dot Jason
+package.json = +package dot Jason
 tsconfig
 Makefile
-JSON = Jason, +J son, +jay son
+JSON = Jason, +J son
 YAML = yammel, yamel
 TOML
 ESPHome = +ESP home
 Home Assistant
 Zigbee
-Raspberry Pi = +raspberry pi, ?raspberry pie
+Raspberry Pi = +raspberry pi
 Proxmox = +prox mox
-TrueNAS = ?true NAS
+TrueNAS = true NAS
 Jellyfin = ?jelly fin
 Confluence
 OneDrive = one drive
 SharePoint = ?share point
 PowerPoint = power point
 ServiceNow = service now
-Salesforce = ?sales force
+Salesforce
 Workday
 Okta
 Figma = +fig ma
@@ -205,7 +205,7 @@ Notion
 Auth0 = ?auth zero
 Bazel
 CircleCI = +circle CI
-CMake = ?C make
+CMake
 ComfyUI = +comfy UI
 GitHub Actions = +GitHub actions
 GitHub Copilot
@@ -219,13 +219,13 @@ Keycloak = ?key cloak
 LlamaIndex = ?llama index
 LM Studio = +LM studio
 Logseq
-MinIO = ?min IO
+MinIO
 OpenTelemetry = ?open telemetry
 Pinecone = ?pine cone
 PyPI = +pie PI
-Raycast = ?ray cast
+Raycast
 SwiftUI = +swift UI
-TestFlight = ?test flight
+TestFlight
 tRPC
 Twilio
 Uvicorn
@@ -233,15 +233,28 @@ Valgrind
 Wireshark = ?wire shark
 WezTerm = ?wez term"
 
-/// Words that show a sentence is about software. Not "server", "branch", "hook" or "container", which restaurants,
-/// trees, anglers and kitchens have too.
-priv const SOFTWARE_WORDS: str = "|api|async|backend|boolean|cache|changelog|cli|codebase|commit|compile|compiler|config|cpu|cron|css|daemon|database|debug|deploy|deployed|deployment|dns|endpoint|env|frontend|git|gpu|html|http|https|js|json|kubernetes|linter|linux|localhost|middleware|npm|parser|query|rebase|rebased|refactor|regex|render|repo|repository|rollback|runtime|schema|sdk|sql|ssh|sudo|syntax|url|vm|vpn|webhook|yaml|"
+/// Words that are about software wherever they are said. Not "commit", "render", "query", "deploy" or "server",
+/// which promises, painters, editors, armies and restaurants have too.
+priv const SOFTWARE_WORDS: str = "|api|async|backend|boolean|changelog|cli|codebase|compiler|config|cpu|cron|css|database|debug|dns|endpoint|env|frontend|git|gpu|html|http|https|js|json|kubernetes|linter|linux|localhost|middleware|npm|rebase|rebased|refactor|regex|repo|sdk|sql|ssh|sudo|url|vm|webhook|yaml|"
 
-/// Names above that say nothing about what a sentence is about.
-priv const EVERYDAY_TECH: str = "|airpods|confluence|ios|ipad|ipados|iphone|macos|notion|onedrive|powerpoint|trello|workday|"
+/// Names above that say nothing about what a sentence is about: everyone has them, or people are called that too.
+priv const EVERYDAY_TECH: str = "|airpods|asana|claude|confluence|fedora|gemma|hubspot|ios|ipad|ipados|iphone|jenkins|kafka|macos|mistral|notion|onedrive|powerpoint|prometheus|salesforce|servicenow|sharepoint|shopify|trello|workday|zendesk|"
 
-/// Tools whose names are ordinary words, with the word after them that says the tool is meant.
-priv const TOOL_PHRASES: str = "|angular app|angular component|astro site|biome config|cypress test|cypress tests|docker compose|docker container|docker containers|docker image|docker images|electron app|electron apps|expo app|expo build|flask app|flask route|flask routes|flask server|helm chart|helm charts|jupiter lab|jupiter notebook|jupiter notebooks|mermaid chart|mermaid diagram|mermaid diagrams|obsidian vault|pinecone index|playwright config|playwright script|playwright suite|playwright test|playwright tests|react app|react component|react components|react hook|react hooks|react native|react router|remix app|rollup config|sentry alert|sentry alerts|svelte component|svelte components|whisper model|"
+/// Words that go on with a sentence after a name.
+priv const AFTER_NAMES: str = "|is|isn't|was|wasn't|has|hasn't|had|can|can't|will|won't|should|shouldn't|would|could|doesn't|didn't|and|or|but|to|in|on|at|for|with|from|by|as|into|onto|over|behind|through|via|when|if|because|so|then|than|instead|again|now|before|after|since|while|until|too|"
 
-/// The same for tools that sound like someone's name, where "the" or the like has to come first as well.
-priv const TOOL_NAMES: str = "|jason array|jason blob|jason body|jason data|jason file|jason files|jason format|jason object|jason objects|jason output|jason parser|jason payload|jason response|jason schema|jason string|quinn coder|quinn model|quinn models|"
+/// Nouns that a tool's name goes before: "the Redis cache".
+priv const TOOL_NOUNS: str = "|account|app|branch|bucket|build|cache|client|cluster|component|components|connection|connections|container|containers|dashboard|docs|driver|extension|file|files|function|functions|hook|hooks|image|images|index|instance|job|jobs|key|keys|module|network|node|nodes|package|pipeline|plugin|port|project|queries|query|script|scripts|server|servers|service|table|tables|token|tunnel|types|version|"
+
+/// Words that go before a noun and not before a name alone.
+priv const BEFORE_NOUNS: str = "|a|an|the|this|that|these|those|my|your|our|his|her|its|their|some|any|no|each|every|another|all|more|much|one|two|"
+
+/// Tools whose names are ordinary words, with a word after them that only goes with the tool.
+priv const TOOL_PHRASES: str = "|docker compose|docker container|docker containers|docker image|docker images|electron app|electron apps|flask route|flask routes|react app|react component|react components|react hook|react hooks|react native|react router|svelte component|svelte components|"
+
+/// The same where the two could be something else, such as a playwright who tests a line. It takes more to be sure.
+priv const TOOL_GUESSES: str = "|angular app|angular component|astro site|biome config|cypress test|cypress tests|expo app|expo build|flask app|flask server|helm chart|helm charts|jupiter lab|jupiter notebook|jupiter notebooks|mermaid chart|mermaid diagram|mermaid diagrams|obsidian vault|pinecone index|playwright config|playwright script|playwright suite|playwright test|playwright tests|quinn coder|quinn model|quinn models|remix app|rollup config|sentry alert|sentry alerts|whisper model|"
+
+/// What comes after JSON and not after someone called Jason, and then what comes after both.
+priv const JSON_NOUNS: str = "|jason array|jason blob|jason object|jason parser|jason payload|jason schema|jason string|"
+priv const JSON_GUESSES: str = "|jason body|jason config|jason data|jason file|jason files|jason format|jason objects|jason output|jason response|"
