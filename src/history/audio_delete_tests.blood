@@ -295,6 +295,89 @@ test "clearing History says which recordings it couldn't remove, and goes back f
     }
 }
 
+test "a queued recording that had to be left alone stays queued, and clearing History says so" {
+    // Needs a link, which Windows only lets some accounts make.
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-clear-skipped-")?
+        defer { let _ = try td.close() }
+        let rec_dir = path_join(td.path(), "recordings")
+        let moved = path_join(td.path(), "moved")
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let held = path_join(rec_dir, "rec-2.wav")
+        std.sys.Fs.write(held, [1u8, 2u8, 3u8, 4u8])?
+        let _ = insert_audio_test_row(mut db, "row", held)?
+        let first = provide { DenyRemoveFs(held.clone()) } { history_clear_all_audio(mut db, rec_dir)? }
+        assert first.deleted == 1 && first.cleanup.failed == [held.clone()]
+
+        // The folder is a link to somewhere else for a while, and nothing behind one is removed.
+        std.sys.Fs.rename(rec_dir, moved)?
+        std.sys.Fs.symlink(moved, rec_dir)?
+        for _ in 0..2 {
+            let again = history_clear_all_audio(mut db, rec_dir)?
+            assert again.deleted == 0 && again.cleanup.failed.is_empty() && again.cleanup.skipped == [held.clone()]
+            assert format_clear_history_ctl(again) == "err cleared 0 but skipped unsafe or unmatched archived audio (1 left)\n"
+            assert history_cleared_note(again) != "Cleared 0 transcripts"
+            assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-2.wav")
+        }
+
+        std.sys.Fs.remove(rec_dir)?
+        std.sys.Fs.rename(moved, rec_dir)?
+        let last = history_clear_all_audio(mut db, rec_dir)?
+        assert last.cleanup.skipped.is_empty() && !std.sys.Fs.exists(held)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None && format_clear_history_ctl(last) == "ok cleared 0\n"
+    }
+}
+
+/// Where SQLite's write lock for a database in WAL mode is, in its `-shm` file.
+priv const WAL_WRITE_LOCK_BYTE: u64 = 120
+
+/// Lets another connection add `add` to the recordings to remove just before this one gets the write
+/// lock for the first time, which is as late as anybody else can.
+priv layer QueueBeforeWriteLock(
+    other: std.sync.Shared<std.sync.Mutex<bsqlite.Database>>,
+    add: str,
+    done: std.sync.Shared<std.sync.Mutex<bool>>,
+): std.sys.Fs needs { std.sys.Fs } {
+    fn lock(fd: std.os.Fd, mode: std.os.FlockMode) fails { std.sys.IoError } {
+        if mode is .RangeExclusive { start, .. } && start == WAL_WRITE_LOCK_BYTE {
+            let first = done.with_mutex { mut d => !std.mem.replace(mut d, true) }
+            if first {
+                let added = other.with_mutex { mut db => (try update_pending_audio_deletes(mut db, [], [add.clone()])).is_ok() }
+                assert added
+            }
+        }
+        std.sys.Fs.lock(fd, mode)?
+    }
+    ..
+}
+
+test "two copies of Orphic that change the recordings to remove at once don't undo each other" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/recordings")?
+        for n in 1..3u64 { std.sys.Fs.write("/h/recordings/rec-${n}.wav", [1u8, 2u8, 3u8, 4u8])? }
+        let db = history_open("/h/hist.sqlite")?
+        defer { bsqlite.Database.close(move db) }
+        update_pending_audio_deletes(mut db, [], ["rec-1.wav"])?
+
+        let other = std.sync.Shared.new_mutex(history_open("/h/hist.sqlite")?)
+        defer std.sync.Shared.release_mutex_with(move other) { move o => bsqlite.Database.close(move o) }
+        let done = std.sync.Shared.new_mutex(false)
+        defer std.sync.Shared.release_mutex(move done)
+        provide { QueueBeforeWriteLock(other, "rec-2.wav", done) } {
+            assert drain_pending_audio_deletes(mut db, "/h/recordings").removed == 1
+        }
+        assert done.with_mutex { d => d }
+        // One removed its recording, the other still has one to go.
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-2.wav")
+        assert !std.sys.Fs.exists("/h/recordings/rec-1.wav")? && std.sys.Fs.exists("/h/recordings/rec-2.wav")?
+        assert drain_pending_audio_deletes(mut db, "/h/recordings").removed == 1
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? is .None && !db.is_in_transaction()
+    }
+}
+
 test "a transcript stays when the recording to remove can't be written down" {
     provide { std.sys.Host } {
         let td = std.r#test.TempDir.with_prefix("orphic-queue-fail-")?

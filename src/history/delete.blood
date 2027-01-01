@@ -173,6 +173,7 @@ priv fn history_clear_all_audio(mut db: bsqlite.Database, recordings_dir: str) -
     let earlier = drain_pending_audio_deletes(mut db, recordings_dir)
     let out = history_delete_batched(mut db, .None, .Some(recordings_dir.clone()))?
     for p in earlier.failed { out.cleanup.failed.push(p.clone()) }
+    for p in earlier.skipped { out.cleanup.skipped.push(p.clone()) }
     out
 }
 

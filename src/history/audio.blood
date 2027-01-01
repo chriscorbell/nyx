@@ -269,8 +269,19 @@ priv fn parse_pending_audio_leaves(raw: str) -> Vec<str> {
 
 /// Rewrites `settings.pending_audio_deletes`, the recordings whose rows are gone and whose files still
 /// have to go: takes out `done` and adds `more`. Writes nothing when that changes nothing.
+///
+/// Another copy of Orphic, or `--history`, can change the list at any time, so it's read and written under
+/// one write lock: the caller's transaction, or one of its own.
 priv fn update_pending_audio_deletes(mut db: bsqlite.Database, done: [str], more: [str]) needs { std.sys.Fs } fails { bsqlite.Error } {
     if done.len() == 0 && more.len() == 0 { return }
+    if db.is_in_transaction() {
+        rewrite_pending_audio_deletes(mut db, done, more)?
+    } else {
+        db.transaction_immediate { mut tx => rewrite_pending_audio_deletes(mut tx, done, more)? }?
+    }
+}
+
+priv fn rewrite_pending_audio_deletes(mut db: bsqlite.Database, done: [str], more: [str]) needs { std.sys.Fs } fails { bsqlite.Error } {
     let raw = history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? ?? ""
     let gone: Set<str> = Set.new()
     for leaf in done { let _ = gone.insert(leaf.clone()) }
@@ -288,17 +299,20 @@ priv fn update_pending_audio_deletes(mut db: bsqlite.Database, done: [str], more
     history_set_setting(mut db, PENDING_AUDIO_DELETES_KEY, next)?
 }
 
-/// The names of `leaves` whose files `cleanup` has nothing left to do for.
+/// The names of `leaves` whose files are gone. One that was left alone, because its folder or the file
+/// turned out to be something else, is still there and stays on the list.
 priv fn settled_audio_leaves(leaves: [str], cleanup: AudioCleanup) -> Vec<str> {
     let flavor = std.path.host_flavor()
-    let failed: Set<str> = Set.new()
-    for p in cleanup.failed {
-        let leaf = try { std.path.file_name_in(flavor, p)? } catch { NotFound => continue }
-        let _ = failed.insert(move leaf)
+    let left: Set<str> = Set.new()
+    for paths in [cleanup.failed.view_of(), cleanup.skipped.view_of()] {
+        for p in paths {
+            let leaf = try { std.path.file_name_in(flavor, p)? } catch { NotFound => continue }
+            let _ = left.insert(move leaf)
+        }
     }
     let out: Vec<str> = []
     for leaf in leaves {
-        if !failed.contains(leaf) { out.push(leaf.clone()) }
+        if !left.contains(leaf) { out.push(leaf.clone()) }
     }
     out
 }
