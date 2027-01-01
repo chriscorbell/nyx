@@ -355,8 +355,10 @@ priv fn step_key_chord(mut hm: HotkeyMatcher, ev: RawKeyEvent, active_session: b
                 hm.press_ns = 0
                 hm.pending_double_tap = false
                 if hm.locked_hands_free { return .None }
-                // Letting go of the modifier first ends a second tap as well.
                 if pending && t_ns >= press_ns && t_ns - press_ns < HOLD_THRESHOLD_NS {
+                    // One more modifier makes it some other shortcut, which takes back both taps.
+                    if req_mods_still_down(hm.binding, mask) { return .Cancel { swallow: false } }
+                    // Letting go of the modifier first ends a second tap as well.
                     hm.locked_hands_free = true
                     return .None
                 }
