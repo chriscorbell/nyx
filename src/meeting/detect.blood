@@ -31,7 +31,7 @@ priv struct ActiveMicApp {
     /// `false` for an app that only plays sound. Some let go of the microphone when muted, so that
     /// keeps a call already heard going, and never starts or offers one.
     on_mic: bool = true
-    /// The recorded call's own page is open in a window of this browser.
+    /// The recorded call's own room is open in a window of this browser.
     on_call_page: bool = false
 }
 
@@ -409,10 +409,9 @@ pub struct MeetingDetector {
     priv next_offer_id: u64 = 1
     priv snoozed_key: str = ""
     priv snoozed_absent_since_ms: u64 = 0
-    /// Active recording call-end tracking.
+    /// Active recording call-end tracking. Empty for a recording that belongs to no call.
     priv rec_watch_key: str = ""
     priv rec_watch_label: str = ""
-    priv rec_seen_on_mic: bool = false
     priv rec_absent_since_ms: u64 = 0
     /// The last sign of the call itself, rather than of some sound from its browser.
     priv rec_proof_ms: u64 = 0
@@ -424,14 +423,15 @@ pub fn MeetingDetector.new() -> MeetingDetector {
     MeetingDetector {}
 }
 
-pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, provider_key: str, app_label: str) {
+/// Waits for the end of a call that was just seen on the microphone, which is the only way a recording
+/// gets one. So it ends even if nothing ever sees that call again.
+pub fn MeetingDetector.begin_recording_watch(mut d: MeetingDetector, provider_key: str, app_label: str, now_ms: u64) {
     d.active_offer_id = 0
     d.active_offer_key = ""
     d.rec_watch_key = provider_key.clone()
     d.rec_watch_label = app_label.clone()
-    d.rec_seen_on_mic = false
     d.rec_absent_since_ms = 0
-    d.rec_proof_ms = 0
+    d.rec_proof_ms = now_ms
     d.rec_call_ended_emitted = false
     d.rec_keep_recording = false
 }
@@ -443,7 +443,6 @@ pub fn MeetingDetector.clear_recording_watch(mut d: MeetingDetector, snooze_at_m
     }
     d.rec_watch_key = ""
     d.rec_watch_label = ""
-    d.rec_seen_on_mic = false
     d.rec_absent_since_ms = 0
     d.rec_proof_ms = 0
     d.rec_call_ended_emitted = false
@@ -594,7 +593,7 @@ priv fn MeetingDetector.withdraw_offer(mut d: MeetingDetector) -> MeetingDetectE
 
 /// The recorded call goes on while its app has the microphone, or plays sound after having had it, as
 /// one that lets go of the microphone when muted does. A browser's sound can come from any tab, so it
-/// counts while the call's own page is open and for a while after, and never brings back a call that ended.
+/// counts while the call's own room is open and for a while after, and never brings back a call that ended.
 priv fn MeetingDetector.watch_recording(mut d: MeetingDetector, apps: [ActiveMicApp], sleep_gap: bool, now_ms: u64) -> MeetingDetectEvent {
     if d.rec_watch_key.len() == 0 { return .None }
     let on_mic = false
@@ -612,8 +611,6 @@ priv fn MeetingDetector.watch_recording(mut d: MeetingDetector, apps: [ActiveMic
             playing = true
         }
     }
-    if on_mic { d.rec_seen_on_mic = true }
-    if !d.rec_seen_on_mic { return .None }
     if on_mic || playing {
         d.rec_proof_ms = now_ms
         d.rec_absent_since_ms = 0

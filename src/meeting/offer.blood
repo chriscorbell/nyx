@@ -11,9 +11,14 @@ priv struct BrowserPageCache {
     bundle: str = ""
     url: str = ""
     title: str = ""
+    /// Everything `bundle` had open then, as `host_browser_call_pages_tsv` lists it.
+    pages: str = ""
     updated_ms: u64 = 0
     rec_bundle: str = ""
     rec_key: str = ""
+    /// The room of the recorded call, once its site was seen open. Empty when more than one was, or
+    /// the address doesn't say which, so no page can be told to be that call's.
+    rec_room: Option<str> = .None
 }
 
 priv fn meeting_is_browser_exe(raw: str) -> bool {
@@ -267,6 +272,7 @@ priv fn meeting_recall_browser_page(mut cache: BrowserPageCache, bundle: str, ra
         cache.bundle = bundle.clone()
         cache.url = u.clone()
         cache.title = t.clone()
+        cache.pages = raw_tsv.clone()
         cache.updated_ms = now_ms
         return (u, t)
     }
@@ -276,68 +282,116 @@ priv fn meeting_recall_browser_page(mut cache: BrowserPageCache, bundle: str, ra
     ("", "")
 }
 
-/// Remembers which browser a new recording's call is in, so moving to another tab before the next
-/// look at the microphone doesn't read as the call ending.
+/// Remembers which browser and room a new recording's call is in, so moving to another tab before the
+/// next look at the microphone doesn't read as the call ending.
 priv fn meeting_remember_browser_call(mut page: BrowserPageCache, bundle_id: str, call_key: str) {
+    page.rec_room = .None
     if call_key.len() == 0 { return }
     if canonicalize_call_provider(bundle_id, "") is .Some((browser, _, is_browser)) && is_browser {
+        if page.bundle == browser { page.rec_room = meeting_only_room(page.pages, call_key) }
         page.rec_bundle = browser
         page.rec_key = call_key.clone()
     }
 }
 
 /// While a browser with a recorded call stays on the microphone, it's still in that call, whatever
-/// tab is in front, even one on another call site such as `discord.com`.
-priv fn meeting_hold_browser_call(mut page: BrowserPageCache, browser: str, call_key: str, mut app: ActiveMicApp) {
+/// tab is in front, even one on another call site such as `discord.com`. `pages` is what it has open
+/// now. The first room seen stays the recorded one, because one that opens later can be another call.
+priv fn meeting_hold_browser_call(mut page: BrowserPageCache, browser: str, call_key: str, pages: str, mut app: ActiveMicApp) {
     if call_key.len() == 0 { return }
     if app.canonical_key == call_key {
         page.rec_bundle = browser.clone()
         page.rec_key = call_key.clone()
+        if page.rec_room is .None { page.rec_room = meeting_only_room(pages, call_key) }
     } else if page.rec_bundle == browser && page.rec_key == call_key {
         app.canonical_key = call_key.clone()
     }
 }
 
-/// Whether this page is the recorded call's own. A page that looks the same with no call going, such
-/// as a chat site's or a call site's home page, doesn't say.
-priv fn meeting_page_shows_call(url: str, call_key: str) -> bool {
-    let .Some(host) = meeting_extract_url_host(url) else { return false }
+/// The room a page of `call_key`'s site is in, and `.None` for any other page. Empty when its address
+/// doesn't say: a chat site's page looks the same with no call going, and a FaceTime link has its room
+/// in the part that isn't kept.
+priv fn meeting_page_room(url: str, call_key: str) -> Option<str> {
+    let .Some(host) = meeting_extract_url_host(url) else { return .None }
+    let path = meeting_extract_url_path(url)
+    let address = if path.len() > 0 { "${host}/${path}" } else { "" }
     let .Some((site, _)) = meeting_known_site_call(url, host) else {
         let call_site_home = host == "meet.google.com" || host == "whereby.com" || host == "daily.co" || host == "cal.com"
-        return host == call_key && !call_site_home
+        return if host == call_key && !call_site_home { .Some(address) } else { .None }
     }
-    if site != call_key { return false }
-    let path = meeting_extract_url_path(url)
-    match site {
-        "meet.google.com" | "us.zoom.xos" | "whereby.com" | "daily.co" | "cal.com" => true
-        "meet.jit.si" | "talk.brave.com" | "facetime.apple.com" => path.len() > 0
-        "com.microsoft.teams2" | "com.webex.meetingmanager" => path.contains("meet")
-        _ => false
-    }
+    if site != call_key { return .None }
+    .Some(match site {
+        "meet.google.com" | "whereby.com" | "daily.co" | "cal.com" | "meet.jit.si" | "talk.brave.com" => address
+        // One meeting goes from `j/123` to `wc/123/start`, and the number stays.
+        "us.zoom.xos" => meeting_path_number(path) ?? address
+        "com.microsoft.teams2" | "com.webex.meetingmanager" => meeting_path_after_meet(path)
+        _ => ""
+    })
 }
 
-/// Whether one of a browser's open pages is the recorded call's own. A title counts only when the
-/// browser gave no address.
-priv fn meeting_pages_show_call(tsv: str, call_key: str) -> bool {
+/// The first part of an address's path that is only digits, as a meeting number is.
+priv fn meeting_path_number(path: str) -> Option<str> {
+    for part in path.split("/") {
+        let digits = part.len() > 0
+        for i in 0..part.len() {
+            if part.byte(i) < '0' || part.byte(i) > '9' { digits = false }
+        }
+        if digits { return .Some(part.clone()) }
+    }
+    .None
+}
+
+/// What comes after `meet/`, `meeting/` or `meetup-join/` in a path, which names the meeting. Empty for
+/// a page that is only about meetings, such as `meeting/home`.
+priv fn meeting_path_after_meet(path: str) -> str {
+    let start: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) != '/' { continue }
+        let part = path[start..i]
+        let rest = path[(i + 1)..path.len()]
+        start = i + 1
+        if part == "meet" || part == "meetup-join" { return rest.clone() }
+        if part == "meeting" { return if rest.contains("/") { rest.clone() } else { "" } }
+    }
+    ""
+}
+
+/// The different rooms of `call_key`'s site that a browser has open, with an empty one for a page that
+/// doesn't say. A Google Meet tab's title stands in for its address only when the browser gave none at all.
+priv fn meeting_open_rooms(tsv: str, call_key: str) -> Vec<str> {
+    let rooms: Vec<str> = []
+    let titled: Vec<str> = []
     let has_url = false
-    let titled = false
     for line in tsv.lines() {
         if line.starts_with("U\t") {
             has_url = true
-            if meeting_page_shows_call(line[2..line.len()], call_key) { return true }
+            if meeting_page_room(line[2..line.len()], call_key) is .Some(room) && !rooms.contains(room) { rooms.push(room) }
         } else if line.starts_with("T\t") && call_key == "meet.google.com" {
-            titled = titled || meeting_clean_google_meet_title(line[2..line.len()]).len() > 0
+            let name = meeting_clean_google_meet_title(line[2..line.len()])
+            if name.len() == 0 { continue }
+            let code = std.text.lower(name)
+            let room = if meeting_is_meet_code(code) { "meet.google.com/${code}" } else { "title:${name}" }
+            if !titled.contains(room) { titled.push(room) }
         }
     }
-    titled && !has_url
+    if has_url { rooms } else { titled }
+}
+
+/// The room a call must be in, going by what its browser has open. Empty when no address says or there
+/// are several, since any of them could be the one, and `.None` while none of its site's pages is open.
+priv fn meeting_only_room(tsv: str, call_key: str) -> Option<str> {
+    let rooms = meeting_open_rooms(tsv, call_key)
+    if rooms.len() == 0 { return .None }
+    .Some(if rooms.len() == 1 { rooms[0].clone() } else { "" })
 }
 
 /// A browser that only plays sound may be in the recorded call with its microphone muted, or playing
-/// anything else. `pages` is what it has open now.
+/// anything else. `pages` is what it has open now, and only the recorded room counts: another one of the
+/// same site can be open for the next call.
 priv fn meeting_hold_playing_browser(page: BrowserPageCache, browser: str, call_key: str, pages: str, mut app: ActiveMicApp) {
     if call_key.len() == 0 || page.rec_bundle != browser || page.rec_key != call_key { return }
     app.canonical_key = call_key.clone()
-    app.on_call_page = meeting_pages_show_call(pages, call_key)
+    app.on_call_page = page.rec_room is .Some(room) && room.len() > 0 && meeting_open_rooms(pages, call_key).contains(room)
 }
 
 /// Resolves active browser mic entries to their website host or known call service.
@@ -346,6 +400,7 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
     if !is_rec {
         rt.browser_page.rec_bundle = ""
         rt.browser_page.rec_key = ""
+        rt.browser_page.rec_room = .None
     }
     let has_browser = false
     for app in mut apps {
@@ -374,12 +429,13 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
             app.display_name = "Google Meet"
             app.is_browser = false
         }
-        if is_rec { meeting_hold_browser_call(mut rt.browser_page, raw_bundle, rt.detector.rec_watch_key, mut app) }
+        if is_rec { meeting_hold_browser_call(mut rt.browser_page, raw_bundle, rt.detector.rec_watch_key, raw_tsv, mut app) }
     }
     if !has_browser {
         rt.browser_page.bundle = ""
         rt.browser_page.url = ""
         rt.browser_page.title = ""
+        rt.browser_page.pages = ""
         rt.browser_page.updated_ms = 0
     }
 }
@@ -404,7 +460,7 @@ priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveM
     if rt.detector.rec_watch_key.len() > 0 || now_ns > meeting_sat_add_u64(rt.capture.started_ns, MEETING_LINK_WINDOW_NS) { return }
     let MeetingMenuState.Recording { id, title, started_at_ms, warning, .. } = rt.menu_state.clone() else { return }
     let .Some(call) = first_known_call(apps) else { return }
-    rt.detector.begin_recording_watch(call.canonical_key, call.display_name)
+    rt.detector.begin_recording_watch(call.canonical_key, call.display_name, now_ms)
     meeting_remember_browser_call(mut rt.browser_page, call.bundle_id, call.canonical_key)
     let app: Option<str> = .Some(call.display_name.clone())
     let named = meeting_tab_title(rt.browser_page, call.canonical_key, call.bundle_id, now_ms)

@@ -80,3 +80,51 @@ test "other_talks: counts everyone but the user" {
     assert !other_talks(.Active { roster, floor: .Some("gone"), local_speaking: false })
     assert !other_talks(.NoCallWindow)
 }
+
+/// A look at the microphone every second from `from_s` on, which always finds `seen`, until the call is
+/// said to be over. Returns that second, or 0 when it never is.
+priv fn second_it_ends_for_test(mut rt: LiveMeetingRuntime, seen: Option<str>, t0_ms: u64, from_s: u64) -> u64 needs { std.sys.Fs, hex_host.AudioHost } {
+    for s in from_s..(from_s + 120) {
+        if meeting_detect_step(mut rt, seen, t0_ms + s * 1_000, s * 1_000 * NS_PER_MS) is .CallEnded { return s }
+    }
+    0
+}
+
+test "a recording started from a call ends even when nothing sees that call again" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let t0_ms = host_epoch_ms().to_u64()
+        // The system stops saying who uses the microphone right after the start, or says it's nobody.
+        // Started by itself, and from an offer.
+        for (case, blind, offered, ends_s) in [(0u64, true, false, 37u64), (1u64, false, false, 7u64), (2u64, true, true, 37u64), (3u64, false, true, 7u64)] {
+            let dir = std.r#test.TempDir.with_prefix("orphic-unseen-")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let db_path = "${dir.path()}/history.db"
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            let app = new_test_app(mut db, dir.path())
+            app.meetings = init_live_meetings(mut db, db_path)
+            app.meetings.settings = MeetingSettings { enabled: true, default_policy: if offered { .Ask } else { .AlwaysRecord }, stop_when_call_ends: true }
+
+            let zoom: Option<str> = .Some("10\tus.zoom.xos\tZoom\n")
+            let start_ms = t0_ms + case * 1_000_000
+            assert meeting_detect_step(mut app.meetings, zoom, start_ms + 1_000, 1_000 * NS_PER_MS) is .None
+            match meeting_detect_step(mut app.meetings, zoom, start_ms + 3_000, 3_000 * NS_PER_MS) {
+                MeetingDetectEvent.AutoRecord { candidate } => {
+                    assert !offered
+                    assert start_live_meeting(mut app.meetings, true, .None, .Some(candidate.app_label), candidate.provider_key, start_ms + 3_000, 3_000 * NS_PER_MS) is .Ok
+                }
+                MeetingDetectEvent.Offer { candidate, .. } => {
+                    assert offered
+                    meeting_set_offer(mut app.meetings, candidate, 3_000 * NS_PER_MS)
+                    apply_meeting_ui_action(mut app, .AcceptOffer, 3_000 * NS_PER_MS, mut db)
+                }
+                _ => assert false
+            }
+            defer close_live_meetings(mut app.meetings, start_ms + 200_000, 200_000 * NS_PER_MS)
+            assert app.meetings.menu_state is .Recording
+
+            // 30 seconds without an answer, or none at all when there is one, and then the usual three.
+            assert second_it_ends_for_test(mut app.meetings, if blind { .None } else { .Some("") }, start_ms, 4) == ends_s
+        }
+    }
+}
