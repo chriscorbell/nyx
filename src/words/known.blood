@@ -14,10 +14,7 @@ priv struct KnownTerm {
     text: str
     key: str
     flat: str
-    /// From the user's vocabulary or screen, not Orphic's own list.
-    mine: bool
-    /// Only on the screen, which says less than the user's vocabulary.
-    seen: bool
+    source: KnownFrom
     /// Another way it comes out, not its own spelling. A capital says nothing about these.
     alias: bool
     /// Said as several words, they mean nothing else.
@@ -164,8 +161,11 @@ priv fn known_is_spelling(rule: Replacement) -> bool {
 /// Where a known word comes from.
 @derive(Copy, Eq)
 priv enum KnownFrom {
+    /// The user's vocabulary, which they wrote themselves.
     User
+    /// The screen, which has names that may come up, and everything else on it too.
     Screen
+    /// Orphic's own list of tools, also for a tool that is on the screen.
     Orphic
 }
 
@@ -189,6 +189,11 @@ priv fn KnownTerms.add(mut terms: KnownTerms, text: str, said: str, source: Know
             terms.all[had].certain = certain
             terms.all[had].kind = kind.clone()
         }
+        // With Kotlin on the screen, "Kaitlyn" is still someone.
+        if source == .Orphic && said == text && terms.all[had].source == .Screen {
+            terms.all[had].source = .Orphic
+            terms.all[had].text = text.clone()
+        }
         return
     }
     if flat.len() < 2 { return }
@@ -197,7 +202,7 @@ priv fn KnownTerms.add(mut terms: KnownTerms, text: str, said: str, source: Know
     if key.len() > 0 { terms.by_start[known_start(key)].push(at) }
     let alias = flat != sound_flat(text)
     terms.by_flat.insert(flat.clone(), at)
-    terms.all.push(KnownTerm { text: text.clone(), key, flat, mine: source != .Orphic, seen: source == .Screen, alias, certain, kind: kind.clone() })
+    terms.all.push(KnownTerm { text: text.clone(), key, flat, source, alias, certain, kind: kind.clone() })
 }
 
 priv fn known_terms(rules: [Replacement], screen: [str]) -> KnownTerms {
@@ -439,11 +444,42 @@ priv fn known_inner_names(seg: [HeardWord]) -> Vec<str> {
     out
 }
 
-/// Whether `names` are someone's, and not parts of this: "Java Script" has the capital of JavaScript, "tell her Oku"
-/// doesn't have one of Heroku. The user's own "Anneke Voss" may come out as "Anna Kavas".
-priv fn KnownTerm.is_cut_by(t: KnownTerm, names: [str]) -> bool {
-    if t.mine && known_after_first(t.text) != std.text.lower(known_after_first(t.text)) { return false }
+/// How many words of `text` start with a capital: 2 in "Anneke Voss" and "OpenLedger", 1 in "HASKELL".
+@budget(max_heap_allocs: 0)
+priv fn known_capitals(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() { if std.text.is_ascii_upper(text.byte(i)) && (i == 0 || !std.text.is_ascii_upper(text.byte(i - 1))) { count += 1 } }
+    count
+}
+
+/// Whether `names`, from `seg`, are someone's, and not parts of this: "Java Script" has the capital of JavaScript, "tell
+/// her Oku" doesn't have one of Heroku. A whole name such as "Anneke Voss" may come out as another, "Anna Kavas". So may
+/// a word of the user's own with as many capitals, but not one that is only on the screen.
+priv fn KnownTerm.is_cut_by(t: KnownTerm, seg: [HeardWord], names: [str]) -> bool {
+    if names.is_empty() { return false }
+    let whole = t.source == .User || (t.source == .Screen && has_byte(t.text, ' '))
+    if whole && std.text.is_ascii_upper(seg[0].text.byte(0)) && known_capitals(t.text) == seg.len() { return false }
     names.any(|name| !t.text.contains(name))
+}
+
+/// Whether `word` may be initials, which go with anything: "GL", "API", and short words such as "up" and "me".
+@budget(max_heap_allocs: 0)
+priv fn known_is_initials(word: str) -> bool {
+    for i in 0..word.len() { if !std.text.is_ascii_alpha(word.byte(i)) { return false } }
+    word.len() < 3 || !sv_has_lower(word)
+}
+
+/// Whether `phrase` is someone and initials, which may be two things: "give Maria DB access". Maria is on the list of
+/// words, for the seas of the moon.
+priv fn known_is_someone_and(phrase: str) -> bool {
+    let words = std.text.split_whitespace(phrase)
+    words.any(|w| known_is_initials(w)) && words.any(|w| std.text.eq_fold(w, "maria") || (!known_is_initials(w) && known_in_list(COMMON_NAMES, plain_letters(w))))
+}
+
+/// Whether `term` is on Orphic's own list, however it's written.
+priv fn known_is_listed(term: str) -> bool {
+    let flat = sound_flat(term)
+    TECH_WORDS.split("\n").any(|line| sound_flat(line[..(std.text.find_sub_in(line, 0, line.len(), " = ") ?? line.len())]) == flat)
 }
 
 /// What the `n` words from `from` on could be, if they are close to a known word. Only a `guess` goes by the words
@@ -465,24 +501,24 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
         return
     }
     let flat = sound_flat(base)
-    // "Kaitlyn" may be someone, and "docker-compose" a name in code. Only the user's own words can sound like them.
-    let dashed = n == 1 && has_byte(base, '-')
+    // "Kaitlyn" may be someone, who can sound like a name on the screen but not like a tool. "On-call" and "docker-compose"
+    // are words of their own, which only the user's vocabulary can change.
+    let dashed = seg.any(|w| has_byte(w.text, '-'))
     let named = seg.any(|w| std.text.is_ascii_upper(w.text.byte(0)))
     let inner = known_inner_names(seg)
     if terms.by_flat.lookup(flat) is .Some(ti) {
         let t = terms.all[ti]
-        if ((dashed || (n == 1 && named && t.alias)) && !t.mine) || t.is_cut_by(inner) { return }
         let capital = seg[0].first && std.text.lower(t.text) == std.text.lower(base) && known_after_first(t.text) == known_after_first(base)
         // "npm install typescript" is a command.
-        let command = !t.mine && std.text.eq_fold(t.text, base) && known_is_argument(text, words, from)
+        let command = t.source != .User && std.text.eq_fold(t.text, base) && known_is_argument(text, words, from)
         if t.text == base || capital || command {
             hits.push(KnownHit { rank: 1, from, to, term: said.clone(), sure: false })
             return
         }
+        if (dashed && t.source != .User) || (n == 1 && named && t.alias && t.source == .Orphic) || t.is_cut_by(seg, inner) { return }
         // Without a capital it may be someone who works at the docks.
         let dockers = seg[0].text == "docker"
-        // "Give Maria DB access" is about someone.
-        let sure = (kind.caps && !t.alias && (t.mine || t.text != "MariaDB")) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && !t.alias && !dockers) || t.certain))
+        let sure = (kind.caps && !t.alias && (t.source == .User || !known_is_someone_and(base))) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && !t.alias && !dockers) || t.certain))
             || (guess && if n == 1 { known_is_tool(text, words, from) } else { known_has_room(text, words, t, from, to) || (n == 2 && known_fits(text, words, from, flat)) })
         hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", sure })
         return
@@ -502,8 +538,8 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
         if k.len() == 0 { continue }
         for ti in terms.by_start[known_start(k)] {
             let t = terms.all[ti]
-            if (n == 4 && t.key.len() < 8) || ((dashed || named) && !t.mine) || t.is_cut_by(inner) { continue }
-            let .Some(limit) = known_limit(kind, n, t.mine, std.num.min(k.len(), t.key.len())) else { continue }
+            if (n == 4 && t.key.len() < 8) || (dashed && t.source != .User) || (named && t.source == .Orphic) || t.is_cut_by(seg, inner) { continue }
+            let .Some(limit) = known_limit(kind, n, t.source != .Orphic, std.num.min(k.len(), t.key.len())) else { continue }
             let d = sound_distance(k, t.key, limit)
             // The first term wins when two are as close.
             if d <= limit && (d < best || (d == best && ti < (found ?? 0))) {
@@ -517,7 +553,7 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
     // "Endpoint" next to "endpoints" on the screen is another form of the word, not a misspelling.
     if n == 1 && known_is_form(std.text.lower(base), std.text.lower(t.text)) { return }
     // The speech model already had these letters from the screen to choose from, and heard others.
-    if n == 1 && t.seen && !sv_has_lower(base) && !sv_has_lower(t.text) { return }
+    if n == 1 && t.source == .Screen && !sv_has_lower(base) && !sv_has_lower(t.text) { return }
     let sure = !(kind.plain || n > 2 || (kind.common && best > 5))
     hits.push(KnownHit { rank: 3 + best, from, to, term: "${t.text}${tail}", sure })
 }

@@ -185,9 +185,42 @@ priv fn sv_parts_match(text: str, words: [SvWord], wi: u64, parts: [str]) -> boo
     true
 }
 
-/// Index of the best single-word snap for `core`: exact case-fold, or a near miss for terms of 5+ bytes.
+/// Whether a sentence starts at word `wi`, where a capital says nothing.
+priv fn sv_opens(text: str, words: [SvWord], wi: u64) -> bool {
+    if wi == 0 { return true }
+    for i in words[wi - 1].core.end..words[wi].core.start { if byte_in(text.byte(i), ".!?\n") { return true } }
+    false
+}
+
+/// Whether the words from `wi` that spell all `parts` of `term` are its name, and not what they say on their own. "Sign
+/// up" isn't SignUp. A capital on only one of them, or that TrueNAS doesn't have in "True Nas called", is someone's, as
+/// in "the Lang chain of hotels". Initials go with anything, as in "open GL accounts", so with those the speech model has
+/// to have taken all of it for a name, as in "we use Open GL".
+priv fn sv_is_name(text: str, words: [SvWord], wi: u64, term: str, parts: [str]) -> bool {
+    let initials = false
+    let small = false
+    let named = false
+    for k in 0..parts.len() {
+        if word_in(KNOWN_LITTLE_WORDS, parts[k]) { return false }
+        let said = text[words[wi + k].core.start..words[wi + k].core.end]
+        if std.text.is_ascii_lower(said.byte(0)) { small = true } else if k > 0 && sv_has_lower(said) && known_capitals(term) > 0 && !term.contains(said) { return false }
+        if known_is_initials(said) { initials = true } else if std.text.is_ascii_upper(said.byte(0)) && (k > 0 || !sv_opens(text, words, wi)) { named = true }
+    }
+    if !initials { return !(small && named) }
+    !small && named && !known_is_someone_and(text[words[wi].core.start..words[wi + parts.len() - 1].core.end])
+}
+
+/// Whether word `w` is in a command, which takes names the way they are: "npm install typescript".
+priv fn sv_is_argument(text: str, w: SvWord) -> bool {
+    let heard = known_split(text)
+    for i in 0..heard.len() { if heard[i].start == w.core.start { return known_is_argument(text, heard, i) } }
+    false
+}
+
+/// Index of the best single-word snap for `core`: exact case-fold, or a near miss for terms of 5+ bytes. Names in code
+/// keep their letters.
 priv fn sv_single_match(core: str, terms: [str], prepared: [SvTerm]) -> Option<u64> {
-    if core.len() < 4 { return .None }
+    if core.len() < 4 || known_is_code(core) { return .None }
     let low = std.text.lower(core)
     if sv_is_stopword(low) { return .None }
     let best: Option<u64> = .None
@@ -205,8 +238,11 @@ priv fn sv_single_match(core: str, terms: [str], prepared: [SvTerm]) -> Option<u
             }
         }
     }
-    // An ordinary word was most likely heard right. A long page always has one spelled almost the same.
-    if best.is_some() && known_is_plain(low) { return .None }
+    let .Some(ti) = best else { return .None }
+    // An ordinary word or a common name was most likely heard right. A long page always has one spelled almost the same.
+    if known_reads_plain(low) || known_in_list(COMMON_NAMES, plain_letters(known_without_s(low))) { return .None }
+    // With Kotlin on the screen, "Kotlyn" is still someone.
+    if std.text.is_ascii_upper(core.byte(0)) && known_is_listed(terms[ti]) { return .None }
     best
 }
 
@@ -258,7 +294,8 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
                 if wi + plen > words.len() { continue }
                 let score: u64 = if std.text.is_ascii_upper(terms[ti].byte(0)) { 2 } else { 1 }
                 if hit.is_some() && (plen < used || (plen == used && score <= best_score)) { continue }
-                if sv_parts_match(text, words.view_of(), wi, prepared[ti].parts.view_of()) && !(some && known_reads_plain(terms[ti])) {
+                if sv_parts_match(text, words.view_of(), wi, prepared[ti].parts.view_of()) && !(some && known_reads_plain(terms[ti]))
+                    && sv_is_name(text, words.view_of(), wi, terms[ti], prepared[ti].parts.view_of()) {
                     hit = .Some(ti)
                     used = plen
                     best_score = score
@@ -270,7 +307,7 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
         if hit is .Some(ti) {
             let last = words[wi + used - 1]
             let repl = terms[ti]
-            if text[w.core.start..last.core.end] != repl {
+            if text[w.core.start..last.core.end] != repl && !(used == 1 && std.text.eq_fold(core, repl) && sv_is_argument(text, w)) {
                 if !changed {
                     out = std.text.with_capacity(text.len() + 8)
                     changed = true

@@ -48,9 +48,11 @@ looked at.
 
 Earlier versions got four more of the tuning words and two more of the fresh ones by guessing more. Reviews found what
 that broke: "I won't commit to buying red ice cream", "the database says Quinn models for a living", and people called
-Kaitlyn or Hiroki who became Kotlin and Heroku. Now a word with a capital only becomes one that the user taught Orphic
-or that is on the screen, a tool said as ordinary words needs a word of its own kind near it, such as "npm" for
-TypeScript, and names in code, file names and commands are left alone.
+Kaitlyn or Hiroki who became Kotlin and Heroku. Now a word with a capital only becomes one that the user taught Orphic,
+or a name on the screen that isn't a tool's. A tool said as ordinary words needs a word of its own kind near it, such as
+"npm" for TypeScript, and names in code, file names and commands are left alone. What is on the screen doesn't join
+ordinary words either: with OpenGL there, "open GL accounts" stays. That last rule is newer than the fresh totals, which
+weren't measured again.
 
 What goes wrong in the sentences for tuning is a word heard as something that sounds different ("Gruffanouf" for
 Grafana, "V" for Vite), or as ordinary words or names that could be meant as they are ("posters" for Postgres, "Sophia"
