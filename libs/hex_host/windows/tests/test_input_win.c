@@ -111,7 +111,7 @@ static void test_vk_mapping(void) {
         {VK_OEM_7, 39}, {VK_OEM_1, 41}, {VK_OEM_5, 42}, {VK_OEM_COMMA, 43},
         {VK_OEM_2, 44}, {VK_OEM_PERIOD, 47}, {VK_OEM_3, 50},
         {VK_RETURN, 36}, {VK_TAB, 48}, {VK_SPACE, 49}, {VK_BACK, 51},
-        {VK_ESCAPE, 53}, {VK_CAPITAL, 57},
+        {VK_ESCAPE, 53}, {VK_CAPITAL, 57}, {VK_SNAPSHOT, 108},
         {VK_HOME, 115}, {VK_PRIOR, 116}, {VK_DELETE, 117}, {VK_END, 119}, {VK_NEXT, 121},
         {VK_LEFT, 123}, {VK_RIGHT, 124}, {VK_DOWN, 125}, {VK_UP, 126},
     };
@@ -250,12 +250,22 @@ static void test_bare_mod_and_swallow(void) {
     CHECK(!hx_win_swallow_chord_matches(shift_win_q, 12, 1uLL << 6));
     CHECK(!hx_win_swallow_chord_matches(shift_win_q, 12, (1uLL << 6) | (1uLL << 0) | (1uLL << 4)));
 
-    // allowed == 0: ONLY exact F1..F20 (rejects 102/104/108/110/112, letters, nav, and modified F-keys).
+    // Print Screen, alone and with modifiers.
+    uint64_t prtsc = (108uLL << 32) | (1uLL << 31);
+    CHECK(hx_win_swallow_chord_matches(prtsc, 108, 0u));
+    CHECK(!hx_win_swallow_chord_matches(prtsc, 108, 1uLL << 0));
+    CHECK(!hx_win_swallow_chord_matches(prtsc, 105, 0u));
+    CHECK(hx_win_swallow_chord_matches(prtsc | any_cmd, 108, 1uLL << 1));
+    CHECK(!hx_win_swallow_chord_matches(prtsc | any_cmd, 108, 0u));
+    CHECK(hx_win_swallow_chord_matches(prtsc | any_ctrl | any_shift, 108, (1uLL << 4) | (1uLL << 6)));
+    CHECK(!hx_win_swallow_chord_matches(prtsc | any_ctrl | any_shift, 108, 1uLL << 4));
+
+    // allowed == 0: ONLY exact F1..F20 and Print Screen (rejects 102/104/110/112, letters, nav, and modified keys).
     for (int kc = 0; kc < 128; kc++) {
-        bool is_f = false;
-        for (int j = 0; j < 20; j++) { if (kFkeyKvks[j] == kc) { is_f = true; break; } }
+        bool is_bare = (kc == 108);
+        for (int j = 0; j < 20; j++) { if (kFkeyKvks[j] == kc) { is_bare = true; break; } }
         uint64_t slot = ((uint64_t)kc << 32) | (1uLL << 31);
-        CHECK(hx_win_swallow_chord_matches(slot, kc, 0u) == is_f);
+        CHECK(hx_win_swallow_chord_matches(slot, kc, 0u) == is_bare);
         CHECK(!hx_win_swallow_chord_matches(slot, kc, 1uLL << 6));
     }
 }

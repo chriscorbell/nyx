@@ -463,3 +463,31 @@ test "KEY_GLOBE (179) is ignored for bare Fn and recorder, but still dirties bar
         _ => assert false
     }
 }
+
+test "Print Screen works as a shortcut alone and with modifiers" {
+    assert key_code_name(KEY_PRINT_SCREEN) == "PrintScreen" && key_code_from_name("PrintScreen") == .Some(KEY_PRINT_SCREEN)
+    // It has no Fn flag to ignore, unlike the function keys.
+    assert is_bare_hotkey_keycode(KEY_PRINT_SCREEN) && !key_reports_function_flag(KEY_PRINT_SCREEN)
+    for slug in ["custom:tap:PrintScreen", "custom:tap:cmd+PrintScreen", "custom:auto:ctrl+shift+PrintScreen"] {
+        assert HotkeyBinding.from_preset(slug) is .Some(b) && b.key_code == .Some(KEY_PRINT_SCREEN) && b.slug() == slug
+    }
+    let win = HotkeyBinding.from_preset("custom:tap:cmd+PrintScreen") ?? HotkeyBinding {}
+    assert win.short_keys_for(.Windows) == "Win+PrtSc"
+
+    let rec = HotkeyRecorder.new()
+    rec.begin(.Tap)
+    match rec.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: 0, is_repeat: false, t_ns: 10 }) {
+        RecorderResult.Committed { binding } => assert binding.slug() == "custom:tap:PrintScreen"
+        _ => assert false
+    }
+
+    let m = HotkeyMatcher.new(HotkeyBinding { key_code: .Some(KEY_PRINT_SCREEN), mode: .Tap })
+    assert m.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: MOD_L_CTRL, is_repeat: false, t_ns: 10 }, false) is .None
+    assert m.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: 0, is_repeat: false, t_ns: 20 }, false) is .Start { swallow: true, .. }
+    assert m.step(.KeyUp { code: KEY_PRINT_SCREEN, mask: 0, t_ns: 30 }, true) is .None
+    assert m.step(.KeyDown { code: KEY_PRINT_SCREEN, mask: 0, is_repeat: false, t_ns: 40 }, true) is .Stop { swallow: true }
+
+    for label in ["print", "PrintScreen", "Print Screen", "PrtSc"] {
+        assert himp_key_code_from_label(label) == .Some(KEY_PRINT_SCREEN)
+    }
+}
