@@ -75,11 +75,18 @@ priv fn dst_separator_end(s: str, at: u64) -> u64 {
     at
 }
 
+/// Whether `item` already starts with a bullet or a number, as the lists that Cleanup lays out do.
+priv fn dst_is_marked(item: str) -> bool {
+    if item.starts_with("- ") || item.starts_with("* ") || item.starts_with("• ") { return true }
+    let end = item.skip_bytes(0, std.text.is_ascii_digit)
+    end > 0 && end < 4 && end + 1 < item.len() && item.byte(end) is '.' | ')' && item.byte(end + 1) == ' '
+}
+
 priv fn dst_push_item(mut out: str, seg: str) {
     let item = seg.trim_view()
     if item.len() == 0 { return }
     if out.len() > 0 { out.push_byte('\n') }
-    out.push("- ")
+    if !dst_is_marked(item) { out.push("- ") }
     out.push(item)
 }
 

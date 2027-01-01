@@ -1,0 +1,57 @@
+/// Tests for the whole way from what was heard to what gets pasted, without the cleanup model.
+namespace hex
+
+priv fn pasted(heard: str, style: DictationStyle) -> str {
+    let tidy = !(style is .Verbatim)
+    let known = dictation_known(dictation_said(heard, true, style), true, tidy, [], [])
+    let typed = dictation_typed(known, [], ContinuationState.new(), 0, "", true)
+    dictation_on_screen(format_spoken_text(apply_dictation_style(typed, style)), [], [], true)
+}
+
+test "verbatim: words stay the way they were said, whatever is around them" {
+    for same in [
+        "Put red ice in front of the database.",
+        "Run the playwright tests against the API.",
+        "Parse the Jason payload in the API.",
+        "Ask cloud code to look at the read me.",
+        "Add a use effect hook here.",
+        "Okay so the sink is leaking at 3pm.",
+        "What I want you to do is, I want you to rename the file.",
+        "First, npm ci. Second, git status. Third, npm test.",
+        "Shopping list, eggs, butter, and milk.",
+        "It's 20 dollars, um, and 14 percent.",
+    ] {
+        assert pasted(same, .Verbatim) == same
+    }
+    // What means nothing else is still spelled right.
+    assert pasted("Push it to git hub and postgers.", .Verbatim) == "Push it to GitHub and Postgres."
+}
+
+test "polished: what only looks like a slip, a list or a tool stays as it was said" {
+    for same in [
+        "What I will not do, what I will do is the audit.",
+        "What I promised Alice, what I promised Bob is a refund.",
+        "What we signed on Tuesday, what we need is a copy.",
+        "The landlord said, he said no.",
+        "Please deliver the package Jason left on the porch.",
+        "I suggest that Jason file the claim.",
+        "I won't commit to buying red ice cream.",
+        "Can you commit to selling my sequel this fall?",
+        "I use Cloud Code for Google Cloud.",
+        "The playwright tests each line at rehearsal.",
+        "The package Jason@example.com ordered is here.",
+        "I ordered 1. Jane ordered 2. Sam ordered 3. Please send the bill.",
+        "Please send the following: a passport, a license, or a birth certificate.",
+        "Open 3pm.log and 9am.csv.",
+    ] {
+        assert pasted(same, .Polished) == same
+    }
+    assert pasted("Open 3pm dot example dot com.", .Polished) == "Open 3pm.example.com."
+    assert pasted("First, npm ci. Second, git status. Third, npm test.", .Polished) == "1. npm ci\n2. git status\n3. npm test"
+}
+
+test "notes: a list that is laid out already gets no second bullet" {
+    assert pasted("Shopping list, eggs, butter, and milk.", .Notes) == "- Shopping list:\n- Eggs\n- Butter\n- Milk"
+    assert pasted("First, paint the fence. Second, mow the lawn. Third, water the roses.", .Notes) == "1. Paint the fence.\n2. Mow the lawn.\n3. Water the roses."
+    assert pasted("Call Dana; buy milk.", .Notes) == "- Call Dana\n- buy milk."
+}
