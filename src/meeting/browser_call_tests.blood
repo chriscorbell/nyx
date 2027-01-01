@@ -60,3 +60,44 @@ test "a recording started by hand takes the name of the Google Meet it joins" {
         assert rt.menu_state is .Recording { title, app, .. } && title == "Design sync" && app == .Some("Google Meet")
     }
 }
+
+test "a recorded call in a browser goes on while another tab is in front" {
+    let chrome = "com.google.Chrome"
+    let discord_tab = ActiveMicApp { pid: 10, bundle_id: "com.google.Chrome.helper", canonical_key: "com.hnc.Discord", display_name: "Discord", is_browser: false, in_browser: true }
+
+    // Remembered as the recording starts, so a tab changed right after it makes no difference.
+    let page = BrowserPageCache {}
+    meeting_remember_browser_call(mut page, "com.google.Chrome.helper", SLACK_BUNDLE_ID)
+    assert page.rec_bundle == chrome && page.rec_key == SLACK_BUNDLE_ID
+    let other_tab = discord_tab.clone()
+    meeting_hold_browser_call(mut page, chrome, SLACK_BUNDLE_ID, mut other_tab)
+    assert other_tab.canonical_key == SLACK_BUNDLE_ID
+
+    // Another browser on the microphone is another call.
+    let brave = discord_tab.clone()
+    brave.bundle_id = "com.brave.Browser"
+    meeting_hold_browser_call(mut page, "com.brave.Browser", SLACK_BUNDLE_ID, mut brave)
+    assert brave.canonical_key == "com.hnc.Discord"
+
+    // Nothing to hold without a known call, and an app of its own has no tabs.
+    let unlinked = discord_tab.clone()
+    meeting_hold_browser_call(mut page, chrome, "", mut unlinked)
+    assert unlinked.canonical_key == "com.hnc.Discord"
+    let zoom = BrowserPageCache {}
+    meeting_remember_browser_call(mut zoom, "us.zoom.xos", "us.zoom.xos")
+    assert zoom.rec_bundle == "" && zoom.rec_key == ""
+
+    // The call ends once the browser leaves the microphone, and only then.
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    let quiet: Vec<ActiveMicApp> = []
+    let det = MeetingDetector.new()
+    det.begin_recording_watch(SLACK_BUNDLE_ID, "Slack huddles")
+    for s in 1..10u64 {
+        let seen = discord_tab.clone()
+        meeting_hold_browser_call(mut page, chrome, SLACK_BUNDLE_ID, mut seen)
+        let apps: Vec<ActiveMicApp> = [seen]
+        assert det.observe(apps.view_of(), settings, true, s * 1_000) is .None
+    }
+    assert det.observe(quiet.view_of(), settings, true, 10_000) is .None
+    assert det.observe(quiet.view_of(), settings, true, 13_100) is .CallEnded
+}

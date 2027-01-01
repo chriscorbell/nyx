@@ -678,7 +678,9 @@ priv fn step_live_meeting(
             MeetingDetectEvent.AutoRecord { candidate } => {
                 if allow_new_meeting && (rt.menu_state is .Idle) {
                     let title = meeting_known_title(rt, .Some(candidate.clone()), now_ms)
-                    let _ = start_live_meeting(mut rt, allow_new_meeting, title, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns)
+                    if start_live_meeting(mut rt, allow_new_meeting, title, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns) is .Ok {
+                        meeting_remember_browser_call(mut rt.browser_page, candidate.bundle_id, candidate.provider_key)
+                    }
                 }
             }
             MeetingDetectEvent.None => ()

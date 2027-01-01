@@ -276,6 +276,28 @@ priv fn meeting_recall_browser_page(mut cache: BrowserPageCache, bundle: str, ra
     ("", "")
 }
 
+/// Remembers which browser a new recording's call is in, so moving to another tab before the next
+/// look at the microphone doesn't read as the call ending.
+priv fn meeting_remember_browser_call(mut page: BrowserPageCache, bundle_id: str, call_key: str) {
+    if call_key.len() == 0 { return }
+    if canonicalize_call_provider(bundle_id, "") is .Some((browser, _, is_browser)) && is_browser {
+        page.rec_bundle = browser
+        page.rec_key = call_key.clone()
+    }
+}
+
+/// While a browser with a recorded call stays on the microphone, it's still in that call, whatever
+/// tab is in front, even one on another call site such as `discord.com`.
+priv fn meeting_hold_browser_call(mut page: BrowserPageCache, browser: str, call_key: str, mut app: ActiveMicApp) {
+    if call_key.len() == 0 { return }
+    if app.canonical_key == call_key {
+        page.rec_bundle = browser.clone()
+        page.rec_key = call_key.clone()
+    } else if page.rec_bundle == browser && page.rec_key == call_key {
+        app.canonical_key = call_key.clone()
+    }
+}
+
 /// Resolves active browser mic entries to their website host or known call service.
 priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<ActiveMicApp>, now_ms: u64) needs { hex_host.AudioHost } {
     let is_rec = rt.menu_state is .Recording
@@ -290,13 +312,11 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
         let raw_bundle = app.canonical_key.clone()
         let raw_tsv = host_browser_call_pages_tsv(raw_bundle)
         let (url, title) = meeting_recall_browser_page(mut rt.browser_page, raw_bundle, raw_tsv, now_ms)
-        let resolved_call = false
         if meeting_extract_url_host(url) is .Some(host) {
             if meeting_known_site_call(url, host) is .Some((pkey, label)) {
                 app.canonical_key = pkey
                 app.display_name = label
                 app.is_browser = false
-                resolved_call = true
             } else {
                 app.canonical_key = host.clone()
                 app.display_name = host
@@ -305,16 +325,8 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
             app.canonical_key = "meet.google.com"
             app.display_name = "Google Meet"
             app.is_browser = false
-            resolved_call = true
         }
-        if is_rec && rt.detector.rec_watch_key.len() > 0 {
-            if app.canonical_key == rt.detector.rec_watch_key {
-                rt.browser_page.rec_bundle = raw_bundle
-                rt.browser_page.rec_key = app.canonical_key.clone()
-            } else if !resolved_call && rt.browser_page.rec_bundle == raw_bundle && rt.browser_page.rec_key == rt.detector.rec_watch_key {
-                app.canonical_key = rt.detector.rec_watch_key.clone()
-            }
-        }
+        if is_rec { meeting_hold_browser_call(mut rt.browser_page, raw_bundle, rt.detector.rec_watch_key, mut app) }
     }
     if !has_browser {
         rt.browser_page.bundle = ""
@@ -334,6 +346,7 @@ priv fn meeting_link_manual_recording(mut rt: LiveMeetingRuntime, apps: [ActiveM
     let MeetingMenuState.Recording { id, title, started_at_ms, warning, .. } = rt.menu_state.clone() else { return }
     let .Some(call) = first_known_call(apps) else { return }
     rt.detector.begin_recording_watch(call.canonical_key, call.display_name)
+    meeting_remember_browser_call(mut rt.browser_page, call.bundle_id, call.canonical_key)
     let app: Option<str> = .Some(call.display_name.clone())
     let named = meeting_tab_title(rt.browser_page, call.canonical_key, call.bundle_id, now_ms)
     if rt.active_manifest.clone() is .Some(m) {
