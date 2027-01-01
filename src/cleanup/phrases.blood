@@ -1,14 +1,11 @@
-/// Wind-ups and false starts that take several words: "Okay so" and "what I want you to do is, I want you to".
-/// Cleanup v3 leaves these in. A start goes only when the speaker says every word of it again right after, apart
-/// from a "do" at its end, so no name, number, "not" or promise can go with it. What could be an answer, what
-/// someone else said and hedges such as "maybe" stay. Pure text.
+/// False starts that take several words: "what I want you to do is, I want you to". Cleanup v3 leaves these in. A start
+/// goes only when the speaker says every word of it again right after, apart from a "do" at its end, so no name,
+/// number, "not" or promise can go with it. "Okay, so" stays, because it may be a yes. Pure text.
 namespace hex
 
 priv const PHRASE_PRONOUNS: str = "|i|we|you|they|he|she|"
 /// What can come before a clause without a pause.
 priv const PHRASE_JOINS: str = "|and|but|so|because|or|then|"
-/// Words that make "okay" a yes: "Okay so I'll sign it."
-priv const PHRASE_AGREES: str = "|yes|yeah|yep|no|not|never|will|won't|shall|can|can't|cannot|must|let's|agree|agreed|accept|approve|approved|confirm|confirmed|promise|deal|sure|fine|good|great|perfect|done|ready|works|going|gonna|"
 
 priv fn phrase_low(words: [SignWord], i: u64) -> str { if i < words.len() { words[i].low() } else { "" } }
 
@@ -45,30 +42,13 @@ priv fn what_restart(words: [SignWord], i: u64) -> u64 {
     if end > i + 2 && phrase_same(words, i + 1, pause + 1, end - i - 1) { pause + 1 - i } else { 0 }
 }
 
-/// How many words only get a dictation going: the two of "Okay so". "Okay." is an answer, and so is "okay" before
-/// a yes, a no or a promise, in that sentence or the next one. "So" alone may mean "therefore".
-priv fn wind_up(words: [SignWord]) -> u64 {
-    if !(phrase_low(words, 0) is "okay" | "ok" | "alright") || phrase_low(words, 1) != "so" || words.len() < 6 || words[0].lead.len() > 0 { return 0 }
-    if !(words[0].trail is "" | ",") || !(words[1].trail is "" | ",") { return 0 }
-    // "So be it", "so far", "so, so sorry".
-    if phrase_low(words, 2) is "so" | "be" | "far" | "long" | "much" | "many" { return 0 }
-    let sentences: u64 = 0
-    for w in words[2..] {
-        let low = w.low().replace("’", "'")
-        if in_table(PHRASE_AGREES, low) || low.ends_with("'ll") || low.ends_with("n't") { return 0 }
-        if sign_ends_sentence(w.trail) { sentences += 1 }
-        if sentences == 2 { break }
-    }
-    2
-}
-
 priv fn line_without_restarts(line: str) -> str {
     let all: Vec<SignWord> = []
     for w in split_words(line) { all.push(SignWord.of(w)) }
     let words = all.view_of()
     let kept: Vec<SignWord> = []
-    let i = wind_up(words)
-    let cut = i > 0
+    let i: u64 = 0
+    let cut = false
     while i < words.len() {
         let n = what_restart(words, i)
         if n > 0 {
@@ -86,7 +66,7 @@ priv fn line_without_restarts(line: str) -> str {
     "${if line.starts_with(" ") { " " } else { "" }}${laid_text(kept.view_of(), 0, kept.len(), kept[kept.len() - 1].trail)}"
 }
 
-/// `text` without the starts that were said again and the words that only get a dictation going.
+/// `text` without the starts that were said again.
 priv fn without_restarts(text: str) -> str {
     let out = ""
     let first = true
