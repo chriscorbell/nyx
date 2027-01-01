@@ -90,6 +90,8 @@ priv fn known_is_calendar(low: str) -> bool {
 /// a misspelled "Thursday".
 priv fn known_is_plain(word: str) -> bool {
     let low = plain_letters(word)
+    // Only marks are left of "," or of an accent on its own.
+    if low.is_empty() { return true }
     if low.len() == 1 || std.text.is_ascii_digit(low.byte(0)) || low.ends_with("n't") || known_is_calendar(low) { return true }
     // Words the list doesn't have that are tools too, or part of one.
     if low is "biome" | "pinecone" | "radix" | "remix" | "rollup" | "vs" { return true }
