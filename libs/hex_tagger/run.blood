@@ -28,13 +28,16 @@ pub struct Run {
     /// Tokens in whole groups. The rows past the last token are worked out too, but nothing looks
     /// at them.
     priv rows: u64
+    /// Tokens in each piece of work.
+    priv piece: u64
     priv now: Vec<f32>
     priv next: Vec<f32>
 }
 
-/// Tokens each piece of work covers: enough pieces to keep the threads busy, each in whole groups.
-priv fn piece_tokens(tokens: u64) -> u64 {
-    round_up(tokens / 12 + 1, GROUP)
+/// Tokens each piece of work covers, in whole groups. Every piece gathers the keys it looks at again, so more pieces only
+/// pay off when there are threads for them.
+priv fn piece_tokens(tokens: u64, threads: u64) -> u64 {
+    round_up(tokens / (if threads < 24 { 12 } else { 24 }) + 1, GROUP)
 }
 
 /// Turns queries and keys by their position, so attention can tell how far apart two tokens are.
@@ -161,7 +164,7 @@ pub fn Tagger.start(m: Tagger, ids: [i32]) -> Option<Run> needs { std.tasks.Task
     let all = round_up(n, GROUP)
     let now: Vec<f32> = Vec.filled(all * TOKEN, 0.0f32)
     let next: Vec<f32> = Vec.filled(all * TOKEN, 0.0f32)
-    let piece = piece_tokens(n)
+    let piece = piece_tokens(n, std.tasks.Tasks.width())
     std.tasks.par_for_chunks_mut<f32>(mut now[0..all * TOKEN], piece * TOKEN, |c: u64, mut dst: [f32]| -> () {
         let first = c * piece
         let rows = dst.len() / TOKEN
@@ -178,12 +181,12 @@ pub fn Tagger.start(m: Tagger, ids: [i32]) -> Option<Run> needs { std.tasks.Task
             prepare(m, 0, first, rows, mut dst, mut raw)
         }
     })
-    .Some(Run { tokens: n, rows: all, now, next })
+    .Some(Run { tokens: n, rows: all, piece, now, next })
 }
 
 pub fn Run.layer(mut run: Run, m: Tagger, l: u64) needs { std.tasks.Tasks } requires l < LAYERS {
     let n = run.tokens
-    let piece = piece_tokens(n)
+    let piece = run.piece
     let now = run.now.view_of()
     std.tasks.par_for_chunks_mut<f32>(mut run.next[0..run.rows * TOKEN], piece * TOKEN, |c: u64, mut dst: [f32]| -> () {
         layer_piece(m, l, now, n, c * piece, mut dst)
@@ -191,16 +194,32 @@ pub fn Run.layer(mut run: Run, m: Tagger, l: u64) needs { std.tasks.Tasks } requ
     std.mem.swap(mut run.now, mut run.next)
 }
 
+/// The first `width` of every `wide` numbers, with the bias added.
+priv fn with_bias(full: [f32], wide: u64, bias: [f32], n: u64, width: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(n * width)
+    for t in 0..n {
+        for i in 0..width { out.push(full[t * wide + i] + bias[i]) }
+    }
+    out
+}
+
 priv fn head_scores(h: Head, x: [f32], n: u64, width: u64) -> Vec<f32> {
     let wide = h.weights.panels * PANEL
     let rows = x.len() / DIM
     let full: Vec<f32> = Vec.filled(rows * wide, 0.0f32)
     h.weights.apply(x, Rows { at: 0, stride: DIM }, rows, mut full[0..rows * wide], Rows { at: 0, stride: wide })
-    let out: Vec<f32> = Vec.with_capacity(n * width)
-    for t in 0..n {
-        for i in 0..width { out.push(full[t * wide + i] + h.bias[i]) }
-    }
-    out
+    with_bias(full.view_of(), wide, h.bias.view_of(), n, width)
+}
+
+priv fn casing_scores(m: Tagger, x: [f32], n: u64) -> Vec<f32> {
+    let rows = x.len() / DIM
+    let full: Vec<f32> = Vec.filled(rows * PANEL, 0.0f32)
+    panel_rows(
+        m.casing.view_of(), Lanes { at: 0, stride: PANEL }, DIM,
+        x, Rows { at: 0, stride: DIM }, rows,
+        mut full[0..rows * PANEL], Rows { at: 0, stride: PANEL },
+    )
+    with_bias(full.view_of(), PANEL, m.casing_bias.view_of(), n, CASINGS)
 }
 
 /// The five answers, after the last layer.
@@ -216,7 +235,7 @@ pub fn Run.scores(run: Run, m: Tagger) -> Scores {
         action: head_scores(m.action, v, n, ACTIONS),
         left: head_scores(m.left, v, n, PUNCT),
         right: head_scores(m.right, v, n, PUNCT),
-        casing: head_scores(m.casing, v, n, CASINGS),
+        casing: casing_scores(m, v, n),
         span: head_scores(m.span, v, n, SPANS),
     }
 }

@@ -7,12 +7,23 @@ pub const PANEL: u64 = 16
 /// Tokens computed together: six rows of two registers leave room for the inputs in AVX2's 16.
 pub const GROUP: u64 = 6
 
-/// A matrix product's fixed side, stored so that 16 outputs are read in one straight run:
-/// `data[panel * cols * 16 + col * 16 + lane]` is the weight from `col` to `panel * 16 + lane`.
+/// A matrix product's fixed side: whole numbers from -127 to 127, as the model stores them, with one scale per
+/// output. A quarter of the size of `f32`, so a layer stays in the processor's cache instead of coming from memory
+/// for every thread. Two inputs and 16 outputs share 32 bytes: 32-bit number `lane` holds outputs `lane` and
+/// `lane + 8` of the first input, then the same two of the second.
 pub struct Packed {
     pub cols: u64
     pub panels: u64
-    pub data: Vec<f32>
+    pub data: Vec<u8>
+    /// `panels * 16` numbers.
+    pub scale: Vec<f32>
+}
+
+/// Where the byte for input `col` and output `row` is in `Packed.data`.
+@inline
+priv fn packed_at(cols: u64, row: u64, col: u64) -> u64 {
+    let lane = row % PANEL
+    ((row / PANEL) * cols + col / 2 * 2) * PANEL + lane % 8 * 4 + lane / 8 + col % 2 * 2
 }
 
 /// Where a kernel finds its weights: 16 numbers at `at + i * stride` for input `i`.
@@ -94,6 +105,91 @@ priv fn kernel_6(w: [f32], lanes: Lanes, cols: u64, x: [f32], xr: Rows, mut out:
     std.simd.f32x8.store_slice(b5, mut out, or.at + or.stride * 5 + 8)
 }
 
+/// Writes `out[r][0..16] = scale[0..16] * sum over i of x[r][i] * w[i][0..16]` for six rows, with the weights packed in
+/// bytes from `at` on.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn kernel_6_bytes(w: [u8], at: u64, scale: [f32], scale_at: u64, cols: u64, x: [f32], xr: Rows, mut out: [f32], or: Rows) {
+    let x0 = x[xr.at..xr.at + cols]
+    let x1 = x[xr.at + xr.stride..xr.at + xr.stride + cols]
+    let x2 = x[xr.at + xr.stride * 2..xr.at + xr.stride * 2 + cols]
+    let x3 = x[xr.at + xr.stride * 3..xr.at + xr.stride * 3 + cols]
+    let x4 = x[xr.at + xr.stride * 4..xr.at + xr.stride * 4 + cols]
+    let x5 = x[xr.at + xr.stride * 5..xr.at + xr.stride * 5 + cols]
+    let zero = std.simd.f32x8.splat(0.0f32)
+    let a0 = zero
+    let b0 = zero
+    let a1 = zero
+    let b1 = zero
+    let a2 = zero
+    let b2 = zero
+    let a3 = zero
+    let b3 = zero
+    let a4 = zero
+    let b4 = zero
+    let a5 = zero
+    let b5 = zero
+    let i: u64 = 0
+    while i < cols {
+        let four = std.simd.i32x8.load(w, at + i * PANEL)
+        let wa0 = std.simd.i32x8.to_f32((four << 24) >> 24)
+        let wb0 = std.simd.i32x8.to_f32((four << 16) >> 24)
+        let wa1 = std.simd.i32x8.to_f32((four << 8) >> 24)
+        let wb1 = std.simd.i32x8.to_f32(four >> 24)
+        let v0 = std.simd.f32x8.splat(x0[i])
+        a0 = std.simd.f32x8.fma(v0, wa0, a0)
+        b0 = std.simd.f32x8.fma(v0, wb0, b0)
+        let v1 = std.simd.f32x8.splat(x1[i])
+        a1 = std.simd.f32x8.fma(v1, wa0, a1)
+        b1 = std.simd.f32x8.fma(v1, wb0, b1)
+        let v2 = std.simd.f32x8.splat(x2[i])
+        a2 = std.simd.f32x8.fma(v2, wa0, a2)
+        b2 = std.simd.f32x8.fma(v2, wb0, b2)
+        let v3 = std.simd.f32x8.splat(x3[i])
+        a3 = std.simd.f32x8.fma(v3, wa0, a3)
+        b3 = std.simd.f32x8.fma(v3, wb0, b3)
+        let v4 = std.simd.f32x8.splat(x4[i])
+        a4 = std.simd.f32x8.fma(v4, wa0, a4)
+        b4 = std.simd.f32x8.fma(v4, wb0, b4)
+        let v5 = std.simd.f32x8.splat(x5[i])
+        a5 = std.simd.f32x8.fma(v5, wa0, a5)
+        b5 = std.simd.f32x8.fma(v5, wb0, b5)
+        let u0 = std.simd.f32x8.splat(x0[i + 1])
+        a0 = std.simd.f32x8.fma(u0, wa1, a0)
+        b0 = std.simd.f32x8.fma(u0, wb1, b0)
+        let u1 = std.simd.f32x8.splat(x1[i + 1])
+        a1 = std.simd.f32x8.fma(u1, wa1, a1)
+        b1 = std.simd.f32x8.fma(u1, wb1, b1)
+        let u2 = std.simd.f32x8.splat(x2[i + 1])
+        a2 = std.simd.f32x8.fma(u2, wa1, a2)
+        b2 = std.simd.f32x8.fma(u2, wb1, b2)
+        let u3 = std.simd.f32x8.splat(x3[i + 1])
+        a3 = std.simd.f32x8.fma(u3, wa1, a3)
+        b3 = std.simd.f32x8.fma(u3, wb1, b3)
+        let u4 = std.simd.f32x8.splat(x4[i + 1])
+        a4 = std.simd.f32x8.fma(u4, wa1, a4)
+        b4 = std.simd.f32x8.fma(u4, wb1, b4)
+        let u5 = std.simd.f32x8.splat(x5[i + 1])
+        a5 = std.simd.f32x8.fma(u5, wa1, a5)
+        b5 = std.simd.f32x8.fma(u5, wb1, b5)
+        i += 2
+    }
+    let sa = std.simd.f32x8.load_slice(scale, scale_at)
+    let sb = std.simd.f32x8.load_slice(scale, scale_at + 8)
+    std.simd.f32x8.store_slice(a0 * sa, mut out, or.at)
+    std.simd.f32x8.store_slice(b0 * sb, mut out, or.at + 8)
+    std.simd.f32x8.store_slice(a1 * sa, mut out, or.at + or.stride)
+    std.simd.f32x8.store_slice(b1 * sb, mut out, or.at + or.stride + 8)
+    std.simd.f32x8.store_slice(a2 * sa, mut out, or.at + or.stride * 2)
+    std.simd.f32x8.store_slice(b2 * sb, mut out, or.at + or.stride * 2 + 8)
+    std.simd.f32x8.store_slice(a3 * sa, mut out, or.at + or.stride * 3)
+    std.simd.f32x8.store_slice(b3 * sb, mut out, or.at + or.stride * 3 + 8)
+    std.simd.f32x8.store_slice(a4 * sa, mut out, or.at + or.stride * 4)
+    std.simd.f32x8.store_slice(b4 * sb, mut out, or.at + or.stride * 4 + 8)
+    std.simd.f32x8.store_slice(a5 * sa, mut out, or.at + or.stride * 5)
+    std.simd.f32x8.store_slice(b5 * sb, mut out, or.at + or.stride * 5 + 8)
+}
+
 /// One panel for `rows` rows of `x`, a multiple of `GROUP`.
 @budget(max_heap_allocs: 0)
 priv fn panel_rows(w: [f32], lanes: Lanes, cols: u64, x: [f32], xr: Rows, rows: u64, mut out: [f32], or: Rows) requires rows % GROUP == 0 {
@@ -110,11 +206,17 @@ priv fn panel_rows(w: [f32], lanes: Lanes, cols: u64, x: [f32], xr: Rows, rows: 
 
 /// `out = x * m` for `rows` rows, a multiple of `GROUP`. Each output row gets `m.panels * 16` numbers.
 @budget(max_heap_allocs: 0)
-pub fn Packed.apply(m: Packed, x: [f32], xr: Rows, rows: u64, mut out: [f32], or: Rows) requires rows % GROUP == 0 {
-    let w = m.data.view_of()
+pub fn Packed.apply(m: Packed, x: [f32], xr: Rows, rows: u64, mut out: [f32], or: Rows) requires rows % GROUP == 0 && m.cols % 2 == 0 {
     for p in 0..m.panels {
-        let lanes = Lanes { at: p * m.cols * PANEL, stride: PANEL }
-        panel_rows(w, lanes, m.cols, x, xr, rows, mut out, Rows { at: or.at + p * PANEL, stride: or.stride })
+        let r: u64 = 0
+        while r < rows {
+            kernel_6_bytes(
+                m.data, p * m.cols * PANEL, m.scale, p * PANEL, m.cols,
+                x, Rows { at: xr.at + r * xr.stride, stride: xr.stride },
+                mut out, Rows { at: or.at + p * PANEL + r * or.stride, stride: or.stride },
+            )
+            r += GROUP
+        }
     }
 }
 

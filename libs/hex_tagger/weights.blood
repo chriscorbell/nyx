@@ -95,7 +95,9 @@ pub struct Tagger {
     pub action: Head
     pub left: Head
     pub right: Head
-    pub casing: Head
+    /// One panel: `[input * 16 + casing]`.
+    pub casing: Vec<f32>
+    pub casing_bias: Vec<f32>
     pub span: Head
     /// Cosine and sine of every position's turn, `HEAD_DIM / 2` numbers per position.
     pub turn_cos: Vec<f32>
@@ -137,10 +139,10 @@ priv fn signed(b: u8) -> f32 {
     (if v > 127 { v - 256 } else { v }).to_f32()
 }
 
-/// Lays `rows` outputs of `cols` inputs out in panels, filling the last panel with zeros.
+/// Room for `rows` outputs of `cols` inputs in panels, with zeros in the rest of the last panel.
 priv fn packed_empty(rows: u64, cols: u64) -> Packed {
     let panels = round_up(rows, PANEL) / PANEL
-    Packed { cols, panels, data: Vec.filled(panels * cols * PANEL, 0.0f32) }
+    Packed { cols, panels, data: Vec.filled(panels * cols * PANEL, 0u8), scale: Vec.filled(panels * PANEL, 0.0f32) }
 }
 
 priv fn packed(file: [u8], at: u64, scale_at: u64, rows: u64, cols: u64) -> Packed fails { LoadError } {
@@ -149,25 +151,20 @@ priv fn packed(file: [u8], at: u64, scale_at: u64, rows: u64, cols: u64) -> Pack
     let m = packed_empty(rows, cols)
     for r in 0..rows {
         let row = q[r * cols..(r + 1) * cols]
-        let s = scale[r]
-        let to = (r / PANEL) * cols * PANEL + r % PANEL
-        for c in 0..cols {
-            m.data[to] = signed(row[c]) * s
-            to += PANEL
-        }
+        m.scale[r] = scale[r]
+        for c in 0..cols { m.data[packed_at(cols, r, c)] = row[c] }
     }
     m
 }
 
-priv fn packed_f32(file: [u8], at: u64, rows: u64, cols: u64) -> Packed fails { LoadError } {
+/// One panel of `rows` outputs, for the one table stored as `f32`: `[col * 16 + row]`.
+priv fn panel_f32(file: [u8], at: u64, rows: u64, cols: u64) -> Vec<f32> fails { LoadError } requires rows <= PANEL {
     let v = floats(file, at, rows * cols)?
-    let m = packed_empty(rows, cols)
+    let out: Vec<f32> = Vec.filled(cols * PANEL, 0.0f32)
     for r in 0..rows {
-        for c in 0..cols {
-            m.data[((r / PANEL) * cols + c) * PANEL + r % PANEL] = v[r * cols + c]
-        }
+        for c in 0..cols { out[c * PANEL + r] = v[r * cols + c] }
     }
-    m
+    out
 }
 
 priv fn load_layer(file: [u8], l: u64) -> Layer fails { LoadError } {
@@ -219,7 +216,8 @@ priv fn load_tables(file: [u8]) -> Tagger fails { LoadError } {
         action: Head { weights: packed(file, 32_292_608, 32_298_560, ACTIONS, DIM)?, bias: floats(file, 32_292_480, ACTIONS)? },
         left: Head { weights: packed(file, 32_299_008, 32_323_776, PUNCT, DIM)?, bias: floats(file, 32_298_688, PUNCT)? },
         right: Head { weights: packed(file, 32_324_416, 32_349_184, PUNCT, DIM)?, bias: floats(file, 32_324_096, PUNCT)? },
-        casing: Head { weights: packed_f32(file, 32_349_504, CASINGS, DIM)?, bias: casing_bias },
+        casing: panel_f32(file, 32_349_504, CASINGS, DIM)?,
+        casing_bias,
         span: Head { weights: packed(file, 32_355_840, 32_360_256, SPANS, DIM)?, bias: floats(file, 32_355_712, SPANS)? },
         turn_cos,
         turn_sin,
