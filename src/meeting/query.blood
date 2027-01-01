@@ -176,17 +176,23 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
 }
 
 /// Writes a finished meeting's files again after its title or speakers changed. An exported copy moves along
-/// when its name comes from the title. Nothing changes when that copy has an old summary that can't be kept.
+/// when its name comes from the title. Nothing changes when that would replace another file, or when the copy has
+/// an old summary that can't be kept.
 priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [MeetingLine], descriptive_filenames: bool, offset_secs: i64) -> Result<MeetingManifest, str>
     needs { std.sys.Fs }
 {
     let m = move changed
     let old_export = (m.export_path ?? "").clone()
     let export_dir = path_dirname(old_export)
-    let old_notes = if old_export.len() > 0 && !m.old_notes.is_empty() {
-        old_notes_to_keep([old_export.clone(), meeting_export_path(export_dir, m, descriptive_filenames, offset_secs)])?
-    } else {
-        ""
+    let old_notes = ""
+    if old_export.len() > 0 {
+        let new_export = meeting_export_path(export_dir, m, descriptive_filenames, offset_secs)
+        match meeting_file_pair(old_export, new_export) {
+            MeetingFilePair.Same | MeetingFilePair.Missing => {}
+            MeetingFilePair.Distinct => return .Err("Nothing was renamed, because this meeting's exported file would replace another one. Move that file or choose another title, then try again: ${new_export}")
+            MeetingFilePair.Unknown => return .Err("Nothing was renamed, because Orphic can't tell whether this meeting's exported file would replace another one: ${new_export}")
+        }
+        if !m.old_notes.is_empty() { old_notes = old_notes_to_keep([old_export.clone(), new_export])? }
     }
     let _ = publish_meeting_transcript_files(dir, m, lines)?
     let exported = old_export.len() > 0 && export_meeting_markdown(export_dir, mut m, lines, descriptive_filenames, offset_secs, old_notes) is .Ok
@@ -196,29 +202,41 @@ priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [Meeti
     .Ok(m)
 }
 
+@derive(Copy, Eq, Show)
+priv enum MeetingFilePair {
+    Same
+    Distinct
+    /// At least one of the two isn't there.
+    Missing
+    /// One of them can't be looked at, or only one has a file ID.
+    Unknown
+}
+
+/// Tells whether two paths name the same file. Uses `Stat.file_id()` (device + 128-bit file index, which sees
+/// through case-insensitive and Unicode-normalized names across POSIX and NTFS/ReFS) and falls back to ASCII
+/// case-insensitive comparison only when both `stat` calls report no file ID.
+priv fn meeting_file_pair(a: str, b: str) -> MeetingFilePair needs { std.sys.Fs } {
+    if path_eq(a, b) { return .Same }
+    try {
+        let sa = std.sys.Fs.stat(a)?
+        let sb = std.sys.Fs.stat(b)?
+        match (sa.file_id(), sb.file_id()) {
+            (.Some(ia), .Some(ib)) => if ia == ib { .Same } else { .Distinct }
+            (.None, .None) => if std.text.eq_ignore_ascii_case(a, b) { .Same } else { .Distinct }
+            _ => .Unknown
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Missing } else { .Unknown }
+    }
+}
+
 /// Removes `old_path` only when it is a distinct file in the same export directory.
-/// Uses `Stat.file_id()` (device + 128-bit file index, blocking case-insensitive or Unicode-normalized
-/// self-unlink across POSIX and NTFS/ReFS) and falls back to ASCII case-insensitive comparison only when
-/// both `stat` calls report no file ID (`MemFs`).
 priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std.sys.Fs } {
-    if path_eq(old_path, new_path) || !path_eq(path_dirname(old_path), path_dirname(new_path)) { return }
-    let old_st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(old_path)?) } catch { std.sys.IoError { .. } => .None }
-    let new_st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(new_path)?) } catch { std.sys.IoError { .. } => .None }
-    let (os, ns) = match (old_st, new_st) {
-        (.Some(a), .Some(b)) => (a, b)
-        _ => return
-    }
-    let distinct = match (os.file_id(), ns.file_id()) {
-        (.Some(oid), .Some(nid)) => oid != nid
-        (.None, .None) => !std.text.eq_ignore_ascii_case(old_path, new_path)
-        _ => false
-    }
-    if distinct {
-        let _ = try {
-            std.sys.Fs.remove(old_path)?
-            true
-        } catch { std.sys.IoError { .. } => false }
-    }
+    if !path_eq(path_dirname(old_path), path_dirname(new_path)) || !(meeting_file_pair(old_path, new_path) is .Distinct) { return }
+    let _ = try {
+        std.sys.Fs.remove(old_path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// Deletes selected transcript lines by `MeetingLineKey` from the exported file and the meeting's own files.

@@ -3,9 +3,6 @@
 /// lines are deleted from the transcript it was made from. Zero `hex_host` imports.
 namespace hex
 
-/// What the exported Markdown called its parts.
-priv const OLD_NOTES_HEADINGS: [str; 4] = ["## Summary", "## To do", "## Decided", "## Key points"]
-
 /// The fields of `manifest.json`, each as the JSON it was found as, or empty.
 @derive(Eq, Show)
 pub struct MeetingOldNotes {
@@ -53,7 +50,7 @@ priv enum OldNotesExport {
     Found { notes: str }
     /// The file is there but can't be read, or isn't UTF-8.
     ReadError
-    /// The file has text, but not the one `## Transcript` line that ends the summary.
+    /// The file has text, but no `## Transcript` line to end the summary, or another heading after it.
     AmbiguousFormat
 }
 
@@ -64,6 +61,14 @@ priv fn old_notes_in_export(path: str) -> OldNotesExport needs { std.sys.Fs } {
         std.sys.IoError { kind, .. } => if kind is .NotFound { .Missing } else { .ReadError }
         std.Malformed { .. } => .ReadError
     }
+}
+
+/// One to six `#`, then a space or nothing.
+@budget(max_heap_allocs: 0)
+priv fn is_markdown_heading(line: str) -> bool {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == '#' { n += 1 }
+    n >= 1 && n <= 6 && (n == line.len() || line.byte(n) == ' ' || line.byte(n) == '\t')
 }
 
 /// Everything above the transcript that Orphic doesn't write again itself, so a heading the user renamed or a
@@ -80,8 +85,8 @@ priv fn old_notes_split(doc: str) -> OldNotesExport {
         while end < doc.len() && doc.byte(end) != '\n' { end += 1 }
         let line = doc[at..end].trim()
         if in_transcript {
-            // A summary that was moved below the transcript would be lost with it.
-            if line == "## Transcript" || list_has(OLD_NOTES_HEADINGS, line) { return .AmbiguousFormat }
+            // Orphic writes no headings in a transcript. Notes the user moved there would be lost with it.
+            if is_markdown_heading(line) { return .AmbiguousFormat }
         } else if line == "## Transcript" {
             in_transcript = true
         } else {
@@ -110,7 +115,7 @@ priv fn old_notes_to_keep(paths: [str]) -> Result<str, str> needs { std.sys.Fs }
             OldNotesExport.Missing => {}
             OldNotesExport.Found { notes } => return .Ok(notes.clone())
             OldNotesExport.ReadError => return .Err("Nothing was renamed, because Orphic can't read the file with this meeting's old summary. Fix or move the file, then try again: ${path}")
-            OldNotesExport.AmbiguousFormat => return .Err("Nothing was renamed, because Orphic can't tell where this meeting's old summary ends. Put one \"## Transcript\" line right after it, or move the file, then try again: ${path}")
+            OldNotesExport.AmbiguousFormat => return .Err("Nothing was renamed, because Orphic can't tell where this meeting's old summary ends. Put the \"## Transcript\" line after it with no other heading below, or move the file, then try again: ${path}")
         }
     }
     .Ok("")

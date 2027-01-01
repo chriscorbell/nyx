@@ -309,6 +309,15 @@ priv fn step_live_meeting_for_app(mut app: LiveRuntime, asr: u64, now_ns: u64, m
     }
 }
 
+/// Says above the transcript why a rename or line deletion didn't work, and scrolls there.
+priv fn show_meeting_edit_error(mut st: HistoryUiState, index: u64, why: str) {
+    st.meetings.items[index].edit_error = why.clone()
+    st.meetings.detail_scroll_y = 0.0
+    st.page_scroll = 0.0
+    st.status_note = why.clone()
+    st.dirty = true
+}
+
 /// Applies a companion `MeetingUiAction` against `LiveRuntime`, SQLite settings, and disk storage.
 priv fn apply_meeting_ui_action(
     mut app: LiveRuntime,
@@ -464,9 +473,7 @@ priv fn apply_meeting_ui_action(
                         refresh_meetings_ui_with_tz(mut app, now_ms)
                     }
                     .Err(e) => {
-                        app.history.meetings.items[idx].edit_error = e.clone()
-                        app.history.status_note = e
-                        app.history.dirty = true
+                        show_meeting_edit_error(mut app.history, idx, e)
                     }
                 }
             }
@@ -547,9 +554,7 @@ priv fn apply_meeting_ui_action(
                         refresh_meetings_ui_with_tz(mut app, now_ms)
                     }
                     .Err(e) => {
-                        app.history.meetings.items[index].edit_error = e.clone()
-                        app.history.status_note = e
-                        app.history.dirty = true
+                        show_meeting_edit_error(mut app.history, index, e)
                     }
                 }
             }

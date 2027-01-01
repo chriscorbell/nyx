@@ -145,7 +145,7 @@ test "meetings: a summary from an older version outlives new names, and goes whe
             assert !manifest.contains("\"notes") && !manifest.contains("\"chapters\"") && !manifest.contains("4,200")
             let doc = meeting_read_text(third)
             assert doc.contains("I will check the lease.") && !doc.contains("4,200")
-            for heading in OLD_NOTES_HEADINGS { assert !doc.contains(heading) }
+            for heading in ["## Summary", "## To do", "## Decided", "## Key points"] { assert !doc.contains(heading) }
         }
     }
 }
@@ -158,7 +158,7 @@ test "meetings: new names change nothing when the exported file's old summary ca
     let cases: Vec<Option<Vec<u8>>> = [
         .Some(bad_utf8),
         .Some(std.bytes.of_str("# New office\n${OLD_MEETING_SUMMARY}".replace("## Transcript", "## What we said"))),
-        .Some(std.bytes.of_str("# New office\n\n## Transcript\n\nHello.\n\n## To do\n\n- [x] Check the lease\n")),
+        .Some(std.bytes.of_str("# New office\n\n## Transcript\n\nHello.\n\n## My recap\n\n- [x] Check the lease\n")),
         // A folder in its place fails to read like a file without permission does.
         .None,
     ]
@@ -184,6 +184,49 @@ test "meetings: new names change nothing when the exported file's old summary ca
                 assert meeting_read_text("${dir}/manifest.json").contains(OLD_MEETING_NOTES)
                 if content is .Some(bytes) { assert std.sys.Fs.read("/mem/kept.md")? == bytes }
             }
+        }
+    }
+}
+
+test "meetings: a new title never replaces another file, with or without an old summary" {
+    let dir = "/mem/old/m-old"
+    let export = "/mem/out${OLD_MEETING_EXPORT}"
+    let taken = "/mem/out/2025-12-31 - Our new home (m-old).md"
+    for has_notes in [true, false] {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(dir, "/mem/out")?
+            if !has_notes { std.sys.write_text("${dir}/manifest.json", old_meeting_json("call", export).replace(OLD_MEETING_NOTES, ""))? }
+            std.sys.write_text(taken, "My own notes\n")?
+            let doc = meeting_read_text(export)
+            let before = old_meeting_files(dir, "/mem/out")?
+            let e = give_old_meeting_a_new_name(dir, false)
+            assert e.starts_with("Nothing was renamed") && e.ends_with(taken)
+            assert old_meeting_files(dir, "/mem/out")? == before
+            assert meeting_read_text(export) == doc && meeting_read_text(taken) == "My own notes\n"
+
+            // A speaker's new name stays in the same file, and the title works once its name is free.
+            assert give_old_meeting_a_new_name(dir, true) == "" && meeting_read_text(taken) == "My own notes\n"
+            std.sys.Fs.rename(taken, "/mem/kept.md")?
+            assert give_old_meeting_a_new_name(dir, false) == ""
+            assert !meeting_file_exists(export) && meeting_read_text(taken).contains(OLD_MEETING_SUMMARY) == has_notes
+        }
+    }
+}
+
+test "meetings: a title that only changes its capitals isn't taken for another file" {
+    // On a disk that ignores case, as on most Macs and on Windows, both names are the same file.
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("orphic-m-caps-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = "${tmp.path()}/m-caps"
+        std.sys.Fs.make_dir_all(dir)?
+        let m = MeetingManifest { id: "m-caps", title: "Plan", status: .Complete, created_at_ms: 1_767_139_200_000, title_source: .Some(.User) }
+        let lines = [MeetingLine.new(.Microphone, 0, 1_000, "Hi.")]
+        assert publish_meeting_transcript_files(dir, m, lines) is .Ok
+        assert export_meeting_markdown("${tmp.path()}/out", mut m, lines, true, 0) is .Ok && write_meeting_manifest(dir, m) is .Ok
+        for title in ["PLAN", "Plan"] {
+            assert meeting_rename_in_dir(dir, title, true) is .Ok(r) && meeting_read_text(r.export_path ?? "").starts_with("# ${title}\n")
+            assert std.sys.Fs.list("${tmp.path()}/out")?.len() == 1
         }
     }
 }
@@ -225,12 +268,18 @@ test "meetings: the open meeting says why it wasn't renamed or why lines weren't
 
         apply_meeting_ui_action(mut app, .BeginRename, 0, mut db)
         app.history.meetings.title_field.set("Our new home")
+        app.history.meetings.detail_scroll_y = 300.0
+        app.history.page_scroll = 300.0
         apply_meeting_ui_action(mut app, .CommitRename, 0, mut db)
+        assert app.history.meetings.detail_scroll_y == 0.0 && app.history.page_scroll == 0.0
         assert app.history.meetings.renaming && meeting_detail_error_text(app.history.meetings.items[0]) is .Some(e) && e.starts_with("Nothing was renamed")
         apply_meeting_ui_action(mut app, .CancelRename, 0, mut db)
         assert meeting_detail_error_text(app.history.meetings.items[0]) is .None
 
+        app.history.meetings.detail_scroll_y = 300.0
+        app.history.page_scroll = 300.0
         apply_meeting_ui_action(mut app, .DeleteTurnLine { index: 0, source: .Microphone, start_ms: 1_000, end_ms: 3_000 }, 0, mut db)
+        assert app.history.meetings.detail_scroll_y == 0.0 && app.history.page_scroll == 0.0
         assert meeting_detail_error_text(app.history.meetings.items[0]) is .Some(e) && e.starts_with("Nothing was deleted")
         assert app.history.meetings.items[0].lines.len() == 3
     }
@@ -244,6 +293,10 @@ test "meetings: an exported file keeps what stands above its transcript, or can'
     for doc in ["", " \n", "# A\n\n- **App:** Zoom\n\n## Transcript\n\nHi.\n"] { assert kept(doc, "") }
     for doc in ["# A\n\n## Summary\n\nNo transcript after it.\n", "Hi.\n", "# A\n\n## Transcript\n\n## Summary\n", "## Transcript\n\n## Transcript\n"] {
         assert old_notes_split(doc) is .AmbiguousFormat
+    }
+    for (line, heading) in [("# A", true), ("## My recap", true), ("###### F", true), ("##", true), ("#1 is next", false), ("####### G", false), ("**Dana** \u{b7} 00:05", false), ("", false)] {
+        assert is_markdown_heading(line) == heading
+        assert old_notes_split("# A\n\n## Transcript\n\nHi.\n${line}\n") is .AmbiguousFormat == heading
     }
 
     // What Orphic writes around a summary never ends up in it.
