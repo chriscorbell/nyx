@@ -382,11 +382,8 @@ priv fn apply_meeting_ui_action(
                 app.history.dirty = true
                 return
             }
-            let cal_title: Option<str> = match match_active_calendar_event(app.meetings.cal.events.view_of(), now_ms) {
-                .Some(ev) => .Some(ev.title.clone())
-                .None => .None
-            }
-            match start_live_meeting(mut app.meetings, allow, cal_title, .None, "", now_ms, now_ns) {
+            let title = meeting_known_title(app.meetings, .None, now_ms)
+            match start_live_meeting(mut app.meetings, allow, title, .None, "", now_ms, now_ns) {
                 .Ok(_) => {
                     app.history.status_note = ""
                     refresh_meetings_ui_with_tz(mut app, now_ms)
@@ -405,15 +402,13 @@ priv fn apply_meeting_ui_action(
                 app.history.dirty = true
                 return
             }
-            let (app_opt, pkey): (Option<str>, str) = match app.meetings.offer.active.clone() {
+            let offer = app.meetings.offer.active.clone()
+            let title = meeting_known_title(app.meetings, offer, now_ms)
+            let (app_opt, pkey): (Option<str>, str) = match offer {
                 .Some(c) => (.Some(c.app_label), c.provider_key)
                 .None => (.None, "")
             }
-            let cal_title: Option<str> = match match_active_calendar_event(app.meetings.cal.events.view_of(), now_ms) {
-                .Some(ev) => .Some(ev.title.clone())
-                .None => .None
-            }
-            match start_live_meeting(mut app.meetings, allow, cal_title, app_opt, pkey, now_ms, now_ns) {
+            match start_live_meeting(mut app.meetings, allow, title, app_opt, pkey, now_ms, now_ns) {
                 .Ok(_) => {
                     app.history.status_note = ""
                     refresh_meetings_ui_with_tz(mut app, now_ms)

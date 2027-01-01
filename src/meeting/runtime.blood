@@ -491,10 +491,11 @@ pub fn LiveMeetingRuntime.new(settings: MeetingSettings, meetings_root: str) -> 
     }
 }
 
+/// Starts recording. `title` comes with where it was found, and without one the call or the time names it.
 priv fn start_live_meeting(
     mut rt: LiveMeetingRuntime,
     allow_start: bool,
-    title: Option<str>,
+    title: Option<(str, TitleSource)>,
     app: Option<str>,
     provider_key: str,
     now_ms: u64,
@@ -512,7 +513,7 @@ priv fn start_live_meeting(
     let tz_off = host_local_tz_offset_secs(now_ms)
 
     let (resolved_title, title_src) = match title {
-        .Some(t) => if t.trim().len() > 0 { (t.trim().clone(), TitleSource.User) } else { (default_meeting_title_offset(app, now_ms, tz_off), TitleSource.Default) }
+        .Some((t, source)) => if t.trim().len() > 0 { (t.trim().clone(), source) } else { (default_meeting_title_offset(app, now_ms, tz_off), TitleSource.Default) }
         .None => (default_meeting_title_offset(app, now_ms, tz_off), if app is .Some { TitleSource.Call } else { TitleSource.Default })
     }
 
@@ -668,7 +669,7 @@ priv fn step_live_meeting(
         let apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
         meeting_enrich_browser_apps(mut rt, mut apps, now_ms)
         let is_rec = rt.menu_state is .Recording
-        meeting_link_manual_recording(mut rt, apps.view_of(), now_ns)
+        meeting_link_manual_recording(mut rt, apps.view_of(), now_ms, now_ns)
         match rt.detector.observe(apps.view_of(), rt.settings, is_rec, now_ms) {
             MeetingDetectEvent.Offer { candidate, .. } => if allow_new_meeting { meeting_set_offer(mut rt, candidate, now_ns) }
             MeetingDetectEvent.OfferWithdrawn => meeting_clear_offer(mut rt)
@@ -676,7 +677,8 @@ priv fn step_live_meeting(
             MeetingDetectEvent.CallReturned => meeting_clear_call_ended(mut rt)
             MeetingDetectEvent.AutoRecord { candidate } => {
                 if allow_new_meeting && (rt.menu_state is .Idle) {
-                    let _ = start_live_meeting(mut rt, allow_new_meeting, .None, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns)
+                    let title = meeting_known_title(rt, .Some(candidate.clone()), now_ms)
+                    let _ = start_live_meeting(mut rt, allow_new_meeting, title, .Some(candidate.app_label), candidate.provider_key, now_ms, now_ns)
                 }
             }
             MeetingDetectEvent.None => ()

@@ -1,0 +1,62 @@
+/// Calls in a browser: what a recording of one is called, and when it's over.
+namespace hex
+
+priv fn meet_call(bundle_id: str) -> MeetingCandidate {
+    MeetingCandidate { provider_key: "meet.google.com", app_label: "Google Meet", bundle_id: bundle_id.clone(), is_browser: false }
+}
+
+priv fn page_seen(bundle: str, url: str, title: str, at_ms: u64) -> BrowserPageCache {
+    BrowserPageCache { bundle: bundle.clone(), url: url.clone(), title: title.clone(), updated_ms: at_ms }
+}
+
+test "a recording takes the name in its Google Meet tab, then the calendar's" {
+    let now: u64 = 1_000_000
+    let brave = "com.brave.Browser"
+    let room = "https://meet.google.com/abc-defg-hij"
+    let rt = LiveMeetingRuntime {}
+    rt.browser_page = page_seen(brave, room, "Meet - Design sync - Brave", now)
+    rt.cal.events = [CalendarEvent { id: "e1", title: "Weekly sync", start_ms: now - 60_000, end_ms: now + 600_000 }]
+    let weekly: Option<(str, TitleSource)> = .Some(("Weekly sync", TitleSource.Calendar))
+    let design: Option<(str, TitleSource)> = .Some(("Design sync", TitleSource.Call))
+
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now) == design
+    // Started by hand, with no call yet, or for a call somewhere else: the tab isn't about it.
+    assert meeting_known_title(rt, .None, now) == weekly
+    assert meeting_known_title(rt, .Some(meet_call("com.google.Chrome")), now) == weekly
+    let slack = MeetingCandidate { provider_key: SLACK_BUNDLE_ID, app_label: "Slack huddles", bundle_id: SLACK_BUNDLE_ID, is_browser: false }
+    assert meeting_known_title(rt, .Some(slack), now) == weekly
+
+    // Windows names a browser by its program.
+    rt.browser_page.bundle = "com.microsoft.edgemac"
+    assert meeting_known_title(rt, .Some(meet_call("msedge.exe")), now) == design
+
+    // A tab with no name of its own, one seen too long ago, or another page.
+    for title in ["Meet - abc-defg-hij - Brave", "Meet - Google Meet - Brave", "Project notes - Brave", ""] {
+        rt.browser_page = page_seen(brave, room, title, now)
+        assert meeting_known_title(rt, .Some(meet_call(brave)), now) == weekly
+    }
+    rt.browser_page = page_seen(brave, room, "Meet - Design sync - Brave", now)
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now + BROWSER_PAGE_MEMORY_MS + 1) == weekly
+    rt.cal.events = []
+    rt.browser_page.url = "https://docs.google.com/document/d/1"
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now) is .None
+    // Some browsers only give the title.
+    rt.browser_page.url = ""
+    assert meeting_known_title(rt, .Some(meet_call(brave)), now) == design
+}
+
+test "a recording started by hand takes the name of the Google Meet it joins" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let now: u64 = 1_000_000
+        let rt = LiveMeetingRuntime {}
+        rt.settings.enabled = true
+        rt.capture.started_ns = 1_000_000_000
+        rt.active_manifest = .Some(MeetingManifest { id: "m1", title: "Meeting", created_at_ms: now, title_source: .Some(.Default) })
+        rt.menu_state = MeetingMenuState.Recording { id: "m1", title: "Meeting", started_at_ms: now, app: .None, warning: .None }
+        rt.browser_page = page_seen("com.brave.Browser", "https://meet.google.com/abc-defg-hij", "Meet - Design sync - Brave", now)
+        let on_mic: Vec<ActiveMicApp> = [ActiveMicApp { pid: 8, bundle_id: "com.brave.Browser.helper", canonical_key: "meet.google.com", display_name: "Google Meet", is_browser: false, in_browser: true }]
+        meeting_link_manual_recording(mut rt, on_mic.view_of(), now, 2_000_000_000)
+        assert rt.active_manifest is .Some(m) && m.title == "Design sync" && m.title_source == .Some(.Call)
+        assert rt.menu_state is .Recording { title, app, .. } && title == "Design sync" && app == .Some("Google Meet")
+    }
+}

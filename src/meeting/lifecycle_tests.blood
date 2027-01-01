@@ -328,7 +328,7 @@ test "meetings: disabling stop_when_call_ends mid-countdown cancels auto-stop co
 
         let t0_ms: u64 = 100_000
         let t0_ns: u64 = 100_000_000_000
-        assert start_live_meeting(mut app.meetings, true, .Some("Standup"), .Some("Zoom"), "us.zoom.xos", t0_ms, t0_ns) is .Ok
+        assert start_live_meeting(mut app.meetings, true, .Some(("Standup", TitleSource.User)), .Some("Zoom"), "us.zoom.xos", t0_ms, t0_ns) is .Ok
         defer close_live_meetings(mut app.meetings, t0_ms + 60_000, t0_ns + 60_000_000_000)
 
         let zoom: Vec<ActiveMicApp> = [ActiveMicApp { pid: 42, bundle_id: "us.zoom.xos", canonical_key: "us.zoom.xos", display_name: "Zoom", is_browser: false }]
@@ -438,7 +438,7 @@ test "meetings: deferred quit preserves Publishing ownership across retry and ex
 
         let t0_ms: u64 = 200_000
         let t0_ns: u64 = 200_000_000_000
-        let .Ok(mid) = start_live_meeting(mut app.meetings, true, .Some("Quit Pub"), .Some("Zoom"), "us.zoom.xos", t0_ms, t0_ns) else {
+        let .Ok(mid) = start_live_meeting(mut app.meetings, true, .Some(("Quit Pub", TitleSource.User)), .Some("Zoom"), "us.zoom.xos", t0_ms, t0_ns) else {
             assert false
             return
         }
