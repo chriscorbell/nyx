@@ -12,6 +12,12 @@ test "capitals: only the start of a sentence or a line has room for one" {
     for text in ["So, ", "and ", "the (small) "] { assert !starts_sentence(text) }
 }
 
+test "capitals: a comma after a word changes nothing, and a sentence keeps the one it has" {
+    assert !casing_fits(1, "tomorrow,", "Okay, so ") && !casing_fits(1, "did", "So, ")
+    assert casing_fits(1, "tomorrow,", "Okay. ") && casing_fits(1, "kaelen,", "Okay, so ")
+    assert !casing_fits(2, "Close", "2. Wait. 3. ") && casing_fits(2, "Close", "Wait, ") && casing_fits(2, "So", "")
+}
+
 test "punctuation: a cut sentence ends the way it did" {
     assert punct_edit_of("know.") == 3 && punct_edit_of("know?") == 4 && punct_edit_of("so!\"") == 5 && punct_edit_of("know") == 1
 }

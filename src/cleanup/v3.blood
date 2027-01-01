@@ -90,6 +90,16 @@ priv fn starts_sentence(text: str) -> bool {
     is_terminal(last) || last is '\n' | ':' | '-'
 }
 
+/// Whether a word can get a capital (1) or lose it (2) after `before`. "So, did you" goes on after the comma, and names
+/// have their capital from the speech model. "2. Wait. 3. Close it" keeps the one it was heard with.
+priv fn casing_fits(edit: u64, core: str, before: str) -> bool {
+    match edit {
+        1 => starts_sentence(before) || !known_is_plain(cleanup_norm_word(core))
+        2 => before.trim().is_empty() || !starts_sentence(before)
+        _ => true
+    }
+}
+
 /// Appends `core` and `sep` to `out` with punctuation edit `edit` applied.
 priv fn push_punct_edit(mut out: str, core: str, sep: str, edit: u64, has_next: bool, next_core: str) {
     if edit == 0 || (!has_next && edit >= 7) {
@@ -257,8 +267,7 @@ priv fn cleanup_v3_decode(
         } else {
             0
         }
-        // "So, did you" goes on after the comma. Names have their capital from the speech model.
-        if case_edit == 1 && !starts_sentence(rendered) && known_is_plain(core) { case_edit = 0 }
+        if !casing_fits(case_edit, core, rendered) { case_edit = 0 }
         let cased = apply_casing_edit(move core, case_edit)
         let sep_at = if !has_next && seam { n - 1 } else { i }
         let next_core = if has_next { items[right].core } else { "" }
