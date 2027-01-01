@@ -162,6 +162,19 @@ priv fn history_open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails {
     finish_open(move db, true)?
 }
 
+/// The title and text to show when Orphic can't start because its history won't open.
+priv fn history_trouble_dialog(path: str, err: bsqlite.Error) -> (str, str) {
+    let advice = match err {
+        .Busy => "Another copy of Orphic may still be using it. Quit that one and try again."
+        .Full => "Make some room on the disk and try again."
+        _ => "Orphic left the file as it is. If it's damaged, put back a copy from a backup. To start over with an empty history and default settings, move it somewhere else, along with any file next to it that ends in -wal or -shm."
+    }
+    (
+        "Orphic can't open its history",
+        "Your dictations and settings are in this file:\n${path}\n\nWhat went wrong: ${bsqlite.error_text(err)}.\n\n${advice}",
+    )
+}
+
 priv fn history_open_memory() -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_memory_rw()?
     finish_open(move db, false)?

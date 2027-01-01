@@ -209,6 +209,26 @@ void hex_mac_memory_trim(void) {
     (void)malloc_zone_pressure_relief(NULL, 0);
 }
 
+// ---- An error before there's a window to show it in ----
+
+static CFStringRef copy_dialog_text(const uint8_t *text, uint64_t len) {
+    if (!text || len == 0 || len > 4096u || memchr(text, 0, (size_t)len)) return NULL;
+    return CFStringCreateWithBytes(kCFAllocatorDefault, text, (CFIndex)len, kCFStringEncodingUTF8, false);
+}
+
+uint64_t hex_mac_show_error(const uint8_t *title, uint64_t title_len, const uint8_t *body, uint64_t body_len) {
+    CFStringRef t = copy_dialog_text(title, title_len), b = copy_dialog_text(body, body_len);
+    uint64_t shown = 0;
+    if (t && b) {
+        CFOptionFlags answer = 0;
+        shown = CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL,
+                                               t, b, CFSTR("OK"), NULL, NULL, &answer) == 0 ? 1u : 0u;
+    }
+    if (t) CFRelease(t);
+    if (b) CFRelease(b);
+    return shown;
+}
+
 // ---- System appearance ----
 
 uint64_t hex_mac_system_is_dark(void) {

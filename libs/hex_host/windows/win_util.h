@@ -128,6 +128,8 @@ uint64_t hex_mac_win_file_dialog(uint64_t mode,
                                  const uint8_t *def_name, uint64_t def_name_len,
                                  const uint8_t *exts_csv, uint64_t exts_len,
                                  uint8_t *out, uint64_t out_cap);
+// Shows an error in a message box and waits for it. 0 for bad text, or with no desktop to show it on.
+uint64_t hex_mac_win_show_error(const uint8_t *title, uint64_t title_len, const uint8_t *body, uint64_t body_len);
 // Spawns a detached relaunch (CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, never DETACHED_PROCESS).
 uint64_t hex_mac_win_relaunch(const uint8_t *exe_path, uint64_t exe_len,
                               const uint8_t *args, uint64_t args_len);

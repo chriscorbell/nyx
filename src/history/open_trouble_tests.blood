@@ -1,0 +1,54 @@
+/// What happens when the history file won't open: it stays as it was, and the user hears about it.
+namespace hex
+
+priv fn open_trouble(path: str) -> Option<bsqlite.Error> needs { std.sys.Fs } {
+    try {
+        bsqlite.Database.close(move history_open(path)?)
+        Option<bsqlite.Error>.None
+    } catch { err => .Some(err) }
+}
+
+test "a damaged history file won't open, and stays as it was" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("orphic-damaged-")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let good_path = "${td.path()}/good.sqlite"
+        {
+            let db = history_open(good_path)?
+            defer { bsqlite.Database.close(move db) }
+            let _ = history_record(mut db, HistoryInsert { created_ms: 1_700_000_000_000, raw_text: "keep", final_text: "Keep.", app_bundle: "app", model_name: "m", duration_ms: 400, asr_ms: 10 })?
+        }
+        assert open_trouble(good_path) is .None
+        let good = std.sys.Fs.read(good_path)?
+        assert good.len() >= 8_192
+
+        let no_header = good.clone()
+        for i in 0..100 { no_header[i] = 0u8 }
+        let cut_short = good.slice(0, good.len() / 2)
+        let noise: Vec<u8> = []
+        let seed: u64 = 0x9E37_79B9
+        for _ in 0..4096 {
+            seed = (seed * 1_103_515_245 + 12_345) % 0x8000_0000
+            noise.push(((seed >> 16) & 0xFF).to_u8())
+        }
+        let broken: Vec<Vec<u8>> = [no_header, cut_short, noise]
+        for i in 0..broken.len() {
+            let path = "${td.path()}/broken-${i}.sqlite"
+            std.sys.Fs.write(path, broken[i])?
+            assert open_trouble(path) is .Some
+            assert std.sys.Fs.read(path)? == broken[i]
+        }
+    }
+}
+
+test "the error names the file, the reason and what to do" {
+    let path = "/example/orphic.sqlite"
+    let (title, damaged) = history_trouble_dialog(path, .Corrupt)
+    assert title == "Orphic can't open its history"
+    assert damaged.contains(path) && damaged.contains(bsqlite.error_text(.Corrupt))
+    assert damaged.contains("left the file as it is") && damaged.contains("-wal or -shm")
+    let (_, busy) = history_trouble_dialog(path, .Busy)
+    assert busy.contains("Another copy of Orphic") && !busy.contains("damaged")
+    let (_, full) = history_trouble_dialog(path, .Full)
+    assert full.contains("room on the disk") && !full.contains("damaged")
+}

@@ -265,6 +265,7 @@ uint64_t hex_mac_system_has_backdrop(void);
 uint64_t hex_mac_wayland_focused_output(uint8_t *out_name, uint64_t name_cap, uint64_t *out_idx, uint64_t idx_cap);
 uint64_t hex_mac_pick_open_file(const uint8_t *title, uint64_t title_len, const uint8_t *exts_csv, uint64_t exts_len, uint8_t *out, uint64_t cap);
 uint64_t hex_mac_pick_save_file(const uint8_t *title, uint64_t title_len, const uint8_t *default_name, uint64_t name_len, const uint8_t *exts_csv, uint64_t exts_len, uint8_t *out, uint64_t cap);
+uint64_t hex_mac_show_error(const uint8_t *title, uint64_t title_len, const uint8_t *body, uint64_t body_len);
 // ---- Verified HTTPS model downloader (flock-coordinated with regular Hex's models folder) ----
 uint64_t hex_mac_download_start(uint64_t job_id, uint64_t slot, uint64_t kind,
                                 const uint8_t *url, uint64_t url_len,

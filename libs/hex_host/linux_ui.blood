@@ -1,4 +1,4 @@
-/// Pure-Blood Linux file dialogs (`zenity`/`kdialog`).
+/// Pure-Blood Linux file and error dialogs (`zenity`/`kdialog`).
 ///
 /// The optional `libdbus-1.so.3` StatusNotifierItem tray stays in `linux/runtime_linux.c`; macOS-only
 /// capability-gated stubs live in `linux_stubs.blood`.
@@ -104,5 +104,40 @@ pub fn linux_pick_save_file(title: [u8], default_name: [u8], exts_csv: [u8], mut
             return linux_trim_crlf_copy(linux_spawn_capture("kdialog", args.view_of(), LINUX_PATH_MAX, 120_000), mut out)
         }
         0
+    }
+}
+
+// ---- An error before there's a window to show it in ----
+
+/// Runs a dialog and waits until it's closed. Closing one without its button counts as seen.
+priv fn linux_dialog_seen(prog: str, args: [str]) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(path) = std.sys.which(prog, .BinaryOnly) else { return false }
+    match try std.sys.Process.run_status(linux_make_cmd(path, args, 0, false)) {
+        .Ok(out) => match out.status {
+            .Code { code } => code <= 1u8
+            _ => false
+        }
+        .Err(_) => false
+    }
+}
+
+priv fn linux_show_error_impl(title: [u8], body: [u8]) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(t) = linux_decode_cstr(title, 4096) else { return 0 }
+    let .Some(b) = linux_decode_cstr(body, 4096) else { return 0 }
+    if std.sys.Env.var_non_empty("DISPLAY") is .None && std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .None { return 0 }
+    let zenity: Vec<str> = ["--error", "--no-markup", "--width=440", "--title=${t}", "--text=${b}"]
+    if linux_dialog_seen("zenity", zenity.view_of()) { return 1 }
+    let kdialog: Vec<str> = ["--title", t.clone(), "--error", b.clone()]
+    if linux_dialog_seen("kdialog", kdialog.view_of()) { return 1 }
+    let note: Vec<str> = ["-u", "critical", "--", t, b]
+    if std.sys.which("notify-send", .BinaryOnly) is .Some(path) && linux_spawn_wait(path, note.view_of(), 10_000) { return 1 }
+    0
+}
+
+@target(os: "linux")
+@export("hex_mac_show_error")
+pub fn linux_show_error(title: [u8], body: [u8]) -> u64 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        linux_show_error_impl(title, body)
     }
 }

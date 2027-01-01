@@ -48,6 +48,13 @@ int main(void) {
         assert(hex_mac_relaunch_bundle((const uint8_t *)"/tmp/not-an-app", 15) == 0u);
         assert(hex_mac_relaunch_bundle((const uint8_t *)"/tmp/a\0b.app", 12) == 0u);
 
+        // Text that isn't whole never gets as far as a window.
+        const uint8_t *ok = (const uint8_t *)"ok";
+        assert(hex_mac_show_error(NULL, 0, ok, 2) == 0u && hex_mac_show_error(ok, 2, NULL, 0) == 0u);
+        assert(hex_mac_show_error((const uint8_t *)"a\0b", 3, ok, 2) == 0u);
+        assert(hex_mac_show_error(ok, 2, (const uint8_t *)"\xff\xfe", 2) == 0u);
+        assert(hex_mac_show_error(ok, 2, ok, 4097) == 0u);
+
         [[NSFileManager defaultManager] removeItemAtPath:[NSString stringWithUTF8String:tmpl] error:nil];
         printf("ok: updater bundle host checks (ASan + UBSan)\n");
     }
