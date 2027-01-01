@@ -84,6 +84,15 @@ test "spoken formatting respects hyphen/apostrophe end bounds" {
     assert apply_spoken_quotes("quote hello unquote-able") == "quote hello unquote-able"
 }
 
+test "a spoken paragraph starts with a capital, and a line with what was said" {
+    assert format_spoken_text("It ends here. New paragraph, if it rains, we stay.") == "It ends here.\n\nIf it rains, we stay."
+    assert format_spoken_text("one new line two") == "one\ntwo"
+    assert format_spoken_text("one new paragraph useState two") == "one\n\nuseState two"
+    assert format_spoken_text("one new paragraph new paragraph two") == "one\n\n\n\nTwo"
+    assert format_spoken_text("one new paragraph quote two unquote") == "one\n\n\"two\""
+    assert format_spoken_text("one new paragraph") == "one\n\n"
+}
+
 test "spoken formatting keeps whole characters around every command" {
     assert format_spoken_text("Café new line naïve 李🔥") == "Café\nnaïve 李🔥"
     assert format_spoken_text("🔥 open quote été close quote était") == "🔥 \"été\" était"

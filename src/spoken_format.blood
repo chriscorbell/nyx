@@ -263,7 +263,12 @@ priv fn spf_emit(mut out: std.text.Builder, command: SpfCommand, s: str, end: u6
         .Para | .Line => {
             spf_trim_end(mut out, if spf_greets(out.to_str()) { "" } else { ",;" })
             out.push_str(if command == .Para { "\n\n" } else { "\n" })
-            spf_skip(s, end, ",.;:")
+            let next = spf_skip(s, end, ",.;:")
+            // A paragraph starts with a sentence. A line may be anything.
+            let signed = next == s.len() || spf_command_at(s, next).is_some() || spf_phrase_at(s, next, "quote").is_some()
+            if command != .Para || signed || !should_capitalize_first(s[next..s.len()]) { return next }
+            out.push_byte(std.text.ascii_upper(s.byte(next)) & 127)
+            next + 1
         }
         .OpenQuote => {
             spf_trim_end(mut out, "")
