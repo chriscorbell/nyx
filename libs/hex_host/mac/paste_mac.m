@@ -80,7 +80,7 @@ static CGKeyCode resolve_v_keycode(void) {
                 UInt32 dead = 0;
                 UniChar chars[4] = {0};
                 UniCharCount len = 0;
-                OSStatus st = UCKeyTranslate(layout, kc, kUCKeyActionDisplay, 0, kb_type, kUCKeyTranslateNoDeadKeysBit, &dead, 4, &len, chars);
+                OSStatus st = UCKeyTranslate(layout, kc, kUCKeyActionDisplay, 0, kb_type, kUCKeyTranslateNoDeadKeysMask, &dead, 4, &len, chars);
                 UniChar lower = (chars[0] >= 'A' && chars[0] <= 'Z') ? (UniChar)(chars[0] + 32) : chars[0];
                 if (st == noErr && len == 1 && lower == 'v') {
                     found = (CGKeyCode)kc;
