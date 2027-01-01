@@ -28,7 +28,7 @@ Orphic runs as a single-threaded event-loop desktop application with bounded off
 4. **`stage_step_background`** — Drains ASR events (`AsrBroker`), acknowledged audio archive completions (`AudioArchiveCoordinator`), cleanup tagger completions (`FinishingPipeline`), and steps Meetings, Blood Capsule, Paste Picker, Downloads, and Updater (passing the real pending `events` batch so admission sees same-tick dictation starts).
 5. **`stage_step_dictation`** — Advances pause pre-decode, runs `DictationMachine` commands, executes settled pastes and clipboard restores (`PasteCoordinator`), and steps `FixWatch` / `WordAsk`.
 6. **`stage_render_hud_and_media`** — Syncs Wayland layer shell, renders the HUD pill, flushes media ducking / start cues, and captures key-down clipboard pre-snapshots after the first HUD frame.
-7. **`stage_deferred_quit_and_idle`** — Evaluates deferred shutdown (`AppActivity.blocks_quit()`), syncs status-bar visibility, runs idle housekeeping only when `allows_idle_housekeeping` permits, and paints the companion window.
+7. **`stage_deferred_quit_and_idle`** — Evaluates deferred shutdown (`AppActivity.blocks_quit()`), syncs status-bar visibility, runs idle housekeeping only when `allows_idle_housekeeping` permits, keeps the cleanup model in memory only while it is of use (`step_cleanup_model` in `src/live/cleanup_model.blood`: cleanup is on and the speech model is not resting; it frees the model only when idle), and paints the companion window.
 
 ## 3. Authoritative State Machines & Ownership Rules
 

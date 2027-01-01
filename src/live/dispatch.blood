@@ -279,17 +279,6 @@ priv fn latch_dictation_target_url_io(mut tel: DictationTelemetry, app_modes_ena
     tel.target_url.clone()
 }
 
-/// Polls the async Cleanup v3 startup loader and publishes the runtime once warmed.
-priv fn poll_cleanup_startup(mut app: LiveRuntime) needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, std.sys.Stdio } {
-    if !app.cleanup_loader.is_active() { return }
-    if cleanup_poll_loader(mut app.cleanup_loader) is .Some(rt) {
-        if app.cleanup is .Some(prev) { prev.close() }
-        app.cleanup = .Some(rt)
-        app.settings.host.cleanup_available = true
-        app.history.dirty = true
-    }
-}
-
 /// Finishes a dictation that has been through cleanup: takes out "um" where the text may be tidied, and
 /// fixes the names and tech words the speech model clearly misspelled.
 priv fn live_finish_text(app: LiveRuntime, cleaned: str, gen: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>) {

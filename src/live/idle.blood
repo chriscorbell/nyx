@@ -18,9 +18,8 @@ priv fn model_may_rest(memory_gb: u64, last_used_ns: u64, now_ns: u64) -> bool {
 }
 
 priv fn idle_tick(mut app: LiveRuntime, now_ns: u64, mut db: bsqlite.Database)
-    needs { hex_host.AsrHost, hex_host.StatusHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    needs { hex_host.AsrHost, hex_host.StatusHost, hex_host.AudioHost, hex_host.PasteHost, std.sys.Fs, std.sys.Stdio }
 {
-    poll_cleanup_startup(mut app)
     reconcile_login_item(mut app.settings, mut app.history, now_ns)
     let cur_ms = host_asr_ready_state(app.models.active_handle)
     if cur_ms != app.settings.host.last_model_state {

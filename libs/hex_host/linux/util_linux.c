@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <malloc.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -14,6 +15,15 @@
 #include <unistd.h>
 
 extern char **environ;
+
+// ---- Memory ----
+
+// After its first big free, glibc takes blocks of that size from an arena, and an arena keeps what's freed.
+void hex_mac_memory_trim(void) {
+#ifdef __GLIBC__
+    (void)malloc_trim(0);
+#endif
+}
 
 // ---- Bounded string helpers ----
 

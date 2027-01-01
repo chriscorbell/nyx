@@ -1,0 +1,62 @@
+/// Keeps the small cleanup model in memory only while it's of use: while cleanup is on, and on a computer
+/// with little memory only while the speech model is loaded too.
+namespace hex
+
+@derive(Copy, Eq, Show)
+priv enum CleanupModelStep {
+    Stay
+    Load
+    Unload
+}
+
+/// `wanted` is whether cleanup is on and the speech model isn't resting, `installed` whether there is a
+/// model that loaded fine or hasn't been tried, and `idle` whether no dictation could still need it.
+@budget(max_heap_allocs: 0)
+priv fn cleanup_model_step(wanted: bool, installed: bool, loaded: bool, loading: bool, idle: bool) -> CleanupModelStep {
+    if loading { return .Stay }
+    if wanted { return if installed && !loaded { .Load } else { .Stay } }
+    if loaded && idle { .Unload } else { .Stay }
+}
+
+/// Starts loading the model at launch or after its download. With cleanup off it only looks whether the
+/// model is there, so the switch can be shown.
+priv fn begin_cleanup_model(mut ls: LiveSettings) -> CleanupLoader needs { std.sys.Fs, hex_host.CleanupHost, std.sys.Stdio } {
+    let dirs = live_model_dirs(ls)
+    if ls.cleanup_enabled { return cleanup_start(dirs) }
+    ls.host.cleanup_available = find_cleanup_dir(dirs).len() > 0
+    CleanupLoader {}
+}
+
+/// Takes over a model that finished loading, then loads or frees it as needed. Loading happens on
+/// another thread, and a model that couldn't load isn't tried again until the next download or launch.
+priv fn step_cleanup_model(mut app: LiveRuntime, idle: bool) needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
+    if app.cleanup_loader.is_active() {
+        let got = cleanup_poll_loader(mut app.cleanup_loader)
+        if app.cleanup_loader.is_active() { return }
+        app.settings.host.cleanup_available = got is .Some
+        if got is .Some(rt) {
+            if app.cleanup is .Some(prev) { prev.close() }
+            app.cleanup = .Some(rt)
+        }
+        app.history.dirty = true
+        // The file it was read from isn't needed anymore.
+        host_memory_trim()
+    }
+    let wanted = app.settings.cleanup_enabled && !app.models.unloaded_idle
+    match cleanup_model_step(wanted, app.settings.host.cleanup_available, app.cleanup is .Some, app.cleanup_loader.is_active(), idle) {
+        .Stay => ()
+        .Load => {
+            app.cleanup_loader = cleanup_start(live_model_dirs(app.settings))
+            if !app.cleanup_loader.is_active() {
+                app.settings.host.cleanup_available = false
+                app.history.dirty = true
+            }
+        }
+        .Unload => {
+            if app.cleanup is .Some(rt) { rt.close() }
+            app.cleanup = .None
+            host_memory_trim()
+            std.sys.Stdio.eprintln("[orphic] cleanup_v3=unloaded")
+        }
+    }
+}

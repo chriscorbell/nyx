@@ -256,6 +256,8 @@ uint64_t hex_mac_paste_picker_poll(uint64_t *out_words, uint64_t cap);
 // ---- The computer ----
 // Memory in bytes, or 0 if it can't be found out.
 uint64_t hex_mac_memory_bytes(void);
+// Hands freed memory the allocator still holds back to the system.
+void hex_mac_memory_trim(void);
 
 // ---- System appearance, file pickers ----
 uint64_t hex_mac_system_is_dark(void);

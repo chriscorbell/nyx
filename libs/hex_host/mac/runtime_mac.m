@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <malloc/malloc.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,6 +203,10 @@ uint64_t hex_mac_memory_bytes(void) {
     uint64_t bytes = 0;
     size_t len = sizeof(bytes);
     return sysctlbyname("hw.memsize", &bytes, &len, NULL, 0) == 0 && len == sizeof(bytes) ? bytes : 0;
+}
+
+void hex_mac_memory_trim(void) {
+    (void)malloc_zone_pressure_relief(NULL, 0);
 }
 
 // ---- System appearance ----
