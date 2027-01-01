@@ -59,8 +59,8 @@ The rules were written from the dictations for tuning, so go by the fresh ones f
 their totals were looked at.
 
 A first version of these rules got 19 of the rambling ones by cutting more, and a review found sentences where that cost
-a "not", a name or a promise. A false start now goes only when all of it is said again right after. That gave back three
-rambling dictations and no fresh ones.
+a "not", a name or a promise. A false start now goes only when all of it is said again right after, and "okay so" stays
+when a yes or a promise follows. That gave back three rambling dictations and no fresh ones.
 
 What cleanup leaves as it was said, in the dictations for tuning:
 
@@ -78,12 +78,13 @@ From what was heard to what gets pasted, per dictation, on the same PC, a fast d
 
 | | Median | 95% are under | Slowest |
 |---|---:|---:|---:|
-| These 211 dictations | 3.6 ms | 5.9 ms | 6.6 ms |
-| Before | 6.0 ms | 11.6 ms | 12.2 ms |
-| The 97 sentences of the names benchmark | 2.2 ms | 3.5 ms | 3.8 ms |
-| Before | 5.1 ms | 5.5 ms | 5.8 ms |
+| These 211 dictations | 3.9 ms | 6.1 ms | 6.5 ms |
+| Before | 6.0 ms | 11.2 ms | 12.2 ms |
+| The 97 sentences of the names benchmark | 2.1 ms | 3.7 ms | 3.8 ms |
+| Before | 5.1 ms | 5.4 ms | 5.6 ms |
 
-Nearly all of it is the cleanup model. The rules take about 0.3 ms.
+Nearly all of it is the cleanup model. The rules take about 0.3 ms. The median moves by about half a millisecond from one
+run to the next.
 
 Results from before January 2027, when Orphic had a language model, are in this file's history.
 

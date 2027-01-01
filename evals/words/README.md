@@ -37,21 +37,23 @@ Cleanup v3 on a Linux PC, from `heard.jsonl`, which is what Parakeet Unified hea
 
 | Sentences | Words right | Before | Sentences right | Before |
 |---|---:|---:|---:|---:|
-| For tuning | 103 of 110 | 92 | 66 of 73 | 55 |
-| Fresh | 29 of 32 | 28 | 21 of 24 | 20 |
-| All | 132 of 142 | 120 | 87 of 97 | 75 |
+| For tuning | 102 of 110 | 92 | 65 of 73 | 55 |
+| Fresh | 28 of 32 | 28 | 20 of 24 | 20 |
+| All | 130 of 142 | 120 | 85 of 97 | 75 |
 
-"Before" is the first version without a language model. The rules since then go by the sentence around a word: "red ice"
-is Redis next to "database", and stays ice in a drink or before "cream". They were written from the sentences for tuning,
-so the fresh ones say more about what to expect. Only their totals were looked at.
+"Before" is the first version without a language model. The rules since then go by the sentence around a word: "red
+ice" is Redis in "swap red ice for SQLite", and stays ice on a rink or before "cream". They were written from the
+sentences for tuning. The fresh ones, which say more about what to expect, came out the same as before. Only their
+totals were looked at.
 
-A first version got two more of the tuning words by taking "commit" or "render" for a sign of software. A review found
-ordinary sentences it broke, such as "I won't commit to buying red ice cream", so now only words that mean nothing else
-count. The fresh ones came out the same.
+Earlier versions got three more of the tuning words and one more of the fresh ones by taking any word about software
+for a sign. Reviews found ordinary sentences that broke, such as "I won't commit to buying red ice cream" and "the
+database says Quinn models for a living". Now each tool has its own signs: Qwen needs a word such as "Ollama" or "GPU"
+near it, and TypeScript one such as "React" or "npm". Names in code, file names and commands are left alone.
 
 What goes wrong in the sentences for tuning is a word heard as something that sounds different ("Gruffanouf" for Grafana,
 "V" for Vite), or as ordinary words or names that could be meant as they are ("posters" for Postgres, "Sophia" for Safiya,
-"hex map" for hexmap).
+"hex map" for hexmap, "to buy a Lund" for Tobiah Lund).
 Orphic leaves those alone instead of guessing. Teaching it the word helps, because the speech model then listens for it.
 
 None of the sentences for tuning has an ordinary word turned into a name anymore. One of the fresh ones still does, as
