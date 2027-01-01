@@ -111,8 +111,19 @@ enum { HG_VA_TOP = 0, HG_VA_BOTTOM = 1, HG_VA_CENTER = 2 };
 enum { HG_TF_WRAP = 1, HG_TF_ELLIPSIS = 2, HG_TF_ICON = 8, HG_TF_CLIP = 16 };
 
 // ---- Shared D2D1/DWrite context & 32bpp premultiplied DIBSection surface ----
-typedef struct { HgCom *d2d, *dw, *rt, *brush, *round_stroke, *geist; const wchar_t *ui_font; bool in_draw; } HgGfx;
-typedef struct { HDC dc; HBITMAP bmp, old_bmp; uint8_t *bits; int w, h; } HgSurface;
+enum { HG_FMT_CAP = 16u };
+typedef struct { const wchar_t *fam; HgCom *tf; float size, line_h; UINT32 weight; int align, valign, flags; } HgFmt;
+typedef struct {
+    HgCom *d2d, *dw, *rt, *brush, *round_stroke, *geist;
+    const wchar_t *ui_font;
+    bool in_draw;
+    uint64_t bound;      // `HgSurface.id` the render target draws into, or 0 for none
+    uint32_t binds;      // how many times it was pointed at a surface
+    uint32_t fmt_next;   // the next `fmts` slot to replace
+    HgFmt fmts[HG_FMT_CAP];
+} HgGfx;
+// `id` is new each time the bitmap is made, because Windows may hand out the same handles again.
+typedef struct { HDC dc; HBITMAP bmp, old_bmp; uint8_t *bits; int w, h; uint64_t id; } HgSurface;
 
 static inline bool hg_has_font(HgCom *fc, const wchar_t *name) {
     UINT32 idx = 0; BOOL ex = FALSE;
@@ -143,7 +154,7 @@ static inline HgCom *hg_geist_fonts(HgCom *dw) {
     hg_rel(&set); hg_rel(&sb); hg_rel(&plain); hg_rel(&f3);
     return all;
 }
-static inline void hg_gfx_drop_rt(HgGfx *g) { hg_rel(&g->brush); hg_rel(&g->rt); }
+static inline void hg_gfx_drop_rt(HgGfx *g) { hg_rel(&g->brush); hg_rel(&g->rt); g->bound = 0u; }
 static inline bool hg_gfx_ensure(HgGfx *g) {
     if (!g->d2d && FAILED(D2D1CreateFactory(0u, &k_hg_iid_d2d1, NULL, (void **)&g->d2d))) return false;
     if (!g->dw) {
@@ -172,7 +183,10 @@ static inline bool hg_gfx_ensure(HgGfx *g) {
     return true;
 }
 static inline void hg_gfx_free(HgGfx *g) {
-    hg_gfx_drop_rt(g); hg_rel(&g->round_stroke); hg_rel(&g->geist); hg_rel(&g->dw); hg_rel(&g->d2d);
+    hg_gfx_drop_rt(g);
+    for (uint32_t i = 0; i < HG_FMT_CAP; i++) hg_rel(&g->fmts[i].tf);
+    g->fmt_next = 0u;
+    hg_rel(&g->round_stroke); hg_rel(&g->geist); hg_rel(&g->dw); hg_rel(&g->d2d);
     g->in_draw = false;
 }
 static inline void hg_surf_free(HgSurface *s) {
@@ -190,16 +204,21 @@ static inline bool hg_surf_ensure(HgSurface *s, int w, int h) {
     void *bits = NULL;
     HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
     if (!bmp || !bits) { if (bmp) DeleteObject(bmp); DeleteDC(dc); return false; }
-    *s = (HgSurface){ dc, bmp, (HBITMAP)SelectObject(dc, bmp), (uint8_t *)bits, w, h };
+    static volatile LONG64 made = 0;
+    *s = (HgSurface){ dc, bmp, (HBITMAP)SelectObject(dc, bmp), (uint8_t *)bits, w, h, (uint64_t)InterlockedIncrement64(&made) };
     return true;
 }
 static inline void hg_set_transform(HgGfx *g, const HgMat *m) { HG_CALL(g->rt, 30, void, (HgCom *, const HgMat *))(g->rt, m); }
 static inline bool hg_gfx_begin(HgGfx *g, HgSurface *s, float dpi) {
     if (!s || !s->dc || !hg_gfx_ensure(g)) return false;
-    RECT rc = { 0, 0, s->w, s->h };
-    if (FAILED(HG_CALL(g->rt, 57, HRESULT, (HgCom *, HDC, const RECT *))(g->rt, s->dc, &rc))) {
-        hg_gfx_drop_rt(g);
-        if (!hg_gfx_ensure(g) || FAILED(HG_CALL(g->rt, 57, HRESULT, (HgCom *, HDC, const RECT *))(g->rt, s->dc, &rc))) return false;
+    if (g->bound != s->id) { // BindDC sets the target up again from scratch, so call it only for a surface it isn't on
+        RECT rc = { 0, 0, s->w, s->h };
+        if (FAILED(HG_CALL(g->rt, 57, HRESULT, (HgCom *, HDC, const RECT *))(g->rt, s->dc, &rc))) {
+            hg_gfx_drop_rt(g);
+            if (!hg_gfx_ensure(g) || FAILED(HG_CALL(g->rt, 57, HRESULT, (HgCom *, HDC, const RECT *))(g->rt, s->dc, &rc))) return false;
+        }
+        g->bound = s->id;
+        g->binds++;
     }
     HG_CALL(g->rt, 51, void, (HgCom *, float, float))(g->rt, dpi, dpi);
     HG_CALL(g->rt, 48, void, (HgCom *))(g->rt);
@@ -215,8 +234,10 @@ static inline bool hg_gfx_end(HgGfx *g) {
     if (!g->in_draw || !g->rt) return false;
     g->in_draw = false;
     HRESULT hr = HG_CALL(g->rt, 49, HRESULT, (HgCom *, UINT64 *, UINT64 *))(g->rt, NULL, NULL);
-    if (hr == HG_D2DERR_RECREATE) { hg_gfx_drop_rt(g); return false; }
-    return SUCCEEDED(hr);
+    if (SUCCEEDED(hr)) return true;
+    g->bound = 0u;
+    if (hr == HG_D2DERR_RECREATE) hg_gfx_drop_rt(g);
+    return false;
 }
 
 // ---- Drawing primitives ----
@@ -250,12 +271,19 @@ static inline bool hg_push_rrect_layer(HgGfx *g, HgRect r, float rad, float opac
 }
 static inline void hg_pop_layer(HgGfx *g) { HG_CALL(g->rt, 41, void, (HgCom *))(g->rt); }
 // ---- DirectWrite text and icons ----
-static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT32 weight,
-                                    float mw, float mh, int align, int valign, int flags, float line_h) {
-    if (!s || !g->dw) return NULL;
-    UINT32 len = (UINT32)wcslen(s);
+// The text format for these settings, kept on `g` because the picker draws with the same few each frame. `g` owns it:
+// use it before asking for another, and don't release or change it.
+static inline HgCom *hg_text_format(HgGfx *g, float size, UINT32 weight, int align, int valign, int flags, float line_h) {
+    if (!g->dw || !(size > 0.0f)) return NULL;
     const wchar_t *fam = !g->geist ? g->ui_font : (flags & HG_TF_ICON) ? L"Orphic Icons" : L"Geist";
-    HgCom *tf = NULL, *tl = NULL, *sign = NULL;
+    flags &= HG_TF_WRAP | HG_TF_ELLIPSIS;
+    if (!(line_h > 0.0f)) line_h = 0.0f;
+    for (uint32_t i = 0; i < HG_FMT_CAP; i++) {
+        const HgFmt *f = &g->fmts[i];
+        if (f->tf && wcscmp(f->fam, fam) == 0 && f->size == size && f->line_h == line_h && f->weight == weight &&
+            f->align == align && f->valign == valign && f->flags == flags) return f->tf;
+    }
+    HgCom *tf = NULL, *sign = NULL;
     if (FAILED(HG_CALL(g->dw, 15, HRESULT, (HgCom *, const WCHAR *, HgCom *, UINT32, UINT32, UINT32, float, const WCHAR *, HgCom **))(
             g->dw, fam, g->geist, weight, 0u, 5u, size, L"en-us", &tf))) return NULL;
     (void)HG_CALL(tf, 3, HRESULT, (HgCom *, UINT32))(tf, (UINT32)align);
@@ -268,9 +296,19 @@ static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT
         (void)HG_CALL(tf, 9, HRESULT, (HgCom *, const HgTrim *, HgCom *))(tf, &tr, sign);
         hg_rel(&sign);
     }
+    HgFmt *slot = &g->fmts[g->fmt_next];
+    g->fmt_next = (g->fmt_next + 1u) % HG_FMT_CAP;
+    hg_rel(&slot->tf);
+    *slot = (HgFmt){ fam, tf, size, line_h, weight, align, valign, flags };
+    return tf;
+}
+static inline HgCom *hg_make_layout(HgGfx *g, const wchar_t *s, float size, UINT32 weight,
+                                    float mw, float mh, int align, int valign, int flags, float line_h) {
+    HgCom *tf = s ? hg_text_format(g, size, weight, align, valign, flags, line_h) : NULL, *tl = NULL;
+    if (!tf) return NULL;
+    UINT32 len = (UINT32)wcslen(s);
     (void)HG_CALL(g->dw, 18, HRESULT, (HgCom *, const WCHAR *, UINT32, HgCom *, float, float, HgCom **))(
             g->dw, s, len, tf, fmaxf(1.0f, mw), fmaxf(1.0f, mh), &tl);
-    hg_rel(&tf);
     return tl;
 }
 static inline void hg_measure_text(HgGfx *g, const wchar_t *s, float size, UINT32 weight,
