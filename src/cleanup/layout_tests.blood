@@ -61,6 +61,25 @@ test "lists: ordinary sentences stay one line" {
         "I ordered one. Jane ordered two. Sam ordered three. Please send the bill.",
         "How many pears? 1. How many apples? 2. How many plums? 3. Great, thanks.",
         "How many pears? One, I think. How many apples? Two, maybe. How many plums? Three, tops.",
+        "Adults: 1. Children: 2. Infants: 0. Please confirm.",
+        "Adults: 1. Children: 2. Infants: 3. Please confirm.",
+        "Adults, 1. Children, 2. Infants, 3. Please confirm.",
+        "Adults. 1. Children. 2. Infants. 3. Please confirm.",
+        "Adults: one, children: two, infants: three, please confirm.",
+        "Adults, one, children, two, infants, three, please confirm.",
+        "1. Open it. 2. Close it. 0. Go home.",
+        "One, open it. Two, close it. Zero, go home.",
+        "Scores. Kim: 1. Lee: 2. Ana: 3. That's all.",
+        "Please do the following: avoid nuts, milk, and eggs.",
+        "Please do the following: avoiding nuts, milk, and eggs.",
+        "Please do the following: skip lunch, dinner, and the movie.",
+        "Please do the following: cancel lunch, the show, and the hotel.",
+        "Please do the following: do not call Alice, the office, and the bank.",
+        "Please do the following: call Alice, Bob, and Carol.",
+        "We need the following: only the red lamp, the blue chair, and the rug.",
+        "Packing list, everything except shoes, warm socks, and hats.",
+        "Shopping list: nothing with nuts, milk, and eggs.",
+        "To-do list, call Alice, Bob, and Carol.",
         "Chapter 1. Jane leaves. Chapter 2. Sam returns. Chapter 3. Nobody does.",
         "Please send the following: a passport, a license, or a birth certificate.",
         "Bring one of the following: cash, a card or a check.",
@@ -85,6 +104,11 @@ test "lists: commands, paths and code keep their letters" {
         ("First, npm ci. Second, git status. Third, npm test.", "1. npm ci\n2. git status\n3. npm test"),
         ("Please run the following: npm ci, git status, and make build.", "Please run the following:\n\n- npm ci\n- git status\n- make build"),
         ("Please run the following: make build, make test, and make install.", "Please run the following:\n\n- make build\n- make test\n- make install"),
+        ("Run the following: git status, npm ci, and cat package.json.", "Run the following:\n\n- git status\n- npm ci\n- cat package.json"),
+        ("Execute the following: make build, make test, and rm -rf dist.", "Execute the following:\n\n- make build\n- make test\n- rm -rf dist"),
+        ("Run these commands. First, ls. Second, go test. Third, cat main.c.", "Run these commands:\n\n1. ls\n2. go test\n3. cat main.c"),
+        ("Please do the following: call Dana, cat package.json, and go home early.", "Please do the following:\n\n- Call Dana\n- cat package.json\n- Go home early"),
+        ("Please do the following: call Dana, tail -f the log, and check ~/notes.", "Please do the following:\n\n- Call Dana\n- tail -f the log\n- check ~/notes"),
         ("Edit the following: src/main.rs, useState, and ~/notes.txt. git status shows them.", "Edit the following:\n\n- src/main.rs\n- useState\n- ~/notes.txt\n\ngit status shows them."),
         ("Please do the following: make dinner, set the table, and call Dana.", "Please do the following:\n\n- Make dinner\n- Set the table\n- Call Dana"),
     ] {
@@ -92,6 +116,16 @@ test "lists: commands, paths and code keep their letters" {
         // The rules for capitals that come after don't undo it.
         assert process_transcript(want, [], ContinuationState.new(), 0, "") == want
     }
+}
+
+test "lists: a hundred items and more" {
+    let said = ""
+    let want = ""
+    for n in 1..131 {
+        said.push("Step ${n}, turn it once more. ")
+        want.push("${n}. Turn it once more.\n")
+    }
+    assert laid_out(said) == want.trim()
 }
 
 test "lists: one after another, as many as there are" {

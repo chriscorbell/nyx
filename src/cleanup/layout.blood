@@ -19,7 +19,11 @@ priv const LIST_TITLE_WORDS: str = "|ingredients|groceries|supplies|agenda|atten
 /// Words that say something about what came before them: "… and the lamp are in the car" ends no list.
 priv const LIST_SAYS: str = "|is|are|was|were|am|be|been|isn't|aren't|wasn't|weren't|has|have|had|hasn't|haven't|do|does|did|don't|doesn't|didn't|will|won't|would|wouldn't|can|can't|cannot|could|couldn't|should|shouldn't|must|may|might|all|both|"
 /// Words that say the items of a list are commands to run.
-priv const LIST_COMMANDS: str = "|run|type|execute|command|commands|terminal|shell|"
+priv const LIST_COMMANDS: str = "|execute|command|commands|terminal|shell|"
+/// What can stand right before the "1," of a list: "the steps are, one, …". In "adults, one, children, two" it counts.
+priv const LIST_OPENS: str = "|are|is|follows|following|steps|list|plan|these|include|includes|"
+/// Words that reach past their own item: "avoid nuts, milk, and eggs" is about all three.
+priv const LIST_REACHES: str = "|no|not|never|without|nothing|none|cannot|except|but|only|avoid|skip|exclude|omit|stop|quit|cancel|remove|delete|drop|ditch|ban|block|ignore|refuse|decline|reject|prevent|forget|deny|forbid|prohibit|limit|minus|leave|hold|cut|lose|keep|"
 
 @derive(Copy, Eq)
 priv enum ListKind {
@@ -32,11 +36,11 @@ priv enum ListKind {
     Bullet
 }
 
-/// "Second," or "step 2." and how many words it takes. `number` is 0 for "finally" and bullets.
+/// "Second," or "step 2." and how many words it takes. "Finally" and bullets have no `number`.
 @derive(Copy)
 priv struct ListMark {
     kind: ListKind
-    number: u64 = 0
+    number: Option<u64> = .None
     words: u64 = 1
 }
 
@@ -54,9 +58,17 @@ priv fn laid_ends(w: SignWord) -> bool { sign_ends_sentence(w.trail) && !(w.trai
 /// Whether word `i` starts a sentence or comes after a pause.
 priv fn laid_starts(words: [SignWord], i: u64) -> bool { i == 0 || words[i - 1].trail.len() > 0 }
 
-priv fn list_number(w: SignWord) -> u64 {
+/// The number of "2" or "two". Lists start at one, so "0" counts something.
+priv fn list_number(w: SignWord) -> Option<u64> {
     let low = w.low()
-    if is_digits(low) { parse_small(low) ?? 0 } else { cardinal_word(low) ?? 0 }
+    let number = (if is_digits(low) { parse_small(low) } else { cardinal_word(low) })?
+    if number > 0 { .Some(number) } else { .None }
+}
+
+/// Whether a number on its own at `i` is a marker. "I ordered 1. Jane ordered 2." and "Adults: 1. Children: 2."
+/// count things, and "How many pears? 1." answers.
+priv fn list_numbers_at(words: [SignWord], i: u64) -> bool {
+    i == 0 || after_joiner(words, i) || (words[i - 1].trail.len() > 0 && !words[i - 1].trail.contains("?") && !words[i - 1].trail.contains(":"))
 }
 
 /// The marker of a list item at `i`. All of them need the pause people make after saying one.
@@ -65,9 +77,8 @@ priv fn list_mark_at(words: [SignWord], i: u64) -> Option<ListMark> {
     let low = w.low()
     let paused = w.trail is "," | ":" | "." | ")"
     if paused && is_digits(low) && w.trail is "." | ")" {
-        // "I ordered 1. Jane ordered 2." counts things, and "How many pears? 1." answers.
-        if !(laid_starts(words, i) || after_joiner(words, i)) || (i > 0 && words[i - 1].trail.contains("?")) { return .None }
-        return .Some(ListMark { kind: .Digit, number: parse_small(low)? })
+        let number = list_number(w)
+        return if number.is_some() && list_numbers_at(words, i) { .Some(ListMark { kind: .Digit, number }) } else { .None }
     }
     // "Next bullet, a lighter case."
     if low == "next" && w.trail.len() == 0 && i + 1 < words.len() && words[i + 1].low() == "bullet" {
@@ -82,18 +93,18 @@ priv fn list_mark_at(words: [SignWord], i: u64) -> Option<ListMark> {
     if !laid_starts(words, i) && !after_joiner(words, i) { return .None }
     if low is "number" | "step" | "item" && w.trail.len() == 0 && i + 1 < words.len() && words[i + 1].trail is "," | ":" | "." {
         let number = list_number(words[i + 1])
-        if number == 0 { return .None }
+        if number.is_none() { return .None }
         return .Some(ListMark { kind: if low == "step" { .Step } else if low == "item" { .Item } else { .Number }, number, words: 2 })
     }
     if !(w.trail is "," | ":") { return .None }
     if cardinal_word(low).is_some() || (is_digits(low) && w.trail == ",") {
-        if i > 0 && words[i - 1].trail.contains("?") { return .None }
         // "One, paint the fence. Two, mow the lawn."
-        return .Some(ListMark { kind: .Count, number: list_number(w) })
+        let number = list_number(w)
+        return if number.is_some() && list_numbers_at(words, i) { .Some(ListMark { kind: .Count, number }) } else { .None }
     }
     if low is "finally" | "lastly" | "last" { return .Some(ListMark { kind: .Ordinal }) }
-    let number = itn_ordinal(if low.ends_with("ly") { low[..(low.len() - 2)].clone() } else { low }) ?? return .None
-    .Some(ListMark { kind: .Ordinal, number })
+    let number = itn_ordinal(if low.ends_with("ly") { low[..(low.len() - 2)].clone() } else { low })
+    if number.is_some() { .Some(ListMark { kind: .Ordinal, number }) } else { .None }
 }
 
 @budget(max_heap_allocs: 0)
@@ -129,28 +140,40 @@ priv fn lead_says(words: [SignWord], to: u64, table: str) -> bool {
     false
 }
 
+/// Whether a list with numbers can start at `from`. Without "step" or the like, the words before it have to
+/// announce one, because "Adults. 1. Children. 2." only counts.
+priv fn list_may_start(words: [SignWord], from: u64, kind: ListKind) -> bool {
+    if from == 0 || !(kind is .Digit | .Count) { return true }
+    if !laid_ends(words[from - 1]) { return in_table(LIST_OPENS, words[from - 1].low()) }
+    kind is .Count || lead_says(words, from, LIST_ANNOUNCES)
+}
+
 /// A list whose items were counted or called bullets, when its first marker is at `from`.
 priv fn marked_list(words: [SignWord], from: u64) -> Option<SpokenList> {
     let mark = list_mark_at(words, from)?
     let bullets = mark.kind is .Bullet
-    if !bullets && (mark.number != 1 || after_joiner(words, from)) { return .None }
+    if !bullets && ((mark.number ?? 0) != 1 || after_joiner(words, from) || !list_may_start(words, from, mark.kind)) { return .None }
     let items: Vec<TextSpan> = []
     let start = from + mark.words
     let last = false
     let i = start
     while i < words.len() && !last {
-        let next = list_mark_at(words, i) ?? ListMark { kind: mark.kind, number: 99 }
+        let .Some(next) = list_mark_at(words, i) else {
+            i += 1
+            continue
+        }
+        let same = next.kind == mark.kind
         // Another "first" starts another list.
-        if next.kind == mark.kind && next.number == 1 { break }
-        let follows = next.number == items.len() + 2 || (next.number == 0 && !bullets && items.len() > 0)
-        if next.kind != mark.kind || !(follows || (bullets && next.number == 0)) {
+        if same && (next.number ?? 0) == 1 { break }
+        let follows = if next.number is .Some(number) { number == items.len() + 2 } else { bullets || items.len() > 0 }
+        if !same || !follows {
             i += 1
             continue
         }
         let item = TextSpan { start, end: if after_joiner(words, i) { i - 1 } else { i } }
         if !is_list_item(words, item) { return .None }
         items.push(item)
-        last = next.number == 0 && !bullets
+        last = next.number.is_none() && !bullets
         start = i + next.words
         i = start
     }
@@ -169,7 +192,7 @@ priv fn titled_list(words: [SignWord], at: u64) -> Option<SpokenList> {
         let from = at + 1 - n
         if from > 0 && !laid_ends(words[from - 1]) { continue }
         let title = std.text.lower(laid_text(words, from, at + 1, ""))
-        if in_table(LIST_TITLES, title) || (words[at].trail != "," && in_table(LIST_TITLE_WORDS, title)) { return comma_items(words, at + 1, true) }
+        if in_table(LIST_TITLES, title) || (words[at].trail != "," && in_table(LIST_TITLE_WORDS, title)) { return comma_items(words, at + 1, true, title.contains("do")) }
     }
     .None
 }
@@ -184,24 +207,27 @@ priv fn following_list(words: [SignWord], at: u64) -> Option<SpokenList> {
     // "In the following, A, B, and C are matrices."
     if w.trail != ":" && before == "the" && (at < 2 || in_table(LIST_PREPOSITIONS, words[at - 2].low())) { return .None }
     if w.trail == "." && in_table(LIST_PRONOUNS, words[at + 1].low()) { return .None }
-    comma_items(words, at + 1, false)
+    comma_items(words, at + 1, false, at > 1 && words[at - 2].low() == "do")
 }
 
-/// Whether an item says "no" or "not" and the one after it doesn't. "No knives, lighters, and batteries" means it
-/// for all three, and only the first line would say so.
-priv fn says_no_for_more(words: [SignWord], items: [TextSpan]) -> bool {
+/// Whether a word reaches past its own item, so that lines of their own would lose what it says about the rest.
+/// Where the items are things to do, "call Alice, Bob, and Carol" has one verb for all three.
+priv fn item_reaches_on(words: [SignWord], items: [TextSpan], to_do: bool) -> bool {
     let before = false
     for item in items {
-        let no = words[item.start..item.end].any(|w| in_table("|no|not|never|without|nothing|none|cannot|", w.low()) || w.low().ends_with("n't") || w.low().ends_with("n’t"))
-        if before && !no { return true }
-        before = no
+        let reaches = words[item.start..item.end].any(|w| {
+            let low = w.low().replace("’", "'")
+            in_table(LIST_REACHES, low) || in_table(LIST_REACHES, word_stem(low)) || low.ends_with("n't")
+        })
+        if (before && !reaches) || (to_do && item.end - item.start == 1 && items[0].end - items[0].start > 1) { return true }
+        before = reaches
     }
     false
 }
 
 /// The sentence from `from` on as a list of at least three things with commas between them. Unless it's `titled`,
 /// "and" has to come before the last one. Things to choose from stay a sentence, because "or" is what says so.
-priv fn comma_items(words: [SignWord], from: u64, titled: bool) -> Option<SpokenList> {
+priv fn comma_items(words: [SignWord], from: u64, titled: bool, to_do: bool) -> Option<SpokenList> {
     let items: Vec<TextSpan> = []
     let start = from
     for i in from..words.len() {
@@ -216,7 +242,7 @@ priv fn comma_items(words: [SignWord], from: u64, titled: bool) -> Option<Spoken
         items.push(item)
         if last {
             for k in (start + 1)..item.end { if in_table(LIST_SAYS, words[k].low()) { return .None } }
-            return if (closed || titled) && items.len() > 2 && !says_no_for_more(words, items.view_of()) { .Some(SpokenList { from, items, end: item.end, bullets: true }) } else { .None }
+            return if (closed || titled) && items.len() > 2 && !item_reaches_on(words, items.view_of(), to_do) { .Some(SpokenList { from, items, end: item.end, bullets: true }) } else { .None }
         }
         start = i + 1
     }
@@ -263,9 +289,24 @@ priv fn next_list(words: [SignWord]) -> Option<SpokenList> {
     .None
 }
 
-/// Whether the items are commands, going by what announces them or by one that can't be anything else.
-priv fn lists_commands(words: [SignWord], list: SpokenList) -> bool {
-    lead_says(words, list.from, LIST_COMMANDS) || list.items.any(|item| word_in(COMMAND_NAMES, words[item.start].core))
+/// Whether what comes before a list says that its items are to be run: "run the following:", "these commands:".
+priv fn says_to_run(words: [SignWord], to: u64) -> bool {
+    if lead_says(words, to, LIST_COMMANDS) { return true }
+    let i = to
+    while i > 1 && to - i < 40 && (i == to || !laid_ends(words[i - 1])) {
+        i -= 1
+        if words[i].low() is "the" | "these" | "this" && words[i - 1].low() is "run" | "type" | "enter" { return true }
+    }
+    false
+}
+
+/// Whether a word is a command, a flag, a path or the name of a file, which are written the way they are.
+priv fn is_code_word(w: SignWord) -> bool {
+    if word_in(COMMAND_NAMES, w.core) || w.core.contains("/") || w.core.contains("_") || w.core.starts_with("-") || w.lead.ends_with("-") { return true }
+    // "package.json" and "main.c", and not "3.5", "e.g" or "U.S.A".
+    let dot = index_of_byte(w.core, '.')
+    let n = w.core.len()
+    dot + 1 < n && std.text.is_ascii_alpha(w.core.byte(n - 1)) && (dot > 1 || (dot + 2 < n && w.core.byte(dot + 2) != '.'))
 }
 
 /// The words with the lists among them laid out, or `.None` when there are none.
@@ -278,13 +319,13 @@ priv fn laid_lists(words: [SignWord]) -> Option<str> {
         if list.from > 0 { out.push("${capitalize_ascii_first(list_lead(rest, list.from))}\n\n") }
         // Items of a word or two have no period, like the ones with bullets.
         let short = list.bullets || list.items.all(|item| item.end - item.start < 3)
-        let commands = lists_commands(rest, list)
+        let commands = says_to_run(rest, list.from)
         for k in 0..list.items.len() {
             let item = list.items[k]
             let text = laid_text(rest, item.start, item.end, laid_trail(rest[item.end - 1].trail, if short { "" } else { "." }))
             if k > 0 { out.push("\n") }
             out.push(if list.bullets { "- " } else { "${k + 1}. " })
-            out.push(if commands && word_in(SIGN_TOOLS, rest[item.start].core) { text } else { capitalize_ascii_first(text) })
+            out.push(if commands || rest[item.start..item.end].any(|w| is_code_word(w)) { text } else { capitalize_ascii_first(text) })
         }
         at += list.end
         if at == words.len() { return .Some(out) }
