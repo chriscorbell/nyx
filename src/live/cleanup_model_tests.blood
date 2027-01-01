@@ -7,6 +7,9 @@ priv struct CleanupHostLog {
     closed: Vec<u64> = []
     /// What a load says: still going, or failed.
     failed: bool = false
+    asked: u64 = 0
+    /// A closed model's thread still runs.
+    lingers: bool = false
 }
 
 priv fn release_cleanup_log(move st: std.sync.Shared<std.sync.Mutex<CleanupHostLog>>) {
@@ -17,6 +20,11 @@ priv fn cleanup_log(st: std.sync.Shared<std.sync.Mutex<CleanupHostLog>>) -> (u64
     std.sync.Shared.with_mutex(st) { mut s => (s.opened, s.closed.clone()) }
 }
 
+/// How often someone asked whether a load is done.
+priv fn cleanup_asked(st: std.sync.Shared<std.sync.Mutex<CleanupHostLog>>) -> u64 {
+    std.sync.Shared.with_mutex(st) { mut s => s.asked }
+}
+
 priv layer RecordingCleanupHost(move st: std.sync.Shared<std.sync.Mutex<CleanupHostLog>>): hex_host.CleanupHost {
     defer release_cleanup_log(move st)
     fn open(_folder: str) -> u64 {
@@ -25,8 +33,12 @@ priv layer RecordingCleanupHost(move st: std.sync.Shared<std.sync.Mutex<CleanupH
             100 + s.opened
         }
     }
-    fn state(_handle: u64) -> Result<bool, str> {
-        std.sync.Shared.with_mutex(st) { mut s => if s.failed { .Err("broken") } else { .Ok(false) } }
+    fn state(handle: u64) -> Result<bool, str> {
+        std.sync.Shared.with_mutex(st) { mut s =>
+            if s.closed.contains(handle) { return if s.lingers { .Ok(false) } else { .Err("closed") } }
+            s.asked += 1
+            if s.failed { .Err("broken") } else { .Ok(false) }
+        }
     }
     fn close(handle: u64) { std.sync.Shared.with_mutex(st) { mut s => s.closed.push(handle) } }
     fn run(_handle: u64, _deadline_ns: u64, _ids: [i32]) -> Result<hex_tagger.Scores, str> { .Err("broken") }
@@ -103,6 +115,7 @@ test "cleanup model: turning cleanup off frees it, and turning it on loads it ag
             assert app.cleanup_loader.is_active() && cleanup_log(log) == (1, [7])
 
             // A model that turns out to be broken isn't tried over and over.
+            let _ = app.machine.step(.CancelRequested { t_ns: 1 })
             std.sync.Shared.with_mutex(log) { mut s => s.failed = true }
             step_cleanup_model(mut app, true)
             step_cleanup_model(mut app, true)
@@ -166,6 +179,78 @@ test "cleanup model: with cleanup off at launch it isn't loaded, only found" {
             let loader = begin_cleanup_model(mut app.settings)
             assert loader.is_active() && cleanup_log(log) == (1, [])
             loader.close()
+        }
+    }
+}
+
+test "cleanup model: a load that ends during a dictation waits until the microphone closes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-cleanup-take-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        put_cleanup_model_for_test(tmp.path())?
+        let log = std.sync.Shared.new_mutex(CleanupHostLog {})
+        defer release_cleanup_log(move log)
+
+        provide { RecordingCleanupHost(log.share()) } {
+            let app = new_test_app(mut db, tmp.path())
+            app.settings.paths.orphic_home = tmp.path().clone()
+            app.settings.host.cleanup_available = true
+
+            // It starts loading during a dictation, and is done long before the last word.
+            assert app.machine.phase() is .Recording
+            step_cleanup_model(mut app, false)
+            assert app.cleanup_loader.is_active() && cleanup_log(log) == (1, [])
+            std.sync.Shared.with_mutex(log) { mut s => s.failed = true }
+            for _ in 0..5 { step_cleanup_model(mut app, false) }
+            assert app.machine.phase() is .Recording && cleanup_asked(log) == 0 && app.cleanup_loader.is_active()
+
+            let _ = app.machine.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 3_200, t_ns: 1_500 * NS_PER_MS })
+            let _ = app.machine.step(.StopRequested { t_ns: 1_600 * NS_PER_MS, target: .SampleNow })
+            step_cleanup_model(mut app, false)
+            assert app.machine.phase() is .ReleaseTail && cleanup_asked(log) == 0
+
+            // The words are still being worked out, so it's in time to clean them.
+            let _ = app.machine.step(.Tick { t_ns: 2_200 * NS_PER_MS })
+            assert app.machine.phase() is .Finalizing
+            step_cleanup_model(mut app, false)
+            assert cleanup_asked(log) == 1 && !app.cleanup_loader.is_active()
+        }
+    }
+}
+
+test "cleanup model: closing it never waits for a thread that still uses it" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-cleanup-linger-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        put_cleanup_model_for_test(tmp.path())?
+        let log = std.sync.Shared.new_mutex(CleanupHostLog { lingers: true })
+        defer release_cleanup_log(move log)
+
+        provide { RecordingCleanupHost(log.share()) } {
+            let app = new_test_app(mut db, tmp.path())
+            app.settings.paths.orphic_home = tmp.path().clone()
+            app.cleanup = .Some(loaded_cleanup_for_test(7))
+            app.settings.host.cleanup_available = true
+            app.settings.cleanup_enabled = false
+            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, true)
+            assert app.cleanup is .None && app.cleanup_closing == [7] && cleanup_log(log) == (0, [7])
+
+            // Another model loads meanwhile. Each is forgotten once its own threads have ended.
+            app.settings.cleanup_enabled = true
+            step_cleanup_model(mut app, true)
+            assert app.cleanup_loader.is_active() && app.cleanup_closing == [7]
+            std.sync.Shared.with_mutex(log) { mut s => s.lingers = false }
+            step_cleanup_model(mut app, true)
+            assert app.cleanup_closing.is_empty() && app.cleanup_loader.is_active()
+
+            // Quitting closes a load that still goes on, too.
+            end_cleanup_model(mut app.cleanup, mut app.cleanup_loader, mut app.cleanup_closing)
+            assert cleanup_log(log) == (1, [7, 101]) && app.cleanup_closing.is_empty() && !app.cleanup_loader.is_active()
         }
     }
 }

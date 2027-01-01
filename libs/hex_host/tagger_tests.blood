@@ -1,0 +1,102 @@
+/// Tests that the cleanup model's threads never hold up whoever closes it or stops a run. The threads
+/// here are stuck until the test lets them go, so waiting for one would never end.
+namespace hex_host
+
+priv fn stuck_thread(gate: std.sync.Shared<std.sync.WaitFlag>) -> Option<std.sys.Thread<()>> needs { std.sys.Threads } {
+    match std.sys.Thread.spawn(gate.share(), std.sys.Thread.Options {}, { move g =>
+        std.sync.Shared.with(g) { f => while !f.wait_timeout(1_000_000_000) {} }
+        call_flag_release(move g)
+    }) {
+        .Ok(th) => .Some(move th)
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move e
+            call_flag_release(move arg)
+            .None
+        }
+    }
+}
+
+/// A model whose load is the thread given.
+priv fn slot_loading(move thread: Option<std.sys.Thread<()>>) -> u64 needs { std.sys.Threads } {
+    let .Some((retire_tx, reaper)) = tagger_spawn_reaper() else {
+        if move thread is .Some(th) { std.sys.Thread.join(move th) }
+        return 0
+    }
+    let open = retire_tx.sink()
+    let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Tagger> { stop: false, answer: .None })
+    tagger_box(TaggerSlot { model: .None, mail: move mail, thread: move thread, retire_tx: move retire_tx, open: .Some(move open), reaper: move reaper, failed: "" })
+}
+
+/// Waits for a closed model to be gone. False when it isn't within ten seconds.
+priv fn model_gone(handle: u64) -> bool needs { std.sys.Clock } {
+    let far = std.sys.Clock.now() + 10_000_000_000
+    while std.sys.Clock.now() < far {
+        if tagger_state(handle) is .Err { return true }
+    }
+    false
+}
+
+test "cleanup host: closing a model that still loads doesn't wait for the load" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live } {
+        let gate = std.sync.Shared.new(std.sync.WaitFlag.new())
+        let handle = slot_loading(stuck_thread(gate))
+        assert handle != 0 && tagger_state(handle) is .Ok(loaded) && !loaded
+
+        tagger_close(handle)
+        // It's over for everyone else, and its thread goes on.
+        assert std.hot.try_with_box<TaggerSlot, bool>(handle) { s => s.model is .None && s.thread is .None } == .Some(true)
+        for _ in 0..50 { assert tagger_state(handle) is .Ok(loaded) && !loaded }
+        tagger_close(handle)
+        assert tagger_state(handle) is .Ok
+
+        std.sync.Shared.with(gate) { f => f.notify_all() }
+        assert model_gone(handle) && tagger_state(handle) == .Err("cleanup model is closed")
+        call_flag_release(move gate)
+    }
+}
+
+test "cleanup host: a run that outlives its model is stopped without waiting for it" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live } {
+        let gate = std.sync.Shared.new(std.sync.WaitFlag.new())
+        let handle = slot_loading(.None)
+        let sink = std.hot.try_with_box<TaggerSlot, std.sync.Sink<std.sys.Thread<()>>>(handle) { s => s.retire_tx.sink() }
+        let job: u64 = 0
+        if move sink is .Some(retire) {
+            match stuck_thread(gate) {
+                .Some(thread) => {
+                    let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Scores> { stop: false, answer: .None })
+                    match std.hot.try_box_new_shared<TaggerJob>(TaggerJob { mail: move mail, thread: move thread, retire: move retire }) {
+                        .Ok(id) => { job = id }
+                        .Err(lost) => tagger_job_drop(move lost)
+                    }
+                }
+                .None => std.sync.Sink.release(move retire)
+            }
+        }
+        assert handle != 0 && job != 0
+
+        tagger_close(handle)
+        assert tagger_state(handle) is .Ok && tagger_take(job) is .None
+        tagger_cancel(job)
+        assert tagger_take(job) is .Some(.Err)
+        for _ in 0..50 { assert tagger_state(handle) is .Ok }
+
+        std.sync.Shared.with(gate) { f => f.notify_all() }
+        assert model_gone(handle)
+        call_flag_release(move gate)
+    }
+}
+
+test "cleanup host: a folder without the model says so, and closes like any other" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Threads.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks, WakeHost, CleanupLive } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-tagger-none-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let handle = CleanupHost.open(tmp.path())
+        assert handle != 0
+        let far = std.sys.Clock.now() + 10_000_000_000
+        while CleanupHost.state(handle) is .Ok && std.sys.Clock.now() < far {}
+        assert CleanupHost.state(handle) == .Err("cannot read the cleanup model")
+        CleanupHost.close(handle)
+        assert model_gone(handle) && CleanupHost.submit(handle, 0, [1i32]) == 0
+    }
+}

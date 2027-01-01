@@ -29,14 +29,23 @@ priv fn begin_cleanup_model(mut ls: LiveSettings) -> CleanupLoader needs { std.s
 
 /// Takes over a model that finished loading, then loads or frees it as needed. Loading happens on
 /// another thread, and a model that couldn't load isn't tried again until the next download or launch.
+/// Taking over reads the tokenizer and tries one sentence, on this thread, so it waits until the
+/// microphone closes. That's still in time for the words just said.
 priv fn step_cleanup_model(mut app: LiveRuntime, idle: bool) needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
+    if clear_closed_cleanup(mut app.cleanup_closing) { host_memory_trim() }
+    let hearing = app.machine.phase() is .Recording || app.machine.phase() is .ReleaseTail
     if app.cleanup_loader.is_active() {
+        if hearing { return }
+        let handle = app.cleanup_loader.handle
         let got = cleanup_poll_loader(mut app.cleanup_loader)
         if app.cleanup_loader.is_active() { return }
         app.settings.host.cleanup_available = got is .Some
         if got is .Some(rt) {
-            if app.cleanup is .Some(prev) { prev.close() }
+            close_cleanup_model(mut app.cleanup, mut app.cleanup_closing)
             app.cleanup = .Some(rt)
+        } else {
+            // Nobody else knows it was open.
+            app.cleanup_closing.push(handle)
         }
         app.history.dirty = true
         // The file it was read from isn't needed anymore.
@@ -53,10 +62,47 @@ priv fn step_cleanup_model(mut app: LiveRuntime, idle: bool) needs { std.sys.Fs,
             }
         }
         .Unload => {
-            if app.cleanup is .Some(rt) { rt.close() }
-            app.cleanup = .None
+            close_cleanup_model(mut app.cleanup, mut app.cleanup_closing)
             host_memory_trim()
             std.sys.Stdio.eprintln("[orphic] cleanup_v3=unloaded")
         }
+    }
+}
+
+/// Gives the model up. A run that still goes on keeps it in memory for a moment, and nothing waits for it.
+priv fn close_cleanup_model(mut model: Option<CleanupRuntime>, mut closing: Vec<u64>) needs { hex_host.CleanupHost } {
+    if model is .Some(rt) {
+        rt.close()
+        closing.push(rt.handle)
+    }
+    model = .None
+}
+
+/// Forgets the closed models that no thread uses anymore. Returns whether there were any.
+priv fn clear_closed_cleanup(mut closing: Vec<u64>) -> bool needs { hex_host.CleanupHost } {
+    if closing.len() == 0 { return false }
+    let busy: Vec<u64> = []
+    for handle in closing {
+        if host_cleanup_state(handle) is .Ok { busy.push(handle) }
+    }
+    let cleared = busy.len() < closing.len()
+    closing = move busy
+    cleared
+}
+
+/// How long quitting waits for a canceled run or load, which end at their next step.
+priv const CLEANUP_QUIT_WAIT_MS: u64 = 3_000
+
+/// Ends the model and its threads as Orphic quits. By then nothing else waits for this thread.
+priv fn end_cleanup_model(mut model: Option<CleanupRuntime>, mut loader: CleanupLoader, mut closing: Vec<u64>) needs { hex_host.CleanupHost, hex_host.AsrHost } {
+    close_cleanup_model(mut model, mut closing)
+    if loader.is_active() {
+        closing.push(loader.handle)
+        loader.close()
+    }
+    for _ in 0..CLEANUP_QUIT_WAIT_MS {
+        let _ = clear_closed_cleanup(mut closing)
+        if closing.len() == 0 { return }
+        host_sleep_ms(1)
     }
 }

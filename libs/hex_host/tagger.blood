@@ -1,7 +1,7 @@
 /// Keeps the small cleanup model (`hex_tagger`) loaded and runs it away from the main thread, the
 /// same way on every system. The app holds plain numbers: one for the loaded model, one per run.
-/// Every `TaggerSlot` owns a dedicated background reaper thread so cancelling a run NEVER blocks
-/// the UI thread with `Thread.join`.
+/// Every `TaggerSlot` owns a dedicated background reaper thread, so neither canceling a run nor
+/// closing the model ever blocks the UI thread with `Thread.join`.
 namespace hex_host
 
 /// Where the weights are inside the model's folder. The download is a CoreML package, so they
@@ -10,10 +10,14 @@ pub const TAGGER_WEIGHTS: str = "CleanupTaggerV3.mlpackage/Data/com.apple.CoreML
 
 /// The small cleanup model, as the app sees it. Any thread may use it.
 pub shareable service CleanupHost {
-    /// Starts loading the model in `folder`. Returns its handle, or 0 when no thread could start.
+    /// Starts loading the model in `folder`, with one run to get it warm. Returns its handle, or 0
+    /// when no thread could start.
     fn open(folder: str) -> u64
-    /// `.Ok(true)` once the model is loaded, `.Ok(false)` until then, or why it can't be.
+    /// `.Ok(true)` once the model is loaded, `.Ok(false)` until then, or why it can't be. After `close`
+    /// it's `.Ok(false)` while one of the model's threads still runs. Asking is what clears it away
+    /// once none does.
     fn state(handle: u64) -> Result<bool, str>
+    /// Gives the model up without waiting for a load or a run that hasn't ended. Nothing can use it anymore.
     fn close(handle: u64)
     /// Runs the model on this thread and waits for the answer.
     fn run(handle: u64, deadline_ns: u64, ids: [i32]) -> Result<hex_tagger.Scores, str>
@@ -64,6 +68,9 @@ priv linear struct TaggerSlot {
     mail: std.sync.Shared<std.sync.Mutex<TaggerMail<hex_tagger.Tagger>>>
     thread: Option<std.sys.Thread<()>>
     retire_tx: std.sync.Channel<std.sys.Thread<()>>
+    /// The channel closes with its last sink, which ends the reaper. This one is let go as the model is
+    /// closed, and every run has its own, so a run that outlives the model still gets reaped.
+    open: Option<std.sync.Sink<std.sys.Thread<()>>>
     reaper: std.sys.Thread<()>
     failed: str
 }
@@ -114,9 +121,21 @@ priv fn tagger_read(folder: str) -> Result<hex_tagger.Tagger, str> needs { std.s
     hex_tagger.Tagger.load(file.view_of())
 }
 
-priv fn tagger_load_thread(move l: TaggerLoad) needs { std.sys.Fs, WakeHost } {
+/// Reads the model and runs it once, because the first run after a load is much slower than the
+/// ones after it. Stops early when nobody wants the model anymore.
+priv fn tagger_load_thread(move l: TaggerLoad) needs { std.sys.Fs, std.tasks.Tasks, WakeHost } {
     let TaggerLoad { folder, mail } = move l
-    let got = tagger_read(folder)
+    let got: Result<hex_tagger.Tagger, str> = match tagger_read(folder) {
+        .Ok(m) => {
+            // Any few tokens will do.
+            let warm = tagger_run(m, [50_281i32, 1, 2, 3, 4, 5, 6, 50_282]) { =>
+                let stop = std.sync.Shared.with_mutex(mail) { mut q => q.stop }
+                if stop { .Some("cleanup model is closed") } else { .None }
+            }
+            if warm is .Err(why) { Result<hex_tagger.Tagger, str>.Err(why) } else { Result<hex_tagger.Tagger, str>.Ok(move m) }
+        }
+        .Err(why) => .Err(why)
+    }
     std.sync.Shared.with_mutex(mail) { mut m => m.answer = .Some(move got) }
     WakeHost.wake_ui()
     std.sync.Shared.release_mutex(move mail)
@@ -151,14 +170,20 @@ priv fn tagger_work_thread(move w: TaggerWork) needs { std.sys.Clock, std.tasks.
     std.sync.Shared.release(move model)
 }
 
-priv fn tagger_open(folder: str) -> u64 needs { std.sys.Threads, std.sys.Fs, WakeHost } {
+priv fn tagger_open(folder: str) -> u64 needs { std.sys.Threads, std.sys.Fs, std.tasks.Tasks, WakeHost } {
     // Require a live background reaper before accepting asynchronous cleanup jobs.
     let .Some((retire_tx, reaper)) = tagger_spawn_reaper() else { return 0 }
     let mail = std.sync.Shared.new_mutex(TaggerMail<hex_tagger.Tagger> { stop: false, answer: .None })
     let load = TaggerLoad { folder: folder.clone(), mail: mail.share() }
     let opts = std.sys.Thread.Options { name: .Some("orphic-cleanup-load") }
     match std.sys.Thread.spawn(move load, opts, { move l => tagger_load_thread(move l) }) {
-        .Ok(th) => tagger_box(TaggerSlot { model: .None, mail: move mail, thread: .Some(move th), retire_tx: move retire_tx, reaper: move reaper, failed: "" })
+        .Ok(th) => {
+            let open = retire_tx.sink()
+            tagger_box(TaggerSlot {
+                model: .None, mail: move mail, thread: .Some(move th),
+                retire_tx: move retire_tx, open: .Some(move open), reaper: move reaper, failed: "",
+            })
+        }
         .Err(e) => {
             let std.sys.Thread.SpawnError { arg: lost, .. } = move e
             let TaggerLoad { mail: also, .. } = move lost
@@ -182,18 +207,66 @@ priv fn tagger_box(move s: TaggerSlot) -> u64 {
     }
 }
 
+/// Ends every part of a model, and waits for the threads that still run. Only for one that's already
+/// closed and quiet, or that never got as far as having a handle.
 priv fn tagger_slot_drop(move s: TaggerSlot) {
-    let TaggerSlot { model, mail, thread, retire_tx, reaper, .. } = move s
+    tagger_slot_close(mut s)
+    let TaggerSlot { model, mail, thread, retire_tx, open, reaper, .. } = move s
     if move thread is .Some(th) { std.sys.Thread.join(move th) }
-    retire_tx.close()
+    if move open is .Some(tx) { std.sync.Sink.release(move tx) }
+    if move model is .Some(m) { std.sync.Shared.release(move m) }
     std.sys.Thread.join(move reaper)
     std.sync.Channel.close_drain(move retire_tx) { move leftover => std.sys.Thread.join(move leftover) }
-    if move model is .Some(m) { std.sync.Shared.release(move m) }
     std.sync.Shared.release_mutex(move mail)
+}
+
+/// Gives up the model and hands a load that still goes on to the reaper. Never waits.
+priv fn tagger_slot_close(mut s: TaggerSlot) {
+    let .Some(tx) = Option.take(mut s.open) else { return }
+    std.sync.Shared.with_mutex(s.mail) { mut m => m.stop = true }
+    if Option.take(mut s.thread) is .Some(th) { tagger_retire(tx, move th) }
+    if Option.take(mut s.model) is .Some(m) { std.sync.Shared.release(move m) }
+    std.sync.Sink.release(move tx)
+}
+
+/// Ends a thread. One that still runs goes to the reaper, so this never waits.
+priv fn tagger_retire(reaper: std.sync.Sink<std.sys.Thread<()>>, move th: std.sys.Thread<()>) {
+    if th.is_finished() {
+        std.sys.Thread.join(move th)
+        return
+    }
+    match reaper.send(move th) {
+        .Ok(_) => ()
+        // Can't happen while `reaper` is open, which it is for as long as it's held.
+        .Err(err) => match move err {
+            std.sync.SendError.Full { item } => std.sys.Thread.join(move item)
+            std.sync.SendError.Closed { item } => std.sys.Thread.join(move item)
+        }
+    }
+}
+
+@derive(Copy)
+priv enum TaggerEnd {
+    Open
+    /// Closed, with a thread that still runs or a run nobody let go of yet.
+    Closing
+    Quiet
 }
 
 /// How loading is going. The first call after it ends takes the model over from the thread.
 priv fn tagger_state(handle: u64) -> Result<bool, str> {
+    let end = std.hot.try_with_box<TaggerSlot, TaggerEnd>(handle) { s =>
+        if s.open is .Some { TaggerEnd.Open } else if s.reaper.is_finished() { TaggerEnd.Quiet } else { TaggerEnd.Closing }
+    }
+    match end {
+        .None => return .Err("cleanup model is closed")
+        .Some(.Closing) => return .Ok(false)
+        .Some(.Quiet) => {
+            if std.hot.try_box_into_inner<TaggerSlot>(handle) is .Some(s) { tagger_slot_drop(move s) }
+            return .Err("cleanup model is closed")
+        }
+        .Some(.Open) => ()
+    }
     std.hot.try_with_box_mut<TaggerSlot, Result<bool, str>>(handle) { mut s =>
         if s.model is .Some { return .Ok(true) }
         if !s.failed.is_empty() { return .Err(s.failed.clone()) }
@@ -214,7 +287,7 @@ priv fn tagger_state(handle: u64) -> Result<bool, str> {
 }
 
 priv fn tagger_close(handle: u64) {
-    if std.hot.try_box_into_inner<TaggerSlot>(handle) is .Some(s) { tagger_slot_drop(move s) }
+    let _ = std.hot.try_with_box_mut<TaggerSlot, ()>(handle) { mut s => tagger_slot_close(mut s) }
 }
 
 /// The loaded model and mandatory non-blocking thread retirement sink.
@@ -260,22 +333,11 @@ priv fn tagger_submit(handle: u64, deadline_ns: u64, ids: [i32]) -> u64 needs { 
     }
 }
 
-/// Signals cancellation and retires the worker thread off the UI thread through the unbounded
-/// reaper channel (joining inline only if the thread has already finished or the slot is closing).
+/// Stops a run at its next layer and hands its thread to the model's reaper. Never waits.
 priv fn tagger_job_drop(move j: TaggerJob) {
     let TaggerJob { mail, thread, retire } = move j
     std.sync.Shared.with_mutex(mail) { mut m => m.stop = true }
-    if thread.is_finished() {
-        std.sys.Thread.join(move thread)
-    } else {
-        match retire.send(move thread) {
-            .Ok(_) => ()
-            .Err(err) => match move err {
-                std.sync.SendError.Full { item: fallback } => std.sys.Thread.join(move fallback)
-                std.sync.SendError.Closed { item: fallback } => std.sys.Thread.join(move fallback)
-            }
-        }
-    }
+    tagger_retire(retire, move thread)
     std.sync.Sink.release(move retire)
     std.sync.Shared.release_mutex(move mail)
 }

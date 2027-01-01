@@ -109,6 +109,8 @@ priv struct LiveRuntime {
     models: WarmModelPool
     cleanup: Option<CleanupRuntime>
     cleanup_loader: CleanupLoader = CleanupLoader {}
+    /// Models that were closed while a thread still used them.
+    cleanup_closing: Vec<u64> = []
     finishing: FinishingPipeline
     audio: AudioPipeline
     retranscribe: Option<HistoryDecode> = Option<HistoryDecode>.None
@@ -305,8 +307,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
     }
     defer {
         cancel_pending_cleanup(mut app)
-        if app.cleanup is .Some(rt) { rt.close() }
-        app.cleanup_loader.close()
+        end_cleanup_model(mut app.cleanup, mut app.cleanup_loader, mut app.cleanup_closing)
         host_asr_free(app.models.active_handle)
     }
     defer {
