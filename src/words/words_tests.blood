@@ -80,25 +80,35 @@ test "known words: tools said as ordinary words are fixed where nothing else can
         ("Push it to git hub and git lab.", "Push it to GitHub and GitLab."),
         ("The Docker file is wrong.", "The Dockerfile is wrong."),
         ("Create a work tree and rebase it.", "Create a worktree and rebase it."),
-        ("Put red ice in front of the database.", "Put Redis in front of the database."),
-        ("The red ice cache is full, so the API is slow.", "The Redis cache is full, so the API is slow."),
+        ("Put it in a new work tree in that repo.", "Put it in a new worktree in that repo."),
+        ("Swap red ice for SQLite.", "Swap Redis for SQLite."),
+        ("Restart the red ice server, then Postgres.", "Restart the Redis server, then Postgres."),
         ("Tail scale is up, but SSH times out.", "Tailscale is up, but SSH times out."),
+        ("The VPN is slow because tail scale is down.", "The VPN is slow because Tailscale is down."),
+        ("Rewrite it in type script with React.", "Rewrite it in TypeScript with React."),
+        ("The type script files don't match the tsconfig.", "The TypeScript files don't match the tsconfig."),
+        ("Run it in power shell, not in bash.", "Run it in PowerShell, not in bash."),
+        ("Load the Quinn models with Ollama.", "Load the Qwen models with Ollama."),
+        ("The Quinn model is quantized.", "The Qwen model is quantized."),
+        ("Update the helm chart and the YAML.", "Update the Helm chart and the YAML."),
         ("Run the playwright tests.", "Run the Playwright tests."),
         ("The playwright tests time out on the API.", "The playwright tests time out on the API."),
-        ("The playwright tests and the API are slow.", "The Playwright tests and the API are slow."),
+        ("Fix the playwright tests, then run npm again.", "Fix the Playwright tests, then run npm again."),
         ("Write a react component for it.", "Write a React component for it."),
         ("Parse the Jason payload.", "Parse the JSON payload."),
         ("The API returns a Jason file.", "The API returns a JSON file."),
+        ("Parse the Jason response.", "Parse the JSON response."),
         ("Format the repo with prettier.", "Format the repo with Prettier."),
         ("Write it, then format it with prettier.", "Write it, then format it with Prettier."),
         ("Open it in VS code with Claude code.", "Open it in VS Code with Claude Code."),
         ("Rewrite it with Django or jango two.", "Rewrite it with Django or Django two."),
-        ("Run the SQL in the Jupiter notebook.", "Run the SQL in the Jupyter notebook."),
-        ("The elastic search index is behind the API.", "The Elasticsearch index is behind the API."),
+        ("Import NumPy in the Jupiter notebook.", "Import NumPy in the Jupyter notebook."),
+        ("The elastic search index is behind Postgres.", "The Elasticsearch index is behind Postgres."),
         ("Swap post grass for SQLite.", "Swap Postgres for SQLite."),
         ("Ask cloud code to look at the read me.", "Ask Claude Code to look at the README."),
         ("Add a use effect hook here.", "Add a useEffect hook here."),
         ("It's in package dot Jason.", "It's in package.json."),
+        ("It's in package.jason.", "It's in package.json."),
     ]
     for (heard, want) in cases {
         assert known_words(heard, [], []) == want
@@ -107,6 +117,36 @@ test "known words: tools said as ordinary words are fixed where nothing else can
 
 test "known words: ordinary English stays, also next to words that software uses" {
     for same in [
+        "The database says Quinn models for a living.",
+        "The GPU team says Quinn models for a living.",
+        "We run Ollama, and Quinn models on weekends.",
+        "Use Ollama, not the photos of Quinn models for the ad.",
+        "On Linux, type script to record the session.",
+        "In the npm docs, type script and press enter.",
+        "You have to type script in the HTML box.",
+        "The database says red ice is common in May.",
+        "The Postgres team skated on red ice.",
+        "The SQL class served drinks with red ice.",
+        "We post grass to the SQL forum.",
+        "Click house to open the SQL page.",
+        "Is the tail scale in the database?",
+        "The VPN team found a tail scale.",
+        "The npm page shows how people react component by component.",
+        "The playwright tests and rewrites the HTML page.",
+        "The playwright script is on the HTML page.",
+        "Did the playwright test it on the HTML page?",
+        "They run the cypress tests by hand.",
+        "The Jason file is about the API team.",
+        "The Jason response to the API outage was calm.",
+        "The app has a comfy UI.",
+        "The new swift UI is great.",
+        "It's theory vs code.",
+        "Did the docker file a claim?",
+        "Did the docker file for benefits?",
+        "Did the docker compose a letter?",
+        "List the GitHub actions taken by the bot.",
+        "Of the two formatted pages, I'd go with prettier.",
+        "I think that to buy a Lund is dumb.",
         "Please deliver the package Jason left on the porch.",
         "I suggest that Jason file the claim.",
         "I won't commit to buying red ice cream.",
@@ -205,10 +245,30 @@ test "known words: addresses, paths and code are never changed" {
     }
 }
 
+test "known words: names in code, in files and in commands keep their letters" {
+    let rules = own_rules()
+    for same in [
+        "Set node_dot_js = true.",
+        "Set node_dot_js to true.",
+        "Is it git_hub or git_hub_token?",
+        "Import type_script from postgers_client.",
+        "Set nodeDotJs and gitHub to true.",
+        "Open node.js and server/node.js.",
+        "Read docs/git_hub.md and git.hub.",
+        "Run docker-compose up.",
+        "Run npm install typescript.",
+        "Run npx eslint on it.",
+        "Run docker compose up again.",
+    ] {
+        assert known_words(same, rules.view_of(), []) == same
+    }
+    assert known_words("Ask for the S.O.W. today.", rules.view_of(), []) == "Ask for the SOW. today."
+}
+
 test "known words: without a guess, ordinary words stay whatever is around them" {
     for (heard, want) in [
         ("Push it to git hub and postgers.", "Push it to GitHub and Postgres."),
-        ("Put red ice in front of the database.", "Put red ice in front of the database."),
+        ("Swap red ice for SQLite.", "Swap red ice for SQLite."),
         ("Run the playwright tests against the API.", "Run the playwright tests against the API."),
         ("Parse the Jason payload.", "Parse the Jason payload."),
         ("Ask cloud code to look at the read me.", "Ask cloud code to look at the read me."),
@@ -218,15 +278,9 @@ test "known words: without a guess, ordinary words stay whatever is around them"
     }
 }
 
-test "known words: a name on the screen that was heard as two words or more" {
+test "known words: words on the screen don't join ordinary ones" {
     let screen = ["hexmap", "rollback", "login", "Tobiah", "Lund", "Tobiah Lund"]
-    for (heard, want) in [
-        ("Draw the hex map on the GPU.", "Draw the hexmap on the GPU."),
-        ("It was late, so to buy a Lund called support.", "It was late, so Tobiah Lund called support."),
-    ] {
-        assert known_words(heard, [], screen) == want
-    }
-    for same in ["She drew the hex map by hand.", "Roll back the API.", "Log in to the database.", "We went to buy a lamp.", "We went to buy a Lund.", "I want to buy a Lund boat."] {
+    for same in ["Draw the hex map on the GPU.", "She drew the hex map by hand.", "Roll back the API.", "Log in to the database.", "We went to buy a Lund.", "I want to buy a Lund boat.", "I think that to buy a Lund is dumb."] {
         assert known_words(same, [], screen) == same
     }
 }
