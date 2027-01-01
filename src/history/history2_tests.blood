@@ -144,7 +144,7 @@ test "delete & Clear History unlink archived rec wav files" {
         let exists1: bool = try { std.sys.Fs.exists(p1)? } catch { std.sys.IoError { .. } => true }
         assert !exists1
 
-        assert history_clear_all_audio(mut db, dir)? == 1
+        assert history_clear_all_audio(mut db, dir)?.deleted == 1
         let exists2: bool = try { std.sys.Fs.exists(p2)? } catch { std.sys.IoError { .. } => true }
         assert !exists2
         let _ = try {
@@ -239,7 +239,7 @@ test "retention prune unlinks wavs for expired transcripts" {
         assert wrote
         let id = history_record(mut db, HistoryInsert { created_ms: 1_000, raw_text: "old", final_text: "old", app_bundle: "app", model_name: "m", duration_ms: 1_000, asr_ms: 10 })?
         history_set_audio(mut db, id, p, 4, 0)?
-        assert history_prune_before_audio(mut db, 2_000, dir)? == 1
+        assert history_prune_before_audio(mut db, 2_000, dir)?.deleted == 1
         let exists: bool = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => true }
         assert !exists
         let _ = try {

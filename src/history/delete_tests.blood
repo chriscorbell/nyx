@@ -85,7 +85,7 @@ test "file-backed history_prune_before and audio cleanup handle 4,500 old rows a
         let id_last = history_record(mut db, HistoryInsert { created_ms: 1_000, raw_text: "batchold", final_text: "batchold", app_bundle: "app", model_name: "m", duration_ms: 100, asr_ms: 5 })?
         history_set_audio(mut db, id_last, old_last, 4, 0)?
 
-        assert history_prune_before_audio(mut db, 5_000, rec_dir)? == 4_500
+        assert history_prune_before_audio(mut db, 5_000, rec_dir)?.deleted == 4_500
         let cnt2 = db.query("SELECT COUNT(*) FROM transcripts")?
         assert cnt2.len() == 1 && row_i64(cnt2, 0, 0)? == 3
         assert !std.sys.Fs.exists(old_first)?

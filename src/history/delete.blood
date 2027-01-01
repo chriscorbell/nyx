@@ -37,14 +37,16 @@ priv fn history_release_clean_cache(mut db: bsqlite.Database) needs { std.sys.Fs
     let _ = db.exec("PRAGMA cache_size = ${saved}")?
 }
 
-/// Unlinks the recordings of rows that are already gone. A file that can't be removed right now is
-/// written down for the next delete, launch or `--history` to try again.
-priv fn history_unlink_committed(mut db: bsqlite.Database, recordings_dir: str, paths: [str]) -> AudioCleanup needs { std.sys.Fs } {
-    let cleanup = unlink_recording_paths_checked(recordings_dir, paths)
-    if cleanup.failed.len() > 0 {
-        let _ = record_pending_audio_deletes(mut db, recordings_dir, cleanup.failed.view_of())
+/// Writes down the recordings in `paths` that belong to Orphic, inside the transaction that deletes their
+/// rows. So either both happen or neither does, and a file that can't be removed right after is tried
+/// again with the next delete, launch or `--history`. Returns the names it wrote, without those in `done`.
+priv fn history_queue_recordings(mut db: bsqlite.Database, recordings_dir: str, paths: [str], done: [str]) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let leaves: Vec<str> = []
+    for p in paths {
+        if safe_recording_leaf_for_unlink(recordings_dir, p) is .Some(leaf) { leaves.push(leaf) }
     }
-    cleanup
+    update_pending_audio_deletes(mut db, done, leaves.view_of())?
+    leaves
 }
 
 /// Deletes one batch of at most `HISTORY_DELETE_BATCH` rows inside the caller's transaction and adds
@@ -70,42 +72,57 @@ priv fn history_delete_batch(mut db: bsqlite.Database, cutoff_ms: Option<i64>, m
 
 /// Deletes the rows older than `cutoff_ms`, or every row without one, in committed batches. Each
 /// batch's recordings are unlinked only after it commits, so a failure later on leaves the rest of
-/// the rows with their audio. Pass an empty `recordings_dir` to leave the files alone.
-priv fn history_delete_batched(mut db: bsqlite.Database, cutoff_ms: Option<i64>, recordings_dir: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let total: i64 = 0
+/// the rows with their audio. Without a `recordings_dir` it leaves the files alone.
+priv fn history_delete_batched(mut db: bsqlite.Database, cutoff_ms: Option<i64>, recordings_dir: Option<str>) -> HistoryDeleteOutcome needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out = HistoryDeleteOutcome {}
+    // Removed since the last time the list of files to remove was written.
+    let done: Vec<str> = []
     loop {
-        let own_tx = !db.is_in_transaction()
+        // A file can't be put back, so its row has to be gone for good first. Inside someone else's
+        // transaction it isn't, and SQLite refuses to begin another.
+        let own_tx = recordings_dir is .Some || !db.is_in_transaction()
         if own_tx { let _ = db.exec("BEGIN IMMEDIATE")? }
         let paths: Vec<str> = []
+        let leaves: Vec<str> = []
         let step: Result<(i64, i64), bsqlite.Error> = try {
             if own_tx { history_release_clean_cache(mut db)? }
             let counts = history_delete_batch(mut db, cutoff_ms, mut paths)?
+            if recordings_dir is .Some(dir) { leaves = history_queue_recordings(mut db, dir, paths.view_of(), done.view_of())? }
             if own_tx { let _ = db.exec("COMMIT")? }
             counts
         }
         match step {
             .Ok((deleted, seen)) => {
-                total += deleted
-                if recordings_dir.len() > 0 { let _ = history_unlink_committed(mut db, recordings_dir, paths.view_of()) }
-                if deleted == 0 || seen < HISTORY_DELETE_BATCH { return total }
+                out.deleted += deleted
+                if recordings_dir is .Some(dir) {
+                    let now = unlink_recording_paths_checked(dir, paths.view_of())
+                    done = settled_audio_leaves(leaves.view_of(), now)
+                    out.cleanup.removed += now.removed
+                    for p in now.failed { out.cleanup.failed.push(p.clone()) }
+                    for p in now.skipped { out.cleanup.skipped.push(p.clone()) }
+                }
+                if deleted == 0 || seen < HISTORY_DELETE_BATCH { break }
             }
             .Err(e) => {
                 if own_tx { history_rollback_quiet(mut db) }
+                let _ = (try update_pending_audio_deletes(mut db, done.view_of(), [])).is_ok()
                 fail e
             }
         }
     }
+    let _ = (try update_pending_audio_deletes(mut db, done.view_of(), [])).is_ok()
+    out
 }
 
 /// Removes all stored transcripts and returns the number of deleted rows.
 priv fn history_clear_all(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    history_delete_batched(mut db, .None, "")?
+    history_delete_batched(mut db, .None, .None)?.deleted
 }
 
 /// Prunes transcripts strictly older than `cutoff_ms` (no-op when `cutoff_ms <= 0`).
 priv fn history_prune_before(mut db: bsqlite.Database, cutoff_ms: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     if cutoff_ms <= 0 { return 0 }
-    history_delete_batched(mut db, .Some(cutoff_ms), "")?
+    history_delete_batched(mut db, .Some(cutoff_ms), .None)?.deleted
 }
 
 priv fn history_remove(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -113,14 +130,17 @@ priv fn history_remove(mut db: bsqlite.Database, id: i64) -> bool needs { std.sy
 }
 
 /// Deletes transcript `id` and its archived `rec-*.wav` file (if any), and says what happened to the
-/// file. `BEGIN IMMEDIATE` keeps an archive finishing at the same moment from attaching to the row.
+/// file. `BEGIN IMMEDIATE` keeps an archive finishing at the same moment from attaching to the row, and
+/// fails inside another transaction, which could still bring the row back.
 priv fn history_remove_audio_checked(mut db: bsqlite.Database, id: i64, recordings_dir: str) -> HistoryRemoveOutcome needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec("BEGIN IMMEDIATE")?
     let paths: Vec<str> = []
+    let leaves: Vec<str> = []
     let removed = false
     let tx_err: Option<bsqlite.Error> = try {
         paths = select_audio_paths(mut db, "SELECT audio_path FROM transcripts WHERE id = ?1", id)?
         removed = history_remove(mut db, id)?
+        if removed { leaves = history_queue_recordings(mut db, recordings_dir, paths.view_of(), [])? }
         let _ = db.exec("COMMIT")?
         .None
     } catch { e => .Some(e) }
@@ -129,8 +149,10 @@ priv fn history_remove_audio_checked(mut db: bsqlite.Database, id: i64, recordin
         fail e
     }
     if !removed { return HistoryRemoveOutcome {} }
+    let cleanup = unlink_recording_paths_checked(recordings_dir, paths.view_of())
+    let _ = (try update_pending_audio_deletes(mut db, settled_audio_leaves(leaves.view_of(), cleanup).view_of(), [])).is_ok()
     let _ = drain_pending_audio_deletes(mut db, recordings_dir)
-    HistoryRemoveOutcome { removed: true, cleanup: history_unlink_committed(mut db, recordings_dir, paths.view_of()) }
+    HistoryRemoveOutcome { removed: true, cleanup }
 }
 
 /// Deletes transcript `id` and unlinks its archived `rec-*.wav` file (if any).
@@ -139,16 +161,29 @@ priv fn history_remove_audio(mut db: bsqlite.Database, id: i64, recordings_dir: 
 }
 
 /// Prunes transcripts older than `cutoff_ms` and unlinks each archived WAV it removed.
-priv fn history_prune_before_audio(mut db: bsqlite.Database, cutoff_ms: i64, recordings_dir: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn history_prune_before_audio(mut db: bsqlite.Database, cutoff_ms: i64, recordings_dir: str) -> HistoryDeleteOutcome needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = drain_pending_audio_deletes(mut db, recordings_dir)
-    if cutoff_ms <= 0 { return 0 }
-    history_delete_batched(mut db, .Some(cutoff_ms), recordings_dir)?
+    if cutoff_ms <= 0 { return HistoryDeleteOutcome {} }
+    history_delete_batched(mut db, .Some(cutoff_ms), .Some(recordings_dir.clone()))?
 }
 
-/// Deletes every transcript and unlinks all archived WAVs.
-priv fn history_clear_all_audio(mut db: bsqlite.Database, recordings_dir: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = drain_pending_audio_deletes(mut db, recordings_dir)
-    history_delete_batched(mut db, .None, recordings_dir)?
+/// Deletes every transcript and unlinks all archived WAVs. The outcome counts what earlier deletes
+/// couldn't remove, and this one couldn't either.
+priv fn history_clear_all_audio(mut db: bsqlite.Database, recordings_dir: str) -> HistoryDeleteOutcome needs { std.sys.Fs } fails { bsqlite.Error } {
+    let earlier = drain_pending_audio_deletes(mut db, recordings_dir)
+    let out = history_delete_batched(mut db, .None, .Some(recordings_dir.clone()))?
+    for p in earlier.failed { out.cleanup.failed.push(p.clone()) }
+    out
+}
+
+/// What the History tab says after History was cleared.
+priv fn history_cleared_note(outcome: HistoryDeleteOutcome) -> str {
+    let cleared = "Cleared ${plural(outcome.deleted, "transcript", "transcripts")}"
+    let failed = outcome.cleanup.failed.len().to_i64()
+    let skipped = outcome.cleanup.skipped.len().to_i64()
+    if failed > 0 { return "${cleared}, but could not remove ${plural(failed, "audio file", "audio files")} (will retry)" }
+    if skipped > 0 { return "${cleared}, but left ${plural(skipped, "audio file", "audio files")} outside Orphic's folder" }
+    cleared
 }
 
 /// What the History tab says after `n` transcripts were asked to go and `outcome` came back.

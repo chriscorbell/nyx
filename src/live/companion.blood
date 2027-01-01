@@ -102,7 +102,9 @@ priv fn refresh_history_state(mut st: HistoryUiState, mut db: bsqlite.Database, 
 /// Deletes what the retention window no longer covers. Returns why it couldn't, if it couldn't.
 priv fn prune_history(mut db: bsqlite.Database, r: HistoryRetention, recordings_dir: str) -> Option<str> needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
     try {
-        let _ = history_prune_before_audio(mut db, r.cutoff_ms(host_epoch_ms()), recordings_dir)?
+        let outcome = history_prune_before_audio(mut db, r.cutoff_ms(host_epoch_ms()), recordings_dir)?
+        let left = outcome.cleanup.failed.len() + outcome.cleanup.skipped.len()
+        if left > 0 { std.sys.Stdio.eprintln("warning: history prune left ${plural(left.to_i64(), "audio file", "audio files")} behind") }
         .None
     } catch {
         err => {
