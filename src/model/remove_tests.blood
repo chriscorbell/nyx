@@ -224,17 +224,29 @@ test "moving a model to the Trash takes two clicks, and any other takes the ques
     assert st.general.removing == ""
 }
 
+/// The rows are as wide as Settings really makes them, from the smallest window up: the button that asks
+/// says more on Windows, where the smallest window is wider too.
 test "a model's name and size keep clear of the buttons" {
-    for w in [260.0f32, 440.0, 660.0] {
-        let row = ui.Rect.new(10.0, 0.0, w, DS_PICKER_ROW_H)
-        let models: Vec<InstalledModel> = [rm_model("/m/b.gguf", false, true)]
-        for asks in [false, true] {
-            let button = if asks { model_remove_rect(row) } else { model_trash_rect(row) }
-            let (name_x, name_w, size_x, size_w) = model_picker_installed_cols(model_text_rect(row, models.view_of(), asks), "2.2 GB")
-            assert name_w > 0.0 && name_x + name_w <= size_x && size_x + size_w <= button.x
-            assert button.x + button.w <= row.x + row.w
+    let snap = tip_test_snap()
+    let st = HistoryUiState.new()
+    st.general.picker = .Model
+    for slot in 0..MODEL_SPEECH_CATALOG_COUNT {
+        let .Some(m) = core_download_model(slot) else {
+            assert false
+            return
         }
-        models[0].removable = false
-        assert model_text_rect(row, models.view_of(), false).w == w
+        for win in [DS_WINDOW_MIN_W, DS_WINDOW_W, 1400.0] {
+            st.general.models = [rm_model("/m/${m.filename}", false, true)]
+            let row = picker_row_rect(general_layout(win, snap, general_open_target(st)).model_list, 0)
+            for asks in [false, true] {
+                let button = if asks { model_remove_rect(row) } else { model_trash_rect(row) }
+                let (name_x, name_w, size_x, size_w) = model_picker_installed_cols(model_text_rect(row, st.general.models.view_of(), asks), m.size_label)
+                assert name_w >= approx_text_w(st.general.models[0].display_name, DS_FONT_BODY)
+                assert name_x + name_w <= size_x && size_x + size_w <= button.x
+                assert button.x + button.w <= row.x + row.w
+            }
+            st.general.models[0].removable = false
+            assert model_text_rect(row, st.general.models.view_of(), false).w == row.w
+        }
     }
 }
