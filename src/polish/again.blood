@@ -109,6 +109,7 @@ priv fn polish_again_message(before: str, slips: [PolishSlip]) -> str {
     let asks = false
     let breaks = false
     let exact: Vec<str> = []
+    let suggested: Vec<str> = []
     for s in slips {
         match s.kind {
             .Added | .NewNumber => { for w in s.words { never.push(w.clone()) } }
@@ -118,6 +119,7 @@ priv fn polish_again_message(before: str, slips: [PolishSlip]) -> str {
             .LostQuestion => { asks = true }
             .LostBreak => { breaks = true }
             .LostCode => { for w in s.words { exact.push(w.clone()) } }
+            .Ordered => { for w in s.words { suggested.push(w.clone()) } }
             _ => {
                 if s.kind is .LostNot || s.kind is .MaybeNot { nots = true }
                 for w in s.words { if polish_find_said(parts.view_of(), w) is .Some((said, part)) { polish_note_missing(mut missing, said, part) } }
@@ -130,6 +132,7 @@ priv fn polish_again_message(before: str, slips: [PolishSlip]) -> str {
         for i in 0..missing.len() { if i < 6 { out.push("- ${polish_quoted(missing[i].words.view_of())} in \"${missing[i].part}\"\n") } }
         out.push("That has to be in the text too, said once and briefly.\n")
     }
+    if suggested.len() > 0 { out.push("The speaker only suggested this, and your edit made it an order. Keep it a suggestion: ${polish_quoted(suggested.view_of())}.\n") }
     if exact.len() > 0 { out.push("Write these exactly like this: ${polish_quoted(exact.view_of())}.\n") }
     if breaks { out.push("Keep the line breaks.\n") }
     if asks { out.push("The speaker asked a question, so keep it a question: \"${polish_last_question(before)}\"\n") }

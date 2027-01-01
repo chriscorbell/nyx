@@ -60,6 +60,63 @@ test "meaning check: rejects changed facts, answers and additions" {
     }
 }
 
+test "meaning check: a suggestion doesn't become an order" {
+    let bad = [
+        ("Um, so I think we should, uh, move the review to Thursday.", "Move the review to Thursday.", "I think we should move"),
+        ("So I think we should, um, move the review to Thursday.", "Let's move the review to Thursday.", "I think we should move"),
+        ("Um, we should, uh, turn off the old server once the new one works.", "Turn off the old server once the new one works.", "we should turn"),
+        ("The room is taken, so we should probably move the review.", "The room is taken, so move the review.", "we should probably move"),
+        ("You might want to, uh, back up the laptop first.", "Back up the laptop first.", "you might want to back"),
+        ("I'd, um, leave before the bridge closes.", "Leave before the bridge closes.", "I'd leave"),
+        ("I don't think we need it. You shouldn't call him.", "I don't think we need it. Don't call him.", "you shouldn't call"),
+    ]
+    for (raw, after, said) in bad {
+        let why = polish_check(raw, after, true)
+        let found = ""
+        for s in why { if s.kind is .Ordered { found = s.words[0].clone() } }
+        assert found == said
+        assert polish_again_message(raw, why.view_of()).contains("Keep it a suggestion: \"${said}\"")
+    }
+    let good = [
+        ("Um, so I think we should, uh, move the review to Thursday.", "I think we should move the review to Thursday."),
+        ("Um, move the review to Thursday.", "Move the review to Thursday."),
+        // Said both ways, taken back, or part of what was asked for.
+        ("We should call him. So, uh, call him today.", "Call him today."),
+        ("I think we should, no wait, just order the cake.", "Just order the cake."),
+        ("I want a script that, um, it should rename every file.", "I want a script that renames every file."),
+        ("We should, first, water the plants, second, lock the door.", "We should:\n\n1. Water the plants.\n2. Lock the door."),
+        ("The way I see it, um, we can patch the old one, or we can replace it.", "The way I see it, there are two options: patch the old one, or replace it."),
+        // The same word as a thing, not an order.
+        ("So for dinner we need, um, milk and eggs.", "For dinner:\n\n- Milk\n- Eggs"),
+        ("I think we should call first. The call is free.", "I think we should call first. The call is free."),
+    ]
+    for (raw, after) in good {
+        for s in polish_slips(raw, after) { assert !(s.kind is .Ordered) }
+    }
+}
+
+test "meaning check: an opinion stays one, if the model can manage it" {
+    // In a shorter dictation "think" is a dropped word like any other.
+    for (raw, after) in [
+        ("Um, so I think we need to, uh, book the hotel by Tuesday, because the rate goes up after that and the other one is full.", "We need to book the hotel by Tuesday, because the rate goes up after that and the other one is full."),
+        ("The concert is in the big hall, it starts at, um, at eight I think, and the doors open an hour before that, so eat first.", "The concert is in the big hall. It starts at 8, and the doors open an hour before that, so eat first."),
+        ("I guess the, uh, the other bakery is cheaper, but this one is right next to the office and they open early on Saturdays too.", "The other bakery is cheaper, but this one is right next to the office and they open early on Saturdays too."),
+    ] {
+        let why = polish_check(raw, after, false)
+        assert why.len() == 1 && why[0].kind is .LostThink
+        assert polish_again_message(raw, why.view_of()).contains("Your edit left out:")
+        // Not worth giving up the whole rewrite for.
+        assert polish_check(raw, after, true).len() == 0
+    }
+    for (raw, after) in [
+        ("I think, um, what I would suggest is that we cancel it.", "I'd suggest we cancel it."),
+        ("I think about it, uh, every day.", "I think about it every day."),
+        ("I think it starts at, um, at eight.", "It probably starts at 8."),
+    ] {
+        for s in polish_slips(raw, after) { assert !(s.kind is .LostThink) }
+    }
+}
+
 test "polish: the log names the kind of problem, never the words" {
     let raw = "send it to Teresa today"
     let kinds = polish_kinds(polish_check(raw, "Send it to Martha today.", false).view_of())
