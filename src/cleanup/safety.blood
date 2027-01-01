@@ -142,6 +142,18 @@ priv fn cleanup_word_protected(word: str) -> bool {
         || bare.ends_with("n't") || word_in(COMMAND_NAMES, word)
 }
 
+/// Whether word `i` has a capital that no sentence gave it, and isn't an ordinary word: "researchers like Kaitlyn".
+priv fn cleanup_is_name(words: [str], i: u64) -> bool {
+    let core = trim_to_alnum(words[i])
+    i > 0 && core.len() > 1 && std.text.is_ascii_upper(core.byte(0)) && is_alnum(char_before(words[i - 1], words[i - 1].len())) && !known_is_plain(cleanup_norm_word(core))
+}
+
+/// Whether a flag comes after word `i`, as in "tail -f", so that it's a command even when it's an ordinary word.
+priv fn cleanup_takes_flag(words: [str], i: u64) -> bool {
+    i + 1 < words.len() && words[i + 1].len() > 1 && words[i + 1].byte(0) == '-' && std.text.is_ascii_alnum(words[i + 1].byte(1))
+        && is_alnum(char_before(words[i], words[i].len())) && !(cleanup_norm_word(words[i]) is "um" | "uh" | "er" | "erm")
+}
+
 /// "He is not just, he is not kind": what someone is, and not the start of something else.
 priv fn cleanup_is_fair(words: [str], i: u64) -> bool {
     i > 0 && cleanup_norm_word(words[i]) == "just" && !is_alnum(char_before(words[i], words[i].len()))
@@ -387,8 +399,8 @@ priv fn cleanup_safety_enforce(
         let meant = needed || cleanup_is_asking_tail(words, start, end) || (end - start == 1 && (cleanup_is_said_twice(words, start) || cleanup_is_object(words, start) || cleanup_is_subject(words, start) || cleanup_is_comparing(words, start)))
         let veto = meant || cleanup_emphatic_restart(words, actions, start, end, repeat_end == end) || for i in start..end {
             if cleanup_is_told_to_wait(words, i)
-                || (actions[i] is .DeleteFiller && (cleanup_is_quotative(words, i) || word_in(COMMAND_NAMES, words[i]))) || cleanup_is_fair(words, i)
-                || (!paired[i] && i >= repeat_end && (cleanup_word_protected(words[i]) || cleanup_says_how_many(words, i, end)))
+                || (actions[i] is .DeleteFiller && (cleanup_is_quotative(words, i) || word_in(COMMAND_NAMES, words[i]))) || cleanup_takes_flag(words, i) || cleanup_is_fair(words, i)
+                || (!paired[i] && i >= repeat_end && (cleanup_word_protected(words[i]) || cleanup_is_name(words, i) || cleanup_says_how_many(words, i, end)))
             {
                 break true
             }

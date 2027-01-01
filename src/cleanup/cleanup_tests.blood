@@ -116,6 +116,9 @@ test "cleanup keeps an instruction to wait and words meant twice" {
     assert kept_of("The steps are: 1. Open it. 2. Wait. 3. Close it.", 6, 8, .DeleteCorrection) == 11
     assert kept_of("Run make test, and rm -rf dist.", 4, 5, .DeleteFiller) == 7
     assert kept_when("Run cd src, rm -rf dist.", 3, 4, .DeleteRestart, false) == 6
+    assert kept_of("Second, tail -f app.log.", 1, 2, .DeleteFiller) == 4
+    assert kept_of("Second, um -f app.log.", 1, 2, .DeleteFiller) == 3
+    assert kept_when("Researchers like Ubunto use npm.", 2, 3, .DeleteFiller, false) == 5
     assert kept_of("It is just, it is not cruel.", 0, 3, .DeleteRestart) == 7
     assert kept_of("He is not just, he is not kind.", 0, 4, .DeleteRestart) == 8
     assert kept_of("Meet on Tuesday. Wait, Wednesday works.", 2, 4, .DeleteCorrection) == 4
@@ -295,6 +298,19 @@ test "the real cleanup model cleans whole sentences (when installed)" {
             "Adults: 1. Children: 2. Infants: 0. Please confirm.",
             "The steps are: 1. Open the lid. 2. Wait. 3. Close it.",
             "Execute the following commands: cd typescript, rm -rf node_modules, and git status.",
+            "So , it works.",
+            ".",
+            ":",
+            "!",
+            "Please do the following: do not open the door, remove the lock, and leave the room.",
+            "Adults. 1, children, 2, infants, 3, total, 6.",
+            "Researchers like Quinn model in PyTorch.",
+            "Researchers like Ubunto use PyTorch, npm and Docker.",
+            "Set keyClock to 5.",
+            "First, git status. Second, make build. Third, npm test.",
+            "First, cargo test. Second, yarn install.",
+            "First, node server.js. Second, tail -f app.log. Third, brew update.",
+            "Okay, so I commit to Friday.",
         ] {
             assert rt.clean(same, CleanupAsr.Parakeet, false) is .Ok(cleaned) && cleaned == same
         }
