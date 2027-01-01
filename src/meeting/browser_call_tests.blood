@@ -224,6 +224,10 @@ test "which room of a call site a page is in" {
         ("https://teams.microsoft.com/v2/", TEAMS_BUNDLE_ID), ("https://teams.microsoft.com/light-meetings/launch", TEAMS_BUNDLE_ID),
         ("https://acme.webex.com/webappng/sites/acme/meeting/home", "com.webex.meetingmanager"), ("https://meet.jit.si/", "meet.jit.si"),
         ("https://facetime.apple.com/join", "facetime.apple.com"), ("https://calls.example.com", "calls.example.com"),
+        // What tells these calls apart is a name only one company knows, or comes after the path.
+        ("https://meet.google.com/lookup/standup", "meet.google.com"), ("https://acme.webex.com/acme/j.php?MTID=m1", "com.webex.meetingmanager"),
+        ("https://app.zoom.us/wc/home", "us.zoom.xos"), ("https://teams.live.com/meet/new", TEAMS_BUNDLE_ID), ("https://cal.com/video/meeting-ended/a1", "cal.com"),
+        ("https://calls.example.com/join?room=1", "calls.example.com"), ("https://calls.example.com/room/2", "calls.example.com"),
     ] {
         assert room_at(page, key) == .Some("")
     }
@@ -231,10 +235,11 @@ test "which room of a call site a page is in" {
         ("https://meet.google.com/abc-defg-hij?authuser=1", "meet.google.com", "meet.google.com/abc-defg-hij"),
         ("https://us02web.zoom.us/j/8123456789", "us.zoom.xos", "8123456789"), ("https://app.zoom.us/wc/8123456789/start", "us.zoom.xos", "8123456789"),
         ("https://zoom.us/my/ana", "us.zoom.xos", "zoom.us/my/ana"),
-        ("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0", TEAMS_BUNDLE_ID, "19%3ameeting_x/0"), ("https://teams.live.com/meet/9312", TEAMS_BUNDLE_ID, "9312"),
-        ("https://acme.webex.com/meet/ana", "com.webex.meetingmanager", "ana"), ("https://acme.webex.com/webappng/sites/acme/meeting/info/77", "com.webex.meetingmanager", "info/77"),
-        ("https://meet.jit.si/Room", "meet.jit.si", "meet.jit.si/room"), ("https://acme.whereby.com/team", "whereby.com", "acme.whereby.com/team"),
-        ("https://calls.example.com/room/2", "calls.example.com", "calls.example.com/room/2"),
+        ("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0", TEAMS_BUNDLE_ID, "teams.microsoft.com/l/meetup-join/19%3ameeting_x/0"), ("https://teams.live.com/meet/9312?p=x", TEAMS_BUNDLE_ID, "teams.live.com/meet/9312"),
+        ("https://acme.webex.com/meet/ana", "com.webex.meetingmanager", "acme.webex.com/meet/ana"), ("https://other.webex.com/meet/ana", "com.webex.meetingmanager", "other.webex.com/meet/ana"),
+        ("https://acme.webex.com/webappng/sites/acme/meeting/info/77", "com.webex.meetingmanager", "acme.webex.com/webappng/sites/acme/meeting/info/77"),
+        ("https://meet.jit.si/Room", "meet.jit.si", "meet.jit.si/Room"), ("https://acme.daily.co/Team", "daily.co", "acme.daily.co/Team"), ("https://acme.whereby.com/team", "whereby.com", "acme.whereby.com/team"),
+        ("https://cal.com/video/a1B2", "cal.com", "cal.com/video/a1B2"),
     ] {
         assert (room_at(page, key) ?? "") == want
     }
@@ -246,8 +251,9 @@ test "which room of a call site a page is in" {
     assert meeting_only_room("U\thttps://teams.microsoft.com/v2/\n", TEAMS_BUNDLE_ID) == .Some("")
     assert meeting_only_room("U\thttps://teams.microsoft.com/v2/\nU\thttps://teams.live.com/meet/9312\n", TEAMS_BUNDLE_ID) == .Some("")
     assert meeting_only_room("U\thttps://docs.google.com/\nT\tMeet - notes\n", meet) is .None && meeting_only_room("", meet) is .None
-    // Some browsers only give titles.
-    assert meeting_only_room("T\tProject notes\nT\tMeet - Design sync - Brave\n", meet) == .Some("title:Design sync")
+    // Some browsers only give titles, and two calls can have the same one. The code is the call's own.
+    assert meeting_only_room("T\tProject notes\nT\tMeet - Design sync - Brave\n", meet) == .Some("")
+    assert meeting_only_room("T\tMeet - Design sync\nT\tMeet - abc-defg-hij\n", meet) == .Some("")
     assert meeting_only_room("T\tMeet - abc-defg-hij - Brave\n", meet) == .Some("meet.google.com/abc-defg-hij")
     assert meeting_only_room("T\tMeet - Design sync\nT\tMeet - Budget\n", meet) == .Some("")
 }
@@ -304,6 +310,32 @@ test "a page for another call of the same site doesn't keep a call going that wa
     assert page.rec_room == .Some("meet.google.com/xyz-abcd-efg")
 }
 
+test "a page that only looks like the recorded room keeps the call going for a minute, and its own for good" {
+    let settings = MeetingSettings { enabled: true, stop_when_call_ends: true }
+    // The second the call is over, with only sound from Chrome after the start, or 0 for never.
+    for (key, at_start, pages, ends_s) in [
+        // The same room name at another company, and the recorded one.
+        ("com.webex.meetingmanager", "U\thttps://acme.webex.com/meet/ana\n", "U\thttps://other.webex.com/meet/ana\n", 64u64),
+        ("com.webex.meetingmanager", "U\thttps://acme.webex.com/meet/ana\n", "U\thttps://acme.webex.com/meet/ana\n", 0u64),
+        // No host passes on `?room=1`, so both rooms are `/join`.
+        ("calls.example.com", "U\thttps://calls.example.com/join\n", "U\thttps://calls.example.com/join\n", 64u64),
+        ("calls.example.com", "U\thttps://calls.example.com/join?room=1\n", "U\thttps://calls.example.com/join?room=2\n", 64u64),
+        // Two calls in a row that are both called "Design sync", and one known by its code.
+        ("meet.google.com", "T\tMeet - Design sync - Google Chrome\n", "T\tMeet - Design sync - Google Chrome\n", 64u64),
+        ("meet.google.com", "T\tMeet - abc-defg-hij - Google Chrome\n", "T\tMeet - abc-defg-hij - Google Chrome\n", 0u64),
+    ] {
+        let seen = chrome_playing_in(key, at_start, pages)
+        assert seen.len() == 1 && seen[0].canonical_key == key && seen[0].on_call_page == (ends_s == 0)
+        let det = MeetingDetector.new()
+        det.begin_recording_watch(in_chrome(key), "A call", 0)
+        let ended: u64 = 0
+        for s in 1..600u64 {
+            if det.observe(seen.view_of(), settings, true, s * 1_000) is .CallEnded && ended == 0 { ended = s }
+        }
+        assert ended == ends_s
+    }
+}
+
 test "the Teams app doesn't keep a Teams call in Chrome going, and Chrome doesn't keep one in the app going" {
     let settings = MeetingSettings { enabled: true, default_policy: .AlwaysRecord, stop_when_call_ends: true }
     let app_talks = parse_active_mic_apps_tsv("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\n")
@@ -354,7 +386,7 @@ test "the Teams app playing on doesn't stop a recorded Teams call in Chrome from
         std.sys.Fs.make_dir_all("/meetings")?
         assert start_live_meeting(mut rt, true, .None, .Some(call), 1_000, 1_000 * NS_PER_MS) is .Ok
         defer { let _ = stop_live_meeting(mut rt, 60_000, 60_000 * NS_PER_MS) }
-        assert rt.detector.rec_watch == in_chrome(TEAMS_BUNDLE_ID) && rt.browser_page.rec_room == .Some("9312")
+        assert rt.detector.rec_watch == in_chrome(TEAMS_BUNDLE_ID) && rt.browser_page.rec_room == .Some("teams.live.com/meet/9312")
 
         // Chrome is gone from the sound system, so the countdown starts after three seconds and runs out.
         let app_plays: Option<str> = .Some("7\tcom.microsoft.teams2.modulehost\tMicrosoft Teams\tout\n")

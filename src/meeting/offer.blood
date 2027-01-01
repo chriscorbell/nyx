@@ -72,8 +72,14 @@ priv fn meeting_url_authority_end(url: str, start: u64) -> u64 {
     url.len()
 }
 
-/// Extracts a normalized lowercase hostname (no `www.`, no port, no trailing dot) from `http(s)://`.
+/// The host as `meeting_url_full_host` gives it, with every company's Webex site as `webex.com`.
 priv fn meeting_extract_url_host(url: str) -> Option<str> {
+    let .Some(host) = meeting_url_full_host(url) else { return .None }
+    .Some(if meeting_is_subdomain_or_eq(host, "webex.com") { "webex.com" } else { host })
+}
+
+/// Extracts a normalized lowercase hostname (no `www.`, no port, no trailing dot) from `http(s)://`.
+priv fn meeting_url_full_host(url: str) -> Option<str> {
     let t = url.trim()
     let lo = std.text.lower(t)
     let start: u64 = if lo.starts_with("https://") {
@@ -109,12 +115,16 @@ priv fn meeting_extract_url_host(url: str) -> Option<str> {
         let ch = h.byte(i)
         if ch <= ' ' || ch == '/' || ch == '\\' || ch == ';' || ch == '|' { return .None }
     }
-    if h == "webex.com" || h.ends_with(".webex.com") { return .Some("webex.com") }
     .Some(h.clone())
 }
 
-/// Returns the trimmed path segment of an `http(s)://` URL (no leading/trailing `/`, no query/fragment).
+/// The path as `meeting_url_path_as_written` gives it, in lowercase.
 priv fn meeting_extract_url_path(url: str) -> str {
+    std.text.lower(meeting_url_path_as_written(url))
+}
+
+/// Returns the trimmed path segment of an `http(s)://` URL (no leading/trailing `/`, no query/fragment).
+priv fn meeting_url_path_as_written(url: str) -> str {
     let t = url.trim()
     let lo = std.text.lower(t)
     let start: u64 = if lo.starts_with("https://") {
@@ -124,11 +134,11 @@ priv fn meeting_extract_url_path(url: str) -> str {
     } else {
         return ""
     }
-    let p_start = meeting_url_authority_end(lo, start)
-    if p_start >= lo.len() || lo.byte(p_start) != '/' { return "" }
-    let p_end = lo.len()
-    for i in p_start..lo.len() {
-        let ch = lo.byte(i)
+    let p_start = meeting_url_authority_end(t, start)
+    if p_start >= t.len() || t.byte(p_start) != '/' { return "" }
+    let p_end = t.len()
+    for i in p_start..t.len() {
+        let ch = t.byte(i)
         if ch == '?' || ch == '#' {
             p_end = i
             break
@@ -136,9 +146,9 @@ priv fn meeting_extract_url_path(url: str) -> str {
     }
     let a = p_start
     let b = p_end
-    while a < b && lo.byte(a) == '/' { a += 1 }
-    while b > a && lo.byte(b - 1) == '/' { b -= 1 }
-    if a >= b { "" } else { lo[a..b].clone() }
+    while a < b && t.byte(a) == '/' { a += 1 }
+    while b > a && t.byte(b - 1) == '/' { b -= 1 }
+    if a >= b { "" } else { t[a..b].clone() }
 }
 
 priv fn meeting_is_google_meet_call(url: str, host: str) -> bool {
@@ -296,56 +306,76 @@ priv fn meeting_hold_browser_call(mut page: BrowserPageCache, call: CallSource, 
     app.canonical_key = call.key.clone()
 }
 
-/// The room a page of `call_key`'s site is in, and `.None` for any other page. Empty when its address
-/// doesn't say: a chat site's page looks the same with no call going, and a FaceTime link has its room
-/// in the part that isn't kept.
+/// The room a page of `call_key`'s site is in, and `.None` for any other page. Empty unless the address
+/// names one room and no other: hosts leave out what follows the path, so a site Orphic doesn't know can
+/// have any number of rooms at one address, and a chat site's page looks the same with no call going.
 priv fn meeting_page_room(url: str, call_key: str) -> Option<str> {
-    let .Some(host) = meeting_extract_url_host(url) else { return .None }
-    let path = meeting_extract_url_path(url)
-    let address = if path.len() > 0 { "${host}/${path}" } else { "" }
-    let .Some((site, _)) = meeting_known_site_call(url, host) else {
-        let call_site_home = host == "meet.google.com" || host == "whereby.com" || host == "daily.co" || host == "cal.com"
-        return if host == call_key && !call_site_home { .Some(address) } else { .None }
+    let .Some(site_host) = meeting_extract_url_host(url) else { return .None }
+    let .Some((site, _)) = meeting_known_site_call(url, site_host) else {
+        let call_site_home = site_host == "meet.google.com" || site_host == "whereby.com" || site_host == "daily.co" || site_host == "cal.com"
+        return if site_host == call_key && !call_site_home { .Some("") } else { .None }
     }
     if site != call_key { return .None }
+    let host = meeting_url_full_host(url) ?? site_host
+    let path = meeting_url_path_as_written(url)
+    let parts = path.split("/")
+    let address = "${host}/${path}"
     .Some(match site {
-        "meet.google.com" | "whereby.com" | "daily.co" | "cal.com" | "meet.jit.si" | "talk.brave.com" => address
-        // One meeting goes from `j/123` to `wc/123/start`, and the number stays.
-        "us.zoom.xos" => meeting_path_number(path) ?? address
-        "com.microsoft.teams2" | "com.webex.meetingmanager" => meeting_path_after_meet(path)
+        "meet.google.com" => meeting_meet_code_room(path)
+        // A meeting's number is the same on every Zoom site, and stays when `j/123` becomes `wc/123/start`.
+        "us.zoom.xos" => meeting_path_number(path) ?? (if parts.len() == 2 && parts[0] == "my" { address } else { "" })
+        "com.microsoft.teams2" => if meeting_names_teams_call(parts.view_of()) { address } else { "" }
+        "com.webex.meetingmanager" => if meeting_names_webex_call(parts.view_of()) { address } else { "" }
+        "cal.com" => if parts.len() == 2 { address } else { "" }
+        "whereby.com" | "daily.co" | "talk.brave.com" => if parts.len() == 1 && path.len() > 0 { address } else { "" }
+        "meet.jit.si" => if path.len() > 0 { address } else { "" }
         _ => ""
     })
+}
+
+/// Google Meet's own code for a call, which its address and the title of a call with no name both carry.
+priv fn meeting_meet_code_room(raw: str) -> str {
+    let code = std.text.lower(raw)
+    if meeting_is_meet_code(code) { "meet.google.com/${code}" } else { "" }
+}
+
+/// `l/meetup-join/` with a conversation and the message that started the call, or `meet/` with its number.
+priv fn meeting_names_teams_call(parts: [str]) -> bool {
+    if parts.len() == 4 && parts[0] == "l" && parts[1] == "meetup-join" { return parts[2].len() > 0 && parts[3].len() > 0 }
+    parts.len() == 2 && parts[0] == "meet" && meeting_is_number(parts[1])
+}
+
+/// Someone's own room, `meet/ana`, or one meeting's page, `webappng/sites/acme/meeting/info/` and its ID.
+/// Both only mean something on the company's own site.
+priv fn meeting_names_webex_call(parts: [str]) -> bool {
+    let n = parts.len()
+    if n == 2 { return parts[0] == "meet" }
+    if n < 3 || parts[n - 3] != "meeting" || !(parts[n - 2] == "info" || parts[n - 2] == "download") { return false }
+    let id = parts[n - 1]
+    for i in 0..id.len() {
+        if id.byte(i) >= '0' && id.byte(i) <= '9' { return true }
+    }
+    false
 }
 
 /// The first part of an address's path that is only digits, as a meeting number is.
 priv fn meeting_path_number(path: str) -> Option<str> {
     for part in path.split("/") {
-        let digits = part.len() > 0
-        for i in 0..part.len() {
-            if part.byte(i) < '0' || part.byte(i) > '9' { digits = false }
-        }
-        if digits { return .Some(part.clone()) }
+        if meeting_is_number(part) { return .Some(part.clone()) }
     }
     .None
 }
 
-/// What comes after `meet/`, `meeting/` or `meetup-join/` in a path, which names the meeting. Empty for
-/// a page that is only about meetings, such as `meeting/home`.
-priv fn meeting_path_after_meet(path: str) -> str {
-    let start: u64 = 0
-    for i in 0..path.len() {
-        if path.byte(i) != '/' { continue }
-        let part = path[start..i]
-        let rest = path[(i + 1)..path.len()]
-        start = i + 1
-        if part == "meet" || part == "meetup-join" { return rest.clone() }
-        if part == "meeting" { return if rest.contains("/") { rest.clone() } else { "" } }
+priv fn meeting_is_number(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return false }
     }
-    ""
+    s.len() > 0
 }
 
 /// The different rooms of `call_key`'s site that a browser has open, with an empty one for a page that
-/// doesn't say. A Google Meet tab's title stands in for its address only when the browser gave none at all.
+/// doesn't say. A Google Meet tab's title stands in for its address only when the browser gave none at
+/// all, and names a room only by its code: two calls can have the same name.
 priv fn meeting_open_rooms(tsv: str, call_key: str) -> Vec<str> {
     let rooms: Vec<str> = []
     let titled: Vec<str> = []
@@ -357,8 +387,7 @@ priv fn meeting_open_rooms(tsv: str, call_key: str) -> Vec<str> {
         } else if line.starts_with("T\t") && call_key == "meet.google.com" {
             let name = meeting_clean_google_meet_title(line[2..line.len()])
             if name.len() == 0 { continue }
-            let code = std.text.lower(name)
-            let room = if meeting_is_meet_code(code) { "meet.google.com/${code}" } else { "title:${name}" }
+            let room = meeting_meet_code_room(name)
             if !titled.contains(room) { titled.push(room) }
         }
     }
