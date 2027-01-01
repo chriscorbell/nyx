@@ -58,6 +58,9 @@ test "watching: asks once, after the word stops changing, and not about known or
     for t in 2..5u64 { assert w.look("It says Nyx is ready.", rules, [], t) is .None }
     w.start("It says Nyx is ready.", "com.example.chat", 1_000)
     for t in 2..5u64 { assert w.look("It says Nix is ready.", rules, [], t) is .None }
+    // Knowing how a name is spelled doesn't mean knowing what it gets heard as.
+    let spelled = [Replacement { find: "Kaelen", replace: "Kaelen", whole_word: true }, Replacement { find: "moonrig", replace: "moonrig", whole_word: true }]
+    assert !fix_known(fix("Keelan", "Kaelen"), spelled) && fix_known(fix("more rig", "moonrig"), spelled)
     w.start("ok", "com.example.chat", 1_000)
     assert w.next_look_ns(false) is .None
 }

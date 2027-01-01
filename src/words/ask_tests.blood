@@ -109,6 +109,13 @@ test "word question: yes adds the word, no is remembered, and an unanswered one 
         // "More rig" could be the ordinary words, so only the name is learned.
         assert remember_fix(mut app, WordFix { wrong: "more rig", right: "moonrig" }, mut db)
         assert app.history.vocab.rules.len() == 2 && app.history.vocab.rules[1].find == "moonrig" && app.history.vocab.rules[1].replace == "moonrig"
+        // After the next paste, neither of them is asked about again.
+        for (pasted, now) in [("Restart more rig before lunch.", "Restart moonrig before lunch."), ("Send it to Keelan today.", "Send it to Kaelen today.")] {
+            assert word_fixes(pasted, now).len() == 1
+            let w = FixWatch.new()
+            w.start(pasted, "com.example.chat", 1_000)
+            for t in 2..5u64 { assert w.look(now, app.machine.replacements_view(), [], t) is .None }
+        }
 
         let other = WordFix { wrong: "quill box", right: "quillbox" }
         word_ask_later(mut app, other)
