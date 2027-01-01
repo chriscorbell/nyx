@@ -309,11 +309,23 @@ priv fn cleanup_compares(words: [str], start: u64, end: u64) -> bool {
         && in_table(more, cleanup_norm_word(words[at])) && in_table(more, cleanup_norm_word(words[end + 1]))
 }
 
-/// "First, we wait, second, we call": the second doesn't take back the first, unless something like "no" says so.
+/// The number of "first", "one" or "1".
+priv fn cleanup_count(word: str) -> Option<u64> {
+    let low = cleanup_norm_word(word)
+    if itn_ordinal(low) is .Some(n) { return .Some(n) }
+    if cardinal_word(low) is .Some(n) { return .Some(n) }
+    parse_small(low)
+}
+
+/// "First, we wait, second, we call" and "step one, we wait, step two, we call": the second doesn't take back the
+/// first, unless something like "no" says so.
 priv fn cleanup_counts_on(words: [str], start: u64, end: u64) -> bool {
-    if end < start + 2 || end == words.len() || !words[start].ends_with(",") { return false }
-    let .Some(number) = itn_ordinal(cleanup_norm_word(words[start])) else { return false }
-    if (itn_ordinal(cleanup_norm_word(words[end])) ?? 0) != number + 1 { return false }
+    // The number may come after a word such as "step".
+    let at = if cleanup_count(words[start]).is_some() { start } else { start + 1 }
+    if end < at + 2 || end == words.len() || !words[at].ends_with(",") { return false }
+    let .Some(number) = cleanup_count(words[at]) else { return false }
+    let next = cleanup_count(words[end]) ?? if end + 1 < words.len() { cleanup_count(words[end + 1]) ?? 0 } else { 0 }
+    if next != number + 1 { return false }
     !words[start..end].any(|w| cleanup_norm_word(w) is "no" | "sorry" | "actually" | "rather" | "mean")
 }
 
@@ -322,6 +334,19 @@ priv fn cleanup_is_object(words: [str], i: u64) -> bool {
     if i == 0 || i + 1 >= words.len() || !words[i].ends_with(",") || cleanup_ends_beat(words[i - 1]) { return false }
     if !(cleanup_norm_word(words[i]) is "it" | "them" | "him" | "her" | "me" | "us" | "that" | "this") || cleanup_same_word(words[i], words[i + 1]) { return false }
     !in_table("|and|but|so|or|because|that|if|when|then|think|know|said|the|a|an|is|was|", cleanup_norm_word(words[i - 1]))
+}
+
+/// "We put it there" without its "we" tells someone to do it. "We the team" started over.
+priv fn cleanup_is_subject(words: [str], i: u64) -> bool {
+    if i + 1 >= words.len() || !is_alnum(char_before(words[i], words[i].len())) || !in_table("|i|we|you|he|she|they|it|", cleanup_norm_word(words[i])) { return false }
+    !in_table("|i|we|you|he|she|they|it|the|a|an|this|that|these|those|my|your|our|his|her|their|there|what|when|if|so|and|but|", cleanup_norm_word(words[i + 1]))
+}
+
+/// "It was endless, like the drive home." compares. As a filler, "like" has a pause after it too, or none at all.
+priv fn cleanup_is_comparing(words: [str], i: u64) -> bool {
+    if i == 0 || i + 2 >= words.len() || !cleanup_word_is(words[i], "like") || !words[i - 1].ends_with(",") || words[i].ends_with(",") { return false }
+    if !in_table("|the|a|an|my|your|our|his|her|their|this|that|", cleanup_norm_word(words[i + 1])) { return false }
+    words[(i + 2)..std.num.min(i + 6, words.len())].any(|w| core_ends_terminal(w))
 }
 
 /// "It's a lot of work, you know?" asks for an answer, and without its end it's a statement.
@@ -350,7 +375,7 @@ priv fn cleanup_safety_enforce(
         let repeat_end = cleanup_repeat_end(words, actions, start, end)
         let (from, to) = cleanup_to_pause(words, start, end)
         let needed = cleanup_ends_if_clause(words, from, to) || cleanup_compares(words, from, to) || cleanup_counts_on(words, from, to)
-        let meant = needed || cleanup_is_asking_tail(words, start, end) || (end - start == 1 && (cleanup_is_said_twice(words, start) || cleanup_is_object(words, start)))
+        let meant = needed || cleanup_is_asking_tail(words, start, end) || (end - start == 1 && (cleanup_is_said_twice(words, start) || cleanup_is_object(words, start) || cleanup_is_subject(words, start) || cleanup_is_comparing(words, start)))
         let veto = meant || cleanup_emphatic_restart(words, actions, start, end, repeat_end == end) || for i in start..end {
             if cleanup_is_told_to_wait(words, i)
                 || (actions[i] is .DeleteFiller && cleanup_is_quotative(words, i))
