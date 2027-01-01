@@ -674,8 +674,10 @@ priv fn meeting_speakers_step(mut rt: LiveMeetingRuntime, now_ns: u64) needs { s
     if rt.speakers.waiting_for_app {
         let apps: Vec<ActiveMicApp> = []
         if now_ns >= rt.speakers.next_probe_ns {
-            rt.speakers.next_probe_ns = now_ns + SPEAKER_CALL_APP_WAIT_NS
-            apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
+            let seen = host_active_mic_apps_tsv()
+            // Asking has the system look again, so the next answer is a second away.
+            rt.speakers.next_probe_ns = now_ns + (if seen is .Some { SPEAKER_CALL_APP_WAIT_NS } else { 1_000_000_000 })
+            apps = parse_active_mic_apps_tsv(seen ?? "")
         }
         let .Some(is_teams) = call_with_names(rt.detector.rec_watch_key, apps.view_of()) else { return }
         rt.speakers.waiting_for_app = false

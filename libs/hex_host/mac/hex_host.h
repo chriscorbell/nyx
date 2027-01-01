@@ -213,6 +213,9 @@ uint64_t hex_mac_sys_audio_sample_rate(uint64_t handle);
 uint64_t hex_mac_sys_audio_drain(uint64_t handle, float *out, uint64_t out_cap);
 uint64_t hex_mac_sys_audio_dropped(uint64_t handle);
 uint64_t hex_mac_sys_audio_close(uint64_t handle);
+// What `hex_mac_active_mic_apps` returns when it can't tell, which isn't the same as nobody using the
+// microphone: 0 bytes.
+#define HEX_MIC_APPS_UNKNOWN UINT64_MAX
 uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_browser_call_pages(const uint8_t *bundle, uint64_t bundle_len, uint8_t *out, uint64_t out_cap);
 uint64_t hex_mac_slack_speakers_start(uint64_t teams);

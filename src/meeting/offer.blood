@@ -298,6 +298,48 @@ priv fn meeting_hold_browser_call(mut page: BrowserPageCache, browser: str, call
     }
 }
 
+/// Whether this page is the recorded call's own. A page that looks the same with no call going, such
+/// as a chat site's or a call site's home page, doesn't say.
+priv fn meeting_page_shows_call(url: str, call_key: str) -> bool {
+    let .Some(host) = meeting_extract_url_host(url) else { return false }
+    let .Some((site, _)) = meeting_known_site_call(url, host) else {
+        let call_site_home = host == "meet.google.com" || host == "whereby.com" || host == "daily.co" || host == "cal.com"
+        return host == call_key && !call_site_home
+    }
+    if site != call_key { return false }
+    let path = meeting_extract_url_path(url)
+    match site {
+        "meet.google.com" | "us.zoom.xos" | "whereby.com" | "daily.co" | "cal.com" => true
+        "meet.jit.si" | "talk.brave.com" | "facetime.apple.com" => path.len() > 0
+        "com.microsoft.teams2" | "com.webex.meetingmanager" => path.contains("meet")
+        _ => false
+    }
+}
+
+/// Whether one of a browser's open pages is the recorded call's own. A title counts only when the
+/// browser gave no address.
+priv fn meeting_pages_show_call(tsv: str, call_key: str) -> bool {
+    let has_url = false
+    let titled = false
+    for line in tsv.lines() {
+        if line.starts_with("U\t") {
+            has_url = true
+            if meeting_page_shows_call(line[2..line.len()], call_key) { return true }
+        } else if line.starts_with("T\t") && call_key == "meet.google.com" {
+            titled = titled || meeting_clean_google_meet_title(line[2..line.len()]).len() > 0
+        }
+    }
+    titled && !has_url
+}
+
+/// A browser that only plays sound may be in the recorded call with its microphone muted, or playing
+/// anything else. `pages` is what it has open now.
+priv fn meeting_hold_playing_browser(page: BrowserPageCache, browser: str, call_key: str, pages: str, mut app: ActiveMicApp) {
+    if call_key.len() == 0 || page.rec_bundle != browser || page.rec_key != call_key { return }
+    app.canonical_key = call_key.clone()
+    app.on_call_page = meeting_pages_show_call(pages, call_key)
+}
+
 /// Resolves active browser mic entries to their website host or known call service.
 priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<ActiveMicApp>, now_ms: u64) needs { hex_host.AudioHost } {
     let is_rec = rt.menu_state is .Recording
@@ -310,7 +352,9 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
         if !app.is_browser { continue }
         let raw_bundle = app.canonical_key.clone()
         if !app.on_mic {
-            if is_rec { meeting_hold_browser_call(mut rt.browser_page, raw_bundle, rt.detector.rec_watch_key, mut app) }
+            if is_rec && rt.browser_page.rec_bundle == raw_bundle {
+                meeting_hold_playing_browser(rt.browser_page, raw_bundle, rt.detector.rec_watch_key, host_browser_call_pages_tsv(raw_bundle), mut app)
+            }
             continue
         }
         has_browser = true
@@ -338,6 +382,17 @@ priv fn meeting_enrich_browser_apps(mut rt: LiveMeetingRuntime, mut apps: Vec<Ac
         rt.browser_page.title = ""
         rt.browser_page.updated_ms = 0
     }
+}
+
+/// Steps call detection on what the system last said about the microphone. `.None` means it couldn't
+/// say, so nothing is read into it: no page is looked up and no recording joins a call.
+priv fn meeting_detect_step(mut rt: LiveMeetingRuntime, seen: Option<str>, now_ms: u64, now_ns: u64) -> MeetingDetectEvent needs { std.sys.Fs, hex_host.AudioHost } {
+    let is_rec = rt.menu_state is .Recording
+    let .Some(tsv) = seen else { return rt.detector.observe_unknown(rt.settings, is_rec, now_ms) }
+    let apps = parse_active_mic_apps_tsv(tsv)
+    meeting_enrich_browser_apps(mut rt, mut apps, now_ms)
+    meeting_link_manual_recording(mut rt, apps.view_of(), now_ms, now_ns)
+    rt.detector.observe(apps.view_of(), rt.settings, is_rec, now_ms)
 }
 
 /// How soon after a recording is started by hand a call may still claim it (Record first, then Join).

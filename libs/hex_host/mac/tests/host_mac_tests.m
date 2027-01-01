@@ -1,5 +1,31 @@
-#import "audio_processes.h"
+#import <CoreAudio/AudioHardware.h>
+#include <stdbool.h>
 #include <stdlib.h>
+
+// Answers for Core Audio's process list, so the tests don't depend on what runs on this Mac.
+static OSStatus fake_size_status, fake_data_status;
+static UInt32 fake_objects;
+static bool fake_gone;
+static OSStatus fake_property_size(
+    AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32 qualifier_bytes, const void *qualifier, UInt32 *bytes
+) {
+    (void)object; (void)address; (void)qualifier_bytes; (void)qualifier;
+    *bytes = fake_objects * (UInt32)sizeof(AudioObjectID);
+    return fake_size_status;
+}
+static OSStatus fake_property_data(
+    AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32 qualifier_bytes, const void *qualifier,
+    UInt32 *bytes, void *out
+) {
+    (void)object; (void)address; (void)qualifier_bytes; (void)qualifier;
+    UInt32 n = fake_gone ? 0 : fake_objects;
+    for (UInt32 i = 0; i < n && (i + 1) * sizeof(AudioObjectID) <= *bytes; i++) ((AudioObjectID *)out)[i] = 100 + i;
+    *bytes = n * (UInt32)sizeof(AudioObjectID);
+    return fake_data_status;
+}
+#define AudioObjectGetPropertyDataSize fake_property_size
+#define AudioObjectGetPropertyData fake_property_data
+#import "audio_processes.h"
 #include "blood_parakeet_dec.h"
 #include <dlfcn.h>
 #include "hex_host.h"
@@ -460,10 +486,71 @@ static void meeting_tap_and_mic_tsv(void) {
     assert(fabsf(mono[0]) < 1e-6f && fabsf(mono[1] - 0.5f) < 1e-6f && fabsf(mono[2] - 0.2f) < 1e-6f);
 }
 
+// Plain C, so it needs no audio system: an answer counts while it's new, whatever it says.
+static void mic_scan_clock(void) {
+    const uint64_t ms = 1000000ULL;
+    HexScanClock c = {0};
+    assert(!hex_scan_is_fresh(&c, 1000 * ms));
+    assert(hex_scan_begin(&c, 1000 * ms) && !hex_scan_begin(&c, 1001 * ms));
+    assert(!hex_scan_is_fresh(&c, 1001 * ms));
+    // An answer that nobody uses the microphone is as good as any other.
+    hex_scan_end(&c, 1010 * ms, true);
+    assert(hex_scan_is_fresh(&c, 1010 * ms) && !hex_scan_begin(&c, 1500 * ms));
+    // A failed look ends what the one before it said, at once and for as long as it goes on.
+    assert(hex_scan_begin(&c, 2010 * ms) && hex_scan_is_fresh(&c, 2010 * ms));
+    hex_scan_end(&c, 2020 * ms, false);
+    assert(!hex_scan_is_fresh(&c, 2020 * ms));
+    for (uint64_t at = 3000; at < 60000; at += 1000) {
+        assert(hex_scan_begin(&c, at * ms));
+        hex_scan_end(&c, (at + 5) * ms, false);
+        assert(!hex_scan_is_fresh(&c, (at + 5) * ms) && c.answered_ns == 1000 * ms);
+    }
+    // So does one that hangs, and one that answers after a long wait is old already.
+    assert(hex_scan_begin(&c, 60000 * ms));
+    hex_scan_end(&c, 60010 * ms, true);
+    assert(hex_scan_begin(&c, 61000 * ms));
+    assert(hex_scan_is_fresh(&c, 62400 * ms) && !hex_scan_is_fresh(&c, 62500 * ms));
+    assert(!hex_scan_begin(&c, 90000 * ms));
+    hex_scan_end(&c, 90000 * ms, true);
+    assert(!hex_scan_is_fresh(&c, 90000 * ms));
+    // The clock runs on while the Mac sleeps, so what was heard before doesn't count after.
+    assert(hex_scan_begin(&c, 91000 * ms));
+    hex_scan_end(&c, 91010 * ms, true);
+    assert(hex_scan_is_fresh(&c, 93900 * ms) && !hex_scan_is_fresh(&c, 94000 * ms));
+    assert(!hex_scan_is_fresh(&c, 3600000 * ms) && hex_scan_begin(&c, 3600000 * ms));
+}
+
+// An empty process list is an answer. Only Core Audio's refusal to give one is a failure.
+static void process_list(void) {
+    AudioObjectID *objects = NULL;
+    size_t count = 9;
+    fake_size_status = fake_data_status = noErr;
+    fake_objects = 0;
+    assert(hex_read_process_list(&objects, &count) && !objects && count == 0);
+    assert(!hex_copy_process_list(&count) && count == 0);
+
+    fake_objects = 2;
+    assert(hex_read_process_list(&objects, &count) && objects && count == 2 && objects[0] == 100 && objects[1] == 101);
+    free(objects);
+    // Everyone left between the two questions.
+    fake_gone = true;
+    assert(hex_read_process_list(&objects, &count) && !objects && count == 0);
+    fake_gone = false;
+
+    fake_data_status = kAudioHardwareNotRunningError;
+    assert(!hex_read_process_list(&objects, &count) && !objects && count == 0);
+    fake_data_status = noErr;
+    fake_size_status = kAudioHardwareNotRunningError;
+    assert(!hex_read_process_list(&objects, &count) && !objects && count == 0);
+    assert(!hex_copy_process_list(&count) && count == 0);
+}
+
 int main(void) {
     @autoreleasepool {
         recorder_bundles();
         meeting_tap_and_mic_tsv();
+        mic_scan_clock();
+        process_list();
         asr_shim_smoke();
         load_test_dsp();
         quantizer_safety();

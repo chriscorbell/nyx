@@ -284,8 +284,8 @@ static bool hex_scan_active_mic_apps(uint8_t *out, uint64_t out_cap, uint64_t *o
     if (!out || out_cap == 0 || !out_len) return false;
     @autoreleasepool {
         size_t count = 0;
-        AudioObjectID *procs = hex_copy_process_list(&count);
-        if (!procs) return false;
+        AudioObjectID *procs = NULL;
+        if (!hex_read_process_list(&procs, &count)) return false;
         uint64_t pos = 0; pid_t self_pid = getpid();
         const char *out_tag = hex_audio_session_is_locked() ? "out_locked" : "out";
         const AudioObjectPropertyAddress pid_a = { kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
@@ -315,24 +315,23 @@ static bool hex_scan_active_mic_apps(uint8_t *out, uint64_t out_cap, uint64_t *o
 
 static pthread_mutex_t g_mic_apps_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t g_mic_apps_buf[4096];
-static uint64_t g_mic_apps_len = 0, g_mic_apps_req_ns = 0;
-static bool g_mic_apps_busy = false;
+static uint64_t g_mic_apps_len = 0;
+static HexScanClock g_mic_apps_clock;
 
-// Returns the latest cached active-mic TSV without blocking on CoreAudio HAL IPC, scheduling an async refresh on a utility queue.
+// Returns what the last look found without waiting for Core Audio, and has a utility queue look again.
 uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap) {
     if (!out || out_cap == 0) return 0;
-    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), n = 0;
-    bool kick = false;
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), n = HEX_MIC_APPS_UNKNOWN;
     pthread_mutex_lock(&g_mic_apps_mu);
-    n = g_mic_apps_len;
-    if (n > out_cap) {
-        n = out_cap;
-        while (n > 0 && g_mic_apps_buf[n - 1] != (uint8_t)'\n') n--;
+    if (hex_scan_is_fresh(&g_mic_apps_clock, now_ns)) {
+        n = g_mic_apps_len;
+        if (n > out_cap) {
+            n = out_cap;
+            while (n > 0 && g_mic_apps_buf[n - 1] != (uint8_t)'\n') n--;
+        }
+        if (n > 0) memcpy(out, g_mic_apps_buf, (size_t)n);
     }
-    if (n > 0) memcpy(out, g_mic_apps_buf, (size_t)n);
-    if (!g_mic_apps_busy && (g_mic_apps_req_ns == 0 || (now_ns > g_mic_apps_req_ns && now_ns - g_mic_apps_req_ns >= 800000000ULL))) {
-        g_mic_apps_busy = true; g_mic_apps_req_ns = now_ns; kick = true;
-    }
+    bool kick = hex_scan_begin(&g_mic_apps_clock, now_ns);
     pthread_mutex_unlock(&g_mic_apps_mu);
     if (kick) {
         static dispatch_queue_t q = nil; static dispatch_once_t once;
@@ -342,12 +341,9 @@ uint64_t hex_mac_active_mic_apps(uint8_t *out, uint64_t out_cap) {
             uint64_t len = 0;
             bool ok = hex_scan_active_mic_apps(tmp, sizeof(tmp), &len);
             pthread_mutex_lock(&g_mic_apps_mu);
-            if (ok) {
-                if (len > sizeof(g_mic_apps_buf)) len = sizeof(g_mic_apps_buf);
-                if (len > 0) memcpy(g_mic_apps_buf, tmp, (size_t)len);
-                g_mic_apps_len = len;
-            }
-            g_mic_apps_req_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); g_mic_apps_busy = false;
+            g_mic_apps_len = ok ? len : 0;
+            if (g_mic_apps_len > 0) memcpy(g_mic_apps_buf, tmp, (size_t)g_mic_apps_len);
+            hex_scan_end(&g_mic_apps_clock, clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), ok);
             pthread_mutex_unlock(&g_mic_apps_mu);
         });
     }

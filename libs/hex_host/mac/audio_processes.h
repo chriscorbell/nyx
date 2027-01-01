@@ -45,26 +45,37 @@ static const AudioObjectPropertyAddress kHexProcessList = {
     kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain,
 };
 
-static inline AudioObjectID *hex_copy_process_list(size_t *count) {
+// False when Core Audio wouldn't say. An empty list is an answer too: true, with no objects.
+static inline bool hex_read_process_list(AudioObjectID **objects, size_t *count) {
+    *objects = NULL;
     *count = 0;
     // A process may start or exit between the two HAL calls. Re-size on growth;
     // on shrink use only the IDs actually returned.
     for (unsigned attempt = 0; attempt < 3; ++attempt) {
         UInt32 capacity = 0;
-        if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &kHexProcessList, 0, NULL, &capacity) != noErr ||
-            capacity < sizeof(AudioObjectID)) return NULL;
-        AudioObjectID *objects = malloc(capacity);
-        if (!objects) return NULL;
+        if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &kHexProcessList, 0, NULL, &capacity) != noErr) return false;
+        if (capacity < sizeof(AudioObjectID)) return capacity == 0;
+        AudioObjectID *list = malloc(capacity);
+        if (!list) return false;
         UInt32 bytes = capacity;
-        OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &kHexProcessList, 0, NULL, &bytes, objects);
-        if (status == noErr && bytes && bytes <= capacity && bytes % sizeof(*objects) == 0) {
-            *count = bytes / sizeof(*objects);
-            return objects;
+        OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &kHexProcessList, 0, NULL, &bytes, list);
+        if (status == noErr && bytes <= capacity && bytes % sizeof(*list) == 0) {
+            *count = bytes / sizeof(*list);
+            if (*count > 0) *objects = list;
+            else free(list);
+            return true;
         }
-        free(objects);
+        free(list);
         if (bytes <= capacity && status != kAudioHardwareBadPropertySizeError) break;
     }
-    return NULL;
+    return false;
+}
+
+// NULL when the list is empty or couldn't be read.
+static inline AudioObjectID *hex_copy_process_list(size_t *count) {
+    AudioObjectID *objects = NULL;
+    (void)hex_read_process_list(&objects, count);
+    return objects;
 }
 
 static inline bool hex_exclude_audio_process(AudioObjectID object) {

@@ -9,6 +9,43 @@
 #include <stdio.h>
 #include <string.h>
 
+// When the looks at who uses the microphone began and ended, so an old answer never passes for a new
+// one. Times come from a clock that also runs while the Mac sleeps. Starts zeroed.
+typedef struct HexScanClock {
+    uint64_t asked_ns;    // the look under way, or the last one
+    uint64_t finished_ns; // 0 until the first one ends
+    uint64_t answered_ns; // when the last look that got an answer began
+    bool busy;
+    bool ok;              // whether the last finished look got an answer
+} HexScanClock;
+
+#define HEX_SCAN_EVERY_NS 800000000ULL
+#define HEX_SCAN_STUCK_NS 1500000000ULL
+#define HEX_SCAN_FRESH_NS 3000000000ULL
+
+// Claims the next look when one is due.
+static inline bool hex_scan_begin(HexScanClock *c, uint64_t now_ns) {
+    if (c->busy) return false;
+    if (c->finished_ns != 0 && (now_ns < c->finished_ns || now_ns - c->finished_ns < HEX_SCAN_EVERY_NS)) return false;
+    c->busy = true;
+    c->asked_ns = now_ns;
+    return true;
+}
+
+static inline void hex_scan_end(HexScanClock *c, uint64_t now_ns, bool ok) {
+    c->busy = false;
+    c->finished_ns = now_ns;
+    c->ok = ok;
+    if (ok) c->answered_ns = c->asked_ns;
+}
+
+// Whether the last answer still says what goes on now: the last look got one, it isn't old, and the
+// look after it isn't stuck.
+static inline bool hex_scan_is_fresh(const HexScanClock *c, uint64_t now_ns) {
+    if (!c->ok || now_ns < c->answered_ns || now_ns - c->answered_ns >= HEX_SCAN_FRESH_NS) return false;
+    return !c->busy || now_ns < c->asked_ns || now_ns - c->asked_ns < HEX_SCAN_STUCK_NS;
+}
+
 // Formats one `pid\tbundle_id\tname[\ttag]\n` TSV row into `out[pos..cap)`, replacing control/tab/newline
 // bytes with spaces and never writing a partial row or splitting a UTF-8 codepoint.
 // Returns the updated byte offset (`pos` unchanged if the row does not fit).

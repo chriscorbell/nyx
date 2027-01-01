@@ -666,11 +666,7 @@ priv fn step_live_meeting(
     let _ = meeting_expire_offer(mut rt, now_ms, now_ns)
     if rt.settings.enabled && (rt.last_detect_ms == 0 || now_ms >= rt.last_detect_ms + 1_000) {
         rt.last_detect_ms = now_ms
-        let apps = parse_active_mic_apps_tsv(host_active_mic_apps_tsv())
-        meeting_enrich_browser_apps(mut rt, mut apps, now_ms)
-        let is_rec = rt.menu_state is .Recording
-        meeting_link_manual_recording(mut rt, apps.view_of(), now_ms, now_ns)
-        match rt.detector.observe(apps.view_of(), rt.settings, is_rec, now_ms) {
+        match meeting_detect_step(mut rt, host_active_mic_apps_tsv(), now_ms, now_ns) {
             MeetingDetectEvent.Offer { candidate, .. } => if allow_new_meeting { meeting_set_offer(mut rt, candidate, now_ns) }
             MeetingDetectEvent.OfferWithdrawn => meeting_clear_offer(mut rt)
             MeetingDetectEvent.CallEnded { app_label } => meeting_on_call_ended(mut rt, app_label, now_ns)
