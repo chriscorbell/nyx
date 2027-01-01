@@ -125,6 +125,13 @@ pub fn AppActivity.allows_idle_housekeeping(a: AppActivity, hud_visible: bool) -
         && !a.paste_restore
 }
 
+/// True when a cleanup model that finished loading may be taken over, which holds up this thread for a
+/// moment: nothing is being dictated, cleaned up, pasted or recorded.
+@budget(max_heap_allocs: 0)
+pub fn AppActivity.can_take_cleanup_model(a: AppActivity, hud_visible: bool) -> bool {
+    a.allows_idle_housekeeping(hud_visible) && !a.meeting_recording
+}
+
 /// True when dictation is active/draining after folding same-tick events in order,
 /// respecting practice guide identity for `PracticeClosed`.
 priv fn dictation_busy_or_queued_for(base_active: bool, practice_guide: Option<u64>, events: [Event]) -> bool {

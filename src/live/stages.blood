@@ -295,11 +295,12 @@ priv fn stage_deferred_quit_and_idle(
     // off both animations and the deferred paste/return path.
     sync_live_status_visibility(mut app)
     let no_evs: Vec<Event> = []
-    let idle = live_activity(app, no_evs.view_of()).allows_idle_housekeeping(app.hud.visible)
+    let act = live_activity(app, no_evs.view_of())
+    let idle = act.allows_idle_housekeeping(app.hud.visible)
     if idle {
         idle_tick(mut app, now_ns, mut db)
     }
-    step_cleanup_model(mut app, idle)
+    step_cleanup_model(mut app, act)
 
     if app.history_open {
         surface_history_trouble(mut app.history)

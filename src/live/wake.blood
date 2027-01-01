@@ -51,6 +51,7 @@ priv fn collect_live_wake_plan(
     now_ns: u64,
 ) -> WakePlan {
     let is_act = app.machine.is_active()
+    let no_evs: Vec<Event> = []
     let preview_hud = now_ns < app.hud.preview_until_ns && app.hud.mode is .Hidden
     let pre_eff_mode = effective_hud_mode(
         app.hud.mode,
@@ -91,7 +92,8 @@ priv fn collect_live_wake_plan(
     let bg_poll = comp_poll
         || app.hud.shader_pending
         || app.updater.has_active_child()
-        || app.cleanup_loader.is_active()
+        // A model that waits for a meeting to end needs no polling until then.
+        || (app.cleanup_loader.is_active() && live_activity(app, no_evs.view_of()).can_take_cleanup_model(app.hud.visible))
         || app.archive.has_pending()
         || app.history.list.playing_id is .Some
         || app.settings.login.sync_pending

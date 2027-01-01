@@ -29,13 +29,13 @@ priv fn begin_cleanup_model(mut ls: LiveSettings) -> CleanupLoader needs { std.s
 
 /// Takes over a model that finished loading, then loads or frees it as needed. Loading happens on
 /// another thread, and a model that couldn't load isn't tried again until the next download or launch.
-/// Taking over reads the tokenizer and tries one sentence, on this thread, so it waits until the
-/// microphone closes. That's still in time for the words just said.
-priv fn step_cleanup_model(mut app: LiveRuntime, idle: bool) needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
+/// Taking over reads the tokenizer and tries one sentence, on this thread, so it waits until nothing is
+/// dictated, pasted or recorded. What's said before then only gets the rules.
+priv fn step_cleanup_model(mut app: LiveRuntime, act: AppActivity) needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
     if clear_closed_cleanup(mut app.cleanup_closing) { host_memory_trim() }
-    let hearing = app.machine.phase() is .Recording || app.machine.phase() is .ReleaseTail
+    let idle = act.allows_idle_housekeeping(app.hud.visible)
     if app.cleanup_loader.is_active() {
-        if hearing { return }
+        if !act.can_take_cleanup_model(app.hud.visible) { return }
         let handle = app.cleanup_loader.handle
         let got = cleanup_poll_loader(mut app.cleanup_loader)
         if app.cleanup_loader.is_active() { return }
@@ -91,7 +91,7 @@ priv fn clear_closed_cleanup(mut closing: Vec<u64>) -> bool needs { hex_host.Cle
 }
 
 /// How long quitting waits for a canceled run or load, which end at their next step.
-priv const CLEANUP_QUIT_WAIT_MS: u64 = 3_000
+priv const CLEANUP_QUIT_WAIT_NS: u64 = 3_000_000_000
 
 /// Ends the model and its threads as Orphic quits. By then nothing else waits for this thread.
 priv fn end_cleanup_model(mut model: Option<CleanupRuntime>, mut loader: CleanupLoader, mut closing: Vec<u64>) needs { hex_host.CleanupHost, hex_host.AsrHost } {
@@ -100,9 +100,10 @@ priv fn end_cleanup_model(mut model: Option<CleanupRuntime>, mut loader: Cleanup
         closing.push(loader.handle)
         loader.close()
     }
-    for _ in 0..CLEANUP_QUIT_WAIT_MS {
+    let deadline_ns = host_now_ns() + CLEANUP_QUIT_WAIT_NS
+    loop {
         let _ = clear_closed_cleanup(mut closing)
-        if closing.len() == 0 { return }
+        if closing.len() == 0 || host_now_ns() >= deadline_ns { return }
         host_sleep_ms(1)
     }
 }

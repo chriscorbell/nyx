@@ -96,29 +96,29 @@ test "cleanup model: turning cleanup off frees it, and turning it on loads it ag
             app.settings.host.cleanup_available = true
 
             // On, with the speech model around: nothing to do.
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
             assert app.cleanup is .Some && cleanup_log(log) == (0, [])
 
             // Off: freed, but not while a dictation could still need it. The switch stays.
             app.settings.cleanup_enabled = false
-            step_cleanup_model(mut app, false)
+            step_cleanup_model(mut app, AppActivity { dictation_active: true })
             assert app.cleanup is .Some
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
             assert app.cleanup is .None && app.settings.host.cleanup_available
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
             assert cleanup_log(log) == (0, [7])
 
             // On again: one load, even in the middle of a dictation.
             app.settings.cleanup_enabled = true
-            step_cleanup_model(mut app, false)
-            step_cleanup_model(mut app, false)
+            step_cleanup_model(mut app, AppActivity { dictation_active: true })
+            step_cleanup_model(mut app, AppActivity { dictation_active: true })
             assert app.cleanup_loader.is_active() && cleanup_log(log) == (1, [7])
 
             // A model that turns out to be broken isn't tried over and over.
             let _ = app.machine.step(.CancelRequested { t_ns: 1 })
             std.sync.Shared.with_mutex(log) { mut s => s.failed = true }
-            step_cleanup_model(mut app, true)
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
+            step_cleanup_model(mut app, AppActivity {})
             assert !app.cleanup_loader.is_active() && !app.settings.host.cleanup_available
             assert cleanup_log(log) == (1, [7, 101])
         }
@@ -142,13 +142,13 @@ test "cleanup model: it rests and wakes along with the speech model" {
             app.settings.host.cleanup_available = true
 
             let _ = app.models.rest_idle()
-            step_cleanup_model(mut app, true)
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
+            step_cleanup_model(mut app, AppActivity {})
             assert app.cleanup is .None && cleanup_log(log) == (0, [7])
 
             // The next dictation reloads the speech model, and this one in the same turn.
             app.models.finish_idle_reload(42)
-            step_cleanup_model(mut app, false)
+            step_cleanup_model(mut app, AppActivity { dictation_active: true })
             assert app.cleanup_loader.is_active() && cleanup_log(log) == (1, [7])
             app.cleanup_loader.close()
             app.models = WarmModelPool.new(0, "", ComputeDevice.Auto, "auto")
@@ -183,7 +183,13 @@ test "cleanup model: with cleanup off at launch it isn't loaded, only found" {
     }
 }
 
-test "cleanup model: a load that ends during a dictation waits until the microphone closes" {
+/// One turn of the loop, with what goes on worked out as the loop does.
+priv fn cleanup_turn_for_test(mut app: LiveRuntime) needs { std.sys.Fs, std.sys.Env, hex_host.CleanupHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Stdio } {
+    let no_evs: Vec<Event> = []
+    step_cleanup_model(mut app, live_activity(app, no_evs.view_of()))
+}
+
+test "cleanup model: one that finished loading waits until nothing is dictated or recorded" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-cleanup-take-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -200,21 +206,37 @@ test "cleanup model: a load that ends during a dictation waits until the microph
 
             // It starts loading during a dictation, and is done long before the last word.
             assert app.machine.phase() is .Recording
-            step_cleanup_model(mut app, false)
+            cleanup_turn_for_test(mut app)
             assert app.cleanup_loader.is_active() && cleanup_log(log) == (1, [])
             std.sync.Shared.with_mutex(log) { mut s => s.failed = true }
-            for _ in 0..5 { step_cleanup_model(mut app, false) }
+            for _ in 0..5 { cleanup_turn_for_test(mut app) }
             assert app.machine.phase() is .Recording && cleanup_asked(log) == 0 && app.cleanup_loader.is_active()
 
             let _ = app.machine.step(.AudioLevel { peak: 0.25, rms: 0.1, speech: true, quiet: false, sample_count: 3_200, t_ns: 1_500 * NS_PER_MS })
             let _ = app.machine.step(.StopRequested { t_ns: 1_600 * NS_PER_MS, target: .SampleNow })
-            step_cleanup_model(mut app, false)
+            cleanup_turn_for_test(mut app)
             assert app.machine.phase() is .ReleaseTail && cleanup_asked(log) == 0
 
-            // The words are still being worked out, so it's in time to clean them.
+            // The words are still being worked out.
             let _ = app.machine.step(.Tick { t_ns: 2_200 * NS_PER_MS })
-            assert app.machine.phase() is .Finalizing
-            step_cleanup_model(mut app, false)
+            for _ in 0..5 { cleanup_turn_for_test(mut app) }
+            assert app.machine.phase() is .Finalizing && cleanup_asked(log) == 0 && app.cleanup_loader.is_active()
+
+            // That's over, but a meeting records. It can go on for hours, so nothing polls for its end.
+            let _ = app.machine.step(.CancelRequested { t_ns: 2_300 * NS_PER_MS })
+            app.meetings.menu_state = MeetingMenuState.Recording { id: "m1", title: "Standup", started_at_ms: 0, app: .None, warning: .None }
+            for _ in 0..5 { cleanup_turn_for_test(mut app) }
+            assert !app.machine.is_active() && cleanup_asked(log) == 0 && app.cleanup_loader.is_active()
+            app.history_open = false
+            assert !collect_live_wake_plan(app, false, false, false, true, 2_400 * NS_PER_MS).bg_poll
+
+            app.meetings.menu_state = MeetingMenuState.Idle
+            assert collect_live_wake_plan(app, false, false, false, true, 2_400 * NS_PER_MS).bg_poll
+            app.hud.visible = true
+            cleanup_turn_for_test(mut app)
+            assert cleanup_asked(log) == 0
+            app.hud.visible = false
+            cleanup_turn_for_test(mut app)
             assert cleanup_asked(log) == 1 && !app.cleanup_loader.is_active()
         }
     }
@@ -236,16 +258,16 @@ test "cleanup model: closing it never waits for a thread that still uses it" {
             app.cleanup = .Some(loaded_cleanup_for_test(7))
             app.settings.host.cleanup_available = true
             app.settings.cleanup_enabled = false
-            step_cleanup_model(mut app, true)
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
+            step_cleanup_model(mut app, AppActivity {})
             assert app.cleanup is .None && app.cleanup_closing == [7] && cleanup_log(log) == (0, [7])
 
             // Another model loads meanwhile. Each is forgotten once its own threads have ended.
             app.settings.cleanup_enabled = true
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
             assert app.cleanup_loader.is_active() && app.cleanup_closing == [7]
             std.sync.Shared.with_mutex(log) { mut s => s.lingers = false }
-            step_cleanup_model(mut app, true)
+            step_cleanup_model(mut app, AppActivity {})
             assert app.cleanup_closing.is_empty() && app.cleanup_loader.is_active()
 
             // Quitting closes a load that still goes on, too.
