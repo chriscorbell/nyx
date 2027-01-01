@@ -2,8 +2,17 @@
 namespace hex
 
 /// Whether the space-separated `list` has `word`. Lists start and end with a space.
+@budget(max_heap_allocs: 0)
 priv fn word_in(list: str, word: str) -> bool {
-    word.len() > 0 && !word.contains(" ") && list.contains(" ${word} ")
+    let n = word.len()
+    if n == 0 || word.contains(" ") { return false }
+    let at: u64 = 1
+    while std.text.find_sub_in(list, at, list.len(), word) is .Some(i) {
+        if list.byte(i - 1) == ' ' && i + n < list.len() && list.byte(i + n) == ' ' { return true }
+        at = i + 1
+        while !list.is_char_boundary(at) { at += 1 }
+    }
+    false
 }
 
 priv fn list_has(list: [str], w: str) -> bool {

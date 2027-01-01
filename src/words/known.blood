@@ -120,31 +120,55 @@ priv enum KnownFrom {
     Orphic
 }
 
-priv fn known_add(mut terms: Vec<KnownTerm>, text: str, said: str, source: KnownFrom) {
-    let flat = sound_flat(said)
-    if flat.len() < 2 { return }
-    for t in terms { if t.flat == flat { return } }
-    let alias = flat != sound_flat(text)
-    terms.push(KnownTerm { text: text.clone(), key: sound_key(said), flat, mine: source != .Orphic, seen: source == .Screen, alias })
+/// Every known word, the user's own first, and where to find the ones a sound could be.
+priv struct KnownTerms {
+    all: Vec<KnownTerm> = []
+    /// The term with this `flat`.
+    by_flat: Map<str, u64> = Map.new()
+    /// The terms whose sound starts with each letter, in order. Vowels share one, because any can stand for another.
+    by_start: Vec<Vec<u64>> = Vec.filled(128, [])
 }
 
-/// Every known word, the user's own first.
-priv fn known_terms(rules: [Replacement], screen: [str]) -> Vec<KnownTerm> {
-    let terms: Vec<KnownTerm> = []
+/// Which list of `by_start` a sound belongs in.
+@budget(max_heap_allocs: 0)
+priv fn known_start(key: str) -> u64 { if sound_vowel(key.byte(0)) { 0 } else { (key.byte(0) & 0x7f).to_u64() } }
+
+priv fn KnownTerms.add(mut terms: KnownTerms, text: str, said: str, source: KnownFrom) {
+    let flat = sound_flat(said)
+    if flat.len() < 2 || terms.by_flat.contains(flat) { return }
+    let at = terms.all.len()
+    let key = sound_key(said)
+    if key.len() > 0 { terms.by_start[known_start(key)].push(at) }
+    let alias = flat != sound_flat(text)
+    terms.by_flat.insert(flat.clone(), at)
+    terms.all.push(KnownTerm { text: text.clone(), key, flat, mine: source != .Orphic, seen: source == .Screen, alias })
+}
+
+priv fn known_terms(rules: [Replacement], screen: [str]) -> KnownTerms {
+    let terms = KnownTerms {}
     for r in rules {
         if !known_is_spelling(r) { continue }
-        known_add(mut terms, r.replace, r.replace, .User)
-        known_add(mut terms, r.replace, r.find, .User)
+        terms.add(r.replace, r.replace, .User)
+        terms.add(r.replace, r.find, .User)
     }
     for s in screen {
         // Ordinary words in capitals are buttons and headings.
         if split_identifier_parts(s).len() < 2 && known_is_plain(s) { continue }
-        known_add(mut terms, s, s, .Screen)
+        terms.add(s, s, .Screen)
     }
-    for line in TECH_WORDS.lines() {
-        let halves = line.split(" = ")
-        known_add(mut terms, halves[0], halves[0], .Orphic)
-        if halves.len() > 1 { for said in halves[1].split(", ") { known_add(mut terms, halves[0], said, .Orphic) } }
+    let at: u64 = 0
+    while at < TECH_WORDS.len() {
+        let end = std.text.find_byte_in(TECH_WORDS, at, TECH_WORDS.len(), '\n')
+        let eq = std.text.find_sub_in(TECH_WORDS, at, end, " = ") ?? end
+        let text = TECH_WORDS[at..eq]
+        terms.add(text, text, .Orphic)
+        let said = eq + 3
+        while said < end {
+            let next = std.text.find_sub_in(TECH_WORDS, said, end, ", ") ?? end
+            terms.add(text, TECH_WORDS[said..next], .Orphic)
+            said = next + 2
+        }
+        at = end + 1
     }
     terms
 }
@@ -157,24 +181,39 @@ priv fn known_reads_plain(phrase: str) -> bool {
     true
 }
 
-/// How far apart two sounds may be, for words heard as `seg`, or `.None` when they may not match at all.
-priv fn known_limit(seg: [HeardWord], term: KnownTerm, shortest: u64) -> Option<u64> {
-    let n = seg.len()
-    let plain = true
-    let common = true
+/// What kind of words a stretch of text is.
+@derive(Copy)
+priv struct HeardKind {
+    /// Ordinary English words only.
+    plain: bool = true
+    /// Ordinary words and common names only.
+    common: bool = true
+    /// Every word has a capital, and not because a sentence starts there: the speech model took it for a name.
+    caps: bool
+}
+
+priv fn HeardKind.of(seg: [HeardWord]) -> HeardKind {
+    let k = HeardKind { caps: !seg[0].first }
     for w in seg {
-        if !w.plain { plain = false }
-        if !w.plain && !w.name { common = false }
+        if !w.plain { k.plain = false }
+        if !w.plain && !w.name { k.common = false }
+        if std.text.is_ascii_lower(w.text.byte(0)) { k.caps = false }
     }
-    if plain {
-        if n == 1 { return if term.mine { .Some(4) } else { .None } }
+    k
+}
+
+/// How far apart two sounds may be for `n` words heard, or `.None` when they may not match at all.
+@budget(max_heap_allocs: 0)
+priv fn known_limit(kind: HeardKind, n: u64, mine: bool, shortest: u64) -> Option<u64> {
+    if kind.plain {
+        if n == 1 { return if mine { .Some(4) } else { .None } }
         return .Some(if n < 4 { 10 } else { 20 })
     }
-    if common {
-        if !term.mine { return .Some(0) }
+    if kind.common {
+        if !mine { return .Some(0) }
         return .Some(if n == 1 { 15 } else { 10 })
     }
-    if term.mine { .Some(20) } else if shortest > 3 { .Some(15) } else { .Some(0) }
+    if mine { .Some(20) } else if shortest > 3 { .Some(15) } else { .Some(0) }
 }
 
 /// `word` without its first letter.
@@ -183,31 +222,23 @@ priv fn known_after_first(word: str) -> str {
 }
 
 /// What the words `seg` could be, if they are close to a known word.
-priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, mut hits: Vec<KnownHit>) {
+priv fn known_match(text: str, seg: [HeardWord], terms: KnownTerms, from: u64, mut hits: Vec<KnownHit>) {
     let n = seg.len()
     let last = seg[n - 1]
     let said = text[seg[0].start..last.end].clone()
     let base = known_without_s(said)
     let tail = said[base.len()..said.len()]
-    let plain = true
-    let common = true
-    // The speech model took all of it for a name.
-    let caps = !seg[0].first
-    for w in seg {
-        if !w.plain { plain = false }
-        if !w.plain && !w.name { common = false }
-        if std.text.is_ascii_lower(w.text.byte(0)) { caps = false }
-    }
+    let kind = HeardKind.of(seg)
     let to = from + n
     let flat = sound_flat(base)
-    for t in terms {
-        if t.flat != flat { continue }
+    if terms.by_flat.lookup(flat) is .Some(ti) {
+        let t = terms.all[ti]
         let capital = seg[0].first && std.text.lower(t.text) == std.text.lower(base) && known_after_first(t.text) == known_after_first(base)
         if t.text == base || capital {
             hits.push(KnownHit { rank: 1, from, to, term: said.clone(), sure: false })
             return
         }
-        let sure = (caps && !t.alias) || (n == 1 && !common)
+        let sure = (kind.caps && !t.alias) || (n == 1 && !kind.common)
         hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", sure })
         return
     }
@@ -221,26 +252,28 @@ priv fn known_match(text: str, seg: [HeardWord], terms: [KnownTerm], from: u64, 
     if n == 1 && !sv_has_lower(base) { keys.push(sound_of(flat)) }
     let best: u64 = 100
     let found: Option<u64> = .None
-    for ti in 0..terms.len() {
-        let t = terms[ti]
-        if n == 4 && t.key.len() < 8 { continue }
-        for k in keys {
-            if !sound_starts_alike(k, t.key) { continue }
-            let .Some(limit) = known_limit(seg, t, if k.len() < t.key.len() { k.len() } else { t.key.len() }) else { continue }
+    for k in keys {
+        if k.len() == 0 { continue }
+        for ti in terms.by_start[known_start(k)] {
+            let t = terms.all[ti]
+            if n == 4 && t.key.len() < 8 { continue }
+            let .Some(limit) = known_limit(kind, n, t.mine, std.num.min(k.len(), t.key.len())) else { continue }
             let d = sound_distance(k, t.key, limit)
-            if d <= limit && d < best {
+            // The first term wins when two are as close.
+            if d <= limit && (d < best || (d == best && ti < (found ?? 0))) {
                 best = d
                 found = .Some(ti)
             }
         }
     }
     let .Some(ti) = found else { return }
+    let t = terms.all[ti]
     // "Endpoint" next to "endpoints" on the screen is another form of the word, not a misspelling.
-    if n == 1 && known_is_form(std.text.lower(base), std.text.lower(terms[ti].text)) { return }
+    if n == 1 && known_is_form(std.text.lower(base), std.text.lower(t.text)) { return }
     // The speech model already had these letters from the screen to choose from, and heard others.
-    if n == 1 && terms[ti].seen && !sv_has_lower(base) && !sv_has_lower(terms[ti].text) { return }
-    let sure = !(plain || n > 2 || (common && best > 5))
-    hits.push(KnownHit { rank: 3 + best, from, to, term: "${terms[ti].text}${tail}", sure })
+    if n == 1 && t.seen && !sv_has_lower(base) && !sv_has_lower(t.text) { return }
+    let sure = !(kind.plain || n > 2 || (kind.common && best > 5))
+    hits.push(KnownHit { rank: 3 + best, from, to, term: "${t.text}${tail}", sure })
 }
 
 /// Whether one word is the other with an ending: "deploy" and "deployed".
@@ -264,7 +297,7 @@ priv fn known_words(heard: str, rules: [Replacement], screen: [str]) -> str {
             if i + n > words.len() { break }
             // Only spaces between the words of a match.
             if n > 1 && heard[words[i + n - 2].end..words[i + n - 1].start].trim().len() > 0 { break }
-            known_match(heard, words[i..(i + n)], terms.view_of(), i, mut hits)
+            known_match(heard, words[i..(i + n)], terms, i, mut hits)
         }
     }
     // Closest first, and the longer of two as close.
