@@ -277,8 +277,8 @@ priv fn known_limit(kind: HeardKind, n: u64, mine: bool, shortest: u64) -> Optio
         return .Some(if n < 4 { 10 } else { 20 })
     }
     if kind.common {
-        if !mine { return .Some(0) }
-        return .Some(if n == 1 { 15 } else { 10 })
+        // "Quinn" is someone, and not Qwen.
+        return if mine { .Some(if n == 1 { 15 } else { 10 }) } else { .None }
     }
     if mine { .Some(20) } else if shortest > 3 { .Some(15) } else { .Some(0) }
 }
@@ -361,43 +361,25 @@ priv fn known_has_room(text: str, words: [HeardWord], t: KnownTerm, from: u64, t
     if place.noun { return t.text == "worktree" || (known_runs_on(text, words, to - 1) && in_table(TOOL_NOUNS, known_word(words, to))) }
     // People skate on red ice and put it in drinks.
     if t.flat == "redice" { return in_table(TOOL_ACTIONS, place.before) }
-    if in_table(VERB_OPENERS, known_word(words, from)) { return place.is_led() && place.before != "to" }
-    place.is_led() || place.opens()
+    // "On Linux, type script to record it" says what to type.
+    place.is_led() || (place.opens() && t.text != "TypeScript")
 }
 
 /// Whether the words around the ordinary word at `i` say that it's the tool: "the react component", "run the
-/// playwright tests", "a Jason payload", "format it with prettier".
+/// playwright tests", "format it with prettier". Never for what someone may be called, such as Jason or Quinn.
 priv fn known_is_tool(text: str, words: [HeardWord], i: u64) -> bool {
     let low = known_word(words, i)
-    let place = KnownPlace.of(text, words, i)
     if low == "prettier" {
-        // "I'd go with prettier" is about looks.
-        return place.before is "with" | "run" | "use" | "using" && !(known_before(text, words, i - 1) is "go" | "going" | "went" | "gone")
-            && (i + 1 == words.len() || words[i + 1].first)
-            && (known_about(words, "js", i, i + 1) || words[..i].any(|w| std.text.lower(w.text) is "format" | "formats" | "formatting" | "lint"))
+        return i > 2 && known_before(text, words, i) == "with" && known_before(text, words, i - 1) is "it" | "them" | "this" | "that" | "everything"
+            && known_before(text, words, i - 2) is "format" | "formats" | "lint" && (i + 1 == words.len() || words[i + 1].first)
     }
-    if !known_runs_on(text, words, i) || !known_may_end(text, words, i + 2) { return false }
-    let noun = known_word(words, i + 1)
-    let after = if known_runs_on(text, words, i + 1) { known_word(words, i + 2) } else { "" }
-    let phrase = "${low} ${noun}"
-    // "We react component by component", "the tests by the playwright".
-    if after == "by" { return false }
-    if in_table(TOOL_PHRASES, phrase) { return place.noun || (place.is_led() && place.before != "to") }
-    // "Did our Jason file the claim?", "the Jason file" that someone keeps on him.
-    if low == "jason" {
-        if !(place.before is "the" | "a" | "this" | "each" | "every") { return false }
-        if in_table(JSON_NOUNS, phrase) { return true }
-        if place.before == "the" && !(place.lead is "parse" | "parses" | "parsed" | "parsing") { return false }
-        return in_table(TOOL_GUESSES, "json ${phrase}") && known_about(words, "json", i, i + 2)
-    }
-    if phrase is "playwright tests" | "cypress tests" && place.lead is "run" | "rerun" | "running" | "ran" { return true }
-    // "Quinn models for a living", "the playwright tests and rewrites it".
-    if noun.ends_with("s") && (!place.is_led() || place.before == "to" || (noun == "models" && after == "for")) { return false }
-    if !place.is_led() && !(place.noun && place.opens()) { return false }
-    for kind in ["ai", "cloud", "js", "py"] {
-        if in_table(TOOL_GUESSES, "${kind} ${phrase}") { return known_about(words, kind, i, i + 2) }
-    }
-    false
+    // "We react component by component."
+    if !known_runs_on(text, words, i) || !known_may_end(text, words, i + 2) || (known_runs_on(text, words, i + 1) && known_word(words, i + 2) == "by") { return false }
+    let place = KnownPlace.of(text, words, i)
+    let phrase = "${low} ${known_word(words, i + 1)}"
+    // "The playwright tests and rewrites it."
+    if phrase is "playwright tests" | "cypress tests" { return place.lead is "run" | "rerun" | "running" | "ran" }
+    in_table(TOOL_PHRASES, phrase) && (place.noun || place.is_led())
 }
 
 /// Words that are only one name between the right two: "the read me", "ask cloud code to", "a use state hook".
@@ -413,9 +395,8 @@ priv fn known_fits(text: str, words: [HeardWord], from: u64, flat: str) -> bool 
         "readme" => before is "the" | "a" | "our" | "your" | "my"
         // Google has a Cloud Code. Nobody asks that one to do something.
         "cloudcode" => before is "ask" | "asked" | "tell" | "told" && after is "" | "to" | "if" && !words.any(|w| w.text is "Google" | "google" | "GCP")
-        "claudecode" => before is "with" | "in" | "use" | "using" | "open" | "ask" | "tell" | "from"
         // "Did the docker file for benefits?"
-        "dockerfile" | "dockercompose" => before != "to" && (place.is_led() || (place.noun && place.opens()))
+        "dockerfile" | "dockercompose" => place.is_led() || (place.noun && place.opens())
         "githubactions" => place.is_led()
         // "Theory vs code" is about something else.
         "vscode" => words[from].text == "VS"
@@ -423,22 +404,25 @@ priv fn known_fits(text: str, words: [HeardWord], from: u64, flat: str) -> bool 
     }
 }
 
-/// A name in a file's name or in code: "node_dot_js", "package.json". Initials such as "S.O.W." are only a name.
-priv fn known_is_code(word: str) -> bool {
-    has_byte(word, '_') || (has_byte(word, '.') && word.split(".").any(|part| part.len() > 1))
-}
-
-/// "nodeDotJs": small at first, with a capital after a small letter.
-priv fn known_is_camel(word: str) -> bool {
-    if !std.text.is_ascii_lower(word.byte(0)) { return false }
+/// A capital after a small letter: "keyClock", "TypeScript".
+priv fn known_has_hump(word: str) -> bool {
     for i in 1..word.len() { if std.text.is_ascii_upper(word.byte(i)) && std.text.is_ascii_lower(word.byte(i - 1)) { return true } }
     false
 }
 
-/// Whether word `i` is part of a command, which takes names the way they are: "npm install typescript" and "docker
-/// compose up".
+/// A name in code or the name of a file: "node_dot_js", "package.json", "keyClock". Initials such as "S.O.W." are only
+/// a name.
+priv fn known_is_code(word: str) -> bool {
+    has_byte(word, '_') || (has_byte(word, '.') && word.split(".").any(|part| part.len() > 1)) || (std.text.is_ascii_lower(word.byte(0)) && known_has_hump(word))
+}
+
+/// Whether word `i` is part of a command, which takes names the way they are: "npm install typescript", "docker ps" and
+/// "docker compose up".
 priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
-    if words[i].text == "docker" && known_word(words, i + 1) == "compose" && known_word(words, i + 2) is "up" | "down" | "logs" | "ps" | "build" | "run" | "exec" | "pull" | "restart" { return true }
+    if word_in(SIGN_TOOLS, words[i].text) && known_runs_on(text, words, i) {
+        let next = known_word(words, i + 1)
+        if in_table("|build|down|exec|logs|ps|pull|push|restart|rm|run|start|stop|test|up|", if next == "compose" { known_word(words, i + 2) } else { next }) { return true }
+    }
     let before = known_before(text, words, i)
     if before is "install" | "add" | "run" | "exec" | "restart" | "start" | "stop" { before = known_before(text, words, i - 1) }
     before.len() > 0 && word_in(COMMAND_NAMES, before)
@@ -456,18 +440,22 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
     let to = from + n
     if seg.any(|w| known_is_code(w.text)) {
         // Only "package.jason", which is a file that nobody has.
-        if n > 1 { return }
+        if n > 1 || !has_byte(base, '.') || has_byte(base, '_') { return }
         let .Some(ti) = terms.by_flat.lookup(sound_flat(base.replace(".", " dot "))) else { return }
         let t = terms.all[ti]
-        if t.certain && !std.text.eq_fold(t.text, base) && !has_byte(base, '_') { hits.push(KnownHit { rank: 0, from, to, term: "${t.text}${tail}", sure: true }) }
+        if t.certain && !std.text.eq_fold(t.text, base) { hits.push(KnownHit { rank: 0, from, to, term: "${t.text}${tail}", sure: true }) }
         return
     }
     let flat = sound_flat(base)
+    // "Kaitlyn" may be someone, and "docker-compose" a name in code. Only the user's own words can sound like them.
+    let dashed = n == 1 && has_byte(base, '-')
+    let named = seg.any(|w| std.text.is_ascii_upper(w.text.byte(0)))
     if terms.by_flat.lookup(flat) is .Some(ti) {
         let t = terms.all[ti]
+        if (dashed || (n == 1 && named && t.alias)) && !t.mine { return }
         let capital = seg[0].first && std.text.lower(t.text) == std.text.lower(base) && known_after_first(t.text) == known_after_first(base)
-        // "docker-compose" and "npm install typescript" are commands, and "nodeDotJs" is a name in code.
-        let command = !t.mine && ((n == 1 && (known_is_camel(base) || (has_byte(base, '-') && (t.alias || has_byte(t.text, ' '))))) || (std.text.eq_fold(t.text, base) && known_is_argument(text, words, from)))
+        // "npm install typescript" is a command.
+        let command = !t.mine && std.text.eq_fold(t.text, base) && known_is_argument(text, words, from)
         if t.text == base || capital || command {
             hits.push(KnownHit { rank: 1, from, to, term: said.clone(), sure: false })
             return
@@ -488,15 +476,13 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
     // A word in capitals may be one that wasn't meant to be spelled out.
     let keys: Vec<str> = [key]
     if n == 1 && !sv_has_lower(base) { keys.push(sound_of(flat)) }
-    // "SQL" and "ML" are their own words, not SQLite and YAML.
-    let initials = n == 1 && base.len() < 5 && !sv_has_lower(base)
     let best: u64 = 100
     let found: Option<u64> = .None
     for k in keys {
         if k.len() == 0 { continue }
         for ti in terms.by_start[known_start(k)] {
             let t = terms.all[ti]
-            if (n == 4 && t.key.len() < 8) || (initials && !t.mine) { continue }
+            if (n == 4 && t.key.len() < 8) || ((dashed || named) && !t.mine) { continue }
             let .Some(limit) = known_limit(kind, n, t.mine, std.num.min(k.len(), t.key.len())) else { continue }
             let d = sound_distance(k, t.key, limit)
             // The first term wins when two are as close.

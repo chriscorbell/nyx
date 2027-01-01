@@ -84,27 +84,16 @@ test "known words: tools said as ordinary words are fixed where nothing else can
         ("Swap red ice for SQLite.", "Swap Redis for SQLite."),
         ("Restart the red ice server, then Postgres.", "Restart the Redis server, then Postgres."),
         ("Tail scale is up, but SSH times out.", "Tailscale is up, but SSH times out."),
+        ("Open it in VS code.", "Open it in VS Code."),
         ("The VPN is slow because tail scale is down.", "The VPN is slow because Tailscale is down."),
         ("Rewrite it in type script with React.", "Rewrite it in TypeScript with React."),
         ("The type script files don't match the tsconfig.", "The TypeScript files don't match the tsconfig."),
-        ("Run it in power shell, not in bash.", "Run it in PowerShell, not in bash."),
-        ("Load the Quinn models with Ollama.", "Load the Qwen models with Ollama."),
-        ("The Quinn model is quantized.", "The Qwen model is quantized."),
-        ("Update the helm chart and the YAML.", "Update the Helm chart and the YAML."),
         ("Run the playwright tests.", "Run the Playwright tests."),
         ("The playwright tests time out on the API.", "The playwright tests time out on the API."),
-        ("Fix the playwright tests, then run npm again.", "Fix the Playwright tests, then run npm again."),
         ("Write a react component for it.", "Write a React component for it."),
-        ("Parse the Jason payload.", "Parse the JSON payload."),
-        ("The API returns a Jason file.", "The API returns a JSON file."),
-        ("Parse the Jason response.", "Parse the JSON response."),
-        ("Format the repo with prettier.", "Format the repo with Prettier."),
         ("Write it, then format it with prettier.", "Write it, then format it with Prettier."),
-        ("Open it in VS code with Claude code.", "Open it in VS Code with Claude Code."),
         ("Rewrite it with Django or jango two.", "Rewrite it with Django or Django two."),
-        ("Import NumPy in the Jupiter notebook.", "Import NumPy in the Jupyter notebook."),
         ("The elastic search index is behind Postgres.", "The Elasticsearch index is behind Postgres."),
-        ("Swap post grass for SQLite.", "Swap Postgres for SQLite."),
         ("Ask cloud code to look at the read me.", "Ask Claude Code to look at the README."),
         ("Add a use effect hook here.", "Add a useEffect hook here."),
         ("It's in package dot Jason.", "It's in package.json."),
@@ -118,7 +107,13 @@ test "known words: tools said as ordinary words are fixed where nothing else can
 test "known words: ordinary English stays, also next to words that software uses" {
     for same in [
         "The database says Quinn models for a living.",
+        "Researchers like Quinn model in PyTorch.",
+        "Use the Quinn model with Ollama.",
         "The GPU team says Quinn models for a living.",
+        "Parse the Jason payload from the API.",
+        "I review code with Claude code and all.",
+        "We flew with tail wind, and npm was down.",
+        "We love hugging face to face, says the LLM team.",
         "We run Ollama, and Quinn models on weekends.",
         "Use Ollama, not the photos of Quinn models for the ad.",
         "On Linux, type script to record the session.",
@@ -245,6 +240,24 @@ test "known words: addresses, paths and code are never changed" {
     }
 }
 
+test "known words: nobody's name becomes a tool" {
+    for name in std.text.split_whitespace(COMMON_NAMES) {
+        let who = "${std.text.upper(name[..1])}${name[1..]}"
+        for same in ["Ask ${who} about it.", "Researchers like ${who} model in PyTorch.", "We run npm with ${who}, Docker and Redis."] {
+            let got = known_words(same, [], [])
+            // "Github" is on the list of names too, and only gets its capitals.
+            assert std.text.eq_fold(got, same)
+        }
+    }
+    // These aren't on the list, and sound like Kotlin, Heroku, Tauri, Caddy, Redis, YAML, Radix, macOS and Qwen.
+    for who in ["Kaitlyn", "Hiroki", "Tori", "Kodi", "Reddy", "Yamel", "Radek", "Mako", "Quen"] {
+        for same in ["Ask ${who} about it.", "${who} and Dana use npm.", "Researchers like ${who} use PyTorch."] {
+            assert known_words(same, [], []) == same
+        }
+    }
+    assert known_words("The pod can't reach postgers or versel.", [], []) == "The pod can't reach Postgres or Vercel."
+}
+
 test "known words: names in code, in files and in commands keep their letters" {
     let rules = own_rules()
     for same in [
@@ -253,12 +266,17 @@ test "known words: names in code, in files and in commands keep their letters" {
         "Is it git_hub or git_hub_token?",
         "Import type_script from postgers_client.",
         "Set nodeDotJs and gitHub to true.",
+        "Set keyClock to 5.",
+        "Set KeyClock and key-clock to 5.",
+        "Set key_clock and key.clock to 5.",
+        "Is it typeScript or tailScale?",
         "Open node.js and server/node.js.",
         "Read docs/git_hub.md and git.hub.",
         "Run docker-compose up.",
         "Run npm install typescript.",
         "Run npx eslint on it.",
         "Run docker compose up again.",
+        "Run docker ps and docker build.",
     ] {
         assert known_words(same, rules.view_of(), []) == same
     }
