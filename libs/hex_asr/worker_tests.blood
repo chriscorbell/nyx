@@ -65,6 +65,7 @@ priv struct FakeState {
     stream_active: bool
     reset_count: u64
     reject_buffered: bool
+    reject_kind: AsrErrorKind
     reject_cache: bool
     seen_policies: Vec<StreamPolicy>
     seen_params: Vec<RunParams>
@@ -101,6 +102,7 @@ priv fn new_fake_state() -> FakeState {
         stream_active: false,
         reset_count: 0,
         reject_buffered: false,
+        reject_kind: .Runtime,
         reject_cache: false,
         seen_policies: [],
         seen_params: [],
@@ -238,7 +240,7 @@ priv layer FakeEngine(
             match policy {
                 .ParakeetBuffered { .. } => {
                     if f.reject_buffered {
-                        .Err(AsrError.new("buffered rejected"))
+                        .Err(AsrError.with_kind(f.reject_kind, "buffered rejected"))
                     } else {
                         f.stream_active = true
                         .Ok(())

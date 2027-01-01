@@ -172,6 +172,8 @@ priv fn store_caps(
     }
 }
 
+/// Publishes one result and wakes the UI, unless its job was canceled. Callers check that too, but a cancel can
+/// land after they looked, and it takes the same lock. Model events have `job_id` 0 and always go out.
 priv fn publish_and_wake(
     state: std.sync.Shared<std.sync.Mutex<SharedState>>,
     sig: std.sync.Shared<WorkerSignals>,
@@ -181,17 +183,24 @@ priv fn publish_and_wake(
     move text: str,
     move timings: Option<str>,
 ) needs { AsrEngine, std.sys.Clock } {
-    std.sync.Shared.with_mutex(state) { mut st =>
-        let now_ns = std.sys.Clock.now()
-        // Preserve the root-cause load error when draining queued jobs after a failed load.
-        let load_failed = sig.with { s => s.ready_state.load(.Acquire) == AsrReadyState.Failed.to_u64() }
-        if kind.is_error() && (kind is .ModelError || !load_failed || st.last_error.is_empty()) {
-            st.last_error = text.clone()
+    let published = std.sync.Shared.with_mutex(state) { mut st =>
+        if job_cancelled_locked(st, kind.is_stream(), job_id) {
+            false
+        } else {
+            let now_ns = std.sys.Clock.now()
+            // Preserve the root-cause load error when draining queued jobs after a failed load.
+            let load_failed = sig.with { s => s.ready_state.load(.Acquire) == AsrReadyState.Failed.to_u64() }
+            if kind.is_error() && (kind is .ModelError || !load_failed || st.last_error.is_empty()) {
+                st.last_error = text.clone()
+            }
+            let _ = st.queue.publish_timed(job_id, kind, elapsed_us, move text, move timings, now_ns)
+            sig.with { s => s.has_result.store(true, .Release) }
+            true
         }
-        let _ = st.queue.publish_timed(job_id, kind, elapsed_us, move text, move timings, now_ns)
-        sig.with { s => s.has_result.store(true, .Release) }
     }
-    AsrEngine.wake_ui()
+    if published {
+        AsrEngine.wake_ui()
+    }
 }
 
 priv fn snapshot_run_params(
@@ -332,7 +341,8 @@ priv fn begin_stream_with_policy(
         match move first {
             .Ok(()) => { return .Ok(()) }
             .Err(err) => {
-                if err.kind is .Backend {
+                // Another geometry can't help a failed backend, and a canceled begin has to stay canceled.
+                if err.kind is .Backend || err.kind is .Cancelled {
                     return .Err(move err)
                 }
             }
@@ -507,6 +517,12 @@ pub fn WorkerLoop.discard(move wl: WorkerLoop) {
     std.sync.Shared.release(move sig)
 }
 
+/// Why there is no model to run a job on: what the failed reload said, when there was one.
+priv fn not_ready_reason(state: std.sync.Shared<std.sync.Mutex<SharedState>>, slot: SessionSlot) -> str {
+    let why = if slot.backend_poisoned { std.sync.Shared.with_mutex(state) { mut st => st.last_error.clone() } } else { "" }
+    if why.is_empty() { "model not ready" } else { why }
+}
+
 /// Runs the dedicated ASR worker loop until the queue is stopped.
 pub fn WorkerLoop.run(move wl: WorkerLoop) needs { AsrEngine, std.sys.Clock } {
     AsrEngine.set_worker_qos(.UserInteractive)
@@ -525,9 +541,12 @@ pub fn WorkerLoop.run(move wl: WorkerLoop) needs { AsrEngine, std.sys.Clock } {
                 false
             } else if slot.handle == 0 && !(slot.backend_poisoned && can_recover_gpu(slot) && can_start_recovery(job.kind)) {
                 let is_stream = job.kind.is_stream()
-                if !job_cancelled_sig(wl.sig, is_stream, job.job_id) {
+                // After a failed reload, the job that tried it already reported why. Feeds still queued behind it
+                // add nothing, and a finalize repeats the reason so it isn't lost.
+                let stale_feed = slot.backend_poisoned && job.kind is .StreamFeed
+                if !stale_feed && !job_cancelled_sig(wl.sig, is_stream, job.job_id) {
                     let ek = if is_stream { AsrResultKind.StreamError } else { AsrResultKind.OfflineError }
-                    publish_and_wake(wl.state, wl.sig, job.job_id, ek, 0, "model not ready", .None)
+                    publish_and_wake(wl.state, wl.sig, job.job_id, ek, 0, not_ready_reason(wl.state, slot), .None)
                 }
                 false
             } else {
