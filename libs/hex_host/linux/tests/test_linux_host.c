@@ -7,6 +7,7 @@
 #include "transcribe/parakeet.h"
 #include <assert.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <math.h>
@@ -127,10 +128,18 @@ static void *wake_many(void *arg) {
 
 // A wake makes the file readable until it's taken, however many threads asked and whoever waits.
 static void test_wake(void) {
-    hex_mac_wake_ui(); // Nothing watches yet.
-    assert(hex_mac_linux_wake_take() == 0);
+    // With stdin closed the file would be number 0, which means there is none.
+    int in = dup(STDIN_FILENO);
+    assert(close(STDIN_FILENO) == 0);
+    errno = ENOENT;
+    hex_mac_wake_ui(); // Before anything waits or has asked for the file: kept for the first wait.
+    assert(errno == ENOENT);
     int fd = (int)hex_mac_linux_wake_fd();
-    assert(fd > 0 && hex_mac_linux_wake_fd() == (uint64_t)fd);
+    assert(fd > STDERR_FILENO && hex_mac_linux_wake_fd() == (uint64_t)fd);
+    assert((fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0 && (fcntl(fd, F_GETFL) & O_NONBLOCK) != 0);
+    assert(fcntl(STDIN_FILENO, F_GETFD) == -1);
+    if (in >= 0) assert(dup2(in, STDIN_FILENO) == STDIN_FILENO && close(in) == 0);
+    assert(hex_mac_linux_wake_take() == 1u);
     struct pollfd pf = { .fd = fd, .events = POLLIN };
     assert(poll(&pf, 1, 0) == 0);
 

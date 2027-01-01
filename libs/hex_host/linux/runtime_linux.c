@@ -6,6 +6,7 @@
 #include "tray_linux.h"
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -48,13 +49,19 @@ void hex_mac_sleep_ms(uint64_t ms) {
 
 // The window being waited on watches this eventfd (`src/host/ui_wake.blood`), so a write from any
 // thread ends the wait. The count stays until `hex_mac_linux_wake_take`, so a wake between two
-// waits isn't lost.
+// waits isn't lost. Whoever needs it first makes it, so neither is one that comes before the first wait.
 static atomic_int g_wake_fd = -1;
 
+// Never 0, which means there is none: with stdin closed, the eventfd would get that number.
 uint64_t hex_mac_linux_wake_fd(void) {
     int fd = atomic_load_explicit(&g_wake_fd, memory_order_acquire);
     if (fd >= 0) return (uint64_t)fd;
     int made = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (made >= 0 && made <= STDERR_FILENO) {
+        int moved = fcntl(made, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        close(made);
+        made = moved;
+    }
     if (made < 0) return 0;
     int none = -1;
     if (atomic_compare_exchange_strong(&g_wake_fd, &none, made)) return (uint64_t)made;
@@ -64,9 +71,11 @@ uint64_t hex_mac_linux_wake_fd(void) {
 
 void hex_mac_wake_ui(void) {
     const uint64_t one = 1;
-    int fd = atomic_load_explicit(&g_wake_fd, memory_order_acquire);
+    const int saved = errno;
+    int fd = (int)hex_mac_linux_wake_fd();
     // A full counter is as good as a write: the wait ends either way.
-    if (fd >= 0 && write(fd, &one, sizeof(one)) < 0) return;
+    while (fd > 0 && write(fd, &one, sizeof(one)) < 0 && errno == EINTR) { }
+    errno = saved;
 }
 
 uint64_t hex_mac_linux_wake_take(void) {

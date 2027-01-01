@@ -32,7 +32,10 @@ test "a wake ends the wait on the window the loop follows, and the next wait is 
         let _ = uw_wait_ms(ha, 0)
         let _ = uw_wait_ms(hb, 0)
 
+        // A wake from before the loop watches anything ends its first wait.
+        hex_host.WakeHost.wake_ui()
         assert w.follow(ha) && w.follow(ha)
+        assert uw_wait_ms(ha, 1_500) < 500
         w.take()
         assert uw_wait_ms(ha, 60) >= 50
         // Written before the wait starts, and twice: one short wait, then a full one again.
