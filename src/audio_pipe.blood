@@ -456,9 +456,9 @@ priv fn audio_ensure_open_io(mut ap: AudioPipeline, recording: bool, now_ns: u64
         if now_ns < ap.reopen_after_ns && (gen == ap.last_route_gen || ap.reopening_uid.len() > 0) {
             return .Authorized
         }
-        if gen != ap.last_route_gen && ap.reopening_uid.len() > 0 && !ap.tap_open {
-            // Disconnected for good. In a meeting that can't be told from a headset that leaves the list
-            // because it was closed, so there it keeps its place.
+        if gen != ap.last_route_gen && ap.reopening_uid.len() > 0 && !ap.tap_open && !recording {
+            // Disconnected for good. While anything records that can't be told from a headset that leaves
+            // the list because it was closed, so until then it keeps its place.
             let devs = AudioDevIo.list_inputs()
             if devs.len() > 0 && !audio_device_listed(devs.view_of(), ap.reopening_uid) { ap.reopening_uid = "" }
         }

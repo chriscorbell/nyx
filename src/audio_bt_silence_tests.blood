@@ -587,6 +587,44 @@ test "audio_pipe: a muted headset that won't open again is waited for, and the b
     }
 }
 
+test "audio_pipe: a muted headset that leaves the list during a dictation keeps the built-in microphone closed" {
+    for pin in ["", "bt"] {
+        let st = std.sync.Shared.new_mutex(FakeSilenceAudioState { tsv: BT_HEADSET_AND_BUILTIN })
+        defer release_fake_silence_audio(move st)
+        provide { FakeSilenceAudioIo(st.share()) } {
+            let ap = open_pipeline_for_test()
+            ap.avoid_bt_hfp = false
+            ap.device_uid = pin.clone()
+            assert audio_follow_io(mut ap, false, true, bt_ms(100)) is .Authorized
+            bt_silence_observe(mut ap.bt_silence, ap.opened_is_bt, false, bt_ms(500))
+            std.sync.Shared.with_mutex(st) { mut s => s.fail_uids = ["bt", ""] }
+            bt_hear_zeros_for_test(mut ap, 1000)
+            assert ap.handle == 0 && ap.reopening_uid == "bt" && !ap.tap_open
+
+            // Gone from the list, more than once, and the dictation goes on.
+            for t in 1..8u64 {
+                std.sync.Shared.with_mutex(st) { mut s =>
+                    s.route_gen += 1
+                    s.tsv = "bi\tBuilt-in Mic\t1\t0\t1\t0\t0\n"
+                }
+                let _ = audio_follow_io(mut ap, false, true, bt_ms(t * 10_000))
+                assert ap.handle == 0 && ap.reopening_uid == "bt"
+            }
+            assert !audio_uid_in(bt_opened(st).view_of(), "bi")
+
+            // Back in time for the rest of it, or else the next dictation starts on what's there.
+            if pin.len() == 0 {
+                std.sync.Shared.with_mutex(st) { mut s => s.fail_uids = [] }
+                let _ = audio_follow_io(mut ap, false, true, bt_ms(90_000))
+                assert ap.handle != 0 && ap.opened_uid == "bt" && !audio_uid_in(bt_opened(st).view_of(), "bi")
+            } else {
+                let _ = audio_follow_io(mut ap, false, false, bt_ms(90_000))
+                assert ap.handle != 0 && ap.opened_uid == "bi" && ap.reopening_uid == ""
+            }
+        }
+    }
+}
+
 test "audio_pipe: waiting for a headset ends with the recording, its disconnection or another pick" {
     for ending in 0..3u64 {
         let st = std.sync.Shared.new_mutex(FakeSilenceAudioState { tsv: BT_HEADSET_AND_BUILTIN })
