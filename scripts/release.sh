@@ -74,7 +74,6 @@ build_mac() {
   req="$(requirement "$APP")"
   [[ "$req" == *'identifier "com.chriscorbell.orphic"'* && "$req" == *"certificate "* ]] \
     || fail "this signature can't be matched by a later build, so updates would never install"
-  [ -x "$APP/Contents/Helpers/polish/llama-server" ] || fail "the engine for writing models is missing (scripts/fetch-polish-engine.sh)"
   if live_feed; then
     url="$(plutil -extract release.targets.macos-arm64.url raw -o - "$TMP/live.json")"
     curl -fsSL --max-time 300 -o "$TMP/live.zip" "$SITE$url"

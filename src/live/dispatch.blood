@@ -290,8 +290,14 @@ priv fn poll_cleanup_startup(mut app: LiveRuntime) needs { std.sys.Fs, std.sys.E
     }
 }
 
-priv fn emit_cleanup_finished(is_stream: bool, gen: u64, text: str, formatted: bool, move declined: Vec<str>, now_ns: u64, mut events: Vec<Event>) {
-    events.push(Event.PostProcessFinished { gen, is_stream, text: text.clone(), formatted, declined: move declined, t_ns: now_ns })
+/// Finishes a dictation that has been through cleanup: takes out "um" where the text may be tidied, and
+/// fixes the names and tech words the speech model clearly misspelled.
+priv fn live_finish_text(app: LiveRuntime, cleaned: str, gen: u64, is_stream: bool, now_ns: u64, mut events: Vec<Event>) {
+    let english = cleanup_is_english(app.settings.model_lang, app.settings.model_label)
+    let tidy = english && app.settings.cleanup_enabled && app.finishing.may_tidy()
+    let plain = if tidy { without_fillers(cleaned) } else { cleaned.clone() }
+    let text = if english { known_words(plain, app.machine.replacements_view(), app.finishing.screen_names()) } else { plain }
+    events.push(Event.PostProcessFinished { gen, is_stream, text, t_ns: now_ns })
 }
 
 priv fn cancel_pending_cleanup(mut app: LiveRuntime) needs { hex_host.CleanupHost } {
@@ -318,23 +324,23 @@ priv fn live_finish_with_cleanup(mut app: LiveRuntime, raw: str, job_id: u64, is
         cancelled,
         current_gen: job_id == app.machine.take_id(),
     }
-    app.polish.set_mode(mi.style, mode_allows)
+    app.finishing.set_tidy(mode_allows && !(mi.style is .Verbatim))
     let signs = cleanup_is_english(app.settings.model_lang, app.settings.model_label) && !(mi.style is .Verbatim)
     let said = if signs { spoken_signs(raw) } else { raw.clone() }
     if !cleanup_should_run(gate, app.settings.model_lang, app.settings.model_label, said) {
         app.hud.telemetry.last_cleanup_ms = 0
-        live_finish_text(mut app, said, said, job_id, is_stream, now_ns, mut events)
+        live_finish_text(app, said, job_id, is_stream, now_ns, mut events)
         return
     }
     let .Some(rt) = app.cleanup else {
         app.hud.telemetry.last_cleanup_ms = 0
-        live_finish_text(mut app, said, said, job_id, is_stream, now_ns, mut events)
+        live_finish_text(app, said, job_id, is_stream, now_ns, mut events)
         return
     }
     match cleanup_start_async(rt, said, app.models.active_family, mi.style, job_id, is_stream) {
         CleanupStart.Done { text } => {
             app.hud.telemetry.last_cleanup_ms = 0
-            live_finish_text(mut app, said, text, job_id, is_stream, now_ns, mut events)
+            live_finish_text(app, text, job_id, is_stream, now_ns, mut events)
         }
         CleanupStart.Pending { pc } => {
             let dl = pc.deadline_ns + 250 * NS_PER_MS
@@ -360,14 +366,14 @@ priv fn poll_pending_cleanup(mut app: LiveRuntime, now_ns: u64, mut events: Vec<
         let raw = pc.raw.clone()
         pc.cancel()
         app.hud.telemetry.last_cleanup_ms = 0
-        live_finish_text(mut app, raw, raw, gen, is_stream, now_ns, mut events)
+        live_finish_text(app, raw, gen, is_stream, now_ns, mut events)
         return
     }
     match pc.poll(rt, now_ns) {
         CleanupPoll.Running => { app.finishing.set_cleaning(take_id, move pc) }
         CleanupPoll.Done { text, ms } => {
             app.hud.telemetry.last_cleanup_ms = ms
-            live_finish_text(mut app, pc.raw, text, pc.gen, pc.is_stream, now_ns, mut events)
+            live_finish_text(app, text, pc.gen, pc.is_stream, now_ns, mut events)
         }
     }
 }
@@ -416,10 +422,9 @@ priv fn flush_start_feedback(mut app: LiveRuntime, voice: bool, now_ns: u64) nee
     if app.hud.haptics_enabled { let _ = app.panel.haptic(ui.HAPTIC_ALIGNMENT) }
 }
 
-/// `settled` text already has its known words right.
-priv fn live_shape_text(text: str, rules: [Replacement], app_bundle: str, settings: LiveSettings, settled: bool) -> str needs { PasteIo } {
+priv fn live_shape_text(text: str, rules: [Replacement], app_bundle: str, settings: LiveSettings) -> str needs { PasteIo } {
     let shaped = format_spoken_text(text)
-    if settings.screen_vocab_enabled && !settled && shaped.len() > 0 {
+    if settings.screen_vocab_enabled && shaped.len() > 0 {
         if PasteIo.ax_screen_context() is .Some(sc_ctx) && sc_ctx.len() > 0 {
             let terms = extract_screen_terms(sc_ctx)
             if terms.len() > 0 {
@@ -476,7 +481,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
         let shaped = if p.destination is .Practice {
             format_spoken_text(p.text)
         } else {
-            live_shape_text(p.text, app.machine.replacements_view(), take_target_app(p.destination), app.settings, p.formatted)
+            live_shape_text(p.text, app.machine.replacements_view(), take_target_app(p.destination), app.settings)
         }
         app.machine.commit_transcript(p, shaped, mut cmds)
         app.hud.telemetry.paste_prepare_us = (host_now_ns() - prepare_ns) / 1000
@@ -506,7 +511,6 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 app.hud.telemetry.ready_to_poll_us = 0
                 app.hud.telemetry.handoff = ResultHandoff {}
                 sync_dictation_context_io(mut app.hud.telemetry, app.settings, app.paste_picker.custom_modes, app.machine.target_auth())
-                app.polish.wake(now_ns)
                 if app.settings.hud_visible {
                     position_hud_on_pointer(mut app.panel, mut app.hud, now_ns)
                     app.hud.positioned_for_show = true
@@ -524,7 +528,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
             Command.BeginStream { gen } => {
                 if stream_asr != 0 {
                     let ticket = ensure_live_dictation_ticket(mut app, asr, gen)
-                    let vocabulary = asr_vocabulary(app.machine.replacements_view(), live_vocabulary_use(app))
+                    let vocabulary = asr_vocabulary(app.machine.replacements_view(), app.settings.screen_vocab_enabled)
                     let _ = host_asr_set_vocabulary(stream_asr, vocabulary)
                     if !host_asr_submit_stream_begin(stream_asr, ticket) {
                         followups.push(Event.StreamFinished { gen, text: "", ok: false, t_ns: now_ns })
@@ -538,7 +542,7 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                 }
             }
             Command.FinishStream { gen } => {
-                polish_note_screen(mut app)
+                app.finishing.note_screen(screen_terms(app.settings.screen_vocab_enabled))
                 app.hud.telemetry.finish_ns = host_now_ns()
                 live_media_blank(mut app, now_ns, true)
                 let ticket = ensure_live_dictation_ticket(mut app, asr, gen)
@@ -562,15 +566,14 @@ priv fn step_live_commands(mut app: LiveRuntime, event: Event, now_ns: u64, mut 
                     if stream_asr != 0 && stream_asr != asr { host_asr_cancel_all(stream_asr, ticket) }
                 }
                 app.finishing.cancel_all()
-                app.polish.clear_job()
                 live_media_end(mut app, now_ns)
                 audio_clear_capture(mut app.audio)
             }
             Command.RunOffline { gen } => {
                 app.hud.telemetry.finish_ns = host_now_ns()
                 live_media_blank(mut app, now_ns, true)
-                sync_asr_vocabulary(asr, app.machine.replacements_view(), live_vocabulary_use(app))
-                polish_note_screen(mut app)
+                sync_asr_vocabulary(asr, app.machine.replacements_view(), app.settings.screen_vocab_enabled)
+                app.finishing.note_screen(screen_terms(app.settings.screen_vocab_enabled))
                 live_run_offline(mut app, gen, now_ns, mut followups)
             }
             Command.DeliverPractice { guide_id, text: out_text, .. } => {

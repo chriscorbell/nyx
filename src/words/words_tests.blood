@@ -1,5 +1,4 @@
-/// Tests for known words: which misspellings are fixed, which are left to the writing model, and which
-/// ordinary words are never touched. Every name here is invented.
+/// Tests for known words: which misspellings are fixed, and which ordinary words are never touched. Every name here is invented.
 namespace hex
 
 priv fn rule(find: str, replace: str) -> Replacement { Replacement { find: find.clone(), replace: replace.clone(), whole_word: true } }
@@ -51,27 +50,18 @@ test "known words: clear misspellings are fixed and the spelling is exact" {
         ("Moonrig is down.", "Moonrig is down."),
     ]
     for (heard, want) in cases {
-        let got = known_words(heard, rules.view_of(), [])
-        assert got.text == want
-        assert got.doubts.len() == 0
+        assert known_words(heard, rules.view_of(), []) == want
     }
 }
 
-test "known words: ordinary words are a doubt, and nothing else changes" {
+test "known words: ordinary words stay, even when they sound like a known one" {
     let rules = own_rules()
-    let doubts = [
-        ("Fold the packs and go.", "packs", "Pax"),
-        ("There is an open ledger here.", "open ledger", "OpenLedger"),
-        ("Let's nix the second option.", "nix", "Nyx"),
-        ("Create a new work tree on main.", "work tree", "worktree"),
-        ("I'll sow the seeds in April.", "sow", "SOW"),
-    ]
-    for (heard, said, term) in doubts {
-        let got = known_words(heard, rules.view_of(), [])
-        assert got.text == heard
-        assert got.doubts == [WordDoubt { said: said.clone(), term: term.clone() }]
-    }
     let plain = [
+        "Fold the packs and go.",
+        "There is an open ledger here.",
+        "Let's nix the second option.",
+        "Create a new work tree on main.",
+        "I'll sow the seeds in April.",
         "Give the rope some slack before you tie it.",
         "The rust on the gate is getting worse.",
         "Hi Sam, thanks for the photos, see you on Tuesday at 3.",
@@ -81,71 +71,25 @@ test "known words: ordinary words are a doubt, and nothing else changes" {
         "",
     ]
     for heard in plain {
-        let got = known_words(heard, rules.view_of(), [])
-        assert got.text == heard && got.doubts.len() == 0
+        assert known_words(heard, rules.view_of(), []) == heard
     }
 }
 
 test "known words: names on the screen count, its buttons and headings don't" {
-    let got = known_words("Ask Annika about the restart.", [], ["Anneke", "Restart", "Settings"])
-    assert got.text == "Ask Anneke about the restart." || got.doubts.len() == 1
-    assert known_words("Restart the settings page.", [], ["Restart", "Settings"]).doubts.len() == 0
+    assert known_words("Ask Annika about the restart.", [], ["Anneke", "Restart", "Settings"]) == "Ask Anneke about the restart."
+    assert known_words("Restart the settings page.", [], ["Restart", "Settings"]) == "Restart the settings page."
 }
 
 test "known words: a long page doesn't bend words that were heard right" {
     let page = "We didn't ship the coding-agents page. The pic shows three endpoints, MTP and Ravenna.\nPriyanka couldn’t open hexmap or tidy_logs. It’s open-source."
     let terms = extract_screen_terms(page)
-    for t in ["Ravenna", "Priyanka", "endpoints", "hexmap", "tidy_logs", "MTP"] { assert polish_has(terms.view_of(), t) }
-    for t in ["didn", "couldn", "pic", "coding-agents", "open-source"] { assert !polish_has(terms.view_of(), t) }
+    for t in ["Ravenna", "Priyanka", "endpoints", "hexmap", "tidy_logs", "MTP"] { assert list_has(terms.view_of(), t) }
+    for t in ["didn", "couldn", "pic", "coding-agents", "open-source"] { assert !list_has(terms.view_of(), t) }
     let right = "I didn't pick an endpoint. The coding agents couldn't reach it."
-    let got = known_words(right, [], terms.view_of())
-    assert got.text == right && got.doubts.len() == 0
+    assert known_words(right, [], terms.view_of()) == right
     // The speech model had the letters from the screen to choose from, and heard others.
     let fallback = "It calls the endpoint from hexmab."
     assert apply_screen_vocab(fallback, terms.view_of()) == "It calls the endpoint from hexmap."
-    let letters = known_words("Is it in the MVP now?", [], terms.view_of())
-    assert letters.text == "Is it in the MVP now?" && letters.doubts.len() == 0
-    assert known_words("Ask Prianka about Ravena.", [], terms.view_of()).text == "Ask Priyanka about Ravenna."
-}
-
-test "choosing: asks about one sentence, reads letters, and applies only clear answers" {
-    let doubts: Vec<WordDoubt> = [doubt("packs", "Pax"), doubt("open ledger", "OpenLedger")]
-    let text = "It rained. Ask packs to come over today. The open ledger export is broken, packs says."
-    assert choose_question(text, doubts.view_of()) == "1. A: Ask packs to come over today.\n   B: Ask Pax to come over today.\n2. A: The open ledger export is broken, packs says.\n   B: The OpenLedger export is broken, packs says."
-    assert choose_sentence("The build broke. Ask packs.", "packs") == "The build broke. Ask packs."
-    assert choose_read("B A", 2) == [true, false] && choose_read(" A\nB ", 2) == [false, true]
-    for reply in ["", "B", "A B B", "Both are fine.", "B, A"] { assert choose_read(reply, 2).len() == 0 }
-    assert choose_apply(text, doubts.view_of(), [true, false]) == "It rained. Ask Pax to come over today. The open ledger export is broken, Pax says."
-    assert choose_apply(text, doubts.view_of(), []) == text
-    assert choose_declined(doubts.view_of(), [true, false]) == ["open ledger"] && choose_declined(doubts.view_of(), []).len() == 0
-    let body = std.json.decode<PolishRequest>(choose_request_body(text, doubts.view_of()))?
-    assert body.id_slot == CHOOSE_SLOT && body.messages[0].content == CHOOSE_PROMPT
-}
-
-test "known words: a declined word also escapes the user's own replacement" {
-    let rules = own_rules()
-    assert choose_rules(rules.view_of(), ["Nix"]).len() == rules.len() - 1
-    let known = known_words("um let's nix the second option", rules.view_of(), [])
-    let job = PolishJob { id: 1, gen: 1, is_stream: false, heard: known, simpler: "Let's nix the second option.", asked_ns: 0, deadline_ns: 1 }
-    let kept = polish_settle(job, PolishSaid { id: 1, text: "Let's nix the second option.", ms: 1, chosen: [false] })
-    assert kept == .Pasted { text: "Let's nix the second option.", ms: 1, declined: ["nix"] }
-    // The check compares with the name in place, so a chosen name isn't "added".
-    let named = polish_settle(job, PolishSaid { id: 1, text: "Let's Nyx the second option.", ms: 1, chosen: [true] })
-    assert named is .Pasted { .. }
-    // A rewrite that fails the check still gets the chosen name in the simpler text.
-    let wrong = polish_settle(job, PolishSaid { id: 1, text: "Sure, dropped.", ms: 1, chosen: [true] })
-    assert wrong is .Simpler { text, .. } && text == "Let's Nyx the second option."
-}
-
-test "known words: the exact spelling survives the writing model's capitals" {
-    let used = ["moonrig", "pnpm", "Kaelen"]
-    assert known_respell("Run Pnpm on Moonrig. Moonrig is slow, says kaelen.", used) == "Run pnpm on moonrig. Moonrig is slow, says Kaelen."
-    assert known_respell("Moonrigs differ.\nMoonrig doesn't.", used) == "Moonrigs differ.\nMoonrig doesn't."
-}
-
-test "speech vocabulary: with a writing model, words that read as plain English are left out" {
-    let rules = [rule("nix", "Nyx"), rule("open ledger", "OpenLedger"), rule("keelan", "Kaelen"), rule("my address", "12 Elm Street")]
-    let left = known_clear_rules(rules)
-    assert left.len() == 2 && left[0].replace == "Kaelen" && left[1].replace == "12 Elm Street"
-    assert known_clear_terms(["OpenLedger", "Kaelen", "kestrel-api"]) == ["Kaelen", "kestrel-api"]
+    assert known_words("Is it in the MVP now?", [], terms.view_of()) == "Is it in the MVP now?"
+    assert known_words("Ask Prianka about Ravena.", [], terms.view_of()) == "Ask Priyanka about Ravenna."
 }

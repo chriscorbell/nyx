@@ -41,21 +41,6 @@ On Linux, apps only show Orphic what's in their windows while the desktop's acce
 
 In real Teams calls, names were right in Chrome on Linux, in the Teams app on Windows and, apart from one line, in Edge on Windows. In real Slack huddles between two people, every name was right in the Slack app and Edge on Windows, and in Chrome on Linux. With only one other person there is just one name to choose, so those calls can't show how a bigger huddle does. The outline was on the right person for every line while the window was in view. It stood still once the window was covered in Edge on Windows or minimized in Chrome on Linux. With a third person added to the recorded calls, every line from that stretch said **Them** and none got a wrong name. A real huddle with three or more people and the Slack app on Linux haven't been tested yet.
 
-## Summaries
-
-Orphic writes a summary when a call ends: a title, a short overview, who will do what, what was decided, and the key points. The **Qwen3.5 4B** writing model does this on your computer, and nothing leaves it. If you dictate with a smaller model, the meeting page offers to download this one just for summaries (2.8 GB). Summaries are for meetings in English, and don't work on Intel Macs.
-
-On our test Mac, 45-minute recordings took 80 to 110 seconds. On a Windows laptop without a graphics card of its own, a 90-second call took 70 seconds, so a long meeting there can take a good while.
-
-- Click a point to go to the line it comes from.
-- A task shows a name only when that person was part of the exchange it comes from. Otherwise it says nobody has taken it on.
-- The arrow beside the summary writes it again. Deleting a line also removes the points that came from it, and renaming a speaker renames them in the summary.
-- The summary goes into the Markdown export too.
-- Dictation comes first: writing pauses while you dictate.
-- Turn it off with **Write a summary after each call**. You can still ask for one on a meeting's page.
-
-A call with only a few words, or one that is just friends catching up, gets no summary. A summary can still miss something or get it wrong, so check a point against its line before you rely on it.
-
 ## Files
 
 The library lives next to the history database. Development builds use `~/.orphic-dev/meetings/`. Each folder holds two mono 16 kHz WAV files, `manifest.json`, and a rolling transcript. When transcription finishes, Orphic writes `transcript.md` and `transcript.ndjson` and exports a Markdown copy to `Orphic Meetings/` by default.
@@ -77,8 +62,6 @@ Run these from a built checkout. `meeting start` and `meeting stop` talk to the 
 .build/orphic --meetings search "release date"
 .build/orphic --meetings transcribe-tracks --system system.wav --mic microphone.wav
 .build/orphic --meetings import recording.wav --title "Design review"
-.build/orphic --meetings summarize latest          # print a summary
-.build/orphic --meetings summarize latest --save   # and keep it with the meeting
 ```
 
 Use `--db PATH` for another library. `--no-model` is for synthetic tests only. It substitutes fixture labels for recognized speech.

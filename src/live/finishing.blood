@@ -1,7 +1,6 @@
 /// Unified dictation finishing pipeline owning pause pre-decode, multi-chunk decode,
 /// and the post-ASR Cleanup stage for one active take.
-/// All field mutations stay inside this file (enforced by `src/arch_guard_tests.blood`);
-/// writing-model job state lives strictly in `PolishRuntime` (`src/polish/engine.blood`).
+/// All field mutations stay inside this file (enforced by `src/arch_guard_tests.blood`).
 namespace hex
 
 priv enum FinishingStage {
@@ -21,6 +20,10 @@ pub struct FinishingPipeline {
     priv pauses: LivePauseCapture
     priv chunks: ChunkDecodeQueue
     priv stage: FinishingStage = FinishingStage.Idle
+    /// Whether this take's app mode lets Orphic take words out.
+    priv tidy: bool = true
+    /// Names on the screen when the take ended.
+    priv names: Vec<str> = []
 }
 
 pub fn FinishingPipeline.new() -> FinishingPipeline {
@@ -34,6 +37,18 @@ pub fn FinishingPipeline.new() -> FinishingPipeline {
 pub fn FinishingPipeline.is_cleaning(f: FinishingPipeline) -> bool {
     f.stage is .Cleaning
 }
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.may_tidy(f: FinishingPipeline) -> bool { f.tidy }
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.set_tidy(mut f: FinishingPipeline, tidy: bool) { f.tidy = tidy }
+
+@budget(max_heap_allocs: 0)
+pub fn FinishingPipeline.screen_names(f: FinishingPipeline) -> [str] { f.names.view_of() }
+
+/// Remembers which names are on the screen, for the text that is about to come.
+pub fn FinishingPipeline.note_screen(mut f: FinishingPipeline, move names: Vec<str>) { f.names = move names }
 
 @budget(max_heap_allocs: 0)
 pub fn FinishingPipeline.pauses_gen(f: FinishingPipeline) -> u64 {
@@ -118,11 +133,11 @@ pub fn FinishingPipeline.feed_pauses(
     ticket: u64,
     cap: [f32],
     rules: [Replacement],
-    how: VocabularyUse,
+    use_screen: bool,
     now_ns: u64,
     mut followups: Vec<Event>,
 ) -> bool needs { AsrSubmitIo, PasteIo, hex_host.AsrHost } {
-    live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, how, now_ns, mut followups)
+    live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, use_screen, now_ns, mut followups)
 }
 
 /// Seals any remaining unsubmitted tail samples at release and submits them under `ticket`.
@@ -134,11 +149,11 @@ pub fn FinishingPipeline.submit_release_tail(
     cap: [f32],
     max_win: u64,
     rules: [Replacement],
-    how: VocabularyUse,
+    use_screen: bool,
     now_ns: u64,
     mut followups: Vec<Event>,
 ) -> (bool, bool) needs { AsrSubmitIo, PasteIo, hex_host.AsrHost } {
-    let _ = live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, how, now_ns, mut followups)
+    let _ = live_feed_pauses(mut f.pauses, mut f.chunks, asr, ticket, cap, rules, use_screen, now_ns, mut followups)
     let start = if f.pauses.planner.pending() > 0 {
         match f.pauses.planner.take_tail() { .Some(t) => t.start, .None => f.pauses.planner.sealed_until() }
     } else {

@@ -60,6 +60,9 @@ test "Appearance segmented row fits inside default window and returns SetThemeMo
     st.find.field.set("keep mic ready")
     let km = find_build_entries(st)
     assert km.len() >= 1 && km[0].title == "Keep mic ready" && km[0].action == .SwitchTab { tab: .General }
+    st.find.field.set("cleanup")
+    let cu = find_build_entries(st)
+    assert cu.len() == 1 && cu[0].title == "Clean up speech" && cu[0].action == .SwitchTab { tab: .General }
     st.find.field.set("import from hex")
     let k0 = fp_source_key(st)
     assert find_build_entries(st).len() == 0
@@ -74,7 +77,7 @@ test "Appearance segmented row fits inside default window and returns SetThemeMo
     let theme_hits = find_build_entries(st)
     assert theme_hits.len() >= 1 && theme_hits[0].action == .SwitchTab { tab: .AppIcon }
     // Settings that no longer exist can't be found.
-    for gone in ["pearl", "sanguine", "app icon"] {
+    for gone in ["pearl", "sanguine", "app icon", "writing model"] {
         st.find.field.set(gone)
         assert find_build_entries(st).len() == 0
     }
@@ -212,7 +215,6 @@ test "Find cache invalidates on same-length history eviction, in-place edit, and
             created_at_ms: 1,
             status: .Complete,
             provisional_title: .Some("Provisional Alpha Meeting Title"),
-            notes: .Some(MeetingNotes { title: "Alpha Notes Heading Long String" }),
         },
         in_progress: false,
         source: .Final,

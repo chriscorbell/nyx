@@ -12,9 +12,9 @@ churning `src/host/*.blood` while the ports stabilize).
 |---|---|---|
 | macOS `arm64` | Production / daily driver | Full feature set, Metal ASR, Liquid Glass HUD. |
 | macOS `x86_64` (Intel) | Host & build script ready | All 17 `libs/hex_host/mac/*.{c,m}` pass `clang -arch x86_64 -Wall -Wextra -Werror`. Build `x86_64` `transcribe.cpp` libs, then run `./scripts/build.sh --arch x86_64`. |
-| Linux `x86_64` | Dictation, rewriting, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the [packages](#the-linux-packages) on Debian and Fedora. 16 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
+| Linux `x86_64` | Dictation, meetings, tray and settings work on real desktops | Tested end to end on GNOME 50, KDE Plasma 6.6 and Xfce (X11), see [Linux desktops](#linux-desktops). CI runs the Blood tests, the host tests under ASan and UBSan, and installs the [packages](#the-linux-packages) on Debian and Fedora. 16 stubs remain in `libs/hex_host/linux_stubs.blood`. AMD and NVIDIA cards are untested. |
 | Linux `arm64` | Scripts wired, unverified | `scripts/install-toolchain.sh` installs `blood-0.0.25-linux-arm64.tar.gz` and `wgpu-linux-aarch64-release.zip` (`v29.0.1.1`), and `scripts/build-transcribe.sh linux-arm64` exists (without x86 AVX2/FMA/F16C flags); not yet verified on `aarch64`. |
-| Windows `x86_64` | Dictation, rewriting, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.25 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `orphic.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `orphic.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 9 stubs remain in `libs/hex_host/win_stubs.blood` (4 calendar, and 5 for things only Linux needs). |
+| Windows `x86_64` | Dictation, meetings, tray and settings work on a Windows 11 laptop | Built on Blood 0.0.25 + `transcribe.cpp` (Vulkan + CPU, delay-loaded `vulkan-1.dll`) + `pkg/ui` Win32/D3D12 (`f3fc22cb0b`): `orphic.exe` (`/SUBSYSTEM:WINDOWS`, stamped `IDI_APP`, `VERSIONINFO`, `RT_MANIFEST`), `orphic.com` (CUI shim, `KERNEL32.dll` only), and `hex_dsp.dll` build and stage via `scripts/build.sh`; `blood check --all-errors`, `scripts/test.sh` (workspace tests, 0 lint findings, 6/6 C11 host test suites), `scripts/verify-dsp.sh`, `--transcribe-wav` (Vulkan, `--stream`, and `GGML_DISABLE_VULKAN=1` CPU fallback with `vulkan-1.dll` unloaded), `--headless-daemon` + `ctl.sh`/`ctl.ps1`, and `--headless-render` all pass. 9 stubs remain in `libs/hex_host/win_stubs.blood` (4 calendar, and 5 for things only Linux needs). |
 
 ## Model folders
 
@@ -29,27 +29,6 @@ folders are on different disks, it uses the models from Hex's folder.
 - **macOS:** `~/Library/Application Support/hex`
 - **Linux:** `$XDG_DATA_HOME/hex` (when absolute), else `~/.local/share/hex`
 - **Windows:** `%APPDATA%/hex` (else `%USERPROFILE%/AppData/Roaming/hex`) for roaming data; `shared_hex_local_dir_env()` uses `%LOCALAPPDATA%/hex` (else `%USERPROFILE%/AppData/Local/hex`) for machine-local models
-
-## Writing model engine
-
-`scripts/install-toolchain.sh` also runs `scripts/fetch-polish-engine.sh`, which downloads a pinned llama.cpp release
-build, checks its SHA-256 and keeps `llama-server` with its libraries in `.build/polish/engine`.
-
-| Platform | Engine | Notes |
-|---|---|---|
-| macOS `arm64` | Metal | Bundled in `Contents/Helpers/polish`. |
-| Linux `x86_64` | Vulkan or CPU | Installed in `lib/orphic/polish`. Needs OpenSSL 3 (`libssl3`). |
-| Linux `arm64` | Vulkan or CPU | Not yet run. |
-| Windows `x86_64` | Vulkan or CPU | In `polish\engine` beside `orphic.exe`, with its own copy of the Visual C++ runtime. |
-| macOS `x86_64` | None | Setup and Settings offer basic cleanup only. |
-
-On Windows and Linux the first start of a model times it on the processor and on the graphics card, which takes half a
-minute to a minute and a half. The card is used when it is at least 1.5 times as quick; the graphics built into most laptops
-aren't, and take longer to start. A fast card of its own is used without the comparison.
-The answer is kept in `speed.json` next to the models, until the engine or the cards change. To time a model again, delete that file.
-
-The `start` folder there holds what the engine made of Orphic's own instructions, so it doesn't read them again at every
-start. Nothing that was dictated is in it.
 
 ## Microphone on Windows
 
@@ -285,7 +264,7 @@ bash scripts/install-toolchain.sh && bash scripts/bootstrap.sh && ./scripts/buil
 | `.tar.gz` | Everything else. Its `install.sh` needs no root: it puts Orphic in `~/.local/lib/orphic` and says which libraries are missing. `install.sh --remove` takes it away again. |
 
 - **One definition for all three,** `packaging/linux/nfpm.yaml`. Orphic lives in `/opt/orphic`. It brings only the libraries
-  that distributions don't have, and OpenSSL 3 for `llama-server`, because Arch has moved on to OpenSSL 4.
+  that distributions don't have.
 - **Build on Ubuntu 24.04.** A build needs at least the C library it was made with.
 - **An installed Orphic keeps its data in `~/.orphic`,** and a build started from this folder in `~/.orphic-dev`. Removing Orphic
   leaves the data alone.

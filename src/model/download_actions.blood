@@ -91,22 +91,12 @@ priv struct ModelDownloadRuntime {
     active: Option<ActiveDownload> = Option<ActiveDownload>.None
     handled_job_id: u64 = 0
     last_pct: u64 = 0
-    /// A model that cut in on a Polish download and starts once that one has let go.
-    next_slot: Option<u64> = Option<u64>.None
 }
 
 priv fn dl_action_allowed(rt: ModelDownloadRuntime, act: ModelDownloadAction) -> bool {
     match act {
         ModelDownloadAction.Start { .. } => rt.active is .None
         ModelDownloadAction.Cancel => true
-    }
-}
-
-/// Speech and cleanup models don't wait for a Polish model, which is bigger and only makes text nicer.
-priv fn dl_cuts_in(rt: ModelDownloadRuntime, slot: u64) -> bool {
-    match rt.active {
-        .Some(act) => slot_is_polish(act.slot) && !slot_is_polish(slot)
-        .None => false
     }
 }
 
@@ -182,11 +172,6 @@ priv fn dl_finalize(
     true
 }
 
-priv fn polish_mark_start_failed(mut p: PolishSnap, slot: u64) {
-    if p.wanted == .Some(slot) { p.stopped = true }
-    if p.for_summaries == .Some(slot) { p.summaries_stopped = true }
-}
-
 priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadAction)
     needs { hex_host.StatusHost, hex_host.PasteHost, std.sys.Env, std.sys.Stdio }
 {
@@ -197,17 +182,10 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
             app.history.dirty = true
         }
         ModelDownloadAction.Start { slot } => {
-            if dl_cuts_in(app.downloads, slot) {
-                // The Polish model keeps what it has and goes on afterwards.
-                app.downloads.next_slot = .Some(slot)
-                host_download_cancel()
-                return
-            }
             if !dl_action_allowed(app.downloads, act) { return }
             let .Some(m) = core_download_model(slot) else { return }
-            let dir = if slot_is_polish(slot) { polish_models_dir(app.settings.paths.orphic_home) } else { own_models_dir(app.settings.paths.orphic_home) }
+            let dir = own_models_dir(app.settings.paths.orphic_home)
             if dir.len() == 0 {
-                if slot_is_polish(slot) { polish_mark_start_failed(mut app.settings.polish, slot) }
                 app.history.status_note = "Could not locate models folder"
                 app.history.dirty = true
                 return
@@ -223,7 +201,6 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
                 std.sys.Stdio.eprintln("[orphic] model_download start slot=${slot} file=${m.filename} bytes=${m.bytes}")
             } else {
                 app.settings.download.failed_slot = .Some(slot)
-                if slot_is_polish(slot) { polish_mark_start_failed(mut app.settings.polish, slot) }
                 app.history.status_note = "Could not start download for ${m.display_name}"
                 app.history.dirty = true
             }
@@ -231,27 +208,15 @@ priv fn apply_model_download_action(mut app: LiveRuntime, act: ModelDownloadActi
     }
 }
 
-/// Starts a download that had to wait for its turn.
-priv fn start_waiting_download(mut app: LiveRuntime)
-    needs { hex_host.StatusHost, hex_host.PasteHost, std.sys.Env, std.sys.Stdio }
-{
-    let cut_in = Option.take(mut app.downloads.next_slot)
-    let next = if cut_in is .Some { cut_in } else { polish_fetches(app) }
-    if next is .Some(slot) { apply_model_download_action(mut app, .Start { slot }) }
-}
-
-priv fn step_model_downloads(mut app: LiveRuntime, mut db: bsqlite.Database)
-    needs { hex_host.StatusHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+priv fn step_model_downloads(mut app: LiveRuntime)
+    needs { hex_host.StatusHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupHost, std.sys.Fs, std.sys.Stdio }
 {
     let warming = app.cleanup_loader.is_active()
     if warming != app.settings.download.cleanup_warming {
         app.settings.download.cleanup_warming = warming
         app.history.dirty = true
     }
-    let .Some(act) = app.downloads.active else {
-        start_waiting_download(mut app)
-        return
-    }
+    let .Some(act) = app.downloads.active else { return }
     let (st, jid, polled_slot, done_b, total_b, err_msg) = host_download_poll()
     if jid != act.job_id || jid == app.downloads.handled_job_id { return }
     let slot = act.slot
@@ -259,7 +224,6 @@ priv fn step_model_downloads(mut app: LiveRuntime, mut db: bsqlite.Database)
         std.sys.Stdio.eprintln("warning: host download slot mismatch for job=${jid}: expected=${slot} got=${polled_slot}; failing job")
         if dl_finalize(mut app.downloads, mut app.settings.download, .Failed, jid, slot, warming) {
             app.history.dirty = true
-            if slot_is_polish(slot) { polish_download_ended(mut app, slot, .Failed, mut db) }
             app.history.status_note = "Download protocol error (slot mismatch)"
         }
         return
@@ -281,15 +245,11 @@ priv fn step_model_downloads(mut app: LiveRuntime, mut db: bsqlite.Database)
     }
     if dl_finalize(mut app.downloads, mut app.settings.download, outcome, jid, slot, warming) {
         app.history.dirty = true
-        if outcome is .Cancelled && app.downloads.next_slot is .Some { return }
-        if slot_is_polish(slot) { polish_download_ended(mut app, slot, outcome, mut db) }
         match outcome {
             DownloadOutcome.Done => {
                 if core_download_model(slot) is .Some(m) {
                     std.sys.Stdio.eprintln("[orphic] model_download done slot=${slot} file=${m.filename}")
-                    if slot_is_polish(slot) {
-                        app.history.status_note = "Downloaded ${m.display_name}"
-                    } else if m.kind == DL_KIND_GGUF {
+                    if m.kind == DL_KIND_GGUF {
                         app.history.general.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.paths.orphic_home)
                         app.menu.last_refresh_ns = 0
                         let dest = path_join(own_models_dir(app.settings.paths.orphic_home), m.filename)

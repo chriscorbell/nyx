@@ -1,6 +1,6 @@
 /// Deterministic seeded cross-feature interleaving tests.
 /// Randomly interleaves dictation, practice takes, strictly-older stale ASR receipts,
-/// Polish deadlines, history retranscribe, meetings (including publish failure/retry),
+/// late cleanup answers, history retranscribe, meetings (including publish failure/retry),
 /// call-ended countdown toggles, vocabulary updates (including failed-load refusal),
 /// paste/restore failures, and mid-schedule deferred quit — asserting observable clipboard,
 /// history, worker, wake-plan, and convergence invariants without manual state repair.
@@ -57,12 +57,12 @@ priv fn assert_interleave_invariants(app: LiveRuntime, now_ns: u64, min_vocab_ru
     }
 }
 
-test "interleaving: 10 seeded schedules preserve broker, paste, practice, vocab, polish, meeting, wake, and real quit convergence" {
+test "interleaving: 10 seeded schedules preserve broker, paste, practice, vocab, cleanup, meeting, wake, and real quit convergence" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         let total_stale_injected: u64 = 0
         let total_dictation_pastes: u64 = 0
         let total_practice_done: u64 = 0
-        let total_polish_expired: u64 = 0
+        let total_late_refused: u64 = 0
         let total_publish_retried: u64 = 0
         let total_vocab_refused: u64 = 0
         let total_mid_quits: u64 = 0
@@ -270,17 +270,13 @@ test "interleaving: 10 seeded schedules preserve broker, paste, practice, vocab,
                             assert !can_prom
                         }
                     } else if op == 11 {
-                        // Advance tick (matching real Stage 5) & exercise Polish late-answer rejection + expiry on a genuinely Finalizing take!
+                        // Advance tick (matching real Stage 5) & refuse another take's late answer on a genuinely Finalizing take!
                         live_step_events_io(mut app, [Event.Tick { t_ns: now_ns }], .Authorized, now_ns, mut db)
-                        if app.machine.phase() == .Finalizing && !polish_is_pending(app) {
-                            app.polish.state = .Ready
-                            app.polish.ask(app.machine.take_id(), false, KnownText { text: "one two three", doubts: [], used: [] }, "One two three.", now_ns)
-                            let pevs: Vec<Event> = []
-                            polish_answer(mut app, PolishSaid { id: 9999, text: "wrong id", ms: 5 }, now_ns + 1, mut pevs)
-                            assert pevs.len() == 0
-                            polish_expire(mut app, now_ns + 30_000 * NS_PER_MS, mut pevs)
-                            if pevs.len() > 0 { total_polish_expired += 1 }
-                            live_step_events_io(mut app, move pevs, .Authorized, now_ns + 30_000 * NS_PER_MS, mut db)
+                        if app.machine.phase() == .Finalizing {
+                            let late: Vec<Event> = [Event.PostProcessFinished { gen: app.machine.take_id() + 9_999, is_stream: false, text: "STALE_GHOST late", t_ns: now_ns + 1 }]
+                            live_step_events_io(mut app, move late, .Authorized, now_ns + 1, mut db)
+                            assert app.machine.phase() == .Finalizing
+                            total_late_refused += 1
                         }
                     } else if op == 12 {
                         // Unblock any simulated publish failure and verify retry publication completes!
@@ -341,7 +337,6 @@ test "interleaving: 10 seeded schedules preserve broker, paste, practice, vocab,
                     provide { MemAsrPollIo(empty_q.share()) } {
                         drain_asr_events_io(mut app, drain_t, mut drain_evs, mut db)
                     }
-                    polish_expire(mut app, drain_t, mut drain_evs)
                     live_step_events_io(mut app, move drain_evs, .Authorized, drain_t, mut db)
                     step_live_meeting(mut app.meetings, 0, app.machine.is_active(), false, mut app.asr_broker, d_ms, drain_t)
                     live_step_post_paste_io(mut app, drain_t, mut db)
@@ -369,7 +364,7 @@ test "interleaving: 10 seeded schedules preserve broker, paste, practice, vocab,
         assert total_stale_injected > 0
         assert total_dictation_pastes > 0
         assert total_practice_done > 0
-        assert total_polish_expired > 0
+        assert total_late_refused > 0
         assert total_publish_retried > 0
         assert total_vocab_refused > 0
         assert total_mid_quits == 5

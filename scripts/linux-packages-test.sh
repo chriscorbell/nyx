@@ -68,11 +68,9 @@ as_user() { chroot --userspec=someone / env -u XDG_DATA_HOME -u XDG_CONFIG_HOME 
 # $1 is the installed program, $2 its folder.
 check() {
   [ "$(as_user "$1" --version)" = "orphic $version" ] || fail "$1 is not version $version"
-  # libssl finds its libcrypto only next to a program that loads both, as the writing engine does.
   local lost
-  lost="$(find "$2" -type f \( -name '*.so*' -o -perm -100 \) ! -name libssl.so.3 -exec ldd {} + 2>/dev/null | grep 'not found' | sort -u || true)"
+  lost="$(find "$2" -type f \( -name '*.so*' -o -perm -100 \) -exec ldd {} + 2>/dev/null | grep 'not found' | sort -u || true)"
   [ -z "$lost" ] || fail "missing libraries: $lost"
-  as_user "$2/lib/orphic/polish/llama-server" --version >>"$log" 2>&1 || fail "the writing engine doesn't start"
   # What one installs keeps its state in ~/.orphic, and `--quit` finds it there.
   as_user "$1" --headless-daemon --no-model --socket /home/someone/.orphic/ctl.sock >>"$log" 2>&1 &
   daemon=$!

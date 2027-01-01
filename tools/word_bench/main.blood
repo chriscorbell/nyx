@@ -1,6 +1,6 @@
 /// Runs Orphic over the invented sentences and says which names and tech words it got wrong.
 ///
-///     word-bench --orphic .build/orphic --model WRITING.gguf [--speech ASR.gguf] [--cases evals/words] [--show] [NAME...]
+///     word-bench --orphic .build/orphic [--speech ASR.gguf] [--cases evals/words] [--show] [NAME...]
 ///
 /// Without `--speech` it starts from `heard.jsonl`, what the speech model made of the sentences before. With it,
 /// macOS `say` speaks them into files, Orphic transcribes those with the names on its screen, and `heard.jsonl` is
@@ -9,7 +9,6 @@ namespace word_bench
 
 priv struct Options {
     priv orphic: str = ""
-    priv model: str = ""
     priv speech: str = ""
     priv dir: str = "evals/words"
     priv show: bool = false
@@ -50,10 +49,8 @@ priv struct Job {
 @derive(std.Json)
 priv struct Said {
     heard: str = ""
-    why: str = ""
-    asked: Vec<str> = []
     pasted: str = ""
-    rewrite_ms: u64 = 0
+    hear_ms: u64 = 0
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } {
@@ -70,11 +67,10 @@ priv fn parse(args: [str]) -> Result<Options, str> {
         let a = args[i]
         if a == "--show" {
             o.show = true
-        } else if a == "--orphic" || a == "--model" || a == "--speech" || a == "--cases" {
+        } else if a == "--orphic" || a == "--speech" || a == "--cases" {
             if i + 1 >= args.len() { return .Err("${a} needs a path") }
             i += 1
             if a == "--orphic" { o.orphic = args[i].clone() }
-            if a == "--model" { o.model = args[i].clone() }
             if a == "--speech" { o.speech = args[i].clone() }
             if a == "--cases" { o.dir = args[i].clone() }
         } else if a.starts_with("-") {
@@ -84,7 +80,7 @@ priv fn parse(args: [str]) -> Result<Options, str> {
         }
         i += 1
     }
-    if o.orphic.len() == 0 || o.model.len() == 0 { return .Err("--orphic and --model are needed") }
+    if o.orphic.len() == 0 { return .Err("--orphic is needed") }
     .Ok(o)
 }
 
@@ -162,7 +158,7 @@ priv fn run(o: Options) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, st
 
     let cmd = std.sys.command(o.orphic)
     // An empty history, so nobody's own vocabulary changes the score.
-    cmd.args = ["--hear", list.clone(), "--db", "${tmp}/empty.sqlite", "--writing-model", o.model.clone()]
+    cmd.args = ["--hear", list.clone(), "--db", "${tmp}/empty.sqlite"]
     if o.speech.len() > 0 {
         cmd.args.push("--model")
         cmd.args.push(o.speech.clone())
@@ -182,19 +178,17 @@ priv fn run(o: Options) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio, st
         let r = grade(c, s.pasted)
         all.add(r, c.want.len())
         if c.id.starts_with("fresh") { fresh.add(r, c.want.len()) }
-        times.push(s.rewrite_ms)
+        if s.hear_ms > 0 { times.push(s.hear_ms) }
         if !r.right() || o.show {
             say("${if r.right() { "ok   " } else { "WRONG" }} ${c.id}  missing: ${join(r.missing)}  unwanted: ${join(r.unwanted)}")
             say("    heard  ${s.heard}")
             say("    pasted ${s.pasted}")
-            for a in s.asked { say("    asked  ${a}") }
-            if s.why.len() > 0 { say("    simpler text: ${s.why}") }
         }
     }
     times.sort()
     say("all:   ${all.line()}")
     if fresh.sentences > 0 { say("fresh: ${fresh.line()}") }
-    say("rewrite: median ${times[times.len() / 2]} ms, slowest ${times[times.len() - 1]} ms")
+    if times.len() > 0 { say("transcribe: median ${times[times.len() / 2]} ms, slowest ${times[times.len() - 1]} ms") }
     .Ok(0u8)
 }
 

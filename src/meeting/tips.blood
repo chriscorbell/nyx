@@ -101,10 +101,6 @@ priv fn meeting_text_tip_at(st: HistoryUiState, x: f32, y: f32) -> Option<Tip> {
     let doc_w = meeting_detail_doc_w(st)
     if x < doc_x + doc_w - DS_ICON_HIT || !rect_contains(meeting_detail_clip(st), x, y) { return .None }
     let m = st.meetings.items[idx]
-    let notes_h = summary_height(st, m, doc_w)
-    let notes_y = meeting_detail_turns_start_y(st, m, doc_w, meeting_detail_doc_top(st)) - 24.0 - notes_h
-    let again = summary_again_rect(doc_x, notes_y, doc_w)
-    if rect_contains(again, x, y) && summary_rows(st, m, doc_w).again { return .Some(Tip { button: again, label: "Write the summary again" }) }
     match meeting_turn_trash_at(st, m, x, y) {
         .Some(hit) => .Some(Tip { button: hit.button, label: "Delete these lines" })
         .None => .None

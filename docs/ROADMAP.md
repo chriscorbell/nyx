@@ -13,7 +13,7 @@ This plan comes from the maintainer's answers on December 27, 2026. The goals, t
 
 ## What it is
 
-- **Two halves, equally important:** dictation, and meetings with transcripts and summaries.
+- **Two halves, equally important:** dictation, and meetings with transcripts.
 - **Platforms:** Macs with Apple silicon, Windows and Linux.
 - **Language:** English only, done very well.
 - **Built in Blood**, with C and Objective-C only where an operating system needs them.
@@ -21,15 +21,14 @@ This plan comes from the maintainer's answers on December 27, 2026. The goals, t
 ## Principles
 
 - **Local only, permanently.** No cloud model, no hosted option and no bring-your-own endpoint.
-- **Say it better.** By default Orphic rewrites for clarity and cuts repetition, and keeps the speaker's meaning and tone. It does the same in every app, AI chats included.
-- **Meaning first.** Every rewrite is checked for changed names, numbers, dates, negations and commitments. When the check isn't sure, Orphic tries once more, more carefully. If that fails too, it pastes the speaker's own words with basic cleanup.
-- **Good text is worth a second.** A rewrite may take one to two seconds after the key is released. It never holds up a paste for longer than that.
+- **No language model.** Orphic runs a speech model and a small cleanup model, and nothing that writes text of its own. That keeps it quick, small and true to what was said.
+- **Meaning first.** Cleanup takes out fillers, false starts and taken-back words, and fixes how the rest is written. Names, numbers, dates, negations and commitments stay as they were said.
 - **Ask before learning.** Orphic may read the window being typed in and notice fixes made after a paste, to learn names and tech words. It adds a word only after a yes, and nothing it reads leaves the computer.
-- **Measured.** Changes to writing, recognition and summaries are compared on a repeatable benchmark first.
+- **Measured.** Changes to cleanup and recognition are compared on a repeatable benchmark first.
 
 ## The first release
 
-[0.2.0](https://github.com/chriscorbell/orphic/releases/tag/v0.2.0) came out on December 30, 2026, for all three platforms. These were its steps.
+[0.2.0](https://github.com/chriscorbell/orphic/releases/tag/v0.2.0) came out on December 30, 2026, for all three platforms. These were its steps. Versions 0.2 and 0.3 also had a local language model that rewrote dictations and summarized meetings. Orphic no longer has one, so everything about rewriting and summaries below is history.
 
 ### 1. Names and tech words
 
@@ -47,7 +46,7 @@ Orphic fixes words from the vocabulary, the window being typed in and its own li
 - [x] Extend the [writing benchmark](../evals/writing/README.md) with rambling dictations, and score clarity as well as meaning.
 - [x] Make *Say it better* the default. The rewrite used to fix only grammar, punctuation and layout.
 - [x] Add the second, more careful try when the meaning check isn't sure.
-- [x] Compare models up to about 6 GB, and Apple's built-in one. [None is clearly better](../evals/writing/README.md#other-models) than the ones Orphic already offers.
+- [x] Compare models up to about 6 GB, and Apple's built-in one. None was clearly better than the ones Orphic already offered.
 - [x] Fix two cleanup bugs: "Wait 30 seconds" could lose "Wait", and "so, so sorry" could lose a "so".
 
 ### 3. A simpler app
@@ -84,14 +83,14 @@ All of these have to work on both.
 
 ## Next
 
-- **Writing:** rewrite finished sentences while someone is still talking, and edit selected text by voice.
-- **Meetings:** names everywhere (Zoom, Google Meet, and Teams while its window is hidden), more accurate transcripts, and better summaries. [Summaries](MEETINGS.md#summaries) score 99 of 108 on [invented meetings](../evals/meetings/README.md) today.
+- **Cleanup:** get more dictations right without a language model. The [writing benchmark](../evals/writing/README.md) measures it.
+- **Meetings:** names everywhere (Zoom, Google Meet, and Teams while its window is hidden), and more accurate transcripts.
 - **Smaller Macs:** test on 8 and 16 GB of memory. So far everything is measured on 48 GB.
 - **Outside help:** decide what to accept once people show up.
 
 ## Not planned
 
-Different rewriting levels per app, a shortcut that brings back the raw words, other languages, Intel Macs, a website, and published comparisons with other apps. The raw words stay in History.
+A language model for rewriting or summaries, a shortcut that brings back the raw words, other languages, Intel Macs, a website, and published comparisons with other apps. The raw words stay in History.
 
 ## Working with Hex
 
@@ -108,4 +107,4 @@ The script renames Hex to Orphic and leaves out the tests listed in `scripts/dro
 ## Risks
 
 - **The language.** Blood is at 0.0.25 and controlled by others. We pin the compiler and packages by checksum and upgrade on our own schedule. Few people know it, so the contributor guide matters.
-- **Rewriting more can shift meaning.** The benchmark and the meaning check have to get stricter along with it.
+- **Cleaning up more can shift meaning.** Every change to cleanup has to keep the meaning in every dictation of the writing benchmark that kept it before.

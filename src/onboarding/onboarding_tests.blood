@@ -75,12 +75,15 @@ test "onboarding: SQLite persistence, resume, completion, reset and best score" 
 
         // A saved step resumes there even after first_launch_done=1; every step survives the trip.
         save_setting_quiet(mut db, "first_launch_done", "1")
-        let steps: [OnboardingStep; 8] = [.Welcome, .Demo, .Writing, .Microphone, .Accessibility, .ModelWait, .TryIt, .Ready]
+        let steps: [OnboardingStep; 7] = [.Welcome, .Demo, .Microphone, .Accessibility, .ModelWait, .TryIt, .Ready]
         for step in steps {
             onboarding_save_step(mut db, step)
             assert onboarding_load_saved_step(mut db) == .Some(step)
             assert onboarding_load_launch_step(mut db, later_pol) == .Some(step)
         }
+        // An older version may have stopped on a page that is gone.
+        save_setting_quiet(mut db, ONBOARDING_KEY_STEP, "writing")
+        assert onboarding_load_launch_step(mut db, later_pol) == .Some(.Microphone)
 
         onboarding_save_done(mut db)
         assert onboarding_load_saved_step(mut db) == .None
@@ -225,9 +228,6 @@ test "onboarding: the cleanup model comes right after the speech model, once" {
     env.download = ModelDownloadSnap {}
     env.model_installed = true
     assert !s.fetches(env) && s.fetches_cleanup(env)
-    // A writing model waits for it.
-    env.download = ModelDownloadSnap { phase: .Downloading, slot: MODEL_SLOT_POLISH_4B, bytes_total: 100 }
-    assert s.fetches_cleanup(env)
     s.cleanup_asked = true
     assert !s.fetches_cleanup(env)
 
@@ -280,38 +280,6 @@ test "onboarding: other models found on this Mac are offered first" {
     let only: Vec<InstalledModel> = [qwen.clone()]
     s.sync_default_model(only, "")
     assert s.selected_path == qwen.path
-}
-
-test "onboarding: the writing model is asked for once, after the demo, where one can run" {
-    let models = onb_test_parakeet()
-    let env = OnboardingEnv { model_installed: true, model_state: .Ready, writes: true, ..onb_test_env(false, true) }
-    let s = OnboardingState {}
-    s.begin(.Welcome, env, models, models[0].path, false)
-    // Skipping the demo still asks, and the page waits for an answer.
-    assert s.apply(.Skip, env, models) == .None
-    assert s.step == .Writing && s.page() == .Writing
-    let now: u64 = 1
-    s.wait(env, 5.0, mut now)
-    assert s.step == .Writing
-
-    // Picking only moves the mark. Continue is what counts.
-    assert s.apply(.PickWriting { slot: .Some(MODEL_SLOT_POLISH_2B) }, env, models) == .None
-    assert s.apply(.Continue, env, models) == .UseWriting { slot: .Some(MODEL_SLOT_POLISH_2B) }
-    assert s.step == .Microphone
-
-    // Resuming on a later page doesn't ask again; resuming on this one does.
-    s.begin(.Microphone, env, models, models[0].path, false)
-    assert s.step == .Microphone
-    s.begin(.Writing, env, models, models[0].path, false)
-    assert s.step == .Writing
-    assert s.apply(.PickWriting { slot: .None }, env, models) == .None
-    assert s.apply(.Continue, env, models) == .UseWriting { slot: .None }
-
-    // Without an engine there is nothing to choose.
-    env.writes = false
-    s.begin(.Demo, env, models, models[0].path, false)
-    assert s.apply(.Continue, env, models) == .None
-    assert s.step == .Microphone
 }
 
 test "onboarding: a download that fails or stalls says so and can be had again" {

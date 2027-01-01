@@ -37,7 +37,7 @@
 
 ## Local-only. Forever.
 
-Speech recognition, cleanup and post-processing all happen on your own device.
+Speech recognition and cleanup both happen on your own device.
 
 Orphic has no account, no telemetry and no cloud option. And it won't get one.
 
@@ -54,8 +54,8 @@ It only uses your internet connection to:
   corrections, formats numbers.
 - **Says the signs**: "Slash compact" becomes `/compact`, "main dot py" becomes `main.py`, and "new line" starts one.
   "Slash the budget" stays as it is.
-- **Says it better**: An optional additional model on your computer turns the way you talk into clear writing. Every
-  rewrite is checked against what you said. The check isn't perfect, so reread what matters.
+- **Keeps your words**: There's no language model that writes its own version. Cleanup isn't perfect, so reread what
+  matters.
 - **Modes**: Different styles and word replacements for each app or website.
 
 <table>
@@ -82,13 +82,8 @@ It only uses your internet connection to:
 
 ## Meetings
 
-Orphic notices calls and asks before it records them, then transcribes both sides, with search. It also writes a summary
-with decisions and tasks, each linked to the line in the transcript that it came from.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/preview/meetings-dark.webp">
-  <img src="docs/preview/meetings-light.webp" width="880" alt="The summary of a recorded call about a new office, with a to-do list for each person and the decisions, each with its time in the transcript">
-</picture>
+Orphic notices calls and asks before it records them, then transcribes both sides, with search. In Slack and Microsoft
+Teams it also writes down who said what. Copy or export a transcript as Markdown.
 
 ## What it can't do (yet)
 
@@ -98,9 +93,9 @@ English only, and no Intel Macs. See [ROADMAP.md](docs/ROADMAP.md).
 
 | Platform | State |
 |---|---|
-| macOS 15+, Apple silicon | Dictation, rewriting and meetings - tested on an M5 Pro MacBook Pro |
-| Windows x86_64 | Dictation, rewriting and meetings - tested on Windows 11 |
-| Linux x86_64 | Dictation, rewriting and meetings - tested on GNOME, KDE Plasma and XFCE |
+| macOS 15+, Apple silicon | Dictation and meetings - tested on an M5 Pro MacBook Pro |
+| Windows x86_64 | Dictation and meetings - tested on Windows 11 |
+| Linux x86_64 | Dictation and meetings - tested on GNOME, KDE Plasma and XFCE |
 
 ## Build from source
 

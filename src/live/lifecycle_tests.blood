@@ -56,12 +56,12 @@ test "AsrBroker enforces monotonic tickets, preemption, model epochs, and explic
     assert HostAsrKind.from_wire(99u64) == .Unknown { raw: 99u64 }
 }
 
-test "AppActivity centralizes quit, update, model promotion, rest, summary pause, and admission policies" {
+test "AppActivity centralizes quit, update, model promotion, rest, and admission policies" {
     let idle = AppActivity {}
     assert idle.can_start_dictation() && idle.can_start_retranscribe()
     assert !idle.blocks_quit() && !idle.blocks_installer_quit()
     assert idle.can_apply_update() && idle.can_promote_model() && idle.can_rest_model()
-    assert idle.can_run_meeting_asr() && !idle.should_pause_summary()
+    assert idle.can_run_meeting_asr()
     assert idle.allows_idle_housekeeping(false) && !idle.allows_idle_housekeeping(true)
 
     // Meeting transcription blocks quit, installer quit, update apply, and model rest.
@@ -73,9 +73,9 @@ test "AppActivity centralizes quit, update, model promotion, rest, summary pause
     let mtg_flight = AppActivity { meeting_transcribing: true, meeting_asr_in_flight: true }
     assert !mtg_flight.can_promote_model() && mtg_flight.blocks_quit()
 
-    // Pending polish or cleanup blocks quit, update apply, and pauses meeting summaries.
-    let pol = AppActivity { pending_polish: true }
-    assert pol.blocks_quit() && !pol.can_apply_update() && pol.should_pause_summary()
+    // Pending cleanup blocks quit and update apply.
+    let cleaning = AppActivity { pending_cleanup: true }
+    assert cleaning.blocks_quit() && !cleaning.can_apply_update()
 
     // Deferred quit refuses new dictation and retranscribe from every entry point.
     let shutting = AppActivity { quit_requested: true }

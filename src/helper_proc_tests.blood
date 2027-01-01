@@ -1,5 +1,5 @@
-/// Regression tests for shared UTF-8-safe helper framing (`LineByteFramer`), Polish/Summary/Updater/Download
-/// state machines, MediaEngageGate deadlines, and same-batch hotkey Stop transitions.
+/// Regression tests for shared UTF-8-safe helper framing (`LineByteFramer`), the updater's
+/// state machine, MediaEngageGate deadlines, and same-batch hotkey Stop transitions.
 namespace hex
 
 test "LineByteFramer preserves 2/3/4-byte UTF-8 sequences split 1 byte at a time and bounds overflow" {
@@ -16,18 +16,6 @@ test "LineByteFramer preserves 2/3/4-byte UTF-8 sequences split 1 byte at a time
     assert got[1] == "second line 🎙 ok"
     assert f.flush_eof() == .Some("final-no-nl")
     assert f.buffered_len() == 0 && !f.has_overflowed()
-
-    // PolishRuntime byte-by-byte UTF-8 split never drops a rewrite line.
-    let p = PolishRuntime {}
-    p.state = .Ready
-    p.ask(1, false, KnownText { text: "cafe", doubts: [], used: [] }, "Cafe.", 100)
-    let reply = "{\"id\":1,\"text\":\"Café — ready!\",\"ms\":12}\n"
-    let rbytes = std.bytes.of_str(reply)
-    let saw: Option<PolishSaid> = .None
-    for i in 0..rbytes.len() {
-        if p.receive_bytes(rbytes.view_of()[i..(i + 1)]) is .Some(s) { saw = .Some(s) }
-    }
-    assert saw is .Some(s) && s.text == "Café — ready!"
 
     // Oversized unterminated line discards cleanly through `\n` across chunk splits without
     // letting a rejected tail masquerade as a new frame or losing subsequent valid lines.
@@ -54,50 +42,6 @@ test "LineByteFramer preserves 2/3/4-byte UTF-8 sequences split 1 byte at a time
     assert after_same.len() == 1 && after_same[0] == "OK"
     strict.push_str("999999")
     assert strict.flush_eof() is .None
-}
-
-test "SummaryRuntime preserves queued meeting when model is missing and aborts finish on unreadable transcript" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Process = CalmSystem, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
-        let tmp = std.r#test.TempDir.with_prefix("bh-sum-reg-")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let db = history_open_memory()?
-        defer { bsqlite.Database.close(move db) }
-        let app = guide_app(mut db)
-        app.settings.paths.orphic_home = tmp.path()
-        app.summary.add("${tmp.path()}/m1")
-        // Missing summary model must NOT pop m1 out of the queue.
-        let ch = summary_start(mut app, false)
-        let started_none = match move ch {
-            .None => true
-            .Some(c) => {
-                c.abort()
-                false
-            }
-        }
-        assert started_none && app.summary.queue.len() == 1 && !app.summary.is_running()
-
-        // Unreadable transcript dir during summary_finish must NOT write notes blindly.
-        let missing_dir = "${tmp.path()}/deleted-meeting"
-        std.sys.Fs.make_dir_all(missing_dir)?
-        let m = MeetingManifest { id: "m-del", title: "Gone", created_at_ms: 1000, status: .Complete }
-        assert write_meeting_manifest(missing_dir, m) is .Ok
-        app.summary.phase = .Running { dir: missing_dir.clone(), server: 0, paused: false, done: 1, total: 1 }
-        summary_finish(mut app, SummarySaid { finished: true, title: "Should Not Save", overview: "No", read: "123" })
-        let .Ok(after) = read_meeting_manifest(missing_dir) else {
-            assert false
-            return
-        }
-        assert after.notes is .None && after.title == "Gone"
-    }
-}
-
-test "polish_mark_start_failed stops summary-only fetch so it never spins every tick" {
-    let p = PolishSnap {
-        available: true,
-        for_summaries: .Some(MODEL_SLOT_POLISH_4B),
-    }
-    polish_mark_start_failed(mut p, MODEL_SLOT_POLISH_4B)
-    assert p.summaries_stopped && !p.stopped
 }
 
 test "UpdaterRuntime derives UpdaterSnap and active child state from a single enum" {

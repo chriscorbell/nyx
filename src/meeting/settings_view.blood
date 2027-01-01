@@ -30,7 +30,7 @@ priv fn meeting_settings_bottom(st: HistoryUiState) -> f32 {
 priv const MEETING_APP_ROWS: u64 = 4
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_settings_card2_rows(st: HistoryUiState) -> u64 { 2 + call_reading_rows(st) + summary_setting_rows(st) + MEETING_APP_ROWS }
+priv fn meeting_settings_card2_rows(st: HistoryUiState) -> u64 { 2 + call_reading_rows(st) + MEETING_APP_ROWS }
 
 priv fn settings_provider_entry(idx: u64) -> (str, str) {
     match idx {
@@ -73,11 +73,8 @@ priv fn meeting_settings_click(st: HistoryUiState, x: f32, y: f32) -> HistoryUiA
     if rect_contains(slop(row_switch_rect(group_row_rect(c2, 1, DS_ROW_H)), 4.0), x, y) {
         return wrap_m_act(.ToggleSpeakerNames)
     }
-    let summary_at = 2 + call_reading_rows(st)
-    if summary_at > 2 && rect_contains(group_row_rect(c2, 2, DS_ROW_H), x, y) { return call_reading_click(st, group_row_rect(c2, 2, DS_ROW_H), x, y) }
-    let first_app = summary_at + summary_setting_rows(st)
-    let summary_row = group_row_rect(c2, summary_at, DS_ROW_H)
-    if first_app > summary_at && rect_contains(summary_row, x, y) { return summary_setting_click(st, summary_row, x, y) }
+    let first_app = 2 + call_reading_rows(st)
+    if first_app > 2 && rect_contains(group_row_rect(c2, 2, DS_ROW_H), x, y) { return call_reading_click(st, group_row_rect(c2, 2, DS_ROW_H), x, y) }
     for pi in 0..MEETING_APP_ROWS {
         let (pkey, plbl) = settings_provider_entry(pi)
         let prow = group_row_rect(c2, first_app + pi, DS_ROW_H)
@@ -153,10 +150,8 @@ priv fn draw_meetings_settings(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
     let tsw1 = row_switch_rect(t1)
     draw_switch(mut fb, tsw1, clip, if st.meetings.settings.speaker_names { 1.0 } else { 0.0 }, 0.0, st.pointer.on(tsw1), pal)
 
-    let summary_at = 2 + call_reading_rows(st)
-    if summary_at > 2 { draw_call_reading(mut fb, mut tb, st, group_row_rect(c2, 2, DS_ROW_H), clip, pal) }
-    let first_app = summary_at + summary_setting_rows(st)
-    if first_app > summary_at { draw_summary_setting(mut fb, mut tb, st, group_row_rect(c2, summary_at, DS_ROW_H), clip, pal) }
+    let first_app = 2 + call_reading_rows(st)
+    if first_app > 2 { draw_call_reading(mut fb, mut tb, st, group_row_rect(c2, 2, DS_ROW_H), clip, pal) }
 
     for pi in 0..MEETING_APP_ROWS {
         let (pkey, plbl) = settings_provider_entry(pi)

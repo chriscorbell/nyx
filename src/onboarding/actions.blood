@@ -21,7 +21,6 @@ priv fn onboarding_env(app: LiveRuntime) -> OnboardingEnv needs { hex_host.AsrHo
         model_state,
         download: app.settings.download,
         no_model: app.history.onboarding.no_model,
-        writes: app.settings.polish.available,
         cleans: app.settings.cleanup_enabled && app.cleanup is .None && !app.cleanup_loader.is_active(),
     }
 }
@@ -55,7 +54,6 @@ priv fn begin_live_onboarding(mut app: LiveRuntime, step: OnboardingStep, again:
     app.history.onboarding.stage.best = onboarding_load_best(mut db)
     app.history.general.models = discover_models_in(app.settings.model_path, live_hex_models_dir(app.settings), app.settings.paths.orphic_home)
     app.history.onboarding.begin(step, onboarding_env(app), app.history.general.models.view_of(), app.settings.model_path, again)
-    app.history.onboarding.writing = onb_writing_start(app.settings.polish)
     app.history.dirty = true
 }
 
@@ -146,7 +144,6 @@ priv fn apply_onboarding_action(mut app: LiveRuntime, act: OnboardingAction, now
         OnboardingEffect.CancelDownload => {
             apply_model_download_action(mut app, .Cancel)
         }
-        OnboardingEffect.UseWriting { slot } => apply_polish_act(mut app, .Pick { slot }, mut db)
         OnboardingEffect.PickModelFile => {
             if host_pick_open_file("Use a Model File", "gguf") is .Some(path) {
                 app.history.general.models = discover_models_in(path, live_hex_models_dir(app.settings), app.settings.paths.orphic_home)

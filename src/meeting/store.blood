@@ -218,12 +218,6 @@ priv fn serialize_meeting_manifest_json(m: MeetingManifest) -> str {
     if m.export_error is .Some(ee) { s.push(",\"export_error\":\"${json_escape_str(ee)}\"") }
     s.push(",\"echo_suppressed_utterances\":${m.echo_suppressed_utterances}")
     if m.provisional_title is .Some(pt) { s.push(",\"provisional_title\":\"${json_escape_str(pt)}\"") }
-    if m.notes is .Some(n) {
-        s.push(",\"notes\":{\"title\":\"${json_escape_str(n.title)}\",\"summary\":\"${json_escape_str(n.summary)}\"")
-        if n.points.len() > 0 { s.push(",\"points\":${summary_points_json(n.points.view_of())}") }
-        s.push("}")
-    }
-    if m.notes_error is .Some(ne) { s.push(",\"notes_error\":\"${json_escape_str(ne)}\"") }
     if m.calendar is .Some(cal) {
         s.push(",\"calendar\":{\"title\":\"${json_escape_str(cal.title)}\",\"attendees\":[")
         for i in 0..cal.attendees.len() {
@@ -233,15 +227,6 @@ priv fn serialize_meeting_manifest_json(m: MeetingManifest) -> str {
         s.push("]}")
     }
     if m.title_source is .Some(ts) { s.push(",\"title_source\":\"${ts.slug()}\"") }
-    if m.chapters.len() > 0 {
-        s.push(",\"chapters\":[")
-        for i in 0..m.chapters.len() {
-            if i > 0 { s.push(",") }
-            let ch = m.chapters[i]
-            s.push("{\"title\":\"${json_escape_str(ch.title)}\",\"summary\":\"${json_escape_str(ch.summary)}\",\"start_ms\":${ch.start_ms}}")
-        }
-        s.push("]")
-    }
     if m.retention_applies { s.push(",\"retention_applies\":true") }
     if m.audio_removed_at_ms is .Some(ar) { s.push(",\"audio_removed_at_ms\":${ar}") }
     if m.imported { s.push(",\"imported\":true") }
@@ -291,30 +276,8 @@ priv fn parse_meeting_manifest_json(text: str) -> Result<MeetingManifest, str> {
         }
     }
 
-    let nv = meeting_json_get(root, "notes")
-    let notes: Option<MeetingNotes> = match nv {
-        std.json.Value.Object => .Some(MeetingNotes {
-            title: meeting_json_str(nv, "title") ?? "",
-            summary: meeting_json_str(nv, "summary") ?? "",
-            points: summary_points_from_json(meeting_json_get(nv, "points")),
-        })
-        _ => .None
-    }
-
-    let chapters: Vec<MeetingChapter> = []
-    let ch_v = meeting_json_get(root, "chapters")
-    if ch_v is std.json.Value.List { items } {
-        for i in 0..items.len() {
-            let cv = items.get(i)
-            if meeting_json_str(cv, "title") is .Some(ct) && meeting_json_u64(cv, "start_ms") is .Some(cs) {
-                chapters.push(MeetingChapter {
-                    title: ct,
-                    summary: meeting_json_str(cv, "summary") ?? "",
-                    start_ms: cs,
-                })
-            }
-        }
-    }
+    // Orphic used to write a summary with a title of its own, which is the name people know the meeting by.
+    let old_title = meeting_json_str(meeting_json_get(root, "notes"), "title") ?? ""
 
     let speakers = MeetingSpeakers {}
     let sp_v = meeting_json_get(root, "speakers")
@@ -369,12 +332,9 @@ priv fn parse_meeting_manifest_json(text: str) -> Result<MeetingManifest, str> {
         export_path: meeting_json_str(root, "export_path"),
         export_error: meeting_json_str(root, "export_error"),
         echo_suppressed_utterances: meeting_json_u64(root, "echo_suppressed_utterances") ?? 0,
-        provisional_title: meeting_json_str(root, "provisional_title"),
-        notes,
-        notes_error: meeting_json_str(root, "notes_error"),
+        provisional_title: if old_title.trim().len() > 0 { .Some(old_title) } else { meeting_json_str(root, "provisional_title") },
         calendar: cal,
         title_source: ts_parsed,
-        chapters,
         retention_applies: meeting_json_bool(root, "retention_applies") ?? false,
         audio_removed_at_ms: meeting_json_u64(root, "audio_removed_at_ms"),
         imported: meeting_json_bool(root, "imported") ?? false,

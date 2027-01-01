@@ -86,7 +86,7 @@ priv fn sign_is_path(core: str) -> bool {
 
 /// Whether `core` could be the name of something, and not a word that holds the sentence together.
 priv fn sign_is_name(core: str) -> bool {
-    if core.len() == 0 || polish_in(SIGN_SMALL, std.text.lower(core)) { return false }
+    if core.len() == 0 || word_in(SIGN_SMALL, std.text.lower(core)) { return false }
     let b = core.byte(0)
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '/' || b == '~' || b == '_' || b == '-' || b == '*' || b >= 0x80u8
 }
@@ -126,7 +126,7 @@ priv fn SignReader.dot_file(r: SignReader, i: u64) -> Option<(SignWord, u64)> {
     if next.low() == "git" && i + 2 < r.words.len() && r.words[i + 2].low() == "ignore" {
         return .Some((SignWord { core: ".gitignore", trail: r.words[i + 2].trail.clone() }, 3))
     }
-    if !polish_in(DOT_FILES, next.low()) { return .None }
+    if !word_in(DOT_FILES, next.low()) { return .None }
     .Some((SignWord { core: ".${next.low()}", trail: next.trail.clone() }, 2))
 }
 
@@ -143,7 +143,7 @@ priv fn SignReader.site(r: SignReader, i: u64) -> Option<(SignWord, u64)> {
         if r.words[end - 1].trail.len() > 0 { break }
     }
     let last = r.words[end - 1]
-    if end < i + 3 || !polish_in(SITE_ENDINGS, last.low()) { return .None }
+    if end < i + 3 || !word_in(SITE_ENDINGS, last.low()) { return .None }
     .Some((SignWord { lead: first.lead.clone(), core: std.text.lower(core), trail: last.trail.clone() }, end - i))
 }
 
@@ -193,19 +193,19 @@ priv fn SignReader.slash(mut r: SignReader, i: u64) -> u64 {
     if before == "forward" { return 0 }
     let after = r.low(i + 1)
     if r.open_end() && after.len() > 0 {
-        let pronouns = polish_in(SLASH_PRONOUNS, before) && polish_in(SLASH_PRONOUNS, after)
-        if pronouns || polish_in(SLASH_PAIRS, "${before}/${after}") {
+        let pronouns = word_in(SLASH_PRONOUNS, before) && word_in(SLASH_PRONOUNS, after)
+        if pronouns || word_in(SLASH_PAIRS, "${before}/${after}") {
             r.join("/", r.words[i + 1].clone())
             return 2
         }
     }
     let (next, used) = r.name_at(i + 1) ?? return 0
-    if polish_in(SLASH_NOUNS, after) || (polish_in(SLASH_CUTS, after) && !sign_is_path(r.before())) { return 0 }
+    if word_in(SLASH_NOUNS, after) || (word_in(SLASH_CUTS, after) && !sign_is_path(r.before())) { return 0 }
     let n = r.out.len()
     let pause = n > 0 && r.out[n - 1].trail.contains(",") && r.words[i].trail.len() == 0
-    let going = before == "to" && n > 1 && polish_in(SLASH_GOING, r.out[n - 2].low())
+    let going = before == "to" && n > 1 && word_in(SLASH_GOING, r.out[n - 2].low())
     let another = r.commands && (before == "and" || before == "or" || before == "then")
-    if r.fresh() || pause || going || another || polish_in(SLASH_BEFORE, before) {
+    if r.fresh() || pause || going || another || word_in(SLASH_BEFORE, before) {
         r.prefix("/", next)
         r.commands = true
         return used + 1
@@ -230,7 +230,7 @@ priv fn SignReader.backslash(mut r: SignReader, i: u64) -> u64 {
 
 priv fn SignReader.underscore(mut r: SignReader, i: u64) -> u64 {
     if i + 1 >= r.words.len() || !r.open_end() || r.words[i + 1].core.len() == 0 { return 0 }
-    if polish_in(UNDERSCORE_NOT_AFTER, r.before()) || polish_in(UNDERSCORE_NOT_BEFORE, r.low(i + 1)) { return 0 }
+    if word_in(UNDERSCORE_NOT_AFTER, r.before()) || word_in(UNDERSCORE_NOT_BEFORE, r.low(i + 1)) { return 0 }
     r.join("_", r.words[i + 1].clone())
     2
 }
@@ -243,15 +243,15 @@ priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {
     if i + 1 >= r.words.len() { return 0 }
     let next = r.words[i + 1].clone()
     let before = r.before()
-    let tool = polish_in(SIGN_TOOLS, before)
+    let tool = word_in(SIGN_TOOLS, before)
     let letter = next.core.len() == 1 && ascii_letter(next.core.byte(0))
-    if (letter && r.shell && !polish_in(SIGN_ARTICLES, before)) || (tool && sign_is_name(next.core)) {
+    if (letter && r.shell && !word_in(SIGN_ARTICLES, before)) || (tool && sign_is_name(next.core)) {
         r.prefix("-", SignWord { core: std.text.lower(next.core), trail: next.trail })
         return 2
     }
     if !r.open_end() || !sign_is_name(next.core) { return 0 }
     let last = r.out[r.out.len() - 1].core.clone()
-    let hyphen = r.low(i) == "hyphen" && !polish_in(SIGN_ARTICLES, before) && (before == "well" || sign_is_name(last))
+    let hyphen = r.low(i) == "hyphen" && !word_in(SIGN_ARTICLES, before) && (before == "well" || sign_is_name(last))
     if !hyphen && !last.contains("/") && !last.starts_with("-") { return 0 }
     r.join("-", next)
     2
@@ -259,7 +259,7 @@ priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {
 
 /// "Hashtag launch" and "at sign robin", where the sign is `width` words long.
 priv fn SignReader.tag(mut r: SignReader, i: u64, sign: str, width: u64) -> u64 {
-    if polish_in(SIGN_ARTICLES, r.before()) { return 0 }
+    if word_in(SIGN_ARTICLES, r.before()) { return 0 }
     if i + width >= r.words.len() || !sign_is_name(r.words[i + width].core) { return 0 }
     r.prefix(sign, r.words[i + width].clone())
     width + 1
@@ -294,15 +294,15 @@ priv fn SignReader.mail_at(mut r: SignReader, i: u64) -> u64 {
         name = "${r.out[from - 2].low()}.${name}"
         from -= 2
     }
-    if polish_in(SIGN_SMALL, name) || polish_in(MAIL_PEOPLE, name) { return 0 }
+    if word_in(SIGN_SMALL, name) || word_in(MAIL_PEOPLE, name) { return 0 }
     let made: bool = false
     for k in 0..name.len() {
         let b = name.byte(k)
         if !ascii_word_byte(b) && b != '.' && b != '_' && b != '-' && b != '+' { return 0 }
         if !ascii_letter(b) { made = true }
     }
-    let named = r.mail && from > 0 && polish_in(MAIL_BEFORE, r.out[from - 1].low())
-    if !made && !polish_in(MAIL_HOSTS, host.low()) && !named { return 0 }
+    let named = r.mail && from > 0 && word_in(MAIL_BEFORE, r.out[from - 1].low())
+    if !made && !word_in(MAIL_HOSTS, host.low()) && !named { return 0 }
     let lead = r.out[from].lead.clone()
     r.out.truncate(from)
     r.out.push(SignWord { lead, core: "${name}@${host.low()}", trail: host.trail })
@@ -312,7 +312,7 @@ priv fn SignReader.mail_at(mut r: SignReader, i: u64) -> u64 {
 /// A comma, semicolon or colon that was said, `width` words long.
 priv fn SignReader.comma(mut r: SignReader, i: u64, sign: str, width: u64) -> u64 {
     if r.out.len() == 0 || r.out[r.out.len() - 1].core.len() == 0 { return 0 }
-    if polish_in(MARK_NOT_AFTER, r.before()) || polish_in(MARK_NOT_BEFORE, r.low(i + width)) { return 0 }
+    if word_in(MARK_NOT_AFTER, r.before()) || word_in(MARK_NOT_BEFORE, r.low(i + width)) { return 0 }
     r.mark(sign)
     width
 }
@@ -337,7 +337,7 @@ priv fn SignReader.colon(mut r: SignReader, i: u64) -> u64 {
 
 /// "Question mark" at the end of a sentence.
 priv fn SignReader.ending(mut r: SignReader, i: u64, sign: str) -> u64 {
-    if r.out.len() == 0 || polish_in(MARK_NOT_AFTER, r.before()) { return 0 }
+    if r.out.len() == 0 || word_in(MARK_NOT_AFTER, r.before()) { return 0 }
     if i + 2 < r.words.len() && !sign_ends_sentence(r.words[i + 1].trail) { return 0 }
     r.mark(sign)
     2
@@ -390,7 +390,7 @@ priv fn SignReader.half_written(mut r: SignReader, i: u64) -> u64 {
     }
     // "git commit-m" is a flag.
     let n = w.core.len()
-    if n > 2 && w.core.byte(n - 2) == '-' && ascii_letter(w.core.byte(n - 1)) && polish_in(SIGN_TOOLS, r.before()) {
+    if n > 2 && w.core.byte(n - 2) == '-' && ascii_letter(w.core.byte(n - 1)) && word_in(SIGN_TOOLS, r.before()) {
         r.out.push(SignWord { lead: w.lead, core: w.core[0..(n - 2)].clone() })
         r.out.push(SignWord { core: std.text.lower(w.core[(n - 2)..n]), trail: w.trail })
         return 1
@@ -406,7 +406,7 @@ priv fn SignReader.dot(mut r: SignReader, i: u64) -> u64 {
         return 2
     }
     let (file, used) = r.dot_file(i) ?? return 0
-    if !r.fresh() && !polish_in(SIGN_SMALL, r.before()) && !polish_in(DOT_FILE_AFTER, r.before()) { return 0 }
+    if !r.fresh() && !word_in(SIGN_SMALL, r.before()) && !word_in(DOT_FILE_AFTER, r.before()) { return 0 }
     r.out.push(file)
     used
 }
@@ -416,7 +416,7 @@ priv fn SignReader.read(mut r: SignReader, i: u64) -> u64 {
     match r.low(i) {
         "slash" => r.slash(i)
         "forward" => {
-            let named = polish_in(SIGN_ARTICLES, r.before())
+            let named = word_in(SIGN_ARTICLES, r.before())
             let used = if r.low(i + 1) == "slash" && !named { r.slash(i + 1) } else { 0 }
             if used > 0 { used + 1 } else { 0 }
         }
@@ -465,8 +465,8 @@ priv fn spoken_signs_line(line: str) -> str {
         }
         i += used
         if r.out.len() == 0 { continue }
-        if polish_in(MAIL_WORDS, r.before()) { r.mail = true }
-        if polish_in(SHELL_WORDS, r.before()) || polish_in(SIGN_TOOLS, r.before()) { r.shell = true }
+        if word_in(MAIL_WORDS, r.before()) { r.mail = true }
+        if word_in(SHELL_WORDS, r.before()) || word_in(SIGN_TOOLS, r.before()) { r.shell = true }
         if r.fresh() {
             r.mail = false
             r.shell = false

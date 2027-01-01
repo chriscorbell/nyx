@@ -40,7 +40,7 @@ priv fn WakeCollector.at(mut c: WakeCollector, deadline_ns: Option<u64>) {
     c.wait_ms = clamp_wait_deadline_ms(c.wait_ms, c.now_ns, .Some(dl))
 }
 
-/// Computes the exact event-loop poll timeout across all 17 registered timer/cadence sources.
+/// Computes the exact event-loop poll timeout across all 16 registered timer/cadence sources.
 /// Pure function (`needs {}`): unit-testable across every registered source without OS windows or clocks.
 priv fn collect_live_wake_plan(
     app: LiveRuntime,
@@ -73,12 +73,10 @@ priv fn collect_live_wake_plan(
         || app.paste.has_pending_paste()
         || app.paste.has_pending_restore()
         || app.finishing.is_cleaning()
-        || polish_is_pending(app)
         || app.paste_picker.gesture.held
         || app.settings.shortcuts.matcher.chord_held
     let tight_handoff = app.machine.phase() is .Finalizing
         || app.finishing.is_cleaning()
-        || polish_is_pending(app)
     let comp_poll = comp_open && (
         app.history.onboarding.active
         || app.history.env.shader_pending
@@ -90,8 +88,6 @@ priv fn collect_live_wake_plan(
                 || (app.history.tab is .General && app.audio.handle != 0)))
     )
     let bg_poll = comp_poll
-        || app.polish.is_loading()
-        || app.summary.is_running()
         || app.hud.shader_pending
         || app.updater.has_active_child()
         || app.cleanup_loader.is_active()
@@ -152,17 +148,15 @@ priv fn collect_live_wake_plan(
     w.at(app.fixes.next_look_ns(!app.settings.ask_words_enabled || app.word_ask.is_visible()))
     // 13. WordAsk toast cadence
     w.wait_ms = word_ask_wait_ms(app.word_ask.now, w.wait_ms)
-    // 14. PolishRuntime deadline
-    w.at(app.polish.next_deadline_ns(now_ns))
-    // 15. UpdaterRuntime (apply/setup timeouts & scheduled idle auto-checks)
+    // 14. UpdaterRuntime (apply/setup timeouts & scheduled idle auto-checks)
     let no_evs: Vec<Event> = []
     let allow_upd_check = !app.quit_requested && live_activity(app, no_evs.view_of()).can_apply_update()
     w.at(app.updater.next_deadline_ns(allow_upd_check))
-    // 16. History retranscribe decode timeout (plus SummaryRuntime `bg_poll` above)
+    // 15. History retranscribe decode timeout
     if app.retranscribe is .Some(job) {
         w.at(.Some(job.deadline_ns))
     }
-    // 17. The name of the icon button under the pointer in the open settings window
+    // 16. The name of the icon button under the pointer in the open settings window
     if app.history_open { w.at(app.history.tip.next_deadline_ns()) }
 
     WakePlan {

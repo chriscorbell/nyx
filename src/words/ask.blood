@@ -478,9 +478,10 @@ priv fn step_fixes(mut app: LiveRuntime, now_ns: u64) needs { ui.WindowHost, hex
 }
 
 /// Adds a fix to the authoritative vocabulary store (never reading `app.history.vocab.rules`).
-/// Without a writing model nothing would tell an ordinary word from the name, so then only the name is learned.
+/// When what was heard is ordinary English, replacing it everywhere would spoil plain sentences, so then only
+/// the name is learned.
 priv fn remember_fix(mut app: LiveRuntime, fix: WordFix, mut db: bsqlite.Database) -> bool needs { hex_host.AsrHost, hex_host.PasteHost, std.sys.Fs } {
-    let find = if known_reads_plain(fix.wrong) && !polish_on(app) { fix.right.clone() } else { fix.wrong.clone() }
+    let find = if known_reads_plain(fix.wrong) { fix.right.clone() } else { fix.wrong.clone() }
     match vocab_remember_rule(mut app, find, fix.right, mut db) {
         .Err(_) => {
             app.history.vocab_warning("Could not save replacements. Try again.")

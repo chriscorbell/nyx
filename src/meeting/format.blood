@@ -404,7 +404,7 @@ priv fn render_meeting_turns_markdown(manifest: MeetingManifest, lines: [Meeting
     out
 }
 
-/// Full exported Markdown document for a meeting (`# Title`, metadata bullets, optional `## Summary`, `## Transcript`),
+/// Full exported Markdown document for a meeting (`# Title`, metadata bullets, `## Transcript`),
 /// formatting the `Date` bullet at `offset_secs` seconds east of UTC.
 priv fn render_meeting_document_offset(manifest: MeetingManifest, lines: [MeetingLine], offset_secs: i64) -> str {
     let title = meeting_display_title(manifest)
@@ -432,7 +432,6 @@ priv fn render_meeting_document_offset(manifest: MeetingManifest, lines: [Meetin
             md.push("- **Attendees:** ${names}\n")
         }
     }
-    md.push(summary_markdown(manifest))
     md.push("\n## Transcript\n\n")
     let body = render_meeting_turns_markdown(manifest, lines)
     if body.len() == 0 {

@@ -1,5 +1,5 @@
 /// Single source of truth for application activity, quiescence, and admission policies.
-/// Answers shutdown, updater apply, model promotion, idle rest, summary pause, meeting ASR,
+/// Answers shutdown, updater apply, model promotion, idle rest, meeting ASR,
 /// and dictation admission from one snapshot instead of scattered ad-hoc checks.
 namespace hex
 
@@ -7,7 +7,6 @@ namespace hex
 pub struct AppActivity {
     dictation_active: bool = false
     pending_cleanup: bool = false
-    pending_polish: bool = false
     pending_paste: bool = false
     paste_restore: bool = false
     retranscribe_active: bool = false
@@ -17,7 +16,6 @@ pub struct AppActivity {
     meeting_publishing: bool = false
     meeting_asr_in_flight: bool = false
     meeting_chunks_pending: bool = false
-    summary_running: bool = false
     model_warming: bool = false
     updater_applying: bool = false
     running: bool = true
@@ -58,7 +56,6 @@ pub fn AppActivity.meeting_active(a: AppActivity) -> bool {
 pub fn AppActivity.blocks_quit(a: AppActivity) -> bool {
     a.dictation_active
         || a.pending_cleanup
-        || a.pending_polish
         || a.pending_paste
         || a.paste_restore
         || a.retranscribe_active
@@ -82,7 +79,6 @@ pub fn AppActivity.blocks_installer_quit(a: AppActivity) -> bool {
 pub fn AppActivity.can_apply_update(a: AppActivity) -> bool {
     !a.dictation_active
         && !a.pending_cleanup
-        && !a.pending_polish
         && !a.pending_paste
         && !a.paste_restore
         && !a.retranscribe_active
@@ -92,7 +88,6 @@ pub fn AppActivity.can_apply_update(a: AppActivity) -> bool {
         && !a.meeting_publishing
         && !a.meeting_asr_in_flight
         && !a.meeting_chunks_pending
-        && !a.summary_running
 }
 
 /// True when a staged ASR model may replace the active model handle.
@@ -120,19 +115,12 @@ pub fn AppActivity.can_run_meeting_asr(a: AppActivity) -> bool {
     !a.dictation_active && !a.retranscribe_active
 }
 
-/// True when background meeting summary inference should pause to protect dictation latency.
-@budget(max_heap_allocs: 0)
-pub fn AppActivity.should_pause_summary(a: AppActivity) -> bool {
-    a.dictation_active || a.pending_cleanup || a.pending_polish
-}
-
 /// True when low-priority idle housekeeping (device scans, login-item sync, model rest) may run.
 @budget(max_heap_allocs: 0)
 pub fn AppActivity.allows_idle_housekeeping(a: AppActivity, hud_visible: bool) -> bool {
     !hud_visible
         && !a.dictation_active
         && !a.pending_cleanup
-        && !a.pending_polish
         && !a.pending_paste
         && !a.paste_restore
 }
@@ -177,7 +165,6 @@ priv fn live_activity(app: LiveRuntime, events: [Event]) -> AppActivity {
     AppActivity {
         dictation_active: dictation_busy_or_queued_for(app.machine.is_active(), app.machine.practice_guide_id(), events),
         pending_cleanup: app.finishing.is_cleaning(),
-        pending_polish: polish_is_pending(app),
         pending_paste: app.paste.has_pending_paste(),
         paste_restore: app.paste.has_pending_restore(),
         retranscribe_active: (app.retranscribe is .Some) || app.asr_broker.has_history(),
@@ -187,7 +174,6 @@ priv fn live_activity(app: LiveRuntime, events: [Event]) -> AppActivity {
         meeting_publishing: app.meetings.menu_state is .Publishing,
         meeting_asr_in_flight: app.meetings.in_flight is .Some || app.asr_broker.has_meeting(),
         meeting_chunks_pending: app.meetings.pending_chunks.len() > 0,
-        summary_running: app.summary.is_running(),
         model_warming: app.models.is_warming(),
         updater_applying: app.updater.is_applying(),
         running: app.running,

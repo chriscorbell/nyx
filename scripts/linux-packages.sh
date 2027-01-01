@@ -40,20 +40,7 @@ umask 022
 export ORPHIC_ARCH ORPHIC_VERSION="$VERSION" ORPHIC_STAGE="$work/stage" ORPHIC_KINDS="$work/kinds" SOURCE_DATE_EPOCH
 name="Orphic-$VERSION-linux-$arch"
 
-# llama.cpp's build wants OpenSSL 3 to start, though Orphic never lets it use the network. Some distributions have
-# moved on to OpenSSL 4, so the libraries come along.
-add_openssl() {
-  local lib path
-  for lib in libssl.so.3 libcrypto.so.3; do
-    path="$(ldd .build/polish/engine/libllama-common.so.1 | awk -v lib="$lib" '$1 == lib { print $3 }')"
-    [ -f "$path" ] || { echo "linux-packages.sh: this computer has no $lib" >&2; exit 1; }
-    install -m 0755 "$path" "$1/lib/orphic/polish/$lib"
-  done
-  install -m 0644 /usr/share/common-licenses/Apache-2.0 "$1/lib/orphic/polish/LICENSE-OpenSSL"
-}
-
 PREFIX="$ORPHIC_STAGE/opt/orphic" DATA_DIR="$ORPHIC_STAGE/usr/share" ENTRY_EXEC=/usr/bin/orphic bash scripts/install.sh >/dev/null
-add_openssl "$ORPHIC_STAGE/opt/orphic"
 cp packaging/linux/nfpm.yaml "$work/nfpm.yaml"
 squeeze=-9
 if [ -n "${ORPHIC_QUICK_PACK:-}" ]; then
@@ -67,7 +54,6 @@ for kind in deb rpm archlinux; do
   "$NFPM" package --config "$work/nfpm.yaml" --packager "$kind" --target "$OUT/$file" >/dev/null &
 done
 DATA_DIR="" PREFIX="$work/tar/$name" bash scripts/install.sh >/dev/null
-add_openssl "$work/tar/$name"
 install -d -m 0755 "$work/tar/$name/share/applications"
 install -m 0644 packaging/linux/*.desktop "$work/tar/$name/share/applications/"
 install -m 0755 packaging/linux/install.sh "$work/tar/$name/install.sh"

@@ -52,6 +52,8 @@ pub struct HostRuntimeStatus {
     priv silent_gate: bool = false
     priv secure_input_active: bool = false
     priv asr_max_audio_ms: u64 = 0
+    /// This computer's memory, or 0 when it is unknown.
+    priv memory_gb: u64 = 0
     /// Shows upstream's "Import from Hex" buttons. Orphic never sets it: the import is a command,
     /// `orphic --import-hex`.
     priv hex_import_available: bool = false
@@ -93,7 +95,6 @@ priv struct LiveSettings {
     model_label: str
     retention: HistoryRetention = HistoryRetention.Forever
     download: ModelDownloadSnap = ModelDownloadSnap {}
-    polish: PolishSnap = PolishSnap {}
     updater: UpdaterSnap = UpdaterSnap {}
     cleanup_enabled: bool = true
     show_dock_icon: bool = true
@@ -316,12 +317,6 @@ priv fn load_live_startup_settings(
         model_label: path_basename(model_path),
         retention: load_retention(mut db, recordings_dir),
         cleanup_enabled: load_registered_bool(mut db, .CleanupEnabled),
-        polish: PolishSnap {
-            asked: load_text_setting(mut db, "polish_model") is .Some
-            chosen: polish_slot_from_id(load_text_setting(mut db, "polish_model") ?? "")
-            wanted: polish_slot_from_id(load_text_setting(mut db, "polish_wanted") ?? "")
-            for_summaries: polish_slot_from_id(load_text_setting(mut db, "summary_model_wanted") ?? "")
-        },
         sfx_volume: 0.65f32,
         media_policy: match load_text_setting(mut db, "while_dictating_media") {
             .Some(v) => MediaPolicy.from_slug(v) ?? MediaPolicy.DoNothing
@@ -430,7 +425,6 @@ priv fn get_registered_bool(ls: LiveSettings, ms: MeetingSettings, id: BoolSetti
         .MeetingsStopOnEnd => ms.stop_when_call_ends
         .MeetingsSpeakerNames => ms.speaker_names
         .MeetingsDescriptiveFilenames => ms.descriptive_filenames
-        .MeetingsWriteNotes => ms.write_notes
     }
 }
 
@@ -470,8 +464,7 @@ priv fn apply_live_bool_setting(mut ls: LiveSettings, key: str, enabled: bool) -
         | .MeetingsMenuBarTimer
         | .MeetingsStopOnEnd
         | .MeetingsSpeakerNames
-        | .MeetingsDescriptiveFilenames
-        | .MeetingsWriteNotes => return false
+        | .MeetingsDescriptiveFilenames => return false
     }
     true
 }
@@ -541,10 +534,6 @@ priv fn apply_registered_bool_setting(mut app: LiveRuntime, id: BoolSettingKey, 
         }
         .MeetingsDescriptiveFilenames => {
             app.meetings.settings.descriptive_filenames = enabled
-            publish_meeting_settings(mut app)
-        }
-        .MeetingsWriteNotes => {
-            app.meetings.settings.write_notes = enabled
             publish_meeting_settings(mut app)
         }
     }

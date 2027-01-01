@@ -1,0 +1,63 @@
+/// Small questions about English words: whether a list has one, and its rough stem. Pure text.
+namespace hex
+
+/// Whether the space-separated `list` has `word`. Lists start and end with a space.
+priv fn word_in(list: str, word: str) -> bool {
+    word.len() > 0 && !word.contains(" ") && list.contains(" ${word} ")
+}
+
+priv fn list_has(list: [str], w: str) -> bool {
+    for x in list {
+        if x == w { return true }
+    }
+    false
+}
+
+/// The base form of common irregular verbs and a few other words.
+priv fn word_irregular(w: str) -> str {
+    match w {
+        "saw" | "seen" => "see"
+        "came" => "come"
+        "went" | "gone" | "going" | "goes" => "go"
+        "sent" => "send"
+        "took" | "taken" => "take"
+        "gave" | "given" => "give"
+        "ran" => "run"
+        "wrote" | "written" => "write"
+        "said" => "say"
+        "told" => "tell"
+        "got" | "gotten" => "get"
+        "made" => "make"
+        "knew" | "known" => "know"
+        "thought" => "think"
+        "left" => "leave"
+        "much" => "many"
+        "any" | "no" => "some"
+        "doctor" => "dr"
+        "better" | "best" => "good"
+        "worse" => "bad"
+        "broke" => "break"
+        _ => w.clone()
+    }
+}
+
+priv fn word_trim_ey(w: str) -> str {
+    let end = w.len()
+    while end > 0 && (w.byte(end - 1) == 'e' || w.byte(end - 1) == 'y') { end -= 1 }
+    w[0..end].clone()
+}
+
+/// A rough stem, so "needs" and "need" or "changed" and "change" count as the same word.
+priv fn word_stem(word: str) -> str {
+    let w = word_irregular(word)
+    for end in ["'s", "'re", "'ve", "'ll", "'d", "'m"] {
+        if w.ends_with(end) {
+            w = w[0..(w.len() - end.len())].clone()
+            break
+        }
+    }
+    for end in ["ing", "ied", "ies", "ed", "es", "s", "ly"] {
+        if w.ends_with(end) && w.len() >= end.len() + 3 { return word_trim_ey(w[0..(w.len() - end.len())]) }
+    }
+    if w.len() > 3 { word_trim_ey(w) } else { w }
+}

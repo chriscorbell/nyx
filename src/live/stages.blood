@@ -191,17 +191,15 @@ priv fn stage_step_audio_and_inputs(
 }
 
 /// Stage 4: Drain ASR/archive/cleanup completions and step background subsystems
-/// (Polish, Meetings, Summary, Capsule, PastePicker, Downloads, Updater).
+/// (Meetings, Capsule, PastePicker, Downloads, Updater).
 priv fn stage_step_background(
     mut app: LiveRuntime,
-    move polish_in: Option<std.sys.IoChild>,
-    move summary_in: Option<std.sys.IoChild>,
     move upd_in: Option<std.sys.IoChild>,
     now_ns: u64,
     mut db: bsqlite.Database,
     mut events: Vec<Event>,
-) -> (Option<std.sys.IoChild>, Option<std.sys.IoChild>, Option<std.sys.IoChild>)
-    needs { ui.WindowHost, ui.WaylandHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, hex_net.Ctl, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process }
+) -> Option<std.sys.IoChild>
+    needs { ui.WindowHost, ui.WaylandHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.StatusHost, hex_host.CleanupHost, hex_host.ArchiveHost, hex_net.Ctl, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
     let asr = app.models.active_handle
     drain_asr_events(mut app, now_ns, mut events, mut db)
@@ -209,14 +207,11 @@ priv fn stage_step_background(
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
     }
     poll_pending_cleanup(mut app, now_ns, mut events)
-    let polish_child = step_polish(mut app, move polish_in, now_ns, mut events)
     step_live_meeting_for_app(mut app, asr, now_ns, mut db, events.view_of())
-    let summary_child = step_summary(mut app, move summary_in, events.view_of())
     tick_blood_meeting_capsule(mut app.meetings, !companion_is_light(app.history), now_ns)
     step_live_paste_picker(mut app, mut db, now_ns, host_epoch_ms())
-    step_model_downloads(mut app, mut db)
-    let upd_child = step_updater(mut app, move upd_in, now_ns, events.view_of())
-    (move polish_child, move summary_child, move upd_child)
+    step_model_downloads(mut app)
+    step_updater(mut app, move upd_in, now_ns, events.view_of())
 }
 
 /// Stage 5: Advance pause pre-decode, step `DictationMachine` commands, run deferred pastes,

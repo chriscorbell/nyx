@@ -166,7 +166,6 @@ test "mmcpt: MCP protocol envelopes, errors and tool schemas" {
         let tools = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}", 1_000_000)
         assert tools.contains("\"tools\":[") && tools.contains("\"name\":\"list_meetings\"")
         assert tools.contains("\"name\":\"search_transcripts\"") && tools.contains("\"name\":\"get_transcript\"")
-        assert tools.contains("\"name\":\"get_meeting_notes\"") && tools.contains("\"name\":\"get_chapters\"")
         let bad = mmcpt_req(root, "{not json", 1_000_000)
         assert bad.contains("\"id\":null") && bad.contains("-32700")
         let unk = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"unknown/method\"}", 1_000_000)
@@ -197,11 +196,6 @@ test "mmcpt: MCP tools and resources read a real meeting folder" {
             created_at_ms: 1_765_731_600_000,
             duration_ms: .Some(65_000),
             app: .Some("Zoom"),
-            notes: .Some(MeetingNotes { title: "Launch Review", summary: "Ship the checklist on Friday." }),
-            chapters: [
-                MeetingChapter { title: "Kickoff", summary: "Scope and owners.", start_ms: 0 },
-                MeetingChapter { title: "Rollout", summary: "Phased launch.", start_ms: 30_000 },
-            ],
         }
         let wrote = match write_meeting_manifest(dir, manifest) {
             .Ok(b) => b
@@ -221,7 +215,7 @@ test "mmcpt: MCP tools and resources read a real meeting folder" {
 
         let list = mmcpt_tool_call(root, 1, "list_meetings", "{}", now_ms)
         assert list.contains(id) && list.contains("Launch Review") && list.contains("complete")
-        assert list.contains("final transcript") && list.contains("notes: yes")
+        assert list.contains("final transcript")
         let search = mmcpt_tool_call(root, 2, "search_transcripts", "{\"query\":\"quarterly\"}", now_ms)
         assert search.contains("matching passages") && search.contains(id) && search.contains("**Quarterly**")
         let s_id_ok = mmcpt_tool_call(root, 21, "search_transcripts", "{\"query\":\"quarterly\",\"meeting_id\":\"${id}\"}", now_ms)
@@ -233,16 +227,11 @@ test "mmcpt: MCP tools and resources read a real meeting folder" {
         let tr = mmcpt_tool_call(root, 3, "get_transcript", "{\"meeting_id\":\"${id}\"}", now_ms)
         assert tr.contains("Launch Review") && tr.contains("[00:00] You: Welcome to the Quarterly launch review.")
         assert tr.contains("[00:14] Them: We will ship the rollout on Friday.") && tr.contains("end of range")
-        let notes = mmcpt_tool_call(root, 4, "get_meeting_notes", "{\"meeting_id\":\"${id}\"}", now_ms)
-        assert notes.contains("Title: Launch Review") && notes.contains("Ship the checklist on Friday.")
-        let chapters = mmcpt_tool_call(root, 5, "get_chapters", "{\"meeting_id\":\"${id}\"}", now_ms)
-        assert chapters.contains("2 chapters:") && chapters.contains("00:00") && chapters.contains("00:30")
-        assert chapters.contains("Kickoff") && chapters.contains("Rollout")
         let rlist = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/list\"}", now_ms)
         assert rlist.contains("\"resources\":[") && rlist.contains("hex-meeting://${id}") && rlist.contains("Launch Review")
         let rread = mmcpt_req(root, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/read\",\"params\":{\"uri\":\"hex-meeting://${id}\"}}", now_ms)
         assert rread.contains("\"contents\":[") && rread.contains("\"mimeType\":\"text/markdown\"")
-        assert rread.contains("hex-meeting://${id}") && rread.contains("## Summary") && rread.contains("Launch Review")
+        assert rread.contains("hex-meeting://${id}") && rread.contains("## Transcript") && rread.contains("Launch Review")
 
         mmcpt_clear_dir(root)
         assert !mmcpt_exists(root)

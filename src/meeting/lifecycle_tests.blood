@@ -27,9 +27,8 @@ test "meetings: NeverOffer policy survives subsequent Settings toggles and SQLit
         assert app.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
         assert app.history.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
 
-        // User later toggles another meeting setting in Settings UI (and automatic summaries).
+        // User later toggles another meeting setting in Settings UI.
         apply_meeting_ui_action(mut app, .ToggleMenuBarTimer, 1_000_000_000, mut db)
-        apply_meeting_ui_action(mut app, .Summary { act: .ToggleAutomatic }, 2_000_000_000, mut db)
 
         // NeverOffer MUST survive in runtime, UI mirror, and SQLite.
         assert app.meetings.settings.policy_for("us.zoom.xos") is .NeverOffer
@@ -37,7 +36,24 @@ test "meetings: NeverOffer policy survives subsequent Settings toggles and SQLit
         let reloaded = load_meeting_settings(mut db, db_path)
         assert reloaded.policy_for("us.zoom.xos") is .NeverOffer
         assert !reloaded.menu_bar_timer
-        assert !reloaded.write_notes
+    }
+}
+
+test "meetings: a recording summarized by an older version keeps the title its summary gave it" {
+    let old = "{\"schema\":1,\"id\":\"m-old\",\"title\":\"Meeting, Dec 30\",\"created_at_ms\":1000,\"status\":\"complete\",\"title_source\":\"SOURCE\",\"provisional_title\":\"Zoom\","
+    let notes = "\"notes\":{\"title\":\"New office\",\"summary\":\"They picked a place.\",\"items\":[]},\"notes_error\":\"late\",\"chapters\":[{\"title\":\"Rent\",\"start_ms\":0}]}"
+    for (source, want) in [("default", "New office"), ("user", "Meeting, Dec 30")] {
+        let .Ok(m) = parse_meeting_manifest_json("${old.replace("SOURCE", source)}${notes}") else {
+            assert false
+            return
+        }
+        assert m.status is .Complete && meeting_display_title(m) == want
+        // The name is still there once the manifest was written again without the summary.
+        let .Ok(again) = parse_meeting_manifest_json(serialize_meeting_manifest_json(m)) else {
+            assert false
+            return
+        }
+        assert meeting_display_title(again) == want
     }
 }
 

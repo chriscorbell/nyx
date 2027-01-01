@@ -479,15 +479,6 @@ pub fn linux_memory_bytes() -> u64 {
 }
 
 @target(os: "linux")
-@export("hex_mac_freeze_process")
-pub fn linux_freeze_process(pid: u64, frozen: u64) -> u64 {
-    if pid < 2 { return 0 }
-    provide { std.sys.SystemProcess } {
-        if (try std.sys.Process.kill(pid, if frozen != 0 { LINUX_SIGSTOP } else { LINUX_SIGCONT })) is .Ok { 1 } else { 0 }
-    }
-}
-
-@target(os: "linux")
 @export("hex_mac_system_is_dark")
 pub fn linux_system_is_dark() -> u64 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

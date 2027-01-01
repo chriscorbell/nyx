@@ -700,15 +700,6 @@ if hex_is_windows; then
   cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE_DIR/resources/"
   stage_update_files "$STAGE_DIR/resources"
 
-  POLISH_ENGINE="$ROOT/.build/polish/engine"
-  STAGED_POLISH="$STAGE_DIR/polish/engine"
-  if [ -f "$POLISH_ENGINE/llama-server.exe" ]; then
-    mkdir -p "$STAGED_POLISH"
-    cp "$POLISH_ENGINE/"*.exe "$POLISH_ENGINE/"*.dll "$POLISH_ENGINE/"LICENSE* "$STAGED_POLISH/"
-  else
-    echo "build.sh: no engine for writing models here (scripts/fetch-polish-engine.sh); $APP_NAME will only offer basic cleanup" >&2
-  fi
-
   if [ "$RELEASE_MODE" = "1" ]; then
     REDIST_DIR="$(find_windows_vc_redist_dir || true)"
     if [ -n "$REDIST_DIR" ]; then
@@ -716,8 +707,6 @@ if hex_is_windows; then
       for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
         if [ -f "$REDIST_DIR/$dll" ]; then
           cp -f "$REDIST_DIR/$dll" "$STAGE_DIR/$dll"
-          # A program loads its libraries from its own folder, not from the one above.
-          if [ -d "$STAGED_POLISH" ]; then cp -f "$REDIST_DIR/$dll" "$STAGED_POLISH/$dll"; fi
           COPIED_CRT+=("$dll")
         fi
       done
@@ -787,16 +776,6 @@ fi
 cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/Contents/Resources/"
 # Only a build with this file ever checks for updates. The signature covers it.
 if [ -n "$UPDATE_FEED" ]; then printf '%s\n' "$UPDATE_FEED" > "$APP_DIR/Contents/Resources/update-feed"; fi
-# The engine for writing models. Nothing but code may go in Helpers, or signing fails.
-POLISH_ENGINE="$ROOT/.build/polish/engine"
-if grep -Fq " macos-arm64 " "$POLISH_ENGINE/.stamp" 2>/dev/null && lipo -archs "$STAGED_BIN" | grep -Fq arm64; then
-  mkdir -p "$APP_DIR/Contents/Helpers/polish"
-  cp "$POLISH_ENGINE/llama-server" "$POLISH_ENGINE"/*.dylib "$APP_DIR/Contents/Helpers/polish/"
-  chmod -R u+w "$APP_DIR/Contents/Helpers/polish"
-  cp "$POLISH_ENGINE/LICENSE" "$APP_DIR/Contents/Resources/LICENSE-llama.cpp"
-else
-  echo "build.sh: no engine for writing models here (scripts/fetch-polish-engine.sh); $APP_NAME will only offer basic cleanup" >&2
-fi
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -854,10 +833,6 @@ if [ "$UNSIGNED" != "1" ]; then
     fi
     # Notarization checks the DSP library's timestamp independently of the app.
     codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR/Contents/Frameworks/libhex_dsp.dylib"
-    for helper in "$APP_DIR/Contents/Helpers/polish/"*.dylib "$APP_DIR/Contents/Helpers/polish/llama-server"; do
-      [ -f "$helper" ] || continue
-      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
-    done
     codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" --identifier "$BUNDLE_ID" "$APP_DIR"
     codesign --verify --deep --strict --verbose=1 "$APP_DIR" 2>&1 | sed 's/^/build.sh: /'
     verify_entitlements "$APP_DIR"

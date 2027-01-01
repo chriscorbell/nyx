@@ -173,7 +173,7 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
     .Ok(m)
 }
 
-/// Writes a finished meeting's files again after its title or notes changed. An exported copy moves along
+/// Writes a finished meeting's files again after its title or speakers changed. An exported copy moves along
 /// when its name comes from the title.
 priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [MeetingLine], descriptive_filenames: bool, offset_secs: i64) -> Result<MeetingManifest, str>
     needs { std.sys.Fs }
@@ -235,7 +235,6 @@ priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], off
     }
     if removed.len() > 0 {
         let m = loaded.manifest
-        summary_forget(mut m, removed.view_of())
         let _ = publish_meeting_transcript_files(dir, m, kept.view_of())?
         if m.export_path is .Some(ep) && ep.len() > 0 {
             let eff_off = meeting_effective_tz_offset(m, offset_secs)
@@ -365,7 +364,7 @@ priv struct IndexedPassage {
     stem_toks: Vec<str>
 }
 
-/// Ranks 60-word speaker-turn passages (plus title/summary header passages) across `meetings`
+/// Ranks 60-word speaker-turn passages (plus a passage with its title and app) across `meetings`
 /// using stemmed + 1-edit fuzzy BM25 (`k1 = 1.2`, `b = 0.75`).
 priv fn meeting_search_library(
     meetings: [LoadedMeeting],
@@ -390,8 +389,7 @@ priv fn meeting_search_library(
         if include {
             let title = meeting_display_title(m.manifest)
             let app_s = m.manifest.app ?? ""
-            let sum_s = match m.manifest.notes { .Some(n) => n.summary.clone(), .None => "" }
-            let hdr_txt = "${title} ${app_s} ${sum_s}".trim().clone()
+            let hdr_txt = "${title} ${app_s}".trim().clone()
             let hdr_toks = meeting_echo_tokens(hdr_txt)
             if hdr_toks.len() > 0 {
                 let hdr_stems: Vec<str> = []
@@ -400,7 +398,7 @@ priv fn meeting_search_library(
                 passages.push(IndexedPassage {
                     meeting_id: m.manifest.id.clone(),
                     meeting_title: title.clone(),
-                    speaker_label: "Summary",
+                    speaker_label: "Title",
                     start_ms: 0,
                     end_ms: 0,
                     snippet: format_single_line(hdr_txt, 140),

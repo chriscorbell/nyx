@@ -13,44 +13,44 @@ ordinary words alone when they only sound like one. Every sentence, person, comp
    spelling, and for the ones in `avoid`, which must not be there.
 
 About a third of the sentences are traps, such as "He packs light when he travels" with a coworker called Pax
-on the screen. Prompts and rules may be tuned on the `tune` sentences. Nothing should be tuned on the `fresh`
+on the screen. Rules may be tuned on the `tune` sentences. Nothing should be tuned on the `fresh`
 ones. Once someone has, rename those to `tune` and write new ones.
 
 ## Run it
 
-You need a build that includes the writing engine (Macs with Apple silicon) and the Qwen3.5 4B file, which
-Orphic downloads in General.
+You need a build of Orphic and its cleanup model, which setup downloads.
 
 ```sh
 ROOT="$PWD"; source scripts/lib.sh
 "$BLOOD" --db .blood/store build word_bench.main -o .build/word-bench
-.build/word-bench --orphic .build/orphic --model "$MODEL"                      # from heard.jsonl
-.build/word-bench --orphic .build/orphic --model "$MODEL" --speech "$ASR"      # speak and listen again
-.build/word-bench --orphic .build/orphic --model "$MODEL" --show fresh         # every result, not only the wrong ones
+.build/word-bench --orphic .build/orphic                      # from heard.jsonl
+.build/word-bench --orphic .build/orphic --speech "$ASR"      # speak and listen again, on a Mac
+.build/word-bench --orphic .build/orphic --show fresh         # every result, not only the wrong ones
 ```
 
 Run it after changing `src/words/`, and compare the totals. Then run the [writing
 benchmark](../writing/README.md) too: ordinary dictations shouldn't change.
 
-## Results, December 27, 2026
+## Results, January 1, 2027
 
-M5 Pro MacBook Pro, 48 GB, Parakeet Unified and Qwen3.5 4B.
+Cleanup v3 on a Linux PC, from `heard.jsonl`, which is what Parakeet Unified heard.
 
 | Sentences | Words right | Sentences right |
 |---|---:|---:|
-| All | 133 of 142 | 88 of 97 |
-| Fresh | 29 of 32 | 21 of 24 |
+| All | 120 of 142 | 75 of 97 |
+| Fresh | 28 of 32 | 20 of 24 |
 
-A rewrite takes 178 ms at the median. When a word could be meant either way, asking the model first adds about
-140 ms.
+What goes wrong is a word heard as something that sounds different ("Gruffanouf" for Grafana, "V" for Vite), or as
+ordinary words that could be meant as they are ("prettier", "traffic" for Traefik). Orphic leaves those alone instead of
+guessing. Teaching it the word helps, because the speech model then listens for it.
 
-What still goes wrong is mostly words heard as something that sounds different ("Gruffanouf" for Grafana, "V" for
-Vite). Teaching Orphic the word helps, because the speech model then listens for it. The model also picks the wrong
-version now and then: "I need one drive to hold all of the photos" became OneDrive.
+Until January 2027 a language model chose when a word could be meant either way, and Orphic got 133 words and 88
+sentences right.
 
 ### Other speech models
 
-The same sentences with other speech models, all as Q8_0 files:
+The same sentences with other speech models, all as Q8_0 files. This was in December 2026, with the language model, so
+compare the rows only with each other:
 
 | Speech model | Size | Words right | Sentences right |
 |---|---:|---:|---:|
@@ -60,7 +60,8 @@ The same sentences with other speech models, all as Q8_0 files:
 | Whisper large-v3-turbo | 0.9 GB | 131 of 142 | 86 of 97 |
 
 The maintainer also read 42 sentences full of their own names aloud, and those recordings stay private. With the
-names on the screen, this is what each model's text looked like after Orphic had fixed and rewritten it:
+names on the screen, this is what each model's text looked like after Orphic had fixed it and the language model had
+rewritten it:
 
 | Speech model | Wrong words | Sentences without a mistake | Median time to transcribe |
 |---|---:|---:|---:|
@@ -90,7 +91,7 @@ sentences, before any fixing.
 | **Q5_K_M** (default) | 541 MB | 4.1% | 5.1% | 115 of 116 | 43 ms | 456 ms |
 | Q4_K_M | 477 MB | 4.3% | 5.3% | 114 of 116 | 42 ms | 455 ms |
 
-Q5_K_M also gets 133 of 142 words right in the benchmark above, the same as Q8_0. It is a quarter smaller, so a new
+Q5_K_M also got 133 of 142 words right in the benchmark above, the same as Q8_0. It is a quarter smaller, so a new
 user can dictate sooner. Orphic keeps using a Q8_0 file that is already there.
 
 Limits: the speech is synthetic and cleaner than a person talking, and the tech words are ones Orphic already lists

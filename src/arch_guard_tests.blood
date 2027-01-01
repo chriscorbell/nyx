@@ -1,5 +1,5 @@
 /// Executable architectural guardrail tests enforced by `./scripts/test.sh`:
-///   1. Sealed state-machine field-write protection across all 15 sealed owners (including nested
+///   1. Sealed state-machine field-write protection across all 13 sealed owners (including nested
 ///      field assignments and mutating collection calls, plus negative self-tests)
 ///   2. Narrow `mut ...: LiveRuntime` coordinator file allowlist AND per-file function ceilings
 ///   3. Presentation/view persistence prohibition (auto-discovered view modules, high-level helpers
@@ -9,7 +9,7 @@
 ///      plus negative self-test)
 ///   6. Host wire-tag round-trips and explicit unknown-tag rejection (`HostAsrKind`, `CapsuleKind`,
 ///      `MeetingCapsuleAction`, `PickerAction`, `DownloadPhase`, `DownloadOutcome`)
-///   7. Settings registry completeness across ALL 23 boolean keys (including all 7 meetings keys),
+///   7. Settings registry completeness across ALL 22 boolean keys (including all 6 meetings keys),
 ///      verifying live runtime state mutation AND unhandled-key rejection
 ///   8. `docs/ARCHITECTURE.md` path existence AND per-file symbol/variant accuracy verification
 namespace hex
@@ -289,7 +289,7 @@ priv fn arch_check_struct_budget_in_text(path: str, txt: str, exempt: [str]) -> 
     violations
 }
 
-test "arch guard 1: all 15 sealed state machines reject direct, nested, indexed, mut-borrow, owner-replace, and collection writes" {
+test "arch guard 1: all 13 sealed state machines reject direct, nested, indexed, mut-borrow, owner-replace, and collection writes" {
     // Negative & positive self-tests covering EVERY mutation pattern enforced by Guard 1.
     assert arch_has_sealed_mutation("app.machine.phase = .Idle", "app.machine.")
     assert arch_has_sealed_mutation("app.machine = DictationMachine.new(cfg)", "app.machine.")
@@ -331,8 +331,6 @@ test "arch guard 1: all 15 sealed state machines reject direct, nested, indexed,
             ("app.media_gate.", "src/media_guard.blood"),
             ("app.media_head.", "src/media_head.blood"),
             ("app.updater.", "src/updater_actions.blood"),
-            ("app.polish.", "src/polish/engine.blood"),
-            ("app.summary.", "src/summary/live.blood"),
         ]
         for path in files {
             let txt = std.sys.Fs.read_text(path)?
@@ -342,7 +340,6 @@ test "arch guard 1: all 15 sealed state machines reject direct, nested, indexed,
                 for (prefix, owner) in sealed {
                     if path == owner { continue }
                     if prefix == "app.updater." && path == "src/updater_feed.blood" { continue }
-                    if prefix == "app.polish." && path == "src/polish/live.blood" { continue }
                     let allow_init_replace = path == "src/live/app.blood"
                     if arch_has_sealed_mutation(code, prefix, allow_init_replace) {
                         violations.push("${path}:${li + 1} mutates ${prefix}")
@@ -385,8 +382,6 @@ test "arch guard 2: mut LiveRuntime is capped per file (zero unapproved files or
         ("src/modes/actions.blood", 5),
         ("src/onboarding/actions.blood", 11),
         ("src/paste/picker_actions.blood", 4),
-        ("src/polish/live.blood", 18),
-        ("src/summary/live.blood", 7),
         ("src/ui_polish_actions.blood", 11),
         ("src/updater_actions.blood", 10),
         ("src/updater_feed.blood", 1),
@@ -465,7 +460,7 @@ test "arch guard 3: auto-discovered presentation views never call SQLite or pers
                 }
             }
         }
-        // Must cover companion, settings, meetings, history, vocab, onboarding, summary, picker, modes, shortcuts, scope, hud.
+        // Must cover companion, settings, meetings, history, vocab, onboarding, picker, modes, shortcuts, scope, hud.
         assert checked_views >= 20
         let detail = std.text.join(violations, "; ")
         assert detail == ""
@@ -548,7 +543,7 @@ test "arch guard 6: host wire-tag enums round-trip known codes and reject unknow
 
 test "arch guard 7: settings registry applies EVERY boolean (core + meetings) to LIVE runtime state and rejects unknown keys" {
     let specs = all_bool_setting_specs()
-    assert specs.len() == 23
+    assert specs.len() == 22
     for spec in specs {
         assert lookup_bool_setting_key(spec.key) == .Some(spec.id)
         assert bool_setting_key_str(spec.id) == spec.key
@@ -565,7 +560,7 @@ test "arch guard 7: settings registry applies EVERY boolean (core + meetings) to
         let app = new_test_app(mut db, tmp.path())
         let reload = false
 
-        // Round-trip ALL 23 boolean settings (both core AND meetings) in BOTH directions against LIVE runtime state.
+        // Round-trip ALL 22 boolean settings (both core AND meetings) in BOTH directions against LIVE runtime state.
         for spec in specs {
             let init_val = get_registered_bool(app.settings, app.meetings.settings, spec.id)
             assert ctl_get_setting(app, spec.key, mut db) == "${bool_setting_val(init_val)}\n"
@@ -770,8 +765,6 @@ test "arch guard 8: docs/ARCHITECTURE.md paths, owner-scoped members, and bare s
             ("src/media_guard.blood", "struct MediaEngageGate"),
             ("src/media_head.blood", "struct MediaHead"),
             ("src/helper_proc.blood", "struct LineByteFramer"),
-            ("src/polish/engine.blood", "struct PolishRuntime"),
-            ("src/summary/live.blood", "struct SummaryRuntime"),
             ("src/updater_actions.blood", "struct UpdaterRuntime"),
             ("src/meeting/runtime.blood", "struct LiveMeetingRuntime"),
             ("src/meeting/detect.blood", "Publishing { id: str, error: Option<str> }"),
