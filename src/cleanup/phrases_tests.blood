@@ -1,0 +1,51 @@
+/// Tests for wind-ups and false starts: what goes, and what only looks like one.
+namespace hex
+
+test "restarts: what was said again is kept once" {
+    for (said, want) in [
+        ("Okay so the sink is leaking again.", "The sink is leaking again."),
+        ("Alright. So, let's start with the header.", "Let's start with the header."),
+        ("So basically, I need a new key for the shed.", "I need a new key for the shed."),
+        ("So, did you get my letter yet?", "Did you get my letter yet?"),
+        ("What I want you to do is, I want you to rename the file.", "I want you to rename the file."),
+        ("It's late, but what I don't see is, what I don't get is how it stops.", "It's late, but what I don't get is how it stops."),
+        ("What I care about, what matters to me is that it's quiet.", "What matters to me is that it's quiet."),
+        ("He said yes, but he said, he also said it takes a week.", "He said yes, but he also said it takes a week."),
+        ("The landlord said, he said we can move in.", "The landlord said we can move in."),
+        ("It's broken, well, not broken, but it's really slow.", "It's not broken, but it's really slow."),
+        ("I'm stuck on, well, not stuck, but I'm waiting for Dana.", "I'm not stuck, but I'm waiting for Dana."),
+        ("We could just, we could write a note instead.", "We could write a note instead."),
+        ("The bus was late, so yeah, start without me.", "The bus was late, so start without me."),
+        ("The bus was late, so yeah.", "The bus was late."),
+    ] {
+        assert without_restarts(said) == want
+    }
+}
+
+test "restarts: meaning, hedges and answers stay" {
+    for same in [
+        "So I think we should wait until Monday.",
+        "So that's why the build failed.",
+        "Okay, I'll be there at nine.",
+        "Okay so be it, we can wait.",
+        "So, so sorry about the noise.",
+        "Okay so far, nothing broke here.",
+        "Okay so what now?",
+        "Basically, it's the same bug as last time.",
+        "Yeah, so we can ship it.",
+        "Tell me what it is, what it does, and who made it.",
+        "I know what I need, what the price is and where to go.",
+        "What I need is, in short, a new lamp.",
+        "What we need is a plan, what we have is a mess.",
+        "What you said, what he said is that it's late.",
+        "He said it's fine, she said it isn't.",
+        "She said, he said, nobody knows.",
+        "We could maybe, we could try the other one.",
+        "It's small, well, not tiny, but small.",
+        "I don't know, maybe we should ask.",
+        "We could also, if you like, paint it.",
+        "",
+    ] {
+        assert without_restarts(same) == same
+    }
+}
