@@ -81,7 +81,10 @@ void hex_mac_wake_ui(void) {
 uint64_t hex_mac_linux_wake_take(void) {
     uint64_t n = 0;
     int fd = atomic_load_explicit(&g_wake_fd, memory_order_acquire);
-    return fd >= 0 && read(fd, &n, sizeof(n)) == (ssize_t)sizeof(n) ? n : 0;
+    if (fd < 0) return 0;
+    ssize_t got;
+    do { got = read(fd, &n, sizeof(n)); } while (got < 0 && errno == EINTR);
+    return got == (ssize_t)sizeof(n) ? n : 0;
 }
 
 // ---- Process-lifetime anchor for libs/hex_host/linux_*.blood (matches asr_shim.c) ----
