@@ -179,6 +179,13 @@ test "spoken signs: a flag keeps its capital when the program has one" {
         ("Run yarn --cwd ../web add git dash D.", "Run yarn --cwd ../web add git -D."),
         ("Run pnpm --@app:registry=https://example.com add git dash D.", "Run pnpm --@app:registry=https://example.com add git -D."),
         ("Run npm --tmp ./app/build install git dash D.", "Run npm --tmp ./app/build install git -D."),
+        // What a flag is given is no script, but a switch is given nothing.
+        ("Run pnpm --filter-prod @app/web add git dash D.", "Run pnpm --filter-prod @app/web add git -D."),
+        ("Run pnpm --filter-prod . add git dash D.", "Run pnpm --filter-prod . add git -D."),
+        ("Run yarn --use-yarnrc ./.yarnrc add git dash D.", "Run yarn --use-yarnrc ./.yarnrc add git -D."),
+        ("Run yarn --network-timeout 600 \"git branch\" update dash D old.", "Run yarn --network-timeout 600 \"git branch\" update -d old."),
+        ("Run pnpm --production \"git branch\" update dash D old.", "Run pnpm --production \"git branch\" update -d old."),
+        ("Run yarn --emoji \"git branch\" update dash D old.", "Run yarn --emoji \"git branch\" update -d old."),
         // Git keeps what it was told when a file is called what a program is.
         ("Run git add grep test dash A.", "Run git add grep test -A."),
         ("Run git add \"grep\" test dash A.", "Run git add \"grep\" test -A."),
@@ -246,6 +253,12 @@ test "spoken signs: a flag keeps its capital when the program has one" {
         ("Run npm install dash dash prefix dot dot slash app nodejs.", "Run npm install --prefix ../app nodejs."),
     ] {
         assert spoken_signs(said) == want
+    }
+    for flag in ["filter-prod", "test-pattern", "changed-files-ignore-pattern", "workspace-concurrency", "store-dir", "virtual-store-dir", "modules-dir", "cache-dir", "state-dir", "dir", "cafile"] {
+        assert spoken_signs("Run pnpm --${flag} git add git dash D.") == "Run pnpm --${flag} git add git -D."
+    }
+    for flag in ["use-yarnrc", "network-timeout", "network-concurrency", "https-proxy", "proxy", "global-folder", "link-folder", "preferred-cache-folder", "cache-folder", "modules-folder", "otp", "registry", "cwd", "mutex"] {
+        assert spoken_signs("Run yarn --${flag} git add git dash D.") == "Run yarn --${flag} git add git -D."
     }
     for said in ["Plan dash D is ready.", "Write a dash capital D on it.", "Vitamin D is good for you."] { assert spoken_signs(said) == said }
 }
