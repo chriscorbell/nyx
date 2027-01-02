@@ -1,7 +1,9 @@
-/// Moving a meeting to the Trash: its folder, and the Markdown file it was exported to.
+/// Moving a meeting to the Trash: its folder, and the Markdown file it was exported to. The real Trash is never
+/// involved: every test brings its own, which is a folder in memory.
 namespace hex
 
 priv const TRASH_TEST_DIR: str = "/mem/meetings/m-old"
+priv const TRASH_TEST_DIRS: [str; 2] = ["/mem/out", "/mem/Orphic Meetings"]
 
 /// A Trash at `/mem/trash`. It won't take the paths in `refused`, like files that another app holds open.
 priv layer TestTrash(move refused: Vec<str>): TrashIo needs { std.sys.Fs } {
@@ -15,11 +17,41 @@ priv layer TestTrash(move refused: Vec<str>): TrashIo needs { std.sys.Fs } {
     }
 }
 
-/// Can't tell whether `hidden` exists, like a file in a folder Orphic may not look into.
+/// A Trash that another copy of Orphic is always ahead of: whenever a file should go, the meeting was just
+/// renamed `times` times in all, and its file with it.
+priv layer RacingTrash(times: u64): TrashIo needs { std.sys.Fs, TrashIo } {
+    fn take(path: str) -> bool {
+        let n = meeting_read_text("/mem/renamed").len()
+        if path != TRASH_TEST_DIR && n < times {
+            assert meeting_rename_in_dir(TRASH_TEST_DIR, "Title ${n}", true) is .Ok
+            assert meeting_write_text_atomic("/mem/renamed", "x".repeat(n + 1)) is .Ok
+        }
+        TrashIo.take(path)
+    }
+}
+
+/// A Trash that fails while the exported file goes away on its own, and that can't take the folder.
+priv layer LosingTrash: TrashIo needs { std.sys.Fs } {
+    fn take(path: str) -> bool {
+        if path != TRASH_TEST_DIR { let _ = (try std.sys.Fs.remove(path)) is .Ok }
+        false
+    }
+}
+
+/// Can't look at `hidden`, like a file in a folder Orphic may not look into.
 priv layer HiddenFileFs(move hidden: str): std.sys.Fs needs { std.sys.Fs } {
-    fn exists(path: str) -> bool fails { std.sys.IoError } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
         if path == hidden { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
-        std.sys.Fs.exists(path)?
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+/// Another copy of Orphic renames the meeting just before its exported file is first looked at.
+priv layer RenamingFs(move export: str): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path == export && std.sys.Fs.exists(path)? { assert meeting_rename_in_dir(TRASH_TEST_DIR, "Our new home", true) is .Ok }
+        std.sys.Fs.stat(path)?
     }
     ..
 }
@@ -27,15 +59,38 @@ priv layer HiddenFileFs(move hidden: str): std.sys.Fs needs { std.sys.Fs } {
 /// Moves the meeting to the Trash and returns why that didn't work, or nothing.
 priv fn trash_test_move() -> str needs { std.sys.Fs, TrashIo } fails { std.sys.IoError } {
     let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else { return "no meeting" }
-    match trash_meeting(m) {
-        .Ok(id) => {
-            assert id == "m-old" && !std.sys.Fs.exists(TRASH_TEST_DIR)?
+    match trash_meeting(m, TRASH_TEST_DIRS) {
+        .Ok(gone) => {
+            assert gone.id == "m-old" && gone.left == "" && !std.sys.Fs.exists(TRASH_TEST_DIR)?
             // Both can be taken out of the Trash again.
             assert meeting_read_text("/mem/trash/m-old/manifest.json").contains("m-old")
             ""
         }
         .Err(e) => e
     }
+}
+
+/// Points the meeting at another exported file.
+priv fn trash_test_point_at(export: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let json = old_meeting_json("call", export)
+    std.sys.write_text("${TRASH_TEST_DIR}/manifest.json", json.replace("\"status\"", "\"retention_applies\":true,\"status\""))?
+}
+
+/// The names in a folder.
+priv fn trash_test_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for e in (std.sys.Fs.list(dir) ?? []) { names.push(e.name.clone()) }
+    names.sort()
+    names
+}
+
+/// The Meetings tab with this meeting open.
+priv fn trash_test_ui() -> HistoryUiState needs { std.sys.Fs } {
+    let st = HistoryUiState.new()
+    st.tab = .Meetings
+    st.meetings.set_items(meeting_list_headers("/mem/meetings", .None))
+    st.meetings.detail_open = true
+    st
 }
 
 test "meeting trash: the exported file goes with the folder, if it's still there" {
@@ -47,7 +102,7 @@ test "meeting trash: the exported file goes with the folder, if it's still there
                 let doc = meeting_read_text(export)
                 std.sys.write_text("/mem/out/notes.md", "Mine\n")?
                 if !has_file { std.sys.Fs.remove(export)? }
-                if !has_path { std.sys.write_text("${TRASH_TEST_DIR}/manifest.json", old_meeting_json("call", ""))? }
+                if !has_path { trash_test_point_at("")? }
                 provide { TestTrash([]) } { assert trash_test_move()? == "" }
                 let went = has_file && has_path
                 assert meeting_read_text("/mem/trash${OLD_MEETING_EXPORT}") == (if went { doc.clone() } else { "" })
@@ -65,8 +120,10 @@ test "meeting trash: nothing is deleted when the exported file can't go" {
         provide { TestTrash([export.clone()]) } {
             let e = trash_test_move()?
             assert e.starts_with("Nothing was deleted, because this meeting's exported file") && e.ends_with(export)
-            // Nor when Orphic can't tell whether the file is there.
-            provide { HiddenFileFs(export.clone()) } { assert trash_test_move()? == e }
+            // Nor when Orphic can't look at the file, or at the folder it should be in.
+            for hidden in [export.clone(), "/mem/out"] {
+                provide { HiddenFileFs(hidden.clone()), TestTrash([]) } { assert trash_test_move()? == e }
+            }
         }
         assert old_meeting_files(TRASH_TEST_DIR, "/mem/out")? == before && !meeting_file_exists("/mem/trash")
 
@@ -91,61 +148,260 @@ test "meeting trash: it says what was moved when the folder can't go, and a seco
             provide { TestTrash([]) } { assert trash_test_move()? == "" }
         }
     }
+    // A file that went away by itself never reached the Trash.
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        provide { LosingTrash } { assert trash_test_move()?.starts_with("Nothing was deleted, because this meeting's folder") }
+        assert trash_test_names("/mem/out").len() == 0 && !meeting_file_exists("/mem/trash")
+    }
 }
 
-test "meeting trash: a file that got a new name since the list was loaded goes too" {
+test "meeting trash: a file that gets a new name goes too, whenever that happens" {
+    let export = "/mem/out${OLD_MEETING_EXPORT}"
+    // Since the list was loaded.
     provide { std.sys.Fs = std.sys.MemFs } {
         let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
         let .Ok(listed) = meeting_load_dir(TRASH_TEST_DIR, false) else {
             assert false
             return
         }
-        // Another copy of Orphic, such as the command line, renames it.
         assert meeting_rename_in_dir(TRASH_TEST_DIR, "Our new home", true) is .Ok
-        provide { TestTrash([]) } { assert trash_meeting(listed) == .Ok("m-old") }
-        assert std.sys.Fs.list("/mem/out")?.len() == 0 && std.sys.Fs.list("/mem/trash")?.len() == 2
+        provide { TestTrash([]) } { assert trash_meeting(listed, TRASH_TEST_DIRS) is .Ok(gone) && gone.left == "" }
+        assert trash_test_names("/mem/out").len() == 0 && trash_test_names("/mem/trash") == ["2025-12-31 - Our new home (m-old).md", "m-old"]
+    }
+    // After its path was read, but before anyone looked at it.
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        provide { RenamingFs(export.clone()), TestTrash([]) } { assert trash_test_move()? == "" }
+        assert trash_test_names("/mem/out").len() == 0 && trash_test_names("/mem/trash") == ["2025-12-31 - Our new home (m-old).md", "m-old"]
+    }
+    // While it was on its way to the Trash, even twice.
+    for times in 1..=2u64 {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+            provide { TestTrash([]) } {
+                provide { RacingTrash(times) } { assert trash_test_move()? == "" }
+            }
+            assert trash_test_names("/mem/out").len() == 0 && trash_test_names("/mem/trash") == ["2025-12-31 - Title ${times - 1} (m-old).md", "m-old"]
+        }
+    }
+    // It gives up on a meeting that never holds still, and nothing is lost.
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        provide { TestTrash([]) } {
+            provide { RacingTrash(99) } { assert trash_test_move()?.starts_with("Nothing was deleted, because another copy of Orphic") }
+        }
+        assert trash_test_names("/mem/out").len() == 1 && trash_test_names("/mem/trash").len() == 0
+        assert meeting_load_dir(TRASH_TEST_DIR, false) is .Ok(m) && m.lines.len() == 3
     }
 }
 
-// Nothing in these two is on the real disk, so the real Trash can't take any of it.
+test "meeting trash: whatever else the manifest names stays where it is" {
+    let leaf = OLD_MEETING_EXPORT
+    let paths: Vec<str> = [
+        // Hex's own file for this meeting, a folder, and links to files and folders.
+        "/mem/Hex Meetings${leaf}",
+        "/mem/out/2025-12-31 - Folder (m-old).md",
+        "/mem/out/2025-12-31 - Link (m-old).md",
+        "/mem/out/2025-12-31 - Broken link (m-old).md",
+        "/mem/link${leaf}",
+        "/mem/linked-out${leaf}",
+        "/mem/up/Hex Meetings${leaf}",
+        // `..` and `.`, even when they lead to the right folder.
+        "/mem/out/../Hex Meetings${leaf}",
+        "/mem/out/../out${leaf}",
+        "/mem/out/.${leaf}",
+        // Other files in the right folder, and a folder inside it.
+        "/mem/out/notes.md",
+        "/mem/out/2025-12-31 - Plan (m-other).md",
+        "/mem/out/Plan (m-old).md",
+        "/mem/out/2025-12-31 - Plan (m-old).txt",
+        "/mem/out/sub${leaf}",
+        "/mem/out",
+        "/mem",
+    ]
+    for path in paths {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+            for dir in ["/mem/Hex Meetings", "/mem/out/2025-12-31 - Folder (m-old).md", "/mem/out/sub"] { std.sys.Fs.make_dir_all(dir)? }
+            for file in ["/mem/Hex Meetings${leaf}", "/mem/out/notes.md", "/mem/out/2025-12-31 - Plan (m-other).md", "/mem/out/Plan (m-old).md", "/mem/out/2025-12-31 - Plan (m-old).txt", "/mem/out/sub${leaf}"] {
+                std.sys.write_text(file, "Mine\n")?
+            }
+            std.sys.Fs.symlink("/mem/Hex Meetings${leaf}", "/mem/out/2025-12-31 - Link (m-old).md")?
+            std.sys.Fs.symlink("/mem/nowhere.md", "/mem/out/2025-12-31 - Broken link (m-old).md")?
+            std.sys.Fs.symlink("/mem/Hex Meetings", "/mem/link")?
+            std.sys.Fs.symlink("/mem/out", "/mem/linked-out")?
+            std.sys.Fs.symlink("/mem", "/mem/up")?
+            trash_test_point_at(path)?
+            let (out, hex) = (trash_test_names("/mem/out"), trash_test_names("/mem/Hex Meetings"))
+            let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else {
+                assert false
+                return
+            }
+            provide { TestTrash([]) } { assert trash_meeting(m, TRASH_TEST_DIRS) is .Ok(gone) && gone.left == path }
+            assert trash_test_names("/mem/trash") == ["m-old"] && !meeting_file_exists(TRASH_TEST_DIR)
+            assert trash_test_names("/mem/out") == out && trash_test_names("/mem/Hex Meetings") == hex
+            assert meeting_read_text("/mem/Hex Meetings${leaf}") == "Mine\n"
+        }
+    }
+}
 
-test "meeting trash: the command line fails and says why" {
-    provide { std.sys.Fs = std.sys.MemFs, std.sys.SystemEnv, std.sys.Stdio.Capture, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost } {
+test "meeting trash: an export folder that is a link keeps its files, and one behind a link doesn't" {
+    // Where the file really is, the folder its path names, the folder in the settings, and whether it goes.
+    let cases: [(str, str, str, bool); 4] = [
+        ("/mem/disk", "/mem/home", "/mem/home", false),
+        ("/mem/disk/out", "/mem/home/out", "/mem/home/out", true),
+        ("/mem/disk/out", "/mem/home/out", "/mem/disk/out", true),
+        ("/mem/disk/out", "/mem/disk/out", "/mem/home/out", true),
+    ]
+    for (real, named, chosen, goes) in cases {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(TRASH_TEST_DIR, real)?
+            std.sys.Fs.symlink("/mem/disk", "/mem/home")?
+            trash_test_point_at("${named}${OLD_MEETING_EXPORT}")?
+            let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else {
+                assert false
+                return
+            }
+            provide { TestTrash([]) } { assert trash_meeting(m, [chosen.clone()]) is .Ok(gone) && (gone.left == "") == goes }
+            assert meeting_file_exists("${real}${OLD_MEETING_EXPORT}") == !goes && trash_test_names("/mem/trash").len() == (if goes { 2 } else { 1 })
+        }
+    }
+}
+
+test "meeting trash: both kinds of names and both folders count as Orphic's" {
+    assert meeting_export_dirs("/mem/meetings", " /mem/out ") == ["/mem/out", "/mem/Orphic Meetings"]
+    let m = MeetingManifest { id: "1767139200000", title: "A (b) – \"c\"", created_at_ms: 1_767_139_200_000, created_tz_offset_secs: .Some(0) }
+    for dir in TRASH_TEST_DIRS {
+        for descriptive in [true, false] {
+            provide { std.sys.Fs = std.sys.MemFs } {
+                assert export_meeting_markdown(dir, mut m, [], descriptive, 0) is .Ok(path) && meeting_export_fate(path, "/mem/meetings/${m.id}", TRASH_TEST_DIRS) is .Goes
+                // Another meeting's, and one in a folder that was chosen before.
+                assert meeting_export_fate(m.export_path ?? "", "/mem/meetings/767139200000", TRASH_TEST_DIRS) is .Stays
+                assert meeting_export_fate(m.export_path ?? "", "/mem/meetings/${m.id}", ["", "/mem/gone"]) is .Stays
+            }
+        }
+    }
+    for name in ["", "2025-12-31.md", "2025-12-31-.md", "2025-12-31 - Plan ().md", "2025-12-31 - Plan:(1).md", "2025_12_31-1.md", "é025-12-31-1.md"] {
+        assert !is_meeting_export_name(name, "") && !is_meeting_export_name(name, "1")
+    }
+}
+
+test "meeting trash: a copy of a meeting's folder leaves the exported file to the meeting" {
+    provide { std.sys.Fs = std.sys.MemFs } {
         let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        let _ = write_old_meeting("/mem/meetings/m-old copy", "/mem/out")?
+        let .Ok(copy) = meeting_load_dir("/mem/meetings/m-old copy", false) else {
+            assert false
+            return
+        }
+        provide { TestTrash([]) } {
+            assert trash_meeting(copy, TRASH_TEST_DIRS) is .Ok(gone) && gone.left == "/mem/out${OLD_MEETING_EXPORT}"
+            assert trash_test_names("/mem/trash") == ["m-old copy"] && trash_test_move()? == ""
+        }
+        assert trash_test_names("/mem/trash").len() == 3 && trash_test_names("/mem/out").len() == 0
+    }
+}
+
+test "meeting trash: a meeting imported from Hex doesn't know Hex's file" {
+    provide { std.sys.Fs = std.sys.MemFs, std.sys.Stdio.Null } {
+        let _ = write_old_meeting("/mem/hex/meetings/m-old", "/mem/Hex Meetings")?
+        assert mcli_import_hex_meetings("/mem/hex/meetings", "/mem/meetings", true) == 0
+        let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else {
+            assert false
+            return
+        }
+        assert m.manifest.export_path is .None && m.lines.len() == 3 && meeting_display_title(m.manifest) == "New office"
+        assert meeting_read_text("${TRASH_TEST_DIR}/manifest.json").contains(OLD_MEETING_NOTES)
+        assert meeting_read_text("/mem/hex/meetings/m-old/manifest.json").contains("/mem/Hex Meetings${OLD_MEETING_EXPORT}")
+        // Not even for someone who exports to that folder.
+        provide { TestTrash([]) } { assert trash_meeting(m, ["/mem/Hex Meetings"]) is .Ok(gone) && gone.left == "" }
+        assert trash_test_names("/mem/trash") == ["m-old"] && meeting_file_exists("/mem/Hex Meetings${OLD_MEETING_EXPORT}")
+    }
+}
+
+test "meeting trash: the command line fails and says why, or says what stays" {
+    provide { std.sys.Fs = std.sys.MemFs, std.sys.Stdio.Capture } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        let export = "/mem/out${OLD_MEETING_EXPORT}"
         let before = old_meeting_files(TRASH_TEST_DIR, "/mem/out")?
-        let args: [str; 2] = ["delete", "m-old"]
-        assert cmd_meetings_cli(args, "/mem/history.db", "", MeetingCliFlags { use_gpu: false, no_model: true }) == 1
+        let m = meeting_list_headers("/mem/meetings", .None)[0].clone()
+        provide { TestTrash([export.clone()]) } { assert mcli_delete_meeting(m, "/mem/meetings", .Some("/mem/out")) == 1 }
         let why = std.sys.Stdio.Capture.stderr_text()?
-        assert why.starts_with("error: Nothing was deleted") && why.ends_with("${OLD_MEETING_EXPORT}\n")
+        assert why.starts_with("error: Nothing was deleted") && why.ends_with("${export}\n")
+        // Nor when the settings can't say whose file it is.
+        provide { TestTrash([]) } { assert mcli_delete_meeting(m, "/mem/meetings", .None) == 1 }
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--export-dir")
         assert std.sys.Stdio.Capture.stdout_text()? == "" && old_meeting_files(TRASH_TEST_DIR, "/mem/out")? == before
+
+        provide { TestTrash([]) } { assert mcli_delete_meeting(m, "/mem/meetings", .Some("")) == 0 }
+        assert std.sys.Stdio.Capture.stdout_text()? == "trashed m-old\n" && std.sys.Stdio.Capture.stderr_text()?.ends_with("note: ${export_stays_note(export)}\n")
+        assert meeting_file_exists(export) && trash_test_names("/mem/trash") == ["m-old"]
+    }
+}
+
+test "meeting trash: the command line knows the folder from the settings" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/mem")?
+        assert mcli_chosen_export_dir("/mem/history.db") == .Some("")
+        std.sys.write_text("/mem/broken.db", "not a database")?
+        assert mcli_chosen_export_dir("/mem/broken.db") is .None
+        let db = history_open("/mem/history.db")?
+        let saved = save_meeting_settings(mut db, MeetingSettings { output_folder: "/mem/out" }) is .Ok
+        bsqlite.Database.close(move db)
+        assert saved && mcli_chosen_export_dir("/mem/history.db") == .Some("/mem/out")
     }
 }
 
 test "meeting trash: the open meeting says why it's still there, and so does one past its time" {
-    provide { std.sys.Fs = std.sys.MemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+    provide { std.sys.Fs = std.sys.MemFs } {
         let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
-        let json = old_meeting_json("call", "/mem/out${OLD_MEETING_EXPORT}")
-        std.sys.write_text("${TRASH_TEST_DIR}/manifest.json", json.replace("\"status\"", "\"retention_applies\":true,\"status\""))?
-        let db = history_open_memory()?
-        defer { bsqlite.Database.close(move db) }
-        let app = new_test_app(mut db, "/mem")
-        app.meetings.meetings_root = "/mem/meetings"
-        app.meetings.settings.retention = .Some(.Forever)
-        refresh_meetings_ui(mut app, 0)
-        apply_meeting_ui_action(mut app, .AskTrash { index: 0 }, 0, mut db)
-        app.history.meetings.detail_scroll_y = 300.0
-        app.history.page_scroll = 300.0
-        apply_meeting_ui_action(mut app, .TrashMeeting { index: 0 }, 0, mut db)
-        let .Some(why) = meeting_detail_error_text(app.history.meetings.items[0]) else {
-            assert false
-            return
-        }
-        assert why.starts_with("Nothing was deleted") && why.ends_with(OLD_MEETING_EXPORT)
-        assert app.history.meetings.detail_scroll_y == 0.0 && app.history.page_scroll == 0.0 && meeting_detail_visible(app.history)
+        let export = "/mem/out${OLD_MEETING_EXPORT}"
+        trash_test_point_at(export)?
+        let week_over: u64 = 1_767_139_200_000 + 8 * 86_400_000
+        let st = trash_test_ui()
+        st.meetings.detail_scroll_y = 300.0
+        st.page_scroll = 300.0
+        provide { TestTrash([export.clone()]) } {
+            assert !trash_listed_meeting(mut st, 0, TRASH_TEST_DIRS)
+            let .Some(why) = meeting_detail_error_text(st.meetings.items[0]) else {
+                assert false
+                return
+            }
+            assert why.starts_with("Nothing was deleted") && why.ends_with(export)
+            assert st.meetings.detail_scroll_y == 0.0 && st.page_scroll == 0.0 && meeting_detail_visible(st)
 
-        // Kept for a week, which is over.
-        app.meetings.settings.retention = .Some(.Week)
-        refresh_meetings_ui(mut app, 1_767_139_200_000 + 8 * 86_400_000)
-        assert app.history.meetings.items.len() == 1 && meeting_detail_error_text(app.history.meetings.items[0]) == .Some(why)
+            let kept = sweep_expired_meetings(meeting_list_headers("/mem/meetings", .None), .Week, TRASH_TEST_DIRS, week_over)
+            assert kept.len() == 1 && meeting_detail_error_text(kept[0]) == .Some(why)
+        }
+        provide { TestTrash([]) } {
+            // Kept forever, and a day too early.
+            assert sweep_expired_meetings(meeting_list_headers("/mem/meetings", .None), .Forever, TRASH_TEST_DIRS, week_over).len() == 1
+            assert sweep_expired_meetings(meeting_list_headers("/mem/meetings", .None), .Week, TRASH_TEST_DIRS, week_over - 2 * 86_400_000).len() == 1
+            assert meeting_file_exists(export) && !meeting_file_exists("/mem/trash")
+            assert sweep_expired_meetings(meeting_list_headers("/mem/meetings", .None), .Week, TRASH_TEST_DIRS, week_over).len() == 0
+        }
+        assert trash_test_names("/mem/trash").len() == 2 && !meeting_file_exists(export)
+    }
+}
+
+test "meeting trash: the question and the answer say when the exported file stays" {
+    for ours in [true, false] {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(TRASH_TEST_DIR, if ours { "/mem/out" } else { "/mem/Hex Meetings" })?
+            let export = (if ours { "/mem/out" } else { "/mem/Hex Meetings" }).clone()
+            export.push(OLD_MEETING_EXPORT)
+            let st = trash_test_ui()
+            assert !check_asked_export(mut st, TRASH_TEST_DIRS) && meeting_detail_error_text(st.meetings.items[0], st.meetings.trash_confirm) is .None
+            apply_pure_meeting_ui_state(mut st, .AskTrash { index: 0 })
+            assert check_asked_export(mut st, TRASH_TEST_DIRS) == !ours && meeting_trash_confirm_label(st).ends_with("Markdown") == ours
+            let note = export_stays_note(export)
+            assert meeting_detail_error_text(st.meetings.items[0], st.meetings.trash_confirm) == (if ours { Option<str>.None } else { .Some(note.clone()) })
+            // It's only about the question.
+            assert meeting_detail_error_text(st.meetings.items[0]) is .None
+            provide { TestTrash([]) } { assert trash_listed_meeting(mut st, 0, TRASH_TEST_DIRS) }
+            assert !st.meetings.trash_confirm && st.status_note.starts_with("Moved meeting to") && st.status_note.ends_with(note) == !ours
+            assert meeting_file_exists(export) == !ours && !meeting_file_exists(TRASH_TEST_DIR)
+        }
     }
 }

@@ -158,30 +158,14 @@ priv fn refresh_meetings_ui(mut app: LiveRuntime, now_u: u64) needs { std.sys.Fs
     let loaded = meeting_list_headers(app.meetings.meetings_root, active_id)
 
     // Sweep retention-expired finished meetings quietly into the Trash.
-    let expired: Vec<str> = if now_u > 0 {
-        meeting_expired_ids(loaded.view_of(), app.meetings.settings.effective_retention(), now_u)
-    } else {
-        []
-    }
-    if expired.len() > 0 {
-        let exp_set: Map<str, bool> = Map.with_capacity(expired.len())
-        for eid in expired { let _ = Map.put(mut exp_set, eid.clone(), true) }
-        let kept: Vec<LoadedMeeting> = Vec.with_capacity(loaded.len())
-        for m in loaded {
-            let item = m.clone()
-            if Map.lookup_str(exp_set, m.manifest.id) is .Some {
-                match trash_meeting_by_loaded(m) {
-                    .Ok(_) => continue
-                    // It says so when opened, and the next sweep tries again.
-                    .Err(e) => item.edit_error = e
-                }
-            }
-            kept.push(item)
-        }
-        loaded = move kept
+    let dirs = meeting_export_dirs(app.meetings.meetings_root, app.meetings.settings.output_folder)
+    if now_u > 0 {
+        let keep = app.meetings.settings.effective_retention()
+        loaded = provide { LiveTrashIo } { sweep_expired_meetings(move loaded, keep, dirs, now_u) }
     }
     if searching { let _ = meeting_hydrate_lines(mut loaded) }
     app.history.meetings.set_items(move loaded)
+    let _ = check_asked_export(mut app.history, dirs)
     clamp_meetings_list_scroll(mut app.history)
     ensure_visible_meeting_lines(mut app.history)
     clamp_meeting_detail_scroll(mut app.history)
@@ -513,20 +497,19 @@ priv fn apply_meeting_ui_action(
                 let _ = host_reveal_path(target, is_file)
             }
         }
+        MeetingUiAction.AskTrash { .. } => {
+            apply_pure_meeting_ui_state(mut app.history, act)
+            if check_asked_export(mut app.history, meeting_export_dirs(app.meetings.meetings_root, app.meetings.settings.output_folder)) {
+                // What it says about the exported file is at the top.
+                app.history.meetings.detail_scroll_y = 0.0
+                app.history.page_scroll = 0.0
+            }
+        }
         MeetingUiAction.TrashMeeting { index } => {
             if index < app.history.meetings.items.len() {
-                let m = app.history.meetings.items[index]
-                match trash_meeting_by_loaded(m) {
-                    .Ok(_) => {
-                        app.history.meetings.detail_open = false
-                        app.history.meetings.trash_confirm = false
-                        app.history.status_note = if std.os.windows() { "Moved meeting to Recycle Bin" } else { "Moved meeting to Trash" }
-                        refresh_meetings_ui_with_tz(mut app, now_ms)
-                    }
-                    .Err(e) => {
-                        show_meeting_edit_error(mut app.history, index, e)
-                    }
-                }
+                let dirs = meeting_export_dirs(app.meetings.meetings_root, app.meetings.settings.output_folder)
+                let gone = provide { LiveTrashIo } { trash_listed_meeting(mut app.history, index, dirs) }
+                if gone { refresh_meetings_ui_with_tz(mut app, now_ms) }
             }
         }
         MeetingUiAction.DeleteTurnLine { index, source, start_ms, end_ms } => {
@@ -564,7 +547,6 @@ priv fn apply_meeting_ui_action(
         | MeetingUiAction.CloseSettingsSubview
         | MeetingUiAction.SelectMeeting { .. }
         | MeetingUiAction.CloseDetail
-        | MeetingUiAction.AskTrash { .. }
         | MeetingUiAction.BeginRename
         | MeetingUiAction.CancelRename => apply_pure_meeting_ui_state(mut app.history, act)
     }

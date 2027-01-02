@@ -100,40 +100,6 @@ priv fn format_meeting_search_human(hits: [MeetingSearchHit]) -> str {
     out
 }
 
-/// Where deleted meetings go.
-priv service TrashIo {
-    fn take(path: str) -> bool
-}
-
-priv layer LiveTrashIo: TrashIo needs { hex_host.PasteHost } {
-    fn take(path: str) -> bool { host_trash_path(path) }
-}
-
-priv fn trash_meeting_by_loaded(m: LoadedMeeting) -> Result<str, str> needs { std.sys.Fs, hex_host.PasteHost } {
-    provide { LiveTrashIo } { trash_meeting(m) }
-}
-
-/// Moves a meeting's exported Markdown file and its folder to the Trash. The file goes first: only the folder
-/// says where that file is, so whatever fails can be tried again. A file that's already gone is fine.
-priv fn trash_meeting(m: LoadedMeeting) -> Result<str, str> needs { std.sys.Fs, TrashIo } {
-    let disk = read_meeting_manifest(m.dir)?
-    if m.in_progress || m.manifest.status.is_active() || (disk.status.is_active() && meeting_writer_active(m.dir)) {
-        return .Err("Stop recording this meeting before deleting it")
-    }
-    let bin = if std.os.windows() { "Recycle Bin" } else { "Trash" }
-    // A new title since `m` was loaded may have moved the file, so its path comes from the disk.
-    let export = disk.export_path ?? ""
-    let has_export = export.len() > 0 && (std.sys.Fs.exists(export) ?? true)
-    if has_export && !TrashIo.take(export) && (std.sys.Fs.exists(export) ?? true) {
-        return .Err("Nothing was deleted, because this meeting's exported file can't be moved to the ${bin}. Close it in other apps or move it, then try again: ${export}")
-    }
-    if !TrashIo.take(m.dir) {
-        let what = if has_export { "Only this meeting's exported file was moved to the ${bin}, because its folder can't be." } else { "Nothing was deleted, because this meeting's folder can't be moved to the ${bin}." }
-        return .Err("${what} Close its files in other apps, then try again: ${m.dir}")
-    }
-    .Ok(m.manifest.id.clone())
-}
-
 @derive(Copy)
 priv struct MeetingCliFlags {
     use_gpu: bool
@@ -270,6 +236,15 @@ priv fn mcli_copy_file_stream(src: str, dst: str) -> bool needs { std.sys.Fs } {
         std.sys.IoError { .. } => false
     }
 }
+
+/// The file Hex exported stays Hex's. A copy that doesn't know its path can't rename, change or delete it.
+priv fn mcli_forget_export(dir: str, manifest: MeetingManifest) -> bool needs { std.sys.Fs } {
+    if manifest.export_path is .None { return true }
+    let own = manifest.clone()
+    own.export_path = .None
+    write_meeting_manifest(dir, own) is .Ok
+}
+
 priv fn mcli_import_hex_meetings(src_root: str, dst_root: str, copy_audio: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(src_root)? } catch {
         std.sys.IoError { .. } => {
@@ -333,7 +308,7 @@ priv fn mcli_import_hex_meetings(src_root: str, dst_root: str, copy_audio: bool)
         let ok = mcli_copy_file_stream("${sdir}/manifest.json", "${tdir}/manifest.json")
         if ok {
             ok = match read_meeting_manifest(tdir) {
-                .Ok(manifest) => manifest.schema_version == 1
+                .Ok(manifest) => manifest.schema_version == 1 && mcli_forget_export(tdir, manifest)
                 .Err(_) => false
             }
         }
@@ -649,16 +624,8 @@ priv fn cmd_meetings_cli(
                 return 1u8
             }
         }
-        match trash_meeting_by_loaded(meetings[idx]) {
-            .Ok(id) => {
-                println("trashed ${id}")
-                return 0u8
-            }
-            .Err(e) => {
-                eprintln("error: ${e}")
-                return 1u8
-            }
-        }
+        let chosen: Option<str> = if export_dir.len() > 0 { .Some(export_dir) } else { mcli_chosen_export_dir(db_path) }
+        return provide { LiveTrashIo } { mcli_delete_meeting(meetings[idx], meetings_dir, chosen) }
     }
 
     if sub == "transcribe-tracks" || sub == "import" {
