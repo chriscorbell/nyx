@@ -1,0 +1,258 @@
+/// The note at the bottom of the Meetings tab, which says how the last thing someone did went.
+namespace hex
+
+priv const NOTE_TEST_LONG: str = "Moved meeting to Trash. Its exported file stays where it is, because it may not be Orphic's own: /Users/alex/Library/CloudStorage/Notes/Hex Meetings/2025-12-31 - Quarterly planning with the whole team (1767139200000).md"
+
+/// A file's name can have a carriage return, which doesn't start a new line.
+priv const NOTE_TEST_RETURNS: str = "Moved meeting to Trash. Its exported file stays where it is, because it may not be Orphic's own: /home/alex/Notes\r/Old\r calls\r\r/2025-12-31\r-\rQuarterly\rplanning\rwith\rthe\rwhole\rteam\rand\reverybody\relse (1767139200000).md"
+
+/// What one frame of the page draws: the note's lines, and how far down everything else reaches.
+priv struct NoteFrame {
+    lines: Vec<str>
+    low: f32 = 0.0
+}
+
+/// How far down the part of `rect` reaches that `clip` lets through.
+priv fn note_test_low(rect: simd<f32, 4>, clip: simd<f32, 4>) -> f32 {
+    let (r, c) = (std.simd.f32x4.to_array(rect), std.simd.f32x4.to_array(clip))
+    let seen = rect_intersect(ui.Rect.new(r[0], r[1], r[2], r[3]), ui.Rect.new(c[0], c[1], c[2], c[3]))
+    if seen.w > 0.0 && seen.h > 0.0 { seen.y + seen.h } else { 0.0 }
+}
+
+priv fn note_test_draw(st: HistoryUiState) -> NoteFrame {
+    let pal = Palette.dark()
+    let fb = ui.engine.FrameBuffers.new()
+    let tb: Vec<u8> = []
+    draw_meetings_pane(mut fb, mut tb, st, tip_test_snap(), 1_765_735_200_000, ui.Rect.new(0.0, 0.0, st.width, st.height), pal)
+    let top = st.height - meeting_note_h(st)
+    let (x, w) = meeting_note_column(st)
+    let out = NoteFrame { lines: [] }
+    for run in fb.runs {
+        let r = std.simd.f32x4.to_array(run.rect)
+        if r[1] < top {
+            out.low = hex_dsp.f32_max(out.low, note_test_low(run.rect, run.clip))
+            continue
+        }
+        let from = run.byte_off.to_u64()
+        let line = std.text.from_utf8_slice(tb[from..(from + run.byte_len.to_u64())]) ?? ""
+        // Something further down that the clip hides.
+        if note_test_low(run.rect, run.clip) <= top { continue }
+        // Each line stands inside the page's column and above the window's edge, in the quiet ink.
+        assert r[0] == x && approx_text_w(line, DS_FONT_SUB) <= w && r[1] + r[3] <= st.height - DS_SPACE_2
+        assert run.face == ui.FACE_REGULAR && run.rgba == color_text_run(ui.Rect.new(0.0, 0.0, 1.0, 1.0), ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, DS_FONT_SUB, run.face, 0, pal.label_secondary).rgba
+        out.lines.push(line)
+    }
+    // The line above the note is the only thing at its top.
+    for q in fb.quads {
+        let low = note_test_low(q.rect, q.clip)
+        if low <= top { out.low = hex_dsp.f32_max(out.low, low) } else { assert false }
+    }
+    out
+}
+
+/// The page as `mode` has it: the list, an open meeting, the question about deleting it, the settings (at the top
+/// and at the end), no meetings yet, an offer to record, and the first visit.
+priv fn note_test_page(mode: u64, w: f32, h: f32) -> HistoryUiState {
+    let st = tip_test_library(w)
+    st.height = h
+    // More meetings than any window shows.
+    let many: Vec<LoadedMeeting> = []
+    for _ in 0..8 { for m in sample_meetings_library(1_765_735_200_000) { many.push(m.clone()) } }
+    st.meetings.set_items(many)
+    match mode {
+        0 => {}
+        1 | 2 => {
+            st.meetings.detail_open = true
+            st.meetings.trash_confirm = mode == 2
+        }
+        3 | 4 => st.meetings.subview = .Settings
+        5 => st.meetings.set_items([])
+        6 => st.meetings.active_offer = .Some(MeetingCandidate { provider_key: "us.zoom.xos", app_label: "Zoom", bundle_id: "us.zoom.xos", is_browser: false })
+        _ => {
+            st.meetings.set_items([])
+            st.meetings.settings.enabled = false
+        }
+    }
+    st
+}
+
+test "meeting note: lines are counted the way they are wrapped" {
+    let texts: [str; 9] = [NOTE_TEST_RETURNS, "", "Copy failed", NOTE_TEST_LONG, "  two\n\nparagraphs \n here  ", "x", "/a/path/without/any/space/that/is/longer/than/the/page/could/ever/show/on/one/line.md", "é ü 漢字かな交じり文の長い長い一行 🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 end", "a\tb c"]
+    for text in texts {
+        for w in 2..150u64 {
+            let max_w = w.to_f32() * 6.5
+            assert wrapped_line_count(text, max_w, DS_FONT_SUB) == hist_wrap_lines(text, max_w, DS_FONT_SUB).len()
+        }
+    }
+    // Every text of five of these.
+    let parts: [str; 7] = ["a", "wider", " ", "\t", "\r", "\n", "\u{b}"]
+    for n in 0..16_807u64 {
+        let (text, left) = ("", n)
+        for _ in 0..5 {
+            text.push(parts[left % 7])
+            left = left / 7
+        }
+        for max_w in [20.0f32, 44.0, 70.0] { assert wrapped_line_count(text, max_w, DS_FONT_SUB) == hist_wrap_lines(text, max_w, DS_FONT_SUB).len() }
+    }
+}
+
+test "meeting note: it shows in full on every page, and nothing is drawn behind it" {
+    for (w, h) in [(1_180.0f32, 760.0f32), (DS_WINDOW_W, DS_WINDOW_H), (DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)] {
+        for mode in 0..8u64 {
+            let st = note_test_page(mode, w, h)
+            if mode == 4 { clamp_scroll_bottom(mut st, 10_000.0) }
+            assert meeting_note_h(st) == 0.0 && note_test_draw(st).lines.len() == 0
+            for note in ["Moved meeting to Trash", NOTE_TEST_LONG, NOTE_TEST_RETURNS] {
+                st.status_note = note.clone()
+                if mode == 4 {
+                    // The settings scroll until their last row is clear of the note.
+                    st.page_scroll = 10_000.0
+                    clamp_page_scroll(mut st, tip_test_snap())
+                    assert meeting_settings_bottom(st) - st.page_scroll <= h - meeting_note_h(st)
+                }
+                let drawn = note_test_draw(st)
+                let all = std.text.join(drawn.lines, " ")
+                // A path that is longer than a line breaks without a space.
+                assert all.replace(" ", "") == note.replace(" ", "") && drawn.lines.len() == meeting_note_rows(st)
+                assert drawn.low > 0.0 && drawn.low <= h - meeting_note_h(st) + 0.01
+            }
+        }
+    }
+}
+
+test "meeting note: a very long one ends in an ellipsis, and leaves the page its room" {
+    let st = note_test_page(0, DS_WINDOW_MIN_W, DS_WINDOW_MIN_H)
+    st.status_note = "${NOTE_TEST_LONG} ".repeat(20)
+    let drawn = note_test_draw(st)
+    assert drawn.lines.len() == MEETING_NOTE_MAX_LINES && drawn.lines[drawn.lines.len() - 1].ends_with("…")
+    assert meeting_list_viewport_h(st) > MEETING_ROW_H * 3.0
+}
+
+test "meeting note: clicks on it don't reach what it covers" {
+    for mode in [0u64, 1, 3, 5, 7] {
+        let st = note_test_page(mode, DS_WINDOW_W, DS_WINDOW_MIN_H)
+        st.status_note = NOTE_TEST_LONG.clone()
+        st.page_scroll = if mode == 3 { 40.0 } else { 0.0 }
+        for i in 0..40u64 {
+            for y in [st.height - meeting_note_h(st) + 1.0, st.height - 12.0] {
+                assert meetings_click(mut st, tip_test_snap(), DS_SIDEBAR_W + i.to_f32() * 16.0, y) == .None && st.status_note == NOTE_TEST_LONG
+            }
+        }
+    }
+}
+
+test "meeting note: the next thing someone does takes it away" {
+    provide { ui.WindowHost } {
+        let acts: [MeetingUiAction; 8] = [.SelectMeeting { index: 1, open_detail: false }, .CloseDetail, .OpenSettingsSubview, .CloseSettingsSubview, .SearchChanged, .BeginRename, .AskTrash { index: 0 }, .ToggleStopOnEnd]
+        for act in acts {
+            let st = note_test_page(0, 1_100.0, 700.0)
+            st.status_note = NOTE_TEST_LONG.clone()
+            st.dirty = false
+            apply_pure_meeting_ui_state(mut st, act)
+            assert st.status_note == "" && st.dirty
+        }
+        // **Never** in an offer saves a setting and then dismisses the offer. If saving failed, that has to stay.
+        for act in [MeetingUiAction.DismissOffer, MeetingUiAction.None] {
+            let st = note_test_page(6, 1_100.0, 700.0)
+            st.status_note = "Could not save meeting settings: disk full"
+            apply_pure_meeting_ui_state(mut st, act)
+            assert st.status_note.ends_with("disk full")
+        }
+        // The arrow keys, a click on another meeting, and another tab.
+        for how in 0..3u64 {
+            let st = note_test_page(0, 1_100.0, 700.0)
+            st.status_note = NOTE_TEST_LONG.clone()
+            match how {
+                0 => { assert delete_key_send(mut st, ckey(63233i32)) == .None && st.meetings.selected_idx == 1 }
+                1 => {
+                    let row = meeting_list_row_rect(st, 1)
+                    let _ = tip_test_click(mut st, row)
+                    assert st.meetings.selected_idx == 1
+                }
+                _ => { assert set_tab(mut st, .History) == .None }
+            }
+            assert st.status_note == ""
+        }
+    }
+}
+
+test "meeting note: the list and the page scroll back when the note makes room" {
+    let st = note_test_page(0, 1_100.0, DS_WINDOW_MIN_H)
+    st.status_note = NOTE_TEST_LONG.clone()
+    st.meetings.list_scroll_y = 100_000.0
+    clamp_meetings_list_scroll(mut st)
+    let low = st.meetings.list_scroll_y
+    // The last row is clear of the note.
+    let last = meeting_list_row_rect(st, 15)
+    assert last.y + last.h <= st.height - meeting_note_h(st) && meeting_hit_list_row(st, last.x + 20.0, last.y + 20.0) == .Some(15)
+    clear_meeting_note(mut st, .BeginRename)
+    assert st.meetings.list_scroll_y < low && st.meetings.list_scroll_y == meeting_list_content_h(st) - meeting_list_viewport_h(st)
+
+    let set = note_test_page(4, 1_100.0, DS_WINDOW_MIN_H)
+    set.status_note = NOTE_TEST_LONG.clone()
+    set.page_scroll = 10_000.0
+    clamp_page_scroll(mut set, tip_test_snap())
+    let far = set.page_scroll
+    clear_meeting_note(mut set, .ToggleStopOnEnd)
+    let now = set.page_scroll
+    clamp_page_scroll(mut set, tip_test_snap())
+    assert far > now && now == set.page_scroll
+}
+
+test "meeting note: a copied meeting shows that on its button, and the page holds still" {
+    let st = note_test_page(0, 1_100.0, 700.0)
+    st.meetings.mark_copied(st.meetings.items[0].manifest.id.clone(), .Markdown, 1_000)
+    st.status_note = "Copied Markdown"
+    assert meeting_note_h(st) == 0.0 && note_test_draw(st).lines.len() == 0
+    // A copy that failed has no button to show it.
+    let other = note_test_page(0, 1_100.0, 700.0)
+    other.status_note = "Copy failed"
+    assert note_test_draw(other).lines == ["Copy failed"]
+}
+
+test "meeting note: what goes wrong right after a copy shows at once, and stays" {
+    for (kind, copied) in [(MeetingCopyKind.Markdown, "Copied Markdown"), (MeetingCopyKind.AgentPrompt, "Copied agent prompt")] {
+        for mode in [0u64, 1, 3] {
+            for note in ["Copy failed", "Could not save meeting settings: disk full", NOTE_TEST_LONG] {
+                let st = note_test_page(mode, 1_100.0, 700.0)
+                let id = st.meetings.items[0].manifest.id.clone()
+                st.meetings.mark_copied(id, kind, 1_000)
+                st.status_note = copied.clone()
+                assert note_test_draw(st).lines.len() == 0
+                st.status_note = note.clone()
+                // The check mark is still there.
+                assert st.meetings.is_copied_at(id, kind, 2_000)
+                let drawn = note_test_draw(st)
+                assert drawn.lines.len() > 0 && drawn.lines.len() == meeting_note_rows(st) && std.text.join(drawn.lines, "").replace(" ", "") == note.replace(" ", "")
+                // It goes on its own, and the note doesn't go with it.
+                meeting_expire_copied_note(mut st, 1_000 + MEETING_COPIED_FEEDBACK_NS)
+                assert !st.meetings.is_copied(id, kind) && st.status_note == note && note_test_draw(st).lines == drawn.lines
+            }
+        }
+    }
+}
+
+test "meeting note: after a deletion, the page says which exported file stays" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/Hex Meetings")?
+        for w in [1_100.0f32, DS_WINDOW_MIN_W] {
+            let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/Hex Meetings")?
+            let st = trash_test_ui()
+            st.width = w
+            st.height = 700.0
+            st.meetings.settings.enabled = true
+            // The reason for a failure stands over the transcript, and only there.
+            provide { TestTrash([TRASH_TEST_DIR.clone()]) } { assert !trash_listed_meeting(mut st, 0, trash_test_dirs()) }
+            assert meeting_detail_error_text(st.meetings.items[0]) is .Some && note_test_draw(st).lines.len() == 0
+
+            // Even right after the meeting was copied.
+            st.meetings.mark_copied("m-old", .Markdown, 1_000)
+            st.status_note = "Copied Markdown"
+            provide { TestTrash([]) } { assert trash_listed_meeting(mut st, 0, trash_test_dirs()) }
+            st.meetings.set_items(meeting_list_headers("/mem/meetings", .None))
+            let all = std.text.join(note_test_draw(st).lines, " ")
+            assert all.starts_with("Moved meeting to") && all.ends_with(export_stays_note("/mem/Hex Meetings${OLD_MEETING_EXPORT}"))
+            std.sys.Fs.remove_tree("/mem/trash")?
+        }
+    }
+}

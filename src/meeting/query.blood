@@ -29,8 +29,10 @@ priv struct LoadedMeeting {
     /// False for header-only rows from `meeting_list_headers`; `meeting_ensure_lines` hydrates them.
     lines_loaded: bool = true
     tz_offset_secs: i64 = 0
-    /// Why the last rename or line deletion didn't work, until the next try.
+    /// Why the last rename or deletion didn't work, until the next try.
     edit_error: str = ""
+    /// Set while Orphic asks about deleting the meeting: its exported file may not be Orphic's, and stays.
+    export_stays: bool = false
 }
 
 /// Reads `manifest.json`, live status, and transcript availability without parsing any transcript.
@@ -165,6 +167,8 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
 {
     let clean = new_title.trim()
     if clean.len() == 0 { return .Err("meeting title cannot be empty") }
+    let lock = lock_meeting(dir)?
+    defer std.sys.close_quiet(move lock)
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
     let m = loaded.manifest.clone()
@@ -177,7 +181,7 @@ priv fn meeting_rename_in_dir_offset(dir: str, new_title: str, descriptive_filen
 
 /// Writes a finished meeting's files again after its title or speakers changed. An exported copy moves along
 /// when its name comes from the title. Nothing changes when that would replace another file, or when the copy has
-/// an old summary that can't be kept.
+/// an old summary that can't be kept. The caller holds `lock_meeting` since before it read `changed`.
 priv fn meeting_republish(dir: str, move changed: MeetingManifest, lines: [MeetingLine], descriptive_filenames: bool, offset_secs: i64) -> Result<MeetingManifest, str>
     needs { std.sys.Fs }
 {
@@ -244,6 +248,8 @@ priv fn meeting_remove_replaced_export(old_path: str, new_path: str) needs { std
 /// A summary from an older version goes too: it may repeat what the deleted lines said. `transcript.ndjson` is
 /// written last, so after an error the lines are still there to delete again.
 priv fn meeting_delete_lines_in_dir_offset(dir: str, keys: [MeetingLineKey], offset_secs: i64) -> Result<u64, str> needs { std.sys.Fs } {
+    let lock = lock_meeting(dir)?
+    defer std.sys.close_quiet(move lock)
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
     if !(loaded.source is .Final) {

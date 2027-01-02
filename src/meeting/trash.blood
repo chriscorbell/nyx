@@ -1,0 +1,258 @@
+/// Moving meetings to the Trash when someone deletes one or its time is up: the folder, and the Markdown file
+/// Orphic exported.
+namespace hex
+
+/// Where deleted meetings go. Only what people use provides `LiveTrashIo`: `apply_meeting_ui_action`,
+/// `refresh_meetings_ui` and `cmd_meetings_cli`. Tests bring a Trash of their own.
+priv service TrashIo {
+    fn take(path: str) -> bool
+}
+
+priv layer LiveTrashIo: TrashIo needs { hex_host.PasteHost } {
+    fn take(path: str) -> bool { host_trash_path(path) }
+}
+
+/// How often a meeting that changes while it's being deleted is looked at again.
+priv const TRASH_TRIES: u64 = 4
+
+priv struct TrashedMeeting {
+    id: str
+    /// An exported file that stays where it is, because it may not be Orphic's.
+    left: str = ""
+}
+
+/// What becomes of the exported file a manifest names when its meeting is deleted.
+@derive(Eq, Show)
+priv enum MeetingExportFate {
+    /// There is none, or it's gone already.
+    Gone
+    /// Orphic exported it, so the file at `path` goes too.
+    Goes { path: str }
+    /// It may be someone else's, so it stays.
+    Stays
+    /// It should be Orphic's, but can't be looked at.
+    Unknown
+}
+
+/// The folders Orphic exports meetings to: the one chosen in the settings, and the usual one beside the library.
+priv fn meeting_export_dirs(meetings_root: str, chosen: str) -> Vec<str> {
+    [chosen.trim().clone(), default_meetings_export_for_db(meetings_root)]
+}
+
+/// True for the names `meeting_export_path` gives: `2026-12-20 - Title (id).md` and `2026-12-20-id.md`.
+priv fn is_meeting_export_name(name: str, id: str) -> bool {
+    if id.len() == 0 || name.len() <= 10 || name.contains(":") { return false }
+    for i in 0..10 {
+        let b = name.byte(i)
+        if i == 4 || i == 7 {
+            if b != '-' { return false }
+        } else if b < '0' || b > '9' {
+            return false
+        }
+    }
+    let rest = name[10..name.len()]
+    rest == "-${id}.md" || (rest.starts_with(" - ") && rest.ends_with(" (${id}).md"))
+}
+
+/// What's at `dir` if that's a folder, and nothing if it's a link to one, which could lead to Hex's. A separator or
+/// a dot at the end would look behind the link.
+priv fn plain_dir(dir: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let flavor = std.path.host_flavor()
+    if dir.len() == 0 || path_has_dot_segment(flavor, dir) { return .None }
+    let st = std.sys.Fs.lstat(std.path.trim_dir_in(flavor, dir))?
+    if st.kind is .Dir { .Some(st) } else { .None }
+}
+
+/// Whether `a` and `b` are the same file or folder. A disk without IDs can only vouch for the very same path.
+priv fn same_on_disk(a: std.sys.Stat, b: std.sys.Stat, same_path: bool) -> bool {
+    match (a.file_id(), b.file_id()) {
+        (.Some(x), .Some(y)) => x == y
+        _ => same_path
+    }
+}
+
+/// The one of `dirs` that `dir` is, or "" when it's none of them. Neither may be a link. The disk decides that: on
+/// Windows, `Out` and `out` can be two folders, and elsewhere one. `.None` when it has the path of one but can't be
+/// looked at.
+priv fn export_dir_of(dir: str, dirs: [str]) -> Option<str> needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    let named = for d in dirs {
+        if d.len() > 0 && std.path.trim_dir_in(flavor, d) == dir { break true }
+    } else {
+        false
+    }
+    let found = try { plain_dir(dir)? } catch { std.sys.IoError { .. } => return if named { .None } else { .Some("") } }
+    let .Some(st) = found else { return .Some("") }
+    for d in dirs {
+        let .Some(own) = (plain_dir(d) ?? .None) else { continue }
+        let path = std.path.trim_dir_in(flavor, d)
+        if same_on_disk(st, own, path == dir) { return .Some(path) }
+    }
+    .Some("")
+}
+
+/// A manifest may come from Hex, another computer or a backup, so what it says proves nothing. What goes is a
+/// plain file in a folder Orphic exports to, with no link or `..` on the way that could lead somewhere else. Its
+/// name has the ID of this meeting, which is what `meeting_dir` is called: a copy of the folder has another name.
+/// It goes by its path in the folder from the settings. The manifest's may lead there through a link, and someone
+/// could point that elsewhere before the file is moved.
+priv fn meeting_export_fate(path: str, meeting_dir: str, dirs: [str]) -> MeetingExportFate needs { std.sys.Fs } {
+    if path.len() == 0 { return .Gone }
+    let named = is_meeting_export_name(path_basename(path), path_basename(meeting_dir)) && !path_has_dot_segment(std.path.host_flavor(), path)
+    let (dir, name) = (path_dirname(path), path_basename(path))
+    let root: Option<str> = if named { export_dir_of(dir, dirs) } else { .Some("") }
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        let .Some(own) = root else { return .Unknown }
+        if own.len() == 0 || !(st.kind is .File) { return .Stays }
+        let target = path_join(own, name)
+        let found = std.sys.Fs.lstat(target)?
+        if found.kind is .File && same_on_disk(found, st, own == dir) { .Goes { path: target } } else { .Unknown }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound || kind is .NotDir { .Gone } else if root == .Some("") { .Stays } else { .Unknown }
+    }
+}
+
+priv fn export_stays_note(path: str) -> str {
+    "Its exported file stays where it is, because it may not be Orphic's own: ${path}"
+}
+
+/// Moves a meeting's exported Markdown file and its folder to the Trash, while nobody else can change either.
+priv fn trash_meeting(m: LoadedMeeting, dirs: [str]) -> Result<TrashedMeeting, str> needs { std.sys.Fs, TrashIo } {
+    let lock = lock_meeting(m.dir)?
+    let res = trash_locked_meeting(m, dirs)
+    std.sys.close_quiet(move lock)
+    // Whoever still waits for the lock finds no meeting.
+    if res is .Ok { let _ = (try std.sys.Fs.remove(meeting_lock_path(m.dir))) is .Ok }
+    res
+}
+
+/// The file goes first: only the folder says where that file is, so whatever fails can be tried again. A file
+/// that's already gone is fine.
+priv fn trash_locked_meeting(m: LoadedMeeting, dirs: [str]) -> Result<TrashedMeeting, str> needs { std.sys.Fs, TrashIo } {
+    let disk = read_meeting_manifest(m.dir)?
+    if m.in_progress || m.manifest.status.is_active() || (disk.status.is_active() && meeting_writer_active(m.dir)) {
+        return .Err("Stop recording this meeting before deleting it")
+    }
+    let bin = if std.os.windows() { "Recycle Bin" } else { "Trash" }
+    // Only what the Trash took counts. A file that's gone may have moved, or someone else deleted it.
+    let moved = false
+    for _ in 0..TRASH_TRIES {
+        // A new title since `m` was loaded may have moved the file, so its path comes from the disk.
+        let export = disk.export_path ?? ""
+        let fate = meeting_export_fate(export, m.dir, dirs)
+        if fate is .Goes { path } {
+            if TrashIo.take(path) {
+                moved = true
+            } else {
+                fate = meeting_export_fate(path, m.dir, dirs)
+                if !(fate is .Gone) { fate = .Unknown }
+            }
+        }
+        if fate is .Unknown {
+            let what = if moved { "Only an older exported file was moved to the ${bin}, because this meeting's current one can't be." } else { "Nothing was deleted, because this meeting's exported file can't be moved to the ${bin}." }
+            return .Err("${what} Close it in other apps or move it, then try again: ${export}")
+        }
+        // An older version doesn't know the lock, and may have renamed the meeting and its file meanwhile.
+        let now = read_meeting_manifest(m.dir)
+        if now is .Ok(next) && next.export_path != disk.export_path {
+            disk = next.clone()
+            continue
+        }
+        if now is .Ok && TrashIo.take(m.dir) {
+            return .Ok(TrashedMeeting { id: m.manifest.id.clone(), left: if fate is .Stays { export.clone() } else { "" } })
+        }
+        let what = if moved { "Only this meeting's exported file was moved to the ${bin}, because its folder can't be." } else { "Nothing was deleted, because this meeting's folder can't be moved to the ${bin}." }
+        return .Err("${what} Close its files in other apps, then try again: ${m.dir}")
+    }
+    let what = if moved { "Only an older exported file was moved to the ${bin}" } else { "Nothing was deleted" }
+    .Err("${what}, because another copy of Orphic keeps changing this meeting. Try again in a moment: ${m.dir}")
+}
+
+// --- The Meetings tab ------------------------------------------------------------------------
+
+/// Finds out whether the exported file stays, for the question about the open meeting to say so.
+priv fn check_asked_export(mut st: HistoryUiState, dirs: [str]) -> bool needs { std.sys.Fs } {
+    if !st.meetings.trash_confirm { return false }
+    let .Some(i) = meeting_active_item_index(st) else { return false }
+    let m = st.meetings.items[i]
+    let stays = meeting_export_fate(m.manifest.export_path ?? "", m.dir, dirs) is .Stays
+    st.meetings.items[i].export_stays = stays
+    stays
+}
+
+/// Moves the meeting at `index` to the Trash and closes it. If that doesn't work, it stays open and says why.
+priv fn trash_listed_meeting(mut st: HistoryUiState, index: u64, dirs: [str]) -> bool needs { std.sys.Fs, TrashIo } {
+    match trash_meeting(st.meetings.items[index], dirs) {
+        .Ok(gone) => {
+            st.meetings.detail_open = false
+            st.meetings.trash_confirm = false
+            let note = if std.os.windows() { "Moved meeting to Recycle Bin" } else { "Moved meeting to Trash" }
+            st.status_note = if gone.left.len() > 0 { "${note}. ${export_stays_note(gone.left)}" } else { note }
+            true
+        }
+        .Err(e) => {
+            show_meeting_edit_error(mut st, index, e)
+            false
+        }
+    }
+}
+
+/// Moves the finished meetings whose time is up to the Trash and returns the others. One that can't go says why
+/// when opened, and the next sweep tries again.
+priv fn sweep_expired_meetings(move loaded: Vec<LoadedMeeting>, retention: MeetingRetention, dirs: [str], now_ms: u64) -> Vec<LoadedMeeting>
+    needs { std.sys.Fs, TrashIo }
+{
+    let expired = meeting_expired_ids(loaded.view_of(), retention, now_ms)
+    if expired.len() == 0 { return move loaded }
+    let ids: Map<str, bool> = Map.with_capacity(expired.len())
+    for id in expired { let _ = Map.put(mut ids, id.clone(), true) }
+    let kept: Vec<LoadedMeeting> = Vec.with_capacity(loaded.len())
+    for m in loaded {
+        let item = m.clone()
+        if Map.lookup_str(ids, m.manifest.id) is .Some {
+            match trash_meeting(m, dirs) {
+                .Ok(_) => continue
+                .Err(e) => item.edit_error = e
+            }
+        }
+        kept.push(item)
+    }
+    kept
+}
+
+// --- The command line ------------------------------------------------------------------------
+
+/// The export folder chosen in the settings, or "" for the usual one. `.None` when the settings can't be read.
+priv fn mcli_chosen_export_dir(db_path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(db_path) ?? true) { return .Some("") }
+    let loaded = try {
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        load_meeting_settings_checked(mut db, db_path)
+    } catch { e => .Err(bsqlite.error_text(e)) }
+    match loaded {
+        .Ok(s) => .Some(s.output_folder)
+        .Err(_) => .None
+    }
+}
+
+/// `--meetings delete`. `chosen` is `mcli_chosen_export_dir`'s answer, or the folder from `--export-dir`.
+priv fn mcli_delete_meeting(m: LoadedMeeting, meetings_dir: str, chosen: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, TrashIo } {
+    let dirs = meeting_export_dirs(meetings_dir, chosen ?? "")
+    if chosen is .None && meeting_export_fate(m.manifest.export_path ?? "", m.dir, dirs) is .Stays {
+        eprintln("error: Nothing was deleted, because Orphic's settings can't be read, and they say whether this meeting's exported file is its own. Quit Orphic or name the folder with --export-dir, then try again: ${m.manifest.export_path ?? ""}")
+        return 1u8
+    }
+    match trash_meeting(m, dirs) {
+        .Ok(gone) => {
+            println("trashed ${gone.id}")
+            if gone.left.len() > 0 { eprintln("note: ${export_stays_note(gone.left)}") }
+            0u8
+        }
+        .Err(e) => {
+            eprintln("error: ${e}")
+            1u8
+        }
+    }
+}

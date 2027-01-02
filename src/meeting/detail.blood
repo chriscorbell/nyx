@@ -82,7 +82,7 @@ priv fn meeting_detail_visible(st: HistoryUiState) -> bool {
 @budget(max_heap_allocs: 0)
 priv fn meeting_sheet_inner(st: HistoryUiState) -> ui.Rect {
     let s = page_body_rect(st.width, st.height)
-    ui.Rect.new(s.x + 1.0, s.y + 1.0, hex_dsp.f32_max(s.w - 2.0, 0.0), hex_dsp.f32_max(s.h - 2.0, 0.0))
+    ui.Rect.new(s.x + 1.0, s.y + 1.0, hex_dsp.f32_max(s.w - 2.0, 0.0), hex_dsp.f32_max(s.h - meeting_note_h(st) - 2.0, 0.0))
 }
 
 @budget(max_heap_allocs: 0)
@@ -136,7 +136,7 @@ priv fn meeting_detail_back_rect(st: HistoryUiState) -> ui.Rect {
 
 priv fn meeting_trash_confirm_label(st: HistoryUiState) -> str {
     let verb = if std.os.windows() { "Delete" } else { "Trash" }
-    if meeting_active_item_index(st) is .Some(idx) && st.meetings.items[idx].manifest.export_path is .Some {
+    if meeting_active_item_index(st) is .Some(idx) && st.meetings.items[idx].manifest.export_path is .Some && !st.meetings.items[idx].export_stays {
         return "${verb} recording & Markdown"
     }
     "${verb} recording"
@@ -237,7 +237,9 @@ priv fn clamp_meeting_detail_scroll(mut st: HistoryUiState) {
 
 // --- Shared Document Measurement & Helpers ----------------------------------------------------
 
-priv fn meeting_detail_error_text(m: LoadedMeeting) -> Option<str> {
+/// What the open meeting says under its title. `asking` is while Orphic asks about deleting it.
+priv fn meeting_detail_error_text(m: LoadedMeeting, asking: bool = false) -> Option<str> {
+    if asking && m.export_stays { return .Some(export_stays_note(m.manifest.export_path ?? "")) }
     if m.edit_error.len() > 0 { return .Some(m.edit_error.clone()) }
     if m.in_progress { return .None }
     if m.manifest.error is .Some(e) && e.trim().len() > 0 { return .Some(e.trim().clone()) }
@@ -254,7 +256,7 @@ priv fn meeting_detail_turns_start_y(st: HistoryUiState, m: LoadedMeeting, doc_w
         let tn = if tlines.len() > 0 { tlines.len() } else { 1 }
         y += tn.to_f32() * MEETING_TITLE_LH + 18.0
     }
-    if meeting_detail_error_text(m) is .Some(err) {
+    if meeting_detail_error_text(m, st.meetings.trash_confirm) is .Some(err) {
         let elines = hist_wrap_lines(err, doc_w, DS_FONT_CONTROL)
         let en = if elines.len() > 0 { elines.len() } else { 1 }
         y += en.to_f32() * 18.0 + 16.0
@@ -509,7 +511,7 @@ priv fn draw_meetings_document(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, 
         let tlines = hist_wrap_lines(meeting_display_title(m.manifest), doc_w, MEETING_TITLE_FONT)
         cur_y = draw_meeting_wrapped_block(mut fb, mut tb, tlines, doc_x, cur_y, doc_w, MEETING_TITLE_LH, MEETING_TITLE_FONT, ui.FACE_SEMIBOLD, pal.label_primary, clip) + 18.0
     }
-    if meeting_detail_error_text(m) is .Some(err) {
+    if meeting_detail_error_text(m, st.meetings.trash_confirm) is .Some(err) {
         cur_y = draw_meeting_wrapped_block(mut fb, mut tb, hist_wrap_lines(err, doc_w, DS_FONT_CONTROL), doc_x, cur_y, doc_w, 18.0, DS_FONT_CONTROL, ui.FACE_REGULAR, pal.danger, clip) + 16.0
     }
 
@@ -610,7 +612,7 @@ priv fn draw_meetings_detail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
 priv fn draw_meetings_split_detail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, now_ms: i64, full: ui.Rect, pal: Palette) {
     let div_x = meeting_divider_x(st.width)
     let div_top = DS_PAGE_CLIP_Y
-    let div_bot = st.height - DS_BODY_INSET
+    let div_bot = st.height - DS_BODY_INSET - meeting_note_h(st)
     fill_rect(mut fb, ui.Rect.new(div_x, div_top, 1.0, hex_dsp.f32_max(div_bot - div_top, 0.0)), full, 0.0, pal.split_divider)
 
     let dr = meeting_detail_rect(st)

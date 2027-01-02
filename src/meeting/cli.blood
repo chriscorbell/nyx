@@ -100,22 +100,6 @@ priv fn format_meeting_search_human(hits: [MeetingSearchHit]) -> str {
     out
 }
 
-/// Moves a meeting folder (and its exported Markdown copy if present) to the macOS Trash.
-priv fn trash_meeting_by_loaded(m: LoadedMeeting) -> Result<str, str> needs { std.sys.Fs, hex_host.PasteHost } {
-    let disk = read_meeting_manifest(m.dir)?
-    if m.in_progress || m.manifest.status.is_active() || (disk.status.is_active() && meeting_writer_active(m.dir)) {
-        return .Err("stop the active recording before deleting it")
-    }
-    if !host_trash_path(m.dir) {
-        let bin = if std.os.windows() { "Recycle Bin" } else { "Trash" }
-        return .Err("could not move ${m.dir} to the ${bin}")
-    }
-    if m.manifest.export_path is .Some(ep) && ep.len() > 0 && meeting_file_exists(ep) {
-        let _ = host_trash_path(ep)
-    }
-    .Ok(m.manifest.id.clone())
-}
-
 @derive(Copy)
 priv struct MeetingCliFlags {
     use_gpu: bool
@@ -129,6 +113,8 @@ priv fn meeting_set_speaker_in_dir(dir: str, speaker_spec: str, raw_name: str, d
     let .Some(clean_name) = SpeakerName.parse(raw_name) else {
         return .Err("invalid or reserved speaker name")
     }
+    let lock = lock_meeting(dir)?
+    defer std.sys.close_quiet(move lock)
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
     let m = loaded.manifest.clone()
@@ -252,6 +238,15 @@ priv fn mcli_copy_file_stream(src: str, dst: str) -> bool needs { std.sys.Fs } {
         std.sys.IoError { .. } => false
     }
 }
+
+/// The file Hex exported stays Hex's. A copy that doesn't know its path can't rename, change or delete it.
+priv fn mcli_forget_export(dir: str, manifest: MeetingManifest) -> bool needs { std.sys.Fs } {
+    if manifest.export_path is .None { return true }
+    let own = manifest.clone()
+    own.export_path = .None
+    write_meeting_manifest(dir, own) is .Ok
+}
+
 priv fn mcli_import_hex_meetings(src_root: str, dst_root: str, copy_audio: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(src_root)? } catch {
         std.sys.IoError { .. } => {
@@ -315,7 +310,7 @@ priv fn mcli_import_hex_meetings(src_root: str, dst_root: str, copy_audio: bool)
         let ok = mcli_copy_file_stream("${sdir}/manifest.json", "${tdir}/manifest.json")
         if ok {
             ok = match read_meeting_manifest(tdir) {
-                .Ok(manifest) => manifest.schema_version == 1
+                .Ok(manifest) => manifest.schema_version == 1 && mcli_forget_export(tdir, manifest)
                 .Err(_) => false
             }
         }
@@ -631,16 +626,8 @@ priv fn cmd_meetings_cli(
                 return 1u8
             }
         }
-        match trash_meeting_by_loaded(meetings[idx]) {
-            .Ok(id) => {
-                println("trashed ${id}")
-                return 0u8
-            }
-            .Err(e) => {
-                eprintln("error: ${e}")
-                return 1u8
-            }
-        }
+        let chosen: Option<str> = if export_dir.len() > 0 { .Some(export_dir) } else { mcli_chosen_export_dir(db_path) }
+        return provide { LiveTrashIo } { mcli_delete_meeting(meetings[idx], meetings_dir, chosen) }
     }
 
     if sub == "transcribe-tracks" || sub == "import" {
