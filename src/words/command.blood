@@ -51,6 +51,15 @@ priv fn known_value_letters(program: str) -> str {
     }
 }
 
+/// Whether the flag `word` of `VALUE_FLAGS` is a switch to `program`: "npm --color", "pnpm add --workspace".
+priv fn known_is_switch(program: str, word: str) -> bool {
+    match program {
+        "npm" | "yarn" | "bun" => word == "color"
+        "pnpm" => word is "color" | "workspace"
+        _ => false
+    }
+}
+
 /// Whether `word` is a program that is typed in lowercase.
 priv fn known_is_command(word: str) -> bool { word_in(COMMAND_NAMES, word) || word_in(SIGN_TOOLS, word) }
 
@@ -182,7 +191,7 @@ priv fn known_value_end(text: str, words: [HeardWord], k: u64, program: str) -> 
     let at = end
     if end == text.len() || text.byte(end) != '=' {
         let long = words[k].start > 1 && text.byte(words[k].start - 2) == '-'
-        if !(if long { in_table(VALUE_FLAGS, std.text.lower(word)) } else { word.len() == 1 && known_value_letters(program).contains(word) }) { return end }
+        if !(if long { in_table(VALUE_FLAGS, std.text.lower(word)) && !known_is_switch(program, word) } else { word.len() == 1 && known_value_letters(program).contains(word) }) { return end }
         at = text.skip_bytes(end, |b| b == ' ')
         if at == end || at == text.len() || text.byte(at) == '-' { return end }
     }
@@ -392,13 +401,13 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
             here = false
             at = end
         }
-        // `curl --json "git status"`: a quote right after a flag is what it's given, also when we don't know the flag.
-        let data = !here && k > from && at == words[k - 1].end && known_is_flag(text, words, k - 1)
-        let runner = r.runs is "npm" | "pnpm" | "yarn" | "bun"
+        // Curl runs nothing, so a quote right after any flag of it is data: `curl --json "git"`. After a switch of a program that
+        // may run git, as in `yarn --silent "git" branch`, it may be the command.
+        let data = r.runs is "curl" | "wget" && k > from && at == words[k - 1].end && known_is_flag(text, words, k - 1)
         if known_quote(text, at, start, here) is .Some((open, end)) && end > start {
             let sign: u64 = if text.byte(open) < 0x80 { 1 } else { 3 }
             r.cross(known_gap(text, at, open))
-            if here || ((runner || !data) && known_quotes_program(text, words, k, end - sign)) {
+            if here || (!data && known_quotes_program(text, words, k, end - sign)) {
                 // `ssh host "git" branch` is `ssh host git branch`.
                 at = open + sign
                 closing = end - sign
@@ -412,7 +421,8 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
                 r.since += 1
                 if k == i { r.over = true }
                 // `yarn "git branch"` may run git after all.
-                if runner && !data && known_has_program(text, words, k, end, "git") { r.named.push("git") }
+                let runner = r.runs is "npm" | "pnpm" | "yarn" | "bun"
+                if runner && known_has_program(text, words, k, end, "git") { r.named.push("git") }
                 continue
             }
         }
