@@ -271,35 +271,59 @@ priv fn CommandRead.takes_text(r: CommandRead) -> bool { r.lead < r.named.len() 
 /// Whether an argument may be a script or a program to run: "npm run git", `yarn "git branch"`. In "npm install git" it's a package.
 priv fn CommandRead.runs_scripts(r: CommandRead) -> bool { !r.packages && r.runs is "npm" | "pnpm" | "yarn" | "bun" }
 
-/// The first word of the argument that word `k` is in: the "usr" of "/usr/bin/git".
-priv fn known_argument_start(text: str, words: [HeardWord], k: u64) -> u64 {
-    let at = words[k].start
-    while at > 0 && text.byte(at - 1) > ' ' { at -= 1 }
+/// Where the argument that the byte `at` is in starts: the "/" of "/usr/bin/git" for its "git".
+@budget(max_heap_allocs: 0)
+priv fn known_argument_start(text: str, at: u64) -> u64 {
+    let start = at
+    while start > 0 && text.byte(start - 1) > ' ' { start -= 1 }
+    start
+}
+
+/// The word before the argument that word `k` is in, or `k` when there is none.
+@budget(max_heap_allocs: 0)
+priv fn known_before_argument(text: str, words: [HeardWord], k: u64) -> u64 {
+    let at = known_argument_start(text, words[k].start)
     let first = k
     while first > 0 && words[first - 1].start >= at { first -= 1 }
-    first
+    if first > 0 { first - 1 } else { k }
+}
+
+/// Whether an argument with no letter in it is between two words, and is no flag: the ".." of "yarn .. update".
+@budget(max_heap_allocs: 0)
+priv fn known_has_argument(text: str, from: u64, to: u64) -> bool {
+    // Where the argument starts, once one has: what touches the word before is part of that.
+    let start: Option<u64> = .None
+    for k in (from + 1)..to {
+        if text.byte(k) <= ' ' {
+            if start is .Some(at) && text.byte(at) != '-' { return true }
+            start = .None
+        } else if text.byte(k - 1) <= ' ' {
+            start = .Some(k)
+        }
+    }
+    false
 }
 
 /// Whether word `k` only says which package the step after it is for: the "web" of "yarn workspace web add".
 priv fn CommandRead.takes_workspace(r: CommandRead, text: str, words: [HeardWord], k: u64) -> bool {
-    if r.runs != "yarn" || r.told != "workspace" { return false }
-    let first = known_argument_start(text, words, k)
-    first > 0 && known_word(words, first - 1) == "workspace"
+    r.runs == "yarn" && r.told == "workspace" && known_word(words, known_before_argument(text, words, k)) == "workspace"
 }
 
 /// Notes that word `k` says what the program does. Yarn, pnpm and bun run any script by its name, so what comes after that is the
 /// script's. Npm needs "run", so a name after a flag that isn't listed is what the flag is given: "npm --tmp git install". After
 /// "yarn global", "yarn workspace web" and "pnpm recursive" the step is still to come.
 priv fn CommandRead.settle(mut r: CommandRead, text: str, words: [HeardWord], k: u64) {
-    let low = known_word(words, k)
+    // All of "--@app:registry=x" is a flag.
+    if r.settled || text.byte(known_argument_start(text, words[k].start)) == '-' { return }
+    // The "global" of "./global" and "global:app" is part of a script's name.
+    let low = if words[k].bound { "" } else { known_word(words, k) }
     let leads = match r.runs {
         "yarn" => low is "global" | "workspace" || r.takes_workspace(text, words, k)
         "pnpm" => low is "recursive" | "multi" | "m"
         _ => false
     }
-    if r.settled || leads { return }
-    let first = known_argument_start(text, words, k)
-    let flagged = first > 0 && known_is_flag(text, words, first - 1)
+    if leads { return }
+    let flagged = known_is_flag(text, words, known_before_argument(text, words, k))
     r.settled = !flagged || r.runs != "npm" || known_is_verb(low) || low is "run-script" | "x"
 }
 
@@ -356,7 +380,11 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
         r.named.truncate(r.lead)
         r.named.push(low.clone())
     }
-    if bound && name.is_empty() { return }
+    if bound && name.is_empty() {
+        // The "ci:run" of "yarn ci:run update" is what runs.
+        if going { r.settle(text, words, k) }
+        return
+    }
     if !r.fresh && !name.is_empty() {
         let after = known_after_flags(text, words, k + 1, name)
         let next = known_word(words, after)
@@ -398,7 +426,10 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
             r.since += 1
             return
         }
-        if bound { return }
+        if bound {
+            r.settle(text, words, k)
+            return
+        }
     } else if !r.fresh && word_in(KNOWN_LITTLE_WORDS, low) {
         // "Npm install failed on nodejs" is about what happened.
         r.over = true
@@ -471,6 +502,9 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
                 at = end
             }
         }
+        // As in `settle`, "npm --tmp .. install" may give the ".." to the flag.
+        let loose = r.runs == "npm" && k > from && known_is_flag(text, words, k - 1)
+        if !r.settled && !loose && known_has_argument(text, at, start) { r.settled = true }
         let here = !r.over && r.hands_on("")
         while known_quote(text, at, start) is .Some((open, end)) && end <= start {
             // A quote with no word in it is an argument just the same: the "../.." of `npm install "../.." nodejs`.
