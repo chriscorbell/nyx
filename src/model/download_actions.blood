@@ -48,11 +48,11 @@ priv fn retry_swap_on_cpu(mut swap: WarmModelPool, mut hist_st: HistoryUiState, 
     hist_st.dirty = true
 }
 
-/// The speech model that has to load again for `device` to be the one in use, or "" when none does: the model in use,
-/// or the first one while it's still loading. Goes by where a model is or is headed, since the one that was chosen for
-/// it may not have worked.
+/// The speech model that has to load again for `device` to be the one in use, or "" when none does: the model that's
+/// loading, or else the one in use. One that's loading takes over once it's ready, so moving the other would undo that
+/// choice. Goes by where a model is or is headed, since the device that was chosen for it may not have worked.
 priv fn model_to_move(device: ComputeDevice, swap: WarmModelPool, ls: LiveSettings) -> str {
-    let path = if ls.model_path.len() > 0 { ls.model_path.clone() } else { swap.staging_path() }
+    let path = if swap.is_warming() { swap.staging_path() } else { ls.model_path.clone() }
     let place = if swap.is_warming() {
         swap.staging_device()
     } else if swap.active_handle != 0 {
@@ -84,10 +84,10 @@ priv fn give_up_on_device(mut swap: WarmModelPool, mut ls: LiveSettings, mut db:
     put_device_back(before, mut ls, mut db)
 }
 
-/// Loads the first speech model at `path` on the device that was gone back to. Trying another one took the place of
-/// that load, and there's no model in use to go on with.
-priv fn load_first_model(path: str, mut swap: WarmModelPool, mut ls: LiveSettings, mut hist_st: HistoryUiState) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
-    if ls.model_path.len() == 0 && !swap.is_warming() { let _ = stage_model_swap(path, mut swap, mut ls, mut hist_st) }
+/// Loads the speech model at `path` on the device that was gone back to, unless it's the one in use, which never left.
+/// Trying another device took the place of that load.
+priv fn load_pending_model(path: str, mut swap: WarmModelPool, mut ls: LiveSettings, mut hist_st: HistoryUiState) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
+    if !path_eq(path, ls.model_path) && !swap.is_warming() { let _ = stage_model_swap(path, mut swap, mut ls, mut hist_st) }
 }
 
 /// Polls any background model swap, promoting when idle or auto-retrying on CPU if Metal fails.
@@ -132,7 +132,7 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
     if app.models.is_warming() { return }
     let tried = app.settings.compute_device
     let unsaved = give_up_on_device(mut app.models, mut app.settings, mut db)
-    if app.settings.compute_device != tried { load_first_model(path, mut app.models, mut app.settings, mut app.history) }
+    if app.settings.compute_device != tried { load_pending_model(path, mut app.models, mut app.settings, mut app.history) }
     if unsaved.len() > 0 {
         app.history.status_note = "Could not save setting: ${unsaved}"
         app.history.dirty = true

@@ -1,5 +1,5 @@
-/// Choosing another device for the speech model when that goes wrong: the earlier choice can't be saved again, or the
-/// first model was still loading. `src/cli_db_state_tests.blood` has the ordinary cases.
+/// Choosing another device for the speech model when there's more to it: the earlier choice can't be saved again, a model
+/// is still loading, or the one in use isn't where it was told to go. `src/cli_db_state_tests.blood` has the ordinary cases.
 namespace hex
 
 /// Writes a file that looks like a speech model until something tries to run it.
@@ -21,9 +21,11 @@ priv fn refuse_device(device: ComputeDevice, mut db: bsqlite.Database) needs { s
     let _ = db.exec("CREATE TRIGGER no_device BEFORE UPDATE ON settings WHEN NEW.key = 'compute_device' AND NEW.value = '${device.slug()}' BEGIN SELECT RAISE(ABORT, 'no'); END")?
 }
 
-/// The first model, still loading where `app` was told to, as after a download. The host doesn't know its handle.
-priv fn first_model_loading(path: str, mut app: LiveRuntime) {
-    app.settings.model_path = ""
+/// Has the model at `path` loading where `app` was told to, as handle 77. Until it's ready the one at `in_use` is, as
+/// handle 7, or none when that's "", as after a first download. The host knows neither.
+priv fn model_loading(path: str, in_use: str, mut app: LiveRuntime) {
+    app.settings.model_path = in_use.clone()
+    app.models = WarmModelPool.new(if in_use.len() > 0 { 7 } else { 0 }, in_use, app.settings.compute_device, "auto")
     let _ = app.models.begin_stage(77, path, app.settings.compute_device)
 }
 
@@ -90,9 +92,9 @@ test "a model that isn't on the chosen device is moved there, even when the choi
         let _ = app.models.begin_stage(8, "/models/a.gguf", .Auto)
         assert model_to_move(.Auto, app.models, app.settings) == "" && model_to_move(.Cpu, app.models, app.settings) == "/models/a.gguf"
 
-        // Another model that's on its way there is left alone.
+        // Another model that's loading is the one that moves, or is left alone when it's on its way there.
         let _ = app.models.begin_stage(8, "/models/b.gguf", .Auto)
-        assert model_to_move(.Auto, app.models, app.settings) == ""
+        assert model_to_move(.Auto, app.models, app.settings) == "" && model_to_move(.Cpu, app.models, app.settings) == "/models/b.gguf"
 
         // Without a model in use, only one that's loading can move.
         app.settings.model_path = ""
@@ -103,7 +105,7 @@ test "a model that isn't on the chosen device is moved there, even when the choi
     }
 }
 
-test "the first speech model goes to the device that's chosen while it loads" {
+test "a speech model that's still loading goes to the device that's chosen" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-device-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -112,53 +114,95 @@ test "the first speech model goes to the device that's chosen while it loads" {
         defer { bsqlite.Database.close(move db) }
         let app = cli_test_app(mut db, tmp.path(), db_path)
         let model = unloadable_model(tmp.path())?
-        choose_device(.Metal, mut app, mut db)?
-        first_model_loading(model, mut app)
-        assert cli_send(mut app, .SetSetting { key: "compute_device", val: "metal" }, mut db).code == 0
-        assert app.models.staging_handle() == 77
+        for in_use in ["", "/models/a.gguf"] {
+            let had: u64 = if in_use.len() > 0 { 7 } else { 0 }
+            choose_device(.Metal, mut app, mut db)?
+            model_loading(model, in_use, mut app)
+            assert cli_send(mut app, .SetSetting { key: "compute_device", val: "metal" }, mut db).code == 0
+            assert app.models.staging_handle() == 77
 
-        assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db).code == 0
-        assert loading_on(app, model) == .Some(.Cpu) && app.models.staging_handle() != 77 && app.settings.model_path == ""
-        assert app.settings.compute_device == .Cpu && history_get_setting(mut db, "compute_device")? == .Some("cpu")
-        // It doesn't load there, and there's no other model, so it goes on where it was before.
-        finish_trying(.Cpu, mut app, mut db)
-        assert loading_on(app, model) == .Some(.Metal) && app.settings.compute_device == .Metal
-        assert history_get_setting(mut db, "compute_device")? == .Some("metal")
-        // Once, not over and over.
-        finish_swap(mut app, mut db)
-        assert app.settings.compute_device == .Metal && app.history.status_note == "Model load failed"
+            assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db).code == 0
+            assert loading_on(app, model) == .Some(.Cpu) && app.models.staging_handle() != 77
+            assert app.settings.compute_device == .Cpu && history_get_setting(mut db, "compute_device")? == .Some("cpu")
+            // It doesn't load there, so it goes on where it was before.
+            finish_trying(.Cpu, mut app, mut db)
+            assert loading_on(app, model) == .Some(.Metal) && app.settings.compute_device == .Metal
+            assert history_get_setting(mut db, "compute_device")? == .Some("metal")
+            // Once, not over and over. The one in use never left.
+            finish_swap(mut app, mut db)
+            assert app.settings.compute_device == .Metal && app.history.status_note == "Model load failed"
+            assert app.models.active_handle == had && app.models.active_path == in_use && app.settings.model_path == in_use
 
-        // One that does load is in use on the new device.
-        first_model_loading(model, mut app)
-        assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db).code == 0
-        let loaded = app.models.staging_handle()
-        assert app.models.poll_stage(.Ready, "", true) is .Promoted
-        assert app.models.active_handle == loaded && app.models.active_device == .Cpu && app.models.take_device_before() is .None
-        host_asr_free(loaded)
+            // One that does load is in use on the new device.
+            model_loading(model, in_use, mut app)
+            assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db).code == 0
+            let loaded = app.models.staging_handle()
+            let .Promoted { old_handle } = app.models.poll_stage(.Ready, "", true) else {
+                assert false
+                return
+            }
+            assert old_handle == had && app.models.active_handle == loaded && app.models.active_path == model
+            assert app.models.active_device == .Cpu && app.models.take_device_before() is .None
+            host_asr_free(loaded)
+        }
     }
 }
 
-test "the first speech model keeps loading when the new device can't be saved" {
+test "a speech model keeps loading when the new device can't be saved" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-device-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let db_path = path_join(tmp.path(), "history.sqlite")
-        let db = history_open(db_path)?
-        defer { bsqlite.Database.close(move db) }
-        let app = cli_test_app(mut db, tmp.path(), db_path)
         let model = unloadable_model(tmp.path())?
-        choose_device(.Metal, mut app, mut db)?
-        first_model_loading(model, mut app)
-        // Every save waits for the disk, which takes no more.
-        let _ = db.exec("PRAGMA synchronous = FULL")?
-        provide { FailingDiskFs } { assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db).code == 1 }
-        assert app.settings.compute_device == .Metal && loading_on(app, model) == .Some(.Metal)
-        assert app.history.status_note.starts_with("Could not save setting: ")
+        for (name, in_use) in [("first", ""), ("second", "/models/a.gguf")] {
+            let db_path = path_join(tmp.path(), "${name}.sqlite")
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            let app = cli_test_app(mut db, tmp.path(), db_path)
+            choose_device(.Metal, mut app, mut db)?
+            model_loading(model, in_use, mut app)
+            // Every save waits for the disk, which takes no more.
+            let _ = db.exec("PRAGMA synchronous = FULL")?
+            provide { FailingDiskFs } { assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db).code == 1 }
+            assert app.settings.compute_device == .Metal && loading_on(app, model) == .Some(.Metal) && app.models.active_path == in_use
+            assert app.history.status_note.starts_with("Could not save setting: ")
+            host_asr_free(app.models.clear_staging())
+        }
+    }
+}
+
+test "a model that fell back to the processor and then rested is moved off the graphics card" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-device-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let model = unloadable_model(tmp.path())?
+        app.settings.model_path = model.clone()
+        app.settings.compute_device = .Auto
+        app.models = WarmModelPool.new(0, "", .Auto, "auto")
+        let _ = app.models.begin_stage(8, model, .Auto)
+        assert app.models.poll_stage(.Failed, "out of memory", true) is .RetryCpu && app.models.begin_cpu_retry(9) == 8
+        assert app.models.poll_stage(.Ready, "", true) is .Promoted && app.models.active_device == .Cpu
+        // It's on the processor already.
+        assert model_to_move(.Cpu, app.models, app.settings) == ""
+
+        // Rested, it wakes up where it was told to go, which may work this time.
+        let _ = app.models.rest_idle()
+        assert wake_speech_model(mut app, 1)
+        assert app.models.active_handle != 0 && app.models.active_device == .Auto
+        assert model_to_move(.Auto, app.models, app.settings) == "" && model_to_move(.Cpu, app.models, app.settings) == model
+
+        // So choosing the processor loads it there.
+        let (events, woken): (Vec<Event>, u64) = ([], app.models.active_handle)
+        assert eval_live_ctl_raw(mut app, "set compute_device cpu", 0, 1, mut db, mut events) == .Some("ok compute_device=cpu\n")
+        assert loading_on(app, model) == .Some(.Cpu)
         host_asr_free(app.models.clear_staging())
+        host_asr_free(woken)
     }
 }
 
-test "an import from Hex moves the first speech model too, and says when it can't go back" {
+test "an import from Hex moves a speech model that's still loading too, and says when it can't go back" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
         let tmp = std.r#test.TempDir.with_prefix("bh-device-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -168,13 +212,15 @@ test "an import from Hex moves the first speech model too, and says when it can'
         let app = cli_test_app(mut db, tmp.path(), db_path)
         let model = unloadable_model(tmp.path())?
         let prev = parse_hex_settings_json(r#"{"transcription_device":"cpu"}"#)
-        choose_device(.Metal, mut app, mut db)?
-        first_model_loading(model, mut app)
-        let applied = apply_hex_import_preview(prev, mut db)?
-        assert !sync_live_hex_import_preview(mut app, prev, applied, mut db)
-        assert loading_on(app, model) == .Some(.Cpu) && app.models.staging_handle() != 77 && app.settings.compute_device == .Cpu
-        assert app.models.take_device_before() == .Some(.Metal)
-        host_asr_free(app.models.clear_staging())
+        for in_use in ["", "/models/a.gguf"] {
+            choose_device(.Metal, mut app, mut db)?
+            model_loading(model, in_use, mut app)
+            let applied = apply_hex_import_preview(prev, mut db)?
+            assert !sync_live_hex_import_preview(mut app, prev, applied, mut db)
+            assert loading_on(app, model) == .Some(.Cpu) && app.models.staging_handle() != 77 && app.settings.compute_device == .Cpu
+            assert app.models.take_device_before() == .Some(.Metal) && app.models.active_path == in_use
+            host_asr_free(app.models.clear_staging())
+        }
 
         // A model that's refused outright leaves the device as it was, also when that can't be saved.
         app.settings.model_path = path_join(tmp.path(), "missing.gguf")

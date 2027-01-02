@@ -327,10 +327,12 @@ pub fn WarmModelPool.reset_draft_failure(mut m: WarmModelPool) {
     if m.draft is .Failed { m.draft = .Empty }
 }
 
-/// Installs a newly reloaded active handle after idle unload and re-arms draft loading.
+/// Installs an active handle that's loading again on `device` after idle unload, and re-arms draft loading. That can be
+/// another device than before, when the model had fallen back to the processor.
 @budget(max_heap_allocs: 0)
-pub fn WarmModelPool.finish_idle_reload(mut m: WarmModelPool, handle: u64) {
+pub fn WarmModelPool.finish_idle_reload(mut m: WarmModelPool, handle: u64, device: ComputeDevice) {
     m.active_handle = handle
+    m.active_device = device
     m.unloaded_idle = false
     if m.draft is .Failed { m.draft = .Empty }
 }
