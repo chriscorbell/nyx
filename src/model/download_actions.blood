@@ -48,6 +48,16 @@ priv fn retry_swap_on_cpu(mut swap: WarmModelPool, mut hist_st: HistoryUiState, 
     hist_st.dirty = true
 }
 
+/// Goes back to the device that was chosen before a new one that no model loaded on, so the saved choice is the one
+/// in use and choosing the new one again tries it again.
+priv fn give_up_on_device(mut swap: WarmModelPool, mut ls: LiveSettings, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(before) = swap.take_device_before() else { return }
+    if before == ls.compute_device { return }
+    std.sys.Stdio.eprintln("warning: no speech model loaded on ${ls.compute_device.slug()}; going back to ${before.slug()}")
+    ls.compute_device = before
+    save_setting_quiet(mut db, "compute_device", before.slug())
+}
+
 /// Polls any background model swap, promoting when idle or auto-retrying on CPU if Metal fails.
 priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
     if !app.models.is_warming() { return }
@@ -86,6 +96,7 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
             app.history.dirty = true
         }
     }
+    if !app.models.is_warming() { give_up_on_device(mut app.models, mut app.settings, mut db) }
 }
 
 @derive(Copy, Eq, Show)

@@ -105,7 +105,7 @@ priv layer CtlKeeps(move last: std.sync.Shared<std.sync.Mutex<str>>): hex_net.Ct
 priv fn cli_test_app(mut db: bsqlite.Database, home: str, db_path: str) -> LiveRuntime needs { hex_host.AsrHost, std.sys.Fs, std.sys.Env } {
     let app = new_test_app(mut db, home)
     app.settings.paths.db_path = db_path.clone()
-    app.settings.paths.db_file = opened_db_file(db_path)
+    app.settings.paths.opened_db = opened_db(db_path)
     app.settings.paths.recordings_dir = resolve_recordings_dir_for_db(db_path)
     app
 }
@@ -451,7 +451,7 @@ test "a running Orphic never answers for another database" {
 
         // Any name for the same file will do, but not a relative one, a missing file, or nothing at all.
         let here = std.path.host_flavor()
-        let mine = opened_db_file(db_path)
+        let mine = opened_db(db_path)
         assert mine is .Some && cli_same_db(here, db_path, mine)
         assert cli_same_db(here, path_join(path_join(tmp.path(), "."), "history.sqlite"), mine)
         for wrong in [other_path, "history.sqlite", "", path_join(tmp.path(), "missing.sqlite"), tmp.path().clone()] {
@@ -478,7 +478,7 @@ test "a running Orphic knows its database by the file it opened, not by where th
         // Moved away, it's still the one this Orphic has, and nothing is where it was.
         std.sys.Fs.rename(db_path, moved)?
         assert eval_live_ctl_raw(mut app, ask, 0, 1, mut db, mut events) == .Some(CTL_OTHER_DB.clone())
-        assert cli_same_db(std.path.host_flavor(), moved, app.settings.paths.db_file)
+        assert cli_same_db(std.path.host_flavor(), moved, app.settings.paths.opened_db)
         // Another database in its place is another database.
         std.sys.write_text(db_path, "another one")?
         assert eval_live_ctl_raw(mut app, ask, 0, 1, mut db, mut events) == .Some(CTL_OTHER_DB.clone())
@@ -486,40 +486,77 @@ test "a running Orphic knows its database by the file it opened, not by where th
     }
 }
 
-/// Files where every path leads to `real`.
-priv layer OneFileFs(move real: str): std.sys.Fs needs { std.sys.Fs } {
-    fn stat(_path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat(real)? }
+priv fn release_looks(move looks: std.sync.Shared<std.sync.Mutex<u64>>) {
+    std.sync.Shared.release_mutex(move looks)
+}
+
+/// How often `OneFileFs` was asked about a path since the last time this was called.
+priv fn take_looks(looks: std.sync.Shared<std.sync.Mutex<u64>>) -> u64 {
+    std.sync.Shared.with_mutex(looks) { mut n => std.mem.replace(mut n, 0) }
+}
+
+/// Files where every path leads to `real`, counting each time one is looked up.
+priv layer OneFileFs(move real: str, move looks: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    defer release_looks(move looks)
+    fn stat(_path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(looks) { mut n => n += 1 }
+        std.sys.Fs.stat(real)?
+    }
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(looks) { mut n => n += 1 }
+        path.clone()
+    }
+    fn exists(_path: str) -> bool fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(looks) { mut n => n += 1 }
+        true
+    }
     ..
 }
 
-test "a path that isn't a plain file on this computer is turned down without a look at it" {
+test "a path that can't be the open database is turned down without a look at it" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let real = path_join(tmp.path(), "history.sqlite")
         std.sys.write_text(real, "x")?
-        let opened = opened_db_file(real)
-        assert opened is .Some
-        provide { OneFileFs(real.clone()) } {
+        let .Some(OpenedDb { id, drive }) = opened_db(real) else {
+            assert false
+            return
+        }
+        assert std.os.windows() == (drive != 0)
+        let on_c: Option<OpenedDb> = .Some(OpenedDb { id, drive: 'C' })
+        // Opened over the network, or by a path without a drive.
+        let on_none: Option<OpenedDb> = .Some(OpenedDb { id, drive: 0 })
+        let looks = std.sync.Shared.new_mutex(0u64)
+        defer release_looks(move looks)
+        provide { OneFileFs(real.clone(), looks.share()) } {
             // Whatever got as far as the disk would be found to be the same file.
             for ok in ["C:\\Users\\a\\history.sqlite", "c:/Users/a/history.sqlite"] {
-                assert cli_same_db(.Windows, ok, opened) && !cli_same_db(.Windows, ok, .None)
+                assert cli_same_db(.Windows, ok, on_c) && take_looks(looks) == 1
+                assert !cli_same_db(.Windows, ok, .None) && !cli_same_db(.Windows, ok, on_none) && take_looks(looks) == 0
             }
-            assert cli_same_db(.Posix, "/home/a/history.sqlite", opened) && !cli_same_db(.Posix, "/home/a/history.sqlite", .None)
+            assert cli_same_db(.Posix, "/home/a/history.sqlite", on_none) && take_looks(looks) == 1
+            assert !cli_same_db(.Posix, "/home/a/history.sqlite", .None) && take_looks(looks) == 0
+
+            // A drive can be a share on a computer that no longer answers, so only the database's own is looked at.
+            for other in ["Z:\\Users\\a\\history.sqlite", "z:/Users/a/history.sqlite", "D:\\history.sqlite", "A:\\history.sqlite"] {
+                assert !cli_same_db(.Windows, other, on_c) && take_looks(looks) == 0
+            }
+            assert cli_same_db(.Windows, "z:\\history.sqlite", .Some(OpenedDb { id, drive: 'Z' })) && take_looks(looks) == 1
             for bad in [
                 "", ":memory:", "history.sqlite", "..\\history.sqlite", "\\history.sqlite", "/history.sqlite", "C:history.sqlite", "C:",
                 "\\\\server\\share\\history.sqlite", "//server/share/history.sqlite", "\\/server/share/history.sqlite", "/\\server\\share\\history.sqlite",
                 "\\\\?\\UNC\\server\\share\\history.sqlite", "\\\\?\\C:\\history.sqlite", "\\\\.\\pipe\\history", "\\??\\C:\\history.sqlite",
             ] {
-                assert !cli_same_db(.Windows, bad, opened)
+                assert !cli_same_db(.Windows, bad, on_c) && !cli_same_db(.Windows, bad, on_none) && take_looks(looks) == 0
             }
             for bad in ["", ":memory:", "history.sqlite", "../history.sqlite", "//server/share/history.sqlite", "\\\\server\\share\\history.sqlite", "C:\\history.sqlite"] {
-                assert !cli_same_db(.Posix, bad, opened)
+                assert !cli_same_db(.Posix, bad, on_none) && take_looks(looks) == 0
             }
             // A database that's only in memory is nobody's file, even where a file has that name.
-            assert opened_db_file(":memory:") is .None && opened_db_file("") is .None
+            assert opened_db(":memory:") is .None && opened_db("") is .None && take_looks(looks) == 0
         }
-        assert opened_db_file(path_join(tmp.path(), "missing.sqlite")) is .None
+        assert opened_db(path_join(tmp.path(), "missing.sqlite")) is .None
     }
 }
 

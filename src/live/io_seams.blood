@@ -32,13 +32,15 @@ priv layer LiveAsrLoadIo: AsrLoadIo needs { hex_host.AsrHost } {
     fn load_async(path: str, device: ComputeDevice) -> u64 { host_asr_load_async_device(path, device, 0) }
 }
 
-/// Starts playing a recording.
+/// Plays one recording at a time.
 priv service ClipIo {
     fn play(pcm: [f32], sample_rate: u32) -> bool
+    fn stop()
 }
 
 priv layer LiveClipIo: ClipIo needs { hex_host.AudioHost } {
     fn play(pcm: [f32], sample_rate: u32) -> bool { host_play_pcm_f32(pcm, sample_rate) }
+    fn stop() { host_play_stop() }
 }
 
 priv service PasteIo {

@@ -162,7 +162,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         }
     }
     defer { bsqlite.Database.close(move db) }
-    let db_file = opened_db_file(db_path)
+    let opened = opened_db(db_path)
 
     let init_anchor = load_anchor_pref(mut db)
     let (init_wl_conn, init_wl_out) = if std.os.linux() { host_wayland_focused_output() } else { ("", Option<u32>.None) }
@@ -191,7 +191,7 @@ priv fn run_live_app(launch: LiveLaunchOptions) -> u8
         resources,
         LiveStartupFlags { right_alt_types: host_right_alt_types(), model_pinned: launch.model_pinned, no_model, shader_pending, cleanup_available: false, use_env_hex_dirs: true },
     )
-    ls.paths.db_file = db_file
+    ls.paths.opened_db = opened
     hs.clicks = clicks
     hs.geist.load(mut hud, resources)
     hs.layer.shell = init_layer_shell

@@ -119,8 +119,9 @@ priv fn live_finish_save(mut db: bsqlite.Database) -> Result<(), str> needs { st
     }
 }
 
-/// Moves the speech model to `device` and makes the save of that choice final. If either fails, the model, the
-/// setting in use and the saved one all stay as they were.
+/// Starts moving the speech model to `device` and makes the save of that choice final. If either fails, the model,
+/// the setting in use and the saved one all stay as they were. `poll_model_swap` goes back when the model turns out
+/// not to load there.
 priv fn live_set_compute_device(
     device: ComputeDevice,
     mut models: WarmModelPool,
@@ -142,10 +143,21 @@ priv fn live_set_compute_device(
         if moves {
             let staged = models.clear_staging()
             if staged != 0 { host_asr_free(staged) }
+            give_up_on_device(mut models, mut settings, mut db)
         }
         return .Err(live_not_saved(mut history, why))
     }
+    if moves { models.try_device(before) }
     .Ok(())
+}
+
+/// Stops the recording that's playing when its dictation is gone from History, or might be.
+priv fn stop_stale_playback(mut history: HistoryUiState, mut db: bsqlite.Database) needs { ClipIo, std.sys.Fs } {
+    if history.list.playing_id is .Some(id) && !((try history_get(mut db, id)) is .Ok(.Some(_))) {
+        ClipIo.stop()
+        history.list.playing_id = .None
+        history.dirty = true
+    }
 }
 
 /// Checks a setting, saves it and puts it to use right away. Returns the value it saved. When that fails, both the
@@ -197,15 +209,15 @@ priv fn live_set_setting(
     } else if key == "compute_device" {
         live_set_compute_device(ComputeDevice.from_slug(canon) ?? .Auto, mut app.models, mut app.settings, mut app.history, mut db)?
     } else if key.starts_with("meetings_") {
-        let before = app.meetings.settings.clone()
-        if sync_meeting_setting_from_ctl(mut app, key, mut db, app.settings.paths.db_path) is .Err(why) {
+        // Using them can call off a recording's automatic stop, which can't be taken back, so that comes last.
+        if load_meeting_settings_checked(mut db, app.settings.paths.db_path) is .Err(why) {
             let _ = history_try_exec(mut db, "ROLLBACK")
             return .Err(live_not_saved(mut app.history, why))
         }
-        if live_finish_save(mut db) is .Err(why) {
-            app.meetings.settings = before
-            publish_meeting_settings(mut app)
-            return .Err(live_not_saved(mut app.history, why))
+        if live_finish_save(mut db) is .Err(why) { return .Err(live_not_saved(mut app.history, why)) }
+        if sync_meeting_setting_from_ctl(mut app, key, mut db, app.settings.paths.db_path) is .Err(why) {
+            // They could be read a moment ago, so this is all but impossible.
+            return .Err(.Refused { why: "it's saved, but only takes effect when Orphic starts again: ${why}" })
         }
     } else if key == "model_lang" {
         app.settings.model_lang = canon.clone()
@@ -219,6 +231,7 @@ priv fn live_set_setting(
         app.history.list.trouble.pruned(prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir))
         app.archive.note_history_pruned(mut db)
         close_stale_paste_picker(mut app.paste_picker, mut db)
+        provide { LiveClipIo } { stop_stale_playback(mut app.history, mut db) }
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
     } else if key == "scope_style" {
         if ScopeStyle.from_str(canon) is .Some(ss) { app.hud.scope_style = ss }
@@ -264,7 +277,7 @@ priv fn ctl_cli_db(
     mut db: bsqlite.Database,
     mut reload_rules: bool,
 ) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
-    if !cli_same_db(std.path.host_flavor(), req.db, app.settings.paths.db_file) { return CTL_OTHER_DB }
+    if !cli_same_db(std.path.host_flavor(), req.db, app.settings.paths.opened_db) { return CTL_OTHER_DB }
     let reply = match req.ask {
         .Delete { id } => match ctl_delete_history(mut app, id, mut db) {
             .Ok(outcome) => cli_delete_reply(id, outcome)
