@@ -65,6 +65,15 @@ pub fn SignWord.of(raw: str) -> SignWord {
     SignWord { lead: raw[0..s].clone(), core: raw[s..e].clone(), trail: raw[e..raw.len()].clone() }
 }
 
+/// Whether a sentence ends on `w`. The dots of a folder don't end one: "../..".
+priv fn SignWord.ends(w: SignWord) -> bool {
+    if !sign_ends_sentence(w.trail) || w.trail.contains("!") || w.trail.contains("?") { return sign_ends_sentence(w.trail) }
+    let text = "${w.lead}${w.core}${w.trail}"
+    let end = text.len()
+    while text.byte(end - 1) != '.' { end -= 1 }
+    !known_is_folder(text, end)
+}
+
 pub fn SignWord.low(w: SignWord) -> str { std.text.lower(w.core) }
 
 @budget(max_heap_allocs: 0)
@@ -119,7 +128,7 @@ priv fn SignReader.before(r: SignReader) -> str {
 /// Whether the next word starts a sentence.
 priv fn SignReader.fresh(r: SignReader) -> bool {
     let n = r.out.len()
-    n == 0 || sign_ends_sentence(r.out[n - 1].trail)
+    n == 0 || r.out[n - 1].ends()
 }
 
 /// "Dot env" at `i`, with how many words it takes.
