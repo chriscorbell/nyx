@@ -22,12 +22,12 @@ priv struct TrashedMeeting {
 }
 
 /// What becomes of the exported file a manifest names when its meeting is deleted.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 priv enum MeetingExportFate {
     /// There is none, or it's gone already.
     Gone
-    /// Orphic exported it, so it goes too.
-    Goes
+    /// Orphic exported it, so the file at `path` goes too.
+    Goes { path: str }
     /// It may be someone else's, so it stays.
     Stays
     /// It should be Orphic's, but can't be looked at.
@@ -63,44 +63,53 @@ priv fn plain_dir(dir: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails {
     if st.kind is .Dir { .Some(st) } else { .None }
 }
 
-/// Whether `dir` is one of the folders in `dirs`, and neither is a link. The disk decides that: on Windows, `Out`
-/// and `out` can be two folders, and elsewhere one. `.None` when it has the path of one but can't be looked at.
-priv fn is_export_dir(dir: str, dirs: [str]) -> Option<bool> needs { std.sys.Fs } {
+/// Whether `a` and `b` are the same file or folder. A disk without IDs can only vouch for the very same path.
+priv fn same_on_disk(a: std.sys.Stat, b: std.sys.Stat, same_path: bool) -> bool {
+    match (a.file_id(), b.file_id()) {
+        (.Some(x), .Some(y)) => x == y
+        _ => same_path
+    }
+}
+
+/// The one of `dirs` that `dir` is, or "" when it's none of them. Neither may be a link. The disk decides that: on
+/// Windows, `Out` and `out` can be two folders, and elsewhere one. `.None` when it has the path of one but can't be
+/// looked at.
+priv fn export_dir_of(dir: str, dirs: [str]) -> Option<str> needs { std.sys.Fs } {
     let flavor = std.path.host_flavor()
     let named = for d in dirs {
         if d.len() > 0 && std.path.trim_dir_in(flavor, d) == dir { break true }
     } else {
         false
     }
-    let found = try { plain_dir(dir)? } catch { std.sys.IoError { .. } => return if named { .None } else { .Some(false) } }
-    let .Some(st) = found else { return .Some(false) }
+    let found = try { plain_dir(dir)? } catch { std.sys.IoError { .. } => return if named { .None } else { .Some("") } }
+    let .Some(st) = found else { return .Some("") }
     for d in dirs {
         let .Some(own) = (plain_dir(d) ?? .None) else { continue }
-        let same = match (st.file_id(), own.file_id()) {
-            (.Some(a), .Some(b)) => a == b
-            // A disk without IDs can only vouch for the very same path.
-            _ => std.path.trim_dir_in(flavor, d) == dir
-        }
-        if same { return .Some(true) }
+        let path = std.path.trim_dir_in(flavor, d)
+        if same_on_disk(st, own, path == dir) { return .Some(path) }
     }
-    .Some(false)
+    .Some("")
 }
 
 /// A manifest may come from Hex, another computer or a backup, so what it says proves nothing. What goes is a
 /// plain file in a folder Orphic exports to, with no link or `..` on the way that could lead somewhere else. Its
 /// name has the ID of this meeting, which is what `meeting_dir` is called: a copy of the folder has another name.
+/// It goes by its path in the folder from the settings. The manifest's may lead there through a link, and someone
+/// could point that elsewhere before the file is moved.
 priv fn meeting_export_fate(path: str, meeting_dir: str, dirs: [str]) -> MeetingExportFate needs { std.sys.Fs } {
     if path.len() == 0 { return .Gone }
     let named = is_meeting_export_name(path_basename(path), path_basename(meeting_dir)) && !path_has_dot_segment(std.path.host_flavor(), path)
-    let ours: Option<bool> = if named { is_export_dir(path_dirname(path), dirs) } else { .Some(false) }
+    let (dir, name) = (path_dirname(path), path_basename(path))
+    let root: Option<str> = if named { export_dir_of(dir, dirs) } else { .Some("") }
     try {
         let st = std.sys.Fs.lstat(path)?
-        match ours {
-            .Some(yes) => if yes && st.kind is .File { .Goes } else { .Stays }
-            .None => .Unknown
-        }
+        let .Some(own) = root else { return .Unknown }
+        if own.len() == 0 || !(st.kind is .File) { return .Stays }
+        let target = path_join(own, name)
+        let found = std.sys.Fs.lstat(target)?
+        if found.kind is .File && same_on_disk(found, st, own == dir) { .Goes { path: target } } else { .Unknown }
     } catch {
-        std.sys.IoError { kind, .. } => if kind is .NotFound || kind is .NotDir { .Gone } else if ours == .Some(false) { .Stays } else { .Unknown }
+        std.sys.IoError { kind, .. } => if kind is .NotFound || kind is .NotDir { .Gone } else if root == .Some("") { .Stays } else { .Unknown }
     }
 }
 
@@ -132,11 +141,11 @@ priv fn trash_locked_meeting(m: LoadedMeeting, dirs: [str]) -> Result<TrashedMee
         // A new title since `m` was loaded may have moved the file, so its path comes from the disk.
         let export = disk.export_path ?? ""
         let fate = meeting_export_fate(export, m.dir, dirs)
-        if fate is .Goes {
-            if TrashIo.take(export) {
+        if fate is .Goes { path } {
+            if TrashIo.take(path) {
                 moved = true
             } else {
-                fate = meeting_export_fate(export, m.dir, dirs)
+                fate = meeting_export_fate(path, m.dir, dirs)
                 if !(fate is .Gone) { fate = .Unknown }
             }
         }

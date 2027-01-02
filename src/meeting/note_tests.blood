@@ -3,6 +3,9 @@ namespace hex
 
 priv const NOTE_TEST_LONG: str = "Moved meeting to Trash. Its exported file stays where it is, because it may not be Orphic's own: /Users/alex/Library/CloudStorage/Notes/Hex Meetings/2025-12-31 - Quarterly planning with the whole team (1767139200000).md"
 
+/// A file's name can have a carriage return, which doesn't start a new line.
+priv const NOTE_TEST_RETURNS: str = "Moved meeting to Trash. Its exported file stays where it is, because it may not be Orphic's own: /home/alex/Notes\r/Old\r calls\r\r/2025-12-31\r-\rQuarterly\rplanning\rwith\rthe\rwhole\rteam\rand\reverybody\relse (1767139200000).md"
+
 /// What one frame of the page draws: the note's lines, and how far down everything else reaches.
 priv struct NoteFrame {
     lines: Vec<str>
@@ -74,12 +77,22 @@ priv fn note_test_page(mode: u64, w: f32, h: f32) -> HistoryUiState {
 }
 
 test "meeting note: lines are counted the way they are wrapped" {
-    let texts: [str; 8] = ["", "Copy failed", NOTE_TEST_LONG, "  two\n\nparagraphs \n here  ", "x", "/a/path/without/any/space/that/is/longer/than/the/page/could/ever/show/on/one/line.md", "é ü 漢字かな交じり文の長い長い一行 🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 end", "a\tb c"]
+    let texts: [str; 9] = [NOTE_TEST_RETURNS, "", "Copy failed", NOTE_TEST_LONG, "  two\n\nparagraphs \n here  ", "x", "/a/path/without/any/space/that/is/longer/than/the/page/could/ever/show/on/one/line.md", "é ü 漢字かな交じり文の長い長い一行 🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂 end", "a\tb c"]
     for text in texts {
         for w in 2..150u64 {
             let max_w = w.to_f32() * 6.5
             assert wrapped_line_count(text, max_w, DS_FONT_SUB) == hist_wrap_lines(text, max_w, DS_FONT_SUB).len()
         }
+    }
+    // Every text of five of these.
+    let parts: [str; 7] = ["a", "wider", " ", "\t", "\r", "\n", "\u{b}"]
+    for n in 0..16_807u64 {
+        let (text, left) = ("", n)
+        for _ in 0..5 {
+            text.push(parts[left % 7])
+            left = left / 7
+        }
+        for max_w in [20.0f32, 44.0, 70.0] { assert wrapped_line_count(text, max_w, DS_FONT_SUB) == hist_wrap_lines(text, max_w, DS_FONT_SUB).len() }
     }
 }
 
@@ -89,7 +102,7 @@ test "meeting note: it shows in full on every page, and nothing is drawn behind 
             let st = note_test_page(mode, w, h)
             if mode == 4 { clamp_scroll_bottom(mut st, 10_000.0) }
             assert meeting_note_h(st) == 0.0 && note_test_draw(st).lines.len() == 0
-            for note in ["Moved meeting to Trash", NOTE_TEST_LONG] {
+            for note in ["Moved meeting to Trash", NOTE_TEST_LONG, NOTE_TEST_RETURNS] {
                 st.status_note = note.clone()
                 if mode == 4 {
                     // The settings scroll until their last row is clear of the note.
@@ -197,6 +210,28 @@ test "meeting note: a copied meeting shows that on its button, and the page hold
     assert note_test_draw(other).lines == ["Copy failed"]
 }
 
+test "meeting note: what goes wrong right after a copy shows at once, and stays" {
+    for (kind, copied) in [(MeetingCopyKind.Markdown, "Copied Markdown"), (MeetingCopyKind.AgentPrompt, "Copied agent prompt")] {
+        for mode in [0u64, 1, 3] {
+            for note in ["Copy failed", "Could not save meeting settings: disk full", NOTE_TEST_LONG] {
+                let st = note_test_page(mode, 1_100.0, 700.0)
+                let id = st.meetings.items[0].manifest.id.clone()
+                st.meetings.mark_copied(id, kind, 1_000)
+                st.status_note = copied.clone()
+                assert note_test_draw(st).lines.len() == 0
+                st.status_note = note.clone()
+                // The check mark is still there.
+                assert st.meetings.is_copied_at(id, kind, 2_000)
+                let drawn = note_test_draw(st)
+                assert drawn.lines.len() > 0 && drawn.lines.len() == meeting_note_rows(st) && std.text.join(drawn.lines, "").replace(" ", "") == note.replace(" ", "")
+                // It goes on its own, and the note doesn't go with it.
+                meeting_expire_copied_note(mut st, 1_000 + MEETING_COPIED_FEEDBACK_NS)
+                assert !st.meetings.is_copied(id, kind) && st.status_note == note && note_test_draw(st).lines == drawn.lines
+            }
+        }
+    }
+}
+
 test "meeting note: after a deletion, the page says which exported file stays" {
     provide { std.sys.Fs = std.sys.MemFs } {
         let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/Hex Meetings")?
@@ -210,6 +245,9 @@ test "meeting note: after a deletion, the page says which exported file stays" {
             provide { TestTrash([TRASH_TEST_DIR.clone()]) } { assert !trash_listed_meeting(mut st, 0, trash_test_dirs()) }
             assert meeting_detail_error_text(st.meetings.items[0]) is .Some && note_test_draw(st).lines.len() == 0
 
+            // Even right after the meeting was copied.
+            st.meetings.mark_copied("m-old", .Markdown, 1_000)
+            st.status_note = "Copied Markdown"
             provide { TestTrash([]) } { assert trash_listed_meeting(mut st, 0, trash_test_dirs()) }
             st.meetings.set_items(meeting_list_headers("/mem/meetings", .None))
             let all = std.text.join(note_test_draw(st).lines, " ")

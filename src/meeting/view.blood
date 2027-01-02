@@ -189,50 +189,65 @@ priv fn meeting_note_column(st: HistoryUiState) -> (f32, f32) {
     if meeting_split_active(st) { (meeting_pane_x(st.width), meeting_pane_w(st.width)) } else { (pane_content_x(st.width), pane_content_w(st.width)) }
 }
 
+/// What `hist_wrap_lines` breaks a paragraph at. A carriage return isn't: a file's name can have one.
+@budget(max_heap_allocs: 0)
+priv fn is_wrap_space(b: u8) -> bool { b == ' ' || b == '\t' }
+
 /// How many lines `hist_wrap_lines` makes of `text`, without making them: the page's layout can't allocate.
 @budget(max_heap_allocs: 0)
 priv fn wrapped_line_count(text: str, max_w: f32, font_pt: f32) -> u64 {
     let limit = hex_dsp.f32_max(max_w * 0.97, font_pt * 2.0)
     let space = hd_text_w(" ", font_pt)
-    let (rows, used, pos) = (0u64, 0.0f32, 0u64)
-    while pos < text.len() {
-        if ppv_is_ws(text.byte(pos)) {
-            // A new paragraph starts on a line of its own.
-            if text.byte(pos) == '\n' { used = 0.0 }
-            pos += 1
-            continue
-        }
-        let start = pos
-        while pos < text.len() && !ppv_is_ws(text.byte(pos)) { pos += 1 }
-        let word = hd_text_w(text[start..pos], font_pt)
-        if used > 0.0 && used + space + word <= limit {
-            used = used + space + word
-            continue
-        }
-        rows += 1
-        used = word
-        if word <= limit { continue }
-        // Too long for any line, like a path. It breaks wherever a line is full.
-        used = 0.0
-        let at = start
-        while at < pos {
-            let step = std.num.max(std.text.decode_char(text, at).len, 1)
-            let glyph = hd_text_w(text[at..(at + step)], font_pt)
-            if used > 0.0 && used + glyph > limit {
-                rows += 1
-                used = 0.0
+    let (rows, from) = (0u64, 0u64)
+    for end in 0..(text.len() + 1) {
+        if end < text.len() && text.byte(end) != '\n' { continue }
+        // Each paragraph starts on a line of its own.
+        let para = std.text.trim_view(text[from..end])
+        from = end + 1
+        let (used, pos, begun) = (0.0f32, 0u64, false)
+        while pos < para.len() {
+            if is_wrap_space(para.byte(pos)) {
+                pos += 1
+                continue
             }
-            used += glyph
-            at += step
+            let start = pos
+            while pos < para.len() && !is_wrap_space(para.byte(pos)) { pos += 1 }
+            let word = hd_text_w(para[start..pos], font_pt)
+            if begun && used + space + word <= limit {
+                used = used + space + word
+                continue
+            }
+            rows += 1
+            begun = true
+            used = word
+            if word <= limit { continue }
+            // Too long for any line, like a path. It breaks wherever a line is full.
+            used = 0.0
+            let at = start
+            while at < pos {
+                let step = std.num.max(std.text.decode_char(para, at).len, 1)
+                let glyph = hd_text_w(para[at..(at + step)], font_pt)
+                if used > 0.0 && used + glyph > limit {
+                    rows += 1
+                    used = 0.0
+                }
+                used += glyph
+                at += step
+            }
         }
     }
     rows
 }
 
-/// How many lines the note about the last action takes. A copy only shows on its own button.
+/// True for the notes that say a meeting was copied, which its button shows as well.
+@budget(max_heap_allocs: 0)
+priv fn is_meeting_copied_note(note: str) -> bool { note == "Copied Markdown" || note == "Copied agent prompt" }
+
+/// How many lines the note about the last action takes. A copy only shows on its own button, but anything that
+/// goes wrong right after one shows at once.
 @budget(max_heap_allocs: 0)
 priv fn meeting_note_rows(st: HistoryUiState) -> u64 {
-    if st.status_note.len() == 0 || st.meetings.copied_meeting_id.len() > 0 { return 0 }
+    if st.status_note.len() == 0 || (st.meetings.copied_meeting_id.len() > 0 && is_meeting_copied_note(st.status_note)) { return 0 }
     let (_, w) = meeting_note_column(st)
     std.num.min(wrapped_line_count(st.status_note, w, DS_FONT_SUB), MEETING_NOTE_MAX_LINES)
 }

@@ -11,7 +11,7 @@ priv fn trash_test_dirs() -> Vec<str> { ["/mem/out", path_join("/mem", "Orphic M
 /// A Trash at `/mem/trash`. It won't take the paths in `refused`, like files that another app holds open.
 priv layer TestTrash(move refused: Vec<str>): TrashIo needs { std.sys.Fs } {
     fn take(path: str) -> bool {
-        if refused.contains(path) { return false }
+        for r in refused { if path_eq(r, path) { return false } }
         try {
             std.sys.Fs.make_dir_all("/mem/trash")?
             std.sys.Fs.rename(path, "/mem/trash/${path_basename(path)}")?
@@ -407,6 +407,103 @@ test "meeting trash: an export folder that is a link keeps its files, and one be
     }
 }
 
+/// Points `/mem/home`, which led to Orphic's disk, at Hex's.
+priv fn trash_test_repoint() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove("/mem/home")?
+    std.sys.Fs.symlink("/mem/hex", "/mem/home")?
+}
+
+/// `/mem/home` leads to Hex's disk by the time the exported file is taken. `/mem/given` says what that was.
+priv layer RepointingTrash: TrashIo needs { std.sys.Fs, TrashIo } {
+    fn take(path: str) -> bool {
+        if path != TRASH_TEST_DIR {
+            assert (try trash_test_repoint()) is .Ok && meeting_write_text_atomic("/mem/given", path) is .Ok
+        }
+        TrashIo.take(path)
+    }
+}
+
+/// `/mem/home` leads to Hex's disk right after Orphic looked at the folder there, and before it looks at `export`.
+priv layer RepointingFs(move export: str): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path == export { trash_test_repoint()? }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+/// A link to Hex's file takes the place of `export` right after Orphic looked at it.
+priv layer SwappingFs(move export: str): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let st = std.sys.Fs.stat(path)?
+        if path == export && st.kind is .File {
+            std.sys.Fs.remove(path)?
+            std.sys.Fs.symlink("/mem/hex/out${OLD_MEETING_EXPORT}", path)?
+        }
+        st
+    }
+    ..
+}
+
+/// A meeting exported to `/mem/disk/out`, and Hex's file of the same name. The manifest names the folder `named`.
+priv fn trash_test_two_disks(named: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/disk/out")?
+    std.sys.Fs.make_dir_all("/mem/hex/out")?
+    std.sys.write_text("/mem/hex/out${OLD_MEETING_EXPORT}", "Mine\n")?
+    std.sys.Fs.symlink("/mem/disk", "/mem/home")?
+    trash_test_point_at("${named}${OLD_MEETING_EXPORT}")?
+}
+
+test "meeting trash: the file goes by its path in the export folder, wherever the manifest's leads by then" {
+    let leaf = OLD_MEETING_EXPORT[1..OLD_MEETING_EXPORT.len()].clone()
+    for named in ["/mem/home/out", "/mem/disk/out"] {
+        for chosen in ["/mem/disk/out", "/mem/disk/out/"] {
+            provide { std.sys.Fs = std.sys.MemFs } {
+                trash_test_two_disks(named)?
+                let doc = meeting_read_text("/mem/disk/out${OLD_MEETING_EXPORT}")
+                let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else {
+                    assert false
+                    return
+                }
+                provide { TestTrash([]) } {
+                    provide { RepointingTrash } { assert trash_meeting(m, [chosen.clone()]) is .Ok(gone) && gone.left == "" }
+                }
+                assert meeting_read_text("/mem/given") == path_join("/mem/disk/out", leaf)
+                assert trash_test_names("/mem/disk/out").len() == 0 && meeting_read_text("/mem/trash/${leaf}") == doc
+                assert meeting_read_text("/mem/hex/out/${leaf}") == "Mine\n"
+            }
+        }
+    }
+}
+
+test "meeting trash: nothing is deleted when the file isn't the one that was looked at" {
+    let dirs = ["/mem/disk/out"]
+    for how in 0..3u64 {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let named = if how == 0 { "/mem/home/out" } else { "/mem/disk/out" }
+            let export = "${named}${OLD_MEETING_EXPORT}"
+            trash_test_two_disks(named)?
+            let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else {
+                assert false
+                return
+            }
+            provide { TestTrash([]) } {
+                let res = match how {
+                    0 => provide { RepointingFs(export.clone()) } { trash_meeting(m, dirs) }
+                    1 => provide { SwappingFs(export.clone()) } { trash_meeting(m, dirs) }
+                    // On a disk without IDs, only what kind of file it is gives the link away.
+                    _ => provide { NoIdFs } { provide { SwappingFs(export.clone()) } { trash_meeting(m, dirs) } }
+                }
+                assert res is .Err(e) && e.starts_with("Nothing was deleted, because this meeting's exported file")
+                assert meeting_file_exists(TRASH_TEST_DIR) && !meeting_file_exists("/mem/trash") && trash_test_names("/mem/disk/out").len() == 1
+                // The next try knows that the file isn't Orphic's.
+                assert trash_meeting(m, dirs) is .Ok(gone) && gone.left == export
+            }
+            assert trash_test_names("/mem/trash") == ["m-old"] && meeting_read_text("/mem/hex/out${OLD_MEETING_EXPORT}") == "Mine\n"
+        }
+    }
+}
+
 /// A disk that takes `/mem/OUT` for `/mem/out`, like a Mac's.
 priv layer FoldingFs: std.sys.Fs needs { std.sys.Fs } {
     fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat(path.replace("/mem/OUT", "/mem/out"))? }
@@ -428,7 +525,11 @@ test "meeting trash: the disk says whether two paths are the same folder" {
         let (lower, upper) = ("/mem/out${OLD_MEETING_EXPORT}", "/mem/OUT${OLD_MEETING_EXPORT}")
         // One folder with two names.
         provide { FoldingFs } {
-            for path in [lower.clone(), upper.clone()] { assert meeting_export_fate(path, TRASH_TEST_DIR, ["/mem/out"]) is .Goes && meeting_export_fate(path, TRASH_TEST_DIR, ["/mem/OUT/"]) is .Goes }
+            for path in [lower.clone(), upper.clone()] {
+                for (chosen, own) in [("/mem/out", "/mem/out"), ("/mem/OUT/", "/mem/OUT")] {
+                    assert meeting_export_fate(path, TRASH_TEST_DIR, [chosen.clone()]) == .Goes { path: path_join(own, path_basename(path)) }
+                }
+            }
         }
         // Two folders whose names only differ in case, which Windows can have too.
         let _ = write_old_meeting("/mem/other/m-old", "/mem/OUT")?
