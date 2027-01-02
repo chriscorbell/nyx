@@ -49,18 +49,77 @@ priv fn known_is_command(word: str) -> bool { word_in(COMMAND_NAMES, word) || wo
 
 priv fn known_is_program(word: str) -> bool { known_is_command(word) || word_in(INSTALLERS, word) }
 
-/// Whether word `i` and the next one are parts of one command: only spaces are between them, or the signs of a flag, a
-/// path, a scope or a version. The dots of "./app" and ". " on its own are a path, and the one of "app. " ends a sentence.
-priv fn known_types_on(text: str, words: [HeardWord], i: u64) -> bool {
-    for k in words[i].end..words[i + 1].start {
+/// What is between two words of a command.
+@derive(Copy, Eq)
+priv enum CommandGap {
+    /// Spaces, or the signs of a flag, a path, a scope or a version.
+    Typed
+    /// Something that isn't typed between two names.
+    Broken
+    /// A comma, a semicolon, "&&" or a pipe, where another command may start.
+    Clause
+    Sentence
+}
+
+/// What the bytes `from..to` between two words say. The dots of "./app" and ". " on its own are a path, and the one of
+/// "app. " ends a sentence.
+priv fn known_gap(text: str, from: u64, to: u64) -> CommandGap {
+    let gap = CommandGap.Typed
+    for k in from..to {
         let b = text.byte(k)
-        if byte_in(b, ".:") {
-            if text.byte(k + 1) <= ' ' && (b == ':' || text.byte(k - 1) != ' ') { return false }
-        } else if !byte_in(b, " -@/=^~\\") {
-            return false
+        let before = if k > 0 { text.byte(k - 1) } else { ' ' }
+        let after = if k + 1 < text.len() { text.byte(k + 1) } else { ' ' }
+        let ends = after <= ' ' || byte_in(after, "\"')")
+        if b == '\n' || (ends && (b == '!' || b == '?' || (b == '.' && before > ' '))) { return .Sentence }
+        if b == ';' || (ends && (b == ',' || b == ':')) || ((b == '&' || b == '|') && (before <= ' ' || after <= ' ' || after == b)) {
+            gap = .Clause
+        } else if gap is .Typed && !byte_in(b, " -@/=^~\\.:") {
+            gap = .Broken
         }
     }
-    true
+    gap
+}
+
+/// Where a quote between two words opens and where it ends, after the closing one: the "my npm" of `git -C "my npm"`. An
+/// apostrophe is no quote.
+priv fn known_quote(text: str, from: u64, to: u64) -> Option<(u64, u64)> {
+    for k in from..to {
+        if k > 0 && !byte_in(text.byte(k - 1), " =(") { continue }
+        for (open, close) in [("\"", "\""), ("'", "'"), ("“", "”"), ("‘", "’")] {
+            if !std.text.matches_at(text, k, open) { continue }
+            for at in (k + open.len())..std.num.min(text.len(), k + 240) {
+                if text.byte(at) == '\n' { break }
+                let end = at + close.len()
+                if std.text.matches_at(text, at, close) && (close == "\"" || end == text.len() || !known_word_byte(text.byte(end))) { return .Some((k, end)) }
+            }
+        }
+    }
+    .None
+}
+
+/// The program that word `k` runs: "git", "git.exe", and the last part of "/usr/bin/git" and "C:\\Git\\cmd\\git.exe". Empty when
+/// it's no program, or only part of a name, as in "npm@latest" and "github.com/npm".
+priv fn known_program_at(text: str, words: [HeardWord], k: u64) -> str {
+    let low = known_word(words, k)
+    let file = false
+    for end in [".exe", ".cmd", ".bat", ".ps1"] {
+        if low.ends_with(end) {
+            low = low[..(low.len() - end.len())].clone()
+            file = true
+        }
+    }
+    if !known_is_program(low) { return "" }
+    let start = words[k].start
+    if start == 0 || !byte_in(text.byte(start - 1), "/\\") { return if words[k].bound { "" } else { low } }
+    let end = words[k].end
+    if end < text.len() && text.byte(end) > ' ' && !byte_in(text.byte(end), ",;.?!:\"')") { return "" }
+    let at = start
+    while at > 0 && text.byte(at - 1) > ' ' { at -= 1 }
+    while byte_in(text.byte(at), "\"'(") { at += 1 }
+    let path = std.text.lower(text[at..start])
+    if path.contains("://") || path.contains("@") { return "" }
+    let rooted = ["/", "./", "../", "~/", ".\\", "..\\"].any(|root| path.starts_with(root)) || (path.len() > 2 && path.byte(1) == ':')
+    if rooted || file || low == "git" || ["bin/", "bin\\", "cmd\\"].any(|dir| path.ends_with(dir)) { low } else { "" }
 }
 
 /// Whether word `i` is a flag, or the last part of one: "-D", "--save-dev".
@@ -82,15 +141,23 @@ priv fn known_value_end(text: str, words: [HeardWord], k: u64, program: str) -> 
         at = text.skip_bytes(end, |b| b == ' ')
         if at == end || at == text.len() || text.byte(at) == '-' { return end }
     }
+    if text.byte(at) == '=' { at += 1 }
+    if known_quote(text, at, std.num.min(at + 1, text.len())) is .Some((_, close)) { return close }
     let to = text.skip_bytes(at, |b| b > ' ')
-    if in_table(COMMAND_JOINS, std.text.lower(text[at..to])) { end } else { to }
+    // The comma of "--prefix app, and" ends the command, and isn't part of the folder.
+    let last = to
+    while last > at && byte_in(text.byte(last - 1), ",;.?!:") { last -= 1 }
+    if in_table(COMMAND_JOINS, std.text.lower(text[at..last])) || (last == at && !text[at..to].starts_with(".")) { end } else if last == at { to } else { last }
 }
 
 /// What was typed of a command before one of its words.
 priv struct CommandRead {
-    /// The program that runs.
+    /// The program that is being told something: the one the command started with, unless another one in it is too, as in
+    /// "git pull npm install".
     program: Option<u64> = .None
-    /// The first word after the program and its flags: "branch" in "git -C app branch".
+    /// The program the command started with, and the ones in it that may run too.
+    named: Vec<str> = []
+    /// The first word after the first program and its flags: "branch" in "git -C app branch".
     told: str = ""
     /// How many words there are after the program, without flags and what they are given.
     names: u64 = 0
@@ -99,17 +166,36 @@ priv struct CommandRead {
     since: u64 = 0
     /// Whether the last word is what the program was told.
     fresh: bool = false
-    /// Whether the command ended, at a comma or a little word.
+    /// Whether a sentence went on after the command, as at a little word.
     over: bool = false
+    /// Whether a comma or the like came after it, so that another program starts another command.
+    ended: bool = false
     /// Whether the word after is what a flag is given.
     given: bool = false
+}
+
+/// Whether the next word is one of the names a program is told something about: "nodejs" in "apt install make nodejs".
+priv fn known_takes(r: CommandRead) -> bool { r.program.is_some() && !r.over && (r.fresh || (r.verb.len() > 0 && r.since < 8)) }
+
+/// Whether `program` runs the program that comes next, as in "sudo apt", "uv pip", "ssh host git" and "docker run node npm".
+/// All others keep the command, and a program's name in it is only a name: "apt install make", "git branch npm".
+priv fn CommandRead.hands_on(r: CommandRead, program: str, next: str) -> bool {
+    match program {
+        "sudo" | "npx" | "corepack" | "python" | "python3" => r.names == 0
+        "ssh" => r.names < 2
+        "uv" => r.names == 0 || (r.verb == "run" && r.since == 0)
+        "poetry" | "pipx" | "conda" | "mamba" => r.verb == "run" && r.since == 0
+        "npm" | "pnpm" | "yarn" | "bun" => r.verb is "exec" | "dlx" && r.since == 0
+        "docker" | "kubectl" => r.verb is "run" | "exec" && r.since < 2 && !known_is_program(next)
+        _ => false
+    }
 }
 
 /// The first word after program `k` that is no flag and isn't given to one.
 priv fn known_after_flags(text: str, words: [HeardWord], k: u64) -> u64 {
     let next = k + 1
     while next < words.len() && known_is_flag(text, words, next) {
-        let end = known_value_end(text, words, next, known_word(words, k))
+        let end = known_value_end(text, words, next, known_program_at(text, words, k))
         while next < words.len() && words[next].start < end { next += 1 }
     }
     next
@@ -118,31 +204,49 @@ priv fn known_after_flags(text: str, words: [HeardWord], k: u64) -> u64 {
 /// Goes on with word `k`, which is no flag and isn't given to one.
 priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u64) {
     let low = known_word(words, k)
-    if in_table(COMMAND_JOINS, low) {
+    let bound = words[k].bound
+    if !bound && in_table(COMMAND_JOINS, low) {
         r = CommandRead {}
         return
     }
+    let name = known_program_at(text, words, k)
+    if bound && name.is_empty() { return }
+    let going = r.program.is_some() && !r.over
     // "Brew services restart" has a word between. In "npm rm" and "npm i", "rm" is no program and "i" isn't "I".
-    r.fresh = r.program.is_some() && !r.over && r.names < 2 && known_is_verb(low)
-    if !r.fresh && known_is_program(low) {
-        // "Sudo apt" and "docker run node" run another program, which git never does. "Npm install node" and "git branch npm"
-        // only name one, and "npm install npm install" starts over.
-        let next_to = if r.names == 0 && !r.over && r.program is .Some(at) { known_word(words, at) } else { "" }
-        if next_to != "git" && in_table(WORDY_PROGRAMS, low) && !words[k].first && !known_is_run(words, k) {
+    r.fresh = going && !bound && r.names < 2 && known_is_verb(low)
+    if !r.fresh && !name.is_empty() {
+        let next = known_word(words, known_after_flags(text, words, k))
+        let wordy = !bound && in_table(WORDY_PROGRAMS, low) && !words[k].first && !known_is_run(words, k)
+        if wordy && !going {
             r.over = true
             return
         }
-        let runs = if next_to.len() > 0 { next_to != "git" } else { r.verb is "run" | "exec" | "dlx" || known_is_verb(known_word(words, known_after_flags(text, words, k))) }
-        if r.program is .None || r.over || runs {
-            r = if r.over { CommandRead { program: .Some(k) } } else { CommandRead { program: .Some(k), verb: r.verb.clone(), since: r.since + 1 } }
+        if r.program is .None || r.ended {
+            r = CommandRead { program: .Some(k), named: [name] }
             return
         }
+        let handed = going && r.program is .Some(at) && r.hands_on(known_program_at(text, words, at), next)
+        let told = !wordy && known_is_verb(next)
+        if handed {
+            let _ = r.named.pop() ?? ""
+            if r.named.is_empty() { r.told = "" }
+        }
+        if handed || r.over || told || name == "git" { r.named.push(name) }
+        if handed || r.over || told {
+            r.verb = if r.over { "" } else { r.verb.clone() }
+            r.since = if r.over { 0 } else { r.since + 1 }
+            r.program = .Some(k)
+            r.names = 0
+            r.over = false
+            return
+        }
+        if bound { return }
     } else if !r.fresh && word_in(KNOWN_LITTLE_WORDS, low) {
         // "Npm install failed on nodejs" is about what happened.
         r.over = true
     }
     if r.program is .None || r.over { return }
-    if r.names == 0 { r.told = low.clone() }
+    if r.told.is_empty() { r.told = low.clone() }
     r.names += 1
     r.since += 1
     if r.fresh && in_table(COMMAND_VERBS, low) {
@@ -151,26 +255,57 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
     }
 }
 
-/// Reads the command that word `i` is in from its start, so that nothing a flag is given counts as a program: "git -C npm
-/// branch" is git's, and "npm --prefix go install" is npm's.
-priv fn known_read(text: str, words: [HeardWord], i: u64) -> CommandRead {
-    let r = CommandRead {}
-    let given: u64 = 0
-    let from = i.saturating_sub(32)
-    for k in from..=i {
-        if k > from && !known_types_on(text, words, k - 1) {
-            if words[k].first { r = CommandRead {} } else { r.over = true }
+priv fn CommandRead.cross(mut r: CommandRead, gap: CommandGap) {
+    match gap {
+        .Typed => {}
+        .Broken => { r.over = true }
+        .Clause => {
+            r.over = true
+            r.ended = true
         }
-        r.given = words[k].start < given
-        if k == i || r.given { continue }
+        .Sentence => { r = CommandRead {} }
+    }
+}
+
+/// Reads the command that word `i` is in from its start, or from word `from`, so that nothing that is only an argument counts
+/// as a program: "git -C npm branch" is git's, "npm --prefix go install" is npm's and "sudo apt install make" is apt's.
+priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandRead {
+    let r = CommandRead {}
+    // Where what a flag is given ends, or a quote.
+    let skip: u64 = 0
+    let quoted = false
+    for k in from..=i {
+        let start = words[k].start
+        r.given = start < skip && !quoted
+        if start < skip {
+            if quoted && k == i { r.over = true }
+            continue
+        }
+        let at = std.num.max(skip, if k > from { words[k - 1].end } else { start })
+        let quote = if r.program is .Some(_) { known_quote(text, at, start) } else { Option<(u64, u64)>.None }
+        r.cross(known_gap(text, at, if quote is .Some((open, _)) { open } else { start }))
+        // What is in quotes is one argument: `git -C "my npm" branch`, `git commit -m "fix npm, and go"`.
+        if quote is .Some((_, end)) && end > start && r.program.is_some() && !r.ended {
+            skip = end
+            quoted = true
+            r.fresh = false
+            r.names += 1
+            r.since += 1
+            if k == i { r.over = true }
+            continue
+        }
+        if k == i { continue }
         if known_is_flag(text, words, k) {
-            if r.program is .Some(at) { given = known_value_end(text, words, k, known_word(words, at)) }
+            if r.program is .Some(program) {
+                skip = known_value_end(text, words, k, known_program_at(text, words, program))
+                quoted = false
+            }
             // No sentence goes on after "docker kill --force", so all that comes is names.
             if r.fresh && (r.since > 0 || r.verb.is_empty()) {
                 r.verb = known_word(words, k - 1)
                 r.since = 0
             }
-        } else if !words[k].bound {
+        } else {
             r.word(text, words, k)
         }
     }
@@ -186,7 +321,7 @@ priv fn known_is_told(text: str, words: [HeardWord], i: u64) -> bool { known_tel
 /// "brew services restart". The "build" of "npm --prefix build install" is typed just the same.
 priv fn known_teller(text: str, words: [HeardWord], i: u64) -> Option<u64> {
     if !known_is_verb(known_word(words, i)) { return .None }
-    let r = known_read(text, words, i)
+    let r = known_read(text, words, i.saturating_sub(48), i)
     if r.over || (r.names > 1 && !r.given) { .None } else { r.program }
 }
 
@@ -210,6 +345,5 @@ priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
     if in_table(COMMAND_JOINS, known_word(words, i)) { return false }
     if known_is_typed_tool(text, words, i) { return true }
     if i > 0 && known_runs_on(text, words, i - 1) && word_in(COMMAND_NAMES, known_word(words, i - 1)) { return true }
-    let r = known_read(text, words, i)
-    r.program is .Some(_) && !r.over && (r.fresh || (r.verb.len() > 0 && r.since < 8))
+    known_takes(known_read(text, words, i.saturating_sub(48), i))
 }

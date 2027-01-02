@@ -44,6 +44,8 @@ test "commands: what a program is told to do, also past flags and what they are 
         ("Please remove the file and update the docs.", ""),
         ("I use npm. Remove the file.", ""),
         ("With npm it will remove the file.", ""),
+        ("Open github.com/npm install page.", ""),
+        ("Open https://example.com/git status page.", ""),
     ] {
         assert told_in(text) == want
     }
@@ -59,6 +61,10 @@ test "commands: where the names after a program are" {
         ("Run docker pull nodejs.", "docker nodejs"),
         ("Run docker system prune.", "docker"),
         ("Run npm --prefix go install nodejs.", "nodejs"),
+        ("Run sudo apt install make nodejs.", "apt install make nodejs"),
+        ("Run apt install go git node nodejs.", "install go git node nodejs"),
+        ("Run npm install make \"a b\" nodejs.", "install make nodejs"),
+        ("Run npm install make, go and nodejs.", "install make"),
         ("Run docker kill --force typescript eslint.", "docker force typescript eslint"),
         ("Run git fetch --all --prune typescript eslint.", "fetch all prune typescript eslint"),
         ("Run npm install --silent and remove nodejs.", "install silent"),
@@ -90,6 +96,12 @@ test "commands: what a flag is given is no program" {
         ("docker run --rm node npm install", "npm"),
         ("npm install npm install", "npm"),
         ("npm --silent git push", "git"),
+        ("/usr/bin/git -C npm branch", "git"),
+        ("git.exe -C npm branch", "git.exe"),
+        ("git -C \"my npm\" branch", "git"),
+        ("ssh host git push", "git"),
+        ("npm install && git push", "git"),
+        ("apt install make, git push", "git"),
     ] {
         let words = known_split(text)
         assert known_teller(text, words, words.len() - 1) is .Some(at) && words[at].text == want
@@ -125,6 +137,10 @@ test "commands: the names after any verb stay, whatever is on the screen" {
         "Run npm install --registry https://registry.npmjs.org nodejs.",
         "Run docker pull nodejs.",
         "Run choco downgrade nodejs.",
+        "Run sudo apt install make nodejs.",
+        "Run sudo apt install go make python cargo nodejs.",
+        "Run /usr/bin/apt install git nodejs.",
+        "Run npm install \"my app\" node nodejs.",
     ] {
         assert seen_as(said, []) == said
         for term in ["Node.js", "NodeJS", "nodeJs", "AppNodejs"] { assert seen_as(said, [term.clone()]) == said }
