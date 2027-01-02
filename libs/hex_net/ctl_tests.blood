@@ -12,6 +12,7 @@ priv layer CtlShortTimeout: Ctl
 
     fn open(path: str) -> u64 { ctl_do_open(tbl, path) }
     fn send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus { ctl_do_send(path, cmd, timeout_ms) }
+    fn ask(path: str, cmd: [u8], timeout_ms: u64) -> CtlAnswer { ctl_do_ask(path, cmd, timeout_ms, true) }
     fn poll_bytes(handle: u64, max_bytes: u64) -> Option<Vec<u8>> { ctl_do_poll(tbl, handle, max_bytes) }
     fn reply(handle: u64, resp: [u8]) -> bool { ctl_do_reply(tbl, handle, resp) }
     fn busy(handle: u64) -> bool { ctl_do_busy(tbl, handle) }
@@ -237,9 +238,14 @@ priv fn repeat_byte_str(ch: u8, count: u64) -> str {
     std.bytes.Bytes.into_str_lossy(move b)
 }
 
+/// More than one read, or one write, takes in.
+priv fn ctl_test_long_reply() -> str {
+    "first ${repeat_byte_str('z', 300 * 1024)} last\n"
+}
+
 priv linear struct MockCtlSrvArg {
     priv listen_fd: std.os.Fd
-    priv mode: u64 // 0 = reply, 1 = close EOF, 2 = stall 220ms
+    priv mode: u64 // 0 = reply, 1 = close EOF, 2 = stall 220ms, 3 = 300 KiB reply
 }
 
 priv fn mock_ctl_srv(move arg: MockCtlSrvArg) -> str
@@ -269,8 +275,8 @@ priv fn mock_ctl_srv(move arg: MockCtlSrvArg) -> str
     defer std.sys.Net.close_quiet(move cfd)
     let rx = std.bytes.Bytes.new()
     let _ = recv_some_until(mut p, mut evs, cfd, IO_TOKEN_RAW, mut rx, 4096, dl, 500_000_000, false, no_stop)
-    if mode == 0 {
-        let rep = std.bytes.of_str("ok settings\n")
+    if mode == 0 || mode == 3 {
+        let rep = std.bytes.of_str(if mode == 0 { "ok settings\n" } else { ctl_test_long_reply() })
         let _ = send_all_until(mut p, mut evs, cfd, IO_TOKEN_RAW, rep.view_of(), dl, 500_000_000, false, no_stop)
     } else if mode == 2 {
         sleep_ms(220)

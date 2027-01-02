@@ -1,0 +1,53 @@
+/// Tests for the client half of the control socket: `Ctl.ask` takes the whole answer or none of it.
+namespace hex_net
+
+/// What `Ctl.ask` came back with: `gone`, `silent`, or the answer's own text.
+priv fn ask_text(path: str, cmd: str, timeout_ms: u64) -> str
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    let line = std.bytes.of_str(cmd)
+    match ctl_do_ask(path, line.view_of(), timeout_ms, true) {
+        .Unreachable => "gone"
+        .NoReply => "silent"
+        .Reply { bytes } => std.text.from_utf8(bytes) ?? "not utf-8"
+    }
+}
+
+test "the longest request there can be arrives whole, even after the client gave up on it" {
+    provide { std.sys.Host, std.sys.Threads.Live, WakeNoop, CtlLive } {
+        let td = ctl_test_tempdir("bh-ask-")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let sock = td.join("ctl.sock")?
+        let srv = Ctl.open(sock)
+        assert srv != 0
+        defer { let _ = Ctl.close(srv) }
+
+        // Nobody is serving yet, so the request waits for the next poll.
+        let cmd = "${repeat_byte_str('q', CTL_RX_CAP - 1)}\n"
+        assert ask_text(sock, cmd, 80) == "silent"
+        assert poll_ctl_str_until(srv, 2_500) == .Some(cmd)
+    }
+}
+
+test "ctl ask returns the whole answer, and tells no Orphic from one that stays silent" {
+    provide { std.sys.Host, std.sys.Threads.Live, WakeNoop, CtlLive } {
+        let td = ctl_test_tempdir("bh-ask-")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let tok = repeat_byte_str('a', 64)
+        for (name, mode, timeout_ms, want) in [("a.sock", 0u64, 2_000u64, "ok settings\n"), ("big.sock", 3, 5_000, ctl_test_long_reply()), ("b.sock", 1, 2_000, "silent"), ("c.sock", 2, 80, "silent")] {
+            let sock = td.join(name)?
+            assert ask_text(sock, "state\n", 200) == "gone"
+            let listen = ctl_test_mock_listen(sock, tok)?
+            let th = spawn_mock_ctl(move listen, mode)?
+            let got = ask_text(sock, "state\n", timeout_ms)
+            let _ = std.sys.Thread.join(move th)
+            assert got == want
+        }
+
+        // Nothing to send, or too much, never leaves this process.
+        let empty: Vec<u8> = []
+        assert Ctl.ask(td.join("a.sock")?, empty.view_of(), 100) is .Unreachable
+        let long = Vec.filled<u8>(CTL_RX_CAP + 1, 'x')
+        assert Ctl.ask(td.join("a.sock")?, long.view_of(), 100) is .Unreachable
+    }
+}

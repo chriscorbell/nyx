@@ -465,11 +465,11 @@ priv fn pid_is_alive(pid: u64) -> bool needs { std.sys.Process } {
     }
 }
 
-/// Stateless Windows client implementation of `Ctl.send`.
+/// Stateless Windows client behind `Ctl.send` and `Ctl.ask`.
 /// Reads the endpoint file without following symlinks, checks PID liveness to avoid dialing a
 /// recycled ephemeral port, sends `AUTH <token>\n` + `cmd` in one buffer (avoiding Nagle/delayed
-/// ACK stalls), wipes the wire buffer, and waits for at least one reply byte.
-priv fn ctl_win_send(path: str, cmd: [u8], deadline_ns: u64) -> CtlSendStatus
+/// ACK stalls), wipes the wire buffer, and reads the answer as `ctl_exchange` does.
+priv fn ctl_win_ask(path: str, cmd: [u8], deadline_ns: u64, whole: bool) -> CtlAnswer
     needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process }
 {
     let ep_opt = ctl_win_read_endpoint(path)
@@ -503,33 +503,7 @@ priv fn ctl_win_send(path: str, cmd: [u8], deadline_ns: u64) -> CtlSendStatus
     wire.push_bytes(token.expose_bytes())
     wire.push_byte('\n')
     wire.push_bytes(cmd)
-    let sent = send_all_until(
-        mut p,
-        mut evs,
-        fd,
-        IO_TOKEN_RAW,
-        wire.view_of(),
-        deadline_ns,
-        CTL_MAX_POLL_SLICE_NS,
-        false,
-        no_stop,
-    )
+    let answer = ctl_exchange(mut p, mut evs, fd, wire.view_of(), deadline_ns, whole)
     wire.zeroize()
-    if !sent {
-        return .NoReply
-    }
-    let buf = std.bytes.Bytes.with_capacity(256)
-    let got = recv_some_until(
-        mut p,
-        mut evs,
-        fd,
-        IO_TOKEN_RAW,
-        mut buf,
-        256,
-        deadline_ns,
-        CTL_MAX_POLL_SLICE_NS,
-        false,
-        no_stop,
-    )
-    if got is .Bytes { ctl_reply_status(buf.view_of()) } else { .NoReply }
+    answer
 }
