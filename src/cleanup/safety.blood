@@ -406,14 +406,17 @@ priv fn cleanup_has_typed(words: [str], from: u64, to: u64) -> bool {
     false
 }
 
-/// Whether word `i` is a flag or what a program is told to do: "npm uninstall --save", "brew services restart".
+/// Whether word `i` is a flag or what a program is told to do: "npm uninstall --save", "brew services restart". So is a
+/// program's name that a flag is given, as in "yarn --cwd node add".
 priv fn cleanup_is_typed(words: [str], i: u64) -> bool {
     let w = words[i]
     if w.len() > 1 && w.byte(0) == '-' && (std.text.is_ascii_alpha(w.byte(1)) || w.len() > 2 && w.byte(1) == '-') { return true }
     let low = cleanup_norm_word(w)
-    if !in_table(COMMAND_VERBS, low) && !in_table(COMMAND_STEPS, low) { return false }
+    if !known_is_verb(low) && !known_is_program(low) { return false }
     let h = CleanupHeard.of(words, i, i + 1)
     if h.first >= h.words.len() { return false }
+    let read = known_read(h.text, h.words, h.first)
+    if read.given && !read.over && known_is_program(low) { return true }
     // "Go get, go grab the keys" starts over.
     known_teller(h.text, h.words, h.first) is .Some(at) && (!in_table(WORDY_PROGRAMS, known_word(h.words, at)) || known_is_run(h.words, at))
 }

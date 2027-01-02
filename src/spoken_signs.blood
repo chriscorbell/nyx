@@ -269,18 +269,15 @@ priv fn sign_capitals(program: str, told: str) -> str {
 /// `letter` the way the program before it has that flag: "D" in "npm install dash D", and "m" in "git commit dash M".
 /// Speech models write any letter said on its own as a capital, so a capital alone says nothing.
 priv fn SignReader.flag(r: SignReader, letter: str) -> str {
-    let k = r.out.len()
-    while k > 0 && std.text.is_ascii_upper(letter.byte(0)) {
-        k -= 1
-        let name = r.out[k].low()
-        if name is "and" | "or" | "then" || sign_ends_sentence(r.out[k].trail) { break }
-        if !known_is_program(name) { continue }
-        let told = if k + 1 < r.out.len() { r.out[k + 1].low() } else { "" }
-        if sign_capitals(name, told).contains(letter) { return letter.clone() }
-        // "Npm install node" names a package.
-        if k == 0 || r.out[k - 1].trail.len() > 0 || !in_table(COMMAND_VERBS, r.out[k - 1].low()) { break }
-    }
-    std.text.lower(letter)
+    let low = std.text.lower(letter)
+    if low == letter { return low }
+    let text = ""
+    for w in r.out[r.out.len().saturating_sub(32)..] { text.push("${w.lead}${w.core}${w.trail} ") }
+    text.push("-${letter}")
+    let words = known_split(text)
+    let read = known_read(text, words, words.len() - 1)
+    let .Some(at) = read.program else { return low }
+    if sign_capitals(known_word(words, at), read.told).contains(letter) { letter.clone() } else { low }
 }
 
 priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {

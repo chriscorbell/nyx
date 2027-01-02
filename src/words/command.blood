@@ -15,6 +15,35 @@ priv const COMMAND_STEPS: str = "|apply|audit|branch|build|checkout|ci|clone|com
 /// Programs that are everyday words first: "let's go get lunch", "the poetry show". They take being run, or the start.
 priv const WORDY_PROGRAMS: str = "|go|make|poetry|port|scoop|snap|"
 
+/// Words that end a command, and may start the next one.
+priv const COMMAND_JOINS: str = "|and|but|or|so|then|"
+
+/// Flags that are given something: "--prefix ./app". All others are switches, such as "--silent", "--save" and "--global",
+/// and so are the ones that only some programs give something, such as "--user".
+priv const VALUE_FLAGS: str = "|access|arch|author|branch|cache|cache-dir|cache-folder|channel|cluster|color|config|config-file|constraint|container|context|cwd|depth|dir|directory|entrypoint|env|env-file|exclude|exec-path|extra-index-url|features|file|filter|format|git-dir|globalconfig|host|include|index-url|jobs|kubeconfig|label|log-level|loglevel|manifest-path|message|modules-folder|mount|name|namespace|network|omit|only|otp|out-dir|outdir|output|output-dir|package|platform|prefix|profile|project|project-directory|project-name|proxy|publish|python|registry|request|require|requirement|root|scope|selector|server|source|spec|store-dir|tag|target|timeout|token|toolchain|url|userconfig|volume|work-tree|workdir|workspace|"
+
+/// The flags of one letter that `program` gives something. The same letter may be a switch to another: "apt-get -f install"
+/// has none, and the "pip" of "python -m pip" is a program.
+priv fn known_value_letters(program: str) -> str {
+    match program {
+        "npm" => "Ccw"
+        "pnpm" => "CF"
+        "yarn" | "bun" | "npx" | "brew" | "ls" | "rm" | "mkdir" | "chmod" | "chown" => ""
+        "git" => "BCFbcm"
+        "cargo" => "CFZjp"
+        "apt" | "apt-get" => "cot"
+        "pacman" => "br"
+        "pip" | "pip3" | "uv" => "ceiprt"
+        "python" | "python3" => "WXc"
+        "sudo" => "CDRTghpu"
+        "docker" => "Hacefhlmnptuvw"
+        "kubectl" => "cfklnos"
+        "curl" => "ADEFHKTXbcdehmoruwx"
+        "ssh" => "DFJLRWbceilmop"
+        _ => "CPcfmnoprt"
+    }
+}
+
 /// Whether `word` is a program that is typed in lowercase.
 priv fn known_is_command(word: str) -> bool { word_in(COMMAND_NAMES, word) || word_in(SIGN_TOOLS, word) }
 
@@ -41,27 +70,124 @@ priv fn known_is_flag(text: str, words: [HeardWord], i: u64) -> bool { words[i].
 /// Whether the words before `at` say that a command comes: "run go build", "type make clean".
 priv fn known_is_run(words: [HeardWord], at: u64) -> bool { at > 0 && in_table("|command|enter|execute|run|sudo|type|", known_word(words, at - 1)) }
 
+/// Where what flag `k` of `program` is given ends, in bytes, or where the flag does when it's a switch: "--prefix ./app",
+/// "--prefix=app", "-C app".
+priv fn known_value_end(text: str, words: [HeardWord], k: u64, program: str) -> u64 {
+    let end = words[k].end
+    let word = text[words[k].start..end]
+    let at = end
+    if end == text.len() || text.byte(end) != '=' {
+        let long = words[k].start > 1 && text.byte(words[k].start - 2) == '-'
+        if !(if long { in_table(VALUE_FLAGS, std.text.lower(word)) } else { word.len() == 1 && known_value_letters(program).contains(word) }) { return end }
+        at = text.skip_bytes(end, |b| b == ' ')
+        if at == end || at == text.len() || text.byte(at) == '-' { return end }
+    }
+    let to = text.skip_bytes(at, |b| b > ' ')
+    if in_table(COMMAND_JOINS, std.text.lower(text[at..to])) { end } else { to }
+}
+
+/// What was typed of a command before one of its words.
+priv struct CommandRead {
+    /// The program that runs.
+    program: Option<u64> = .None
+    /// The first word after the program and its flags: "branch" in "git -C app branch".
+    told: str = ""
+    /// How many words there are after the program, without flags and what they are given.
+    names: u64 = 0
+    /// The last thing the program was told that takes names, and how many words there are after it.
+    verb: str = ""
+    since: u64 = 0
+    /// Whether the last word is what the program was told.
+    fresh: bool = false
+    /// Whether the command ended, at a comma or a little word.
+    over: bool = false
+    /// Whether the word after is what a flag is given.
+    given: bool = false
+}
+
+/// The first word after program `k` that is no flag and isn't given to one.
+priv fn known_after_flags(text: str, words: [HeardWord], k: u64) -> u64 {
+    let next = k + 1
+    while next < words.len() && known_is_flag(text, words, next) {
+        let end = known_value_end(text, words, next, known_word(words, k))
+        while next < words.len() && words[next].start < end { next += 1 }
+    }
+    next
+}
+
+/// Goes on with word `k`, which is no flag and isn't given to one.
+priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u64) {
+    let low = known_word(words, k)
+    if in_table(COMMAND_JOINS, low) {
+        r = CommandRead {}
+        return
+    }
+    // "Brew services restart" has a word between. In "npm rm" and "npm i", "rm" is no program and "i" isn't "I".
+    r.fresh = r.program.is_some() && !r.over && r.names < 2 && known_is_verb(low)
+    if !r.fresh && known_is_program(low) {
+        // "Sudo apt" and "docker run node" run another program, which git never does. "Npm install node" and "git branch npm"
+        // only name one, and "npm install npm install" starts over.
+        let next_to = if r.names == 0 && !r.over && r.program is .Some(at) { known_word(words, at) } else { "" }
+        if next_to != "git" && in_table(WORDY_PROGRAMS, low) && !words[k].first && !known_is_run(words, k) {
+            r.over = true
+            return
+        }
+        let runs = if next_to.len() > 0 { next_to != "git" } else { r.verb is "run" | "exec" | "dlx" || known_is_verb(known_word(words, known_after_flags(text, words, k))) }
+        if r.program is .None || r.over || runs {
+            r = if r.over { CommandRead { program: .Some(k) } } else { CommandRead { program: .Some(k), verb: r.verb.clone(), since: r.since + 1 } }
+            return
+        }
+    } else if !r.fresh && word_in(KNOWN_LITTLE_WORDS, low) {
+        // "Npm install failed on nodejs" is about what happened.
+        r.over = true
+    }
+    if r.program is .None || r.over { return }
+    if r.names == 0 { r.told = low.clone() }
+    r.names += 1
+    r.since += 1
+    if r.fresh && in_table(COMMAND_VERBS, low) {
+        r.verb = low
+        r.since = 0
+    }
+}
+
+/// Reads the command that word `i` is in from its start, so that nothing a flag is given counts as a program: "git -C npm
+/// branch" is git's, and "npm --prefix go install" is npm's.
+priv fn known_read(text: str, words: [HeardWord], i: u64) -> CommandRead {
+    let r = CommandRead {}
+    let given: u64 = 0
+    let from = i.saturating_sub(32)
+    for k in from..=i {
+        if k > from && !known_types_on(text, words, k - 1) {
+            if words[k].first { r = CommandRead {} } else { r.over = true }
+        }
+        r.given = words[k].start < given
+        if k == i || r.given { continue }
+        if known_is_flag(text, words, k) {
+            if r.program is .Some(at) { given = known_value_end(text, words, k, known_word(words, at)) }
+            // No sentence goes on after "docker kill --force", so all that comes is names.
+            if r.fresh && (r.since > 0 || r.verb.is_empty()) {
+                r.verb = known_word(words, k - 1)
+                r.since = 0
+            }
+        } else if !words[k].bound {
+            r.word(text, words, k)
+        }
+    }
+    r
+}
+
+priv fn known_is_verb(low: str) -> bool { in_table(COMMAND_VERBS, low) || in_table(COMMAND_STEPS, low) }
+
 /// Whether word `i` is what a program is told to do.
 priv fn known_is_told(text: str, words: [HeardWord], i: u64) -> bool { known_teller(text, words, i) is .Some(_) }
 
 /// The program that word `i` tells what to do: "npm install", "npm --silent install", "npm --prefix ./app install" and
-/// "brew services restart", with a word between.
+/// "brew services restart". The "build" of "npm --prefix build install" is typed just the same.
 priv fn known_teller(text: str, words: [HeardWord], i: u64) -> Option<u64> {
-    let low = known_word(words, i)
-    if !in_table(COMMAND_VERBS, low) && !in_table(COMMAND_STEPS, low) { return .None }
-    let at = i
-    let between: u64 = 0
-    while at > 0 && between < 2 && known_types_on(text, words, at - 1) {
-        at -= 1
-        // Flags and paths, and what a flag is given.
-        if words[at].bound { continue }
-        let name = known_word(words, at)
-        if known_is_program(name) { return if in_table(WORDY_PROGRAMS, name) && !words[at].first && !known_is_run(words, at) { .None } else { .Some(at) } }
-        if at > 0 && known_is_flag(text, words, at - 1) { continue }
-        if word_in(KNOWN_LITTLE_WORDS, name) { return .None }
-        between += 1
-    }
-    .None
+    if !known_is_verb(known_word(words, i)) { return .None }
+    let r = known_read(text, words, i)
+    if r.over || (r.names > 1 && !r.given) { .None } else { r.program }
 }
 
 /// Whether word `i` is a program that is being told something: "choco upgrade nodejs".
@@ -81,20 +207,9 @@ priv fn known_is_typed_tool(text: str, words: [HeardWord], i: u64) -> bool {
 /// Whether word `i` is part of a command, which takes names the way they are: "npm install typescript", "docker ps",
 /// "npm install --prefix ./app nodejs" and "sudo apt install -y curl nodejs".
 priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
+    if in_table(COMMAND_JOINS, known_word(words, i)) { return false }
     if known_is_typed_tool(text, words, i) { return true }
     if i > 0 && known_runs_on(text, words, i - 1) && word_in(COMMAND_NAMES, known_word(words, i - 1)) { return true }
-    let k = i
-    let names: u64 = 0
-    while k > 1 && names < 8 && known_types_on(text, words, k - 1) && known_types_on(text, words, k - 2) {
-        k -= 1
-        // The "it" of "docker run -it" and the "go" of "./go/app" are no little words.
-        if words[k].bound { continue }
-        let low = known_word(words, k)
-        if (names == 0 || in_table(COMMAND_VERBS, low)) && known_is_told(text, words, k) { return true }
-        if known_is_flag(text, words, k - 1) { continue }
-        // "Npm install failed on nodejs" is about what happened.
-        if word_in(KNOWN_LITTLE_WORDS, low) { return false }
-        names += 1
-    }
-    false
+    let r = known_read(text, words, i)
+    r.program is .Some(_) && !r.over && (r.fresh || (r.verb.len() > 0 && r.since < 8))
 }

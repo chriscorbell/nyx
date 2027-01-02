@@ -13,6 +13,9 @@ priv fn typed_commands() -> Vec<(str, str)> {
         "Run npm update typescript eslint.",
         "Run npm install -D typescript.",
         "Run npm install --prefix ./app nodejs.",
+        "Run npm --prefix go install nodejs.",
+        "Run git -C npm branch -d old.",
+        "Run yarn --cwd node add nodejs.",
         "Run npm install --prefix ./app typescript eslint.",
         "Run yarn global add typescript eslint.",
         "Run yarn global remove typescript eslint.",
@@ -36,6 +39,7 @@ priv fn typed_commands() -> Vec<(str, str)> {
         ("Run npm uh uninstall typescript.", "Run npm uninstall typescript."),
         ("Run npm install, no wait, npm uninstall typescript.", "Run npm uninstall typescript."),
         ("Run npm install npm install typescript.", "Run npm install typescript."),
+        ("Run npm install --silent and remove, add the file.", "Run npm install --silent and add the file."),
         // Go and make are words first.
         ("I'll go get, I'll go pick up the kids.", "I'll go pick up the kids."),
         ("Can you go run can you go walk the dog?", "Can you go walk the dog?"),
@@ -62,6 +66,7 @@ test "commands: what a program is told to do is no false start" {
         ("Run cargo run", 0, 1),
         ("Run go build", 2, 3),
         ("Type make clean", 2, 3),
+        ("yarn --cwd node add nodejs", 2, 3),
     ]
     for (text, from, to) in spans {
         let n = text.split(" ").len()
@@ -78,6 +83,10 @@ test "commands: what was taken back or said twice still goes" {
     assert kept_when("npm install npm install typescript", 0, 2, .DeleteRestart, false) == 3
     assert kept_when("npm uninstall uninstall typescript", 1, 2, .DeleteRestart, false) == 3
     assert kept_when("npm uh uninstall typescript", 1, 2, .DeleteFiller, false) == 3
+    // The command ends at the "and", which "--silent" isn't given.
+    assert kept_when("Run npm install --silent and remove, add the file.", 5, 6, .DeleteRestart, false) == 8
+    assert kept_when("Run npm install --save-dev then remove, add the file.", 5, 6, .DeleteRestart, false) == 8
+    assert kept_when("Run npm install --silent, remove, add the file.", 4, 5, .DeleteRestart, false) == 7
     // Without a program these are words like any other.
     assert kept_when("we clean we should clean the kitchen", 0, 2, .DeleteRestart, false) == 5
     assert kept_when("I'll go get I'll go pick up the kids", 0, 3, .DeleteRestart, false) == 6
