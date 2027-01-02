@@ -54,20 +54,34 @@ priv fn is_meeting_export_name(name: str, id: str) -> bool {
     rest == "-${id}.md" || (rest.starts_with(" - ") && rest.ends_with(" (${id}).md"))
 }
 
-/// Whether `dir` is really one of the folders in `dirs`, and not a link to it. `.None` when it has the name of one
-/// but can't be looked at.
+/// What's at `dir` if that's a folder, and nothing if it's a link to one, which could lead to Hex's. A separator or
+/// a dot at the end would look behind the link.
+priv fn plain_dir(dir: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let flavor = std.path.host_flavor()
+    if dir.len() == 0 || path_has_dot_segment(flavor, dir) { return .None }
+    let st = std.sys.Fs.lstat(std.path.trim_dir_in(flavor, dir))?
+    if st.kind is .Dir { .Some(st) } else { .None }
+}
+
+/// Whether `dir` is one of the folders in `dirs`, and neither is a link. The disk decides that: on Windows, `Out`
+/// and `out` can be two folders, and elsewhere one. `.None` when it has the path of one but can't be looked at.
 priv fn is_export_dir(dir: str, dirs: [str]) -> Option<bool> needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
     let named = for d in dirs {
-        if d.len() > 0 && path_eq(dir, d) { break true }
+        if d.len() > 0 && std.path.trim_dir_in(flavor, d) == dir { break true }
     } else {
         false
     }
-    let real = try {
-        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return .Some(false) }
-        std.sys.Fs.resolve(dir)?
-    } catch { std.sys.IoError { .. } => return if named { .None } else { .Some(false) } }
+    let found = try { plain_dir(dir)? } catch { std.sys.IoError { .. } => return if named { .None } else { .Some(false) } }
+    let .Some(st) = found else { return .Some(false) }
     for d in dirs {
-        if d.len() > 0 && path_eq(std.sys.Fs.resolve(d) ?? "", real) { return .Some(true) }
+        let .Some(own) = (plain_dir(d) ?? .None) else { continue }
+        let same = match (st.file_id(), own.file_id()) {
+            (.Some(a), .Some(b)) => a == b
+            // A disk without IDs can only vouch for the very same path.
+            _ => std.path.trim_dir_in(flavor, d) == dir
+        }
+        if same { return .Some(true) }
     }
     .Some(false)
 }
@@ -94,9 +108,19 @@ priv fn export_stays_note(path: str) -> str {
     "Its exported file stays where it is, because it may not be Orphic's own: ${path}"
 }
 
-/// Moves a meeting's exported Markdown file and its folder to the Trash. The file goes first: only the folder
-/// says where that file is, so whatever fails can be tried again. A file that's already gone is fine.
+/// Moves a meeting's exported Markdown file and its folder to the Trash, while nobody else can change either.
 priv fn trash_meeting(m: LoadedMeeting, dirs: [str]) -> Result<TrashedMeeting, str> needs { std.sys.Fs, TrashIo } {
+    let lock = lock_meeting(m.dir)?
+    let res = trash_locked_meeting(m, dirs)
+    std.sys.close_quiet(move lock)
+    // Whoever still waits for the lock finds no meeting.
+    if res is .Ok { let _ = (try std.sys.Fs.remove(meeting_lock_path(m.dir))) is .Ok }
+    res
+}
+
+/// The file goes first: only the folder says where that file is, so whatever fails can be tried again. A file
+/// that's already gone is fine.
+priv fn trash_locked_meeting(m: LoadedMeeting, dirs: [str]) -> Result<TrashedMeeting, str> needs { std.sys.Fs, TrashIo } {
     let disk = read_meeting_manifest(m.dir)?
     if m.in_progress || m.manifest.status.is_active() || (disk.status.is_active() && meeting_writer_active(m.dir)) {
         return .Err("Stop recording this meeting before deleting it")
@@ -120,7 +144,7 @@ priv fn trash_meeting(m: LoadedMeeting, dirs: [str]) -> Result<TrashedMeeting, s
             let what = if moved { "Only an older exported file was moved to the ${bin}, because this meeting's current one can't be." } else { "Nothing was deleted, because this meeting's exported file can't be moved to the ${bin}." }
             return .Err("${what} Close it in other apps or move it, then try again: ${export}")
         }
-        // Another copy of Orphic may have renamed the meeting meanwhile, and its file with it.
+        // An older version doesn't know the lock, and may have renamed the meeting and its file meanwhile.
         let now = read_meeting_manifest(m.dir)
         if now is .Ok(next) && next.export_path != disk.export_path {
             disk = next.clone()

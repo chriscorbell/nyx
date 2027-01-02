@@ -113,6 +113,8 @@ priv fn meeting_set_speaker_in_dir(dir: str, speaker_spec: str, raw_name: str, d
     let .Some(clean_name) = SpeakerName.parse(raw_name) else {
         return .Err("invalid or reserved speaker name")
     }
+    let lock = lock_meeting(dir)?
+    defer std.sys.close_quiet(move lock)
     let loaded = meeting_load_dir(dir, false)?
     if loaded.in_progress { return .Err("Wait until the meeting is finished") }
     let m = loaded.manifest.clone()

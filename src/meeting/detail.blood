@@ -82,7 +82,7 @@ priv fn meeting_detail_visible(st: HistoryUiState) -> bool {
 @budget(max_heap_allocs: 0)
 priv fn meeting_sheet_inner(st: HistoryUiState) -> ui.Rect {
     let s = page_body_rect(st.width, st.height)
-    ui.Rect.new(s.x + 1.0, s.y + 1.0, hex_dsp.f32_max(s.w - 2.0, 0.0), hex_dsp.f32_max(s.h - 2.0, 0.0))
+    ui.Rect.new(s.x + 1.0, s.y + 1.0, hex_dsp.f32_max(s.w - 2.0, 0.0), hex_dsp.f32_max(s.h - meeting_note_h(st) - 2.0, 0.0))
 }
 
 @budget(max_heap_allocs: 0)
@@ -612,7 +612,7 @@ priv fn draw_meetings_detail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st
 priv fn draw_meetings_split_detail(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, now_ms: i64, full: ui.Rect, pal: Palette) {
     let div_x = meeting_divider_x(st.width)
     let div_top = DS_PAGE_CLIP_Y
-    let div_bot = st.height - DS_BODY_INSET
+    let div_bot = st.height - DS_BODY_INSET - meeting_note_h(st)
     fill_rect(mut fb, ui.Rect.new(div_x, div_top, 1.0, hex_dsp.f32_max(div_bot - div_top, 0.0)), full, 0.0, pal.split_divider)
 
     let dr = meeting_detail_rect(st)

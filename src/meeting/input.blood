@@ -404,6 +404,8 @@ priv fn meetings_bar_click(mut st: HistoryUiState, x: f32, y: f32) -> Option<His
 }
 
 priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f32) -> HistoryUiAction {
+    // What the note covers can't be clicked.
+    if y >= st.height - DS_BODY_INSET - meeting_note_h(st) { return .None }
     if meetings_is_setup_mode(st) {
         if rect_contains(meeting_setup_enable_rect(st), x, y) {
             return wrap_m_act(.EnableMeetings)
@@ -497,7 +499,7 @@ priv fn meetings_click(mut st: HistoryUiState, snap: SettingsSnap, x: f32, y: f3
         if !was_sel { st.meetings.detail_scroll_y = 0.0 }
         st.meetings.selected_idx = idx
         st.meetings.trash_confirm = false
-        st.status_note = ""
+        clear_meeting_note(mut st, .SelectMeeting { index: idx, open_detail: false })
         st.dirty = true
         if split {
             return wrap_m_act(.SelectMeeting { index: idx, open_detail: false })
@@ -541,6 +543,7 @@ priv fn move_meeting_selection(mut st: HistoryUiState, row: u64) {
     st.meetings.selected_idx = row
     st.meetings.detail_scroll_y = 0.0
     st.meetings.trash_confirm = false
+    clear_meeting_note(mut st, .SelectMeeting { index: row, open_detail: false })
     reveal_selected_meeting(mut st)
     st.dirty = true
 }
@@ -676,6 +679,7 @@ priv fn apply_meeting_setting_action(mut s: MeetingSettings, act: MeetingUiActio
 
 /// Applies pure in-memory UI transitions on `HistoryUiState` (usable in unit tests without a DB/GPU).
 priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction) {
+    clear_meeting_note(mut st, act)
     if apply_meeting_setting_action(mut st.meetings.settings, act) {
         st.dirty = true
         return
@@ -754,7 +758,6 @@ priv fn apply_pure_meeting_ui_state(mut st: HistoryUiState, act: MeetingUiAction
             // The question belongs to an open meeting, so a row of the list opens its own first.
             if !meeting_detail_visible(st) { apply_pure_meeting_ui_state(mut st, .SelectMeeting { index, open_detail: true }) }
             st.meetings.trash_confirm = true
-            st.status_note = ""
             st.dirty = true
         }
         MeetingUiAction.BeginRename => {

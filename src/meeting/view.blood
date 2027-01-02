@@ -178,6 +178,92 @@ priv fn meeting_empty_record_rect(st: HistoryUiState) -> ui.Rect {
     ui.Rect.new(left + (cw - bw) * 0.5, cy + 54.0, bw, DS_BUTTON_H)
 }
 
+// --- The Note About the Last Action ----------------------------------------------------------
+
+priv const MEETING_NOTE_LH: f32 = 18.0
+priv const MEETING_NOTE_MAX_LINES: u64 = 6
+
+/// Where the page's text starts, and how wide it gets.
+@budget(max_heap_allocs: 0)
+priv fn meeting_note_column(st: HistoryUiState) -> (f32, f32) {
+    if meeting_split_active(st) { (meeting_pane_x(st.width), meeting_pane_w(st.width)) } else { (pane_content_x(st.width), pane_content_w(st.width)) }
+}
+
+/// How many lines `hist_wrap_lines` makes of `text`, without making them: the page's layout can't allocate.
+@budget(max_heap_allocs: 0)
+priv fn wrapped_line_count(text: str, max_w: f32, font_pt: f32) -> u64 {
+    let limit = hex_dsp.f32_max(max_w * 0.97, font_pt * 2.0)
+    let space = hd_text_w(" ", font_pt)
+    let (rows, used, pos) = (0u64, 0.0f32, 0u64)
+    while pos < text.len() {
+        if ppv_is_ws(text.byte(pos)) {
+            // A new paragraph starts on a line of its own.
+            if text.byte(pos) == '\n' { used = 0.0 }
+            pos += 1
+            continue
+        }
+        let start = pos
+        while pos < text.len() && !ppv_is_ws(text.byte(pos)) { pos += 1 }
+        let word = hd_text_w(text[start..pos], font_pt)
+        if used > 0.0 && used + space + word <= limit {
+            used = used + space + word
+            continue
+        }
+        rows += 1
+        used = word
+        if word <= limit { continue }
+        // Too long for any line, like a path. It breaks wherever a line is full.
+        used = 0.0
+        let at = start
+        while at < pos {
+            let step = std.num.max(std.text.decode_char(text, at).len, 1)
+            let glyph = hd_text_w(text[at..(at + step)], font_pt)
+            if used > 0.0 && used + glyph > limit {
+                rows += 1
+                used = 0.0
+            }
+            used += glyph
+            at += step
+        }
+    }
+    rows
+}
+
+/// How many lines the note about the last action takes. A copy only shows on its own button.
+@budget(max_heap_allocs: 0)
+priv fn meeting_note_rows(st: HistoryUiState) -> u64 {
+    if st.status_note.len() == 0 || st.meetings.copied_meeting_id.len() > 0 { return 0 }
+    let (_, w) = meeting_note_column(st)
+    std.num.min(wrapped_line_count(st.status_note, w, DS_FONT_SUB), MEETING_NOTE_MAX_LINES)
+}
+
+/// What the note takes from the bottom of the page. Everything else ends above it.
+@budget(max_heap_allocs: 0)
+priv fn meeting_note_h(st: HistoryUiState) -> f32 {
+    let n = meeting_note_rows(st)
+    if n == 0 { 0.0 } else { n.to_f32() * MEETING_NOTE_LH + DS_SPACE_3 * 2.0 }
+}
+
+/// The next thing someone does takes the note away. Dismissing an offer doesn't: **Never** does that right after
+/// saving a setting, which may not have worked.
+priv fn clear_meeting_note(mut st: HistoryUiState, next: MeetingUiAction) {
+    if st.status_note.len() == 0 || next is .None || next is .DismissOffer { return }
+    st.status_note = ""
+    clamp_meetings_list_scroll(mut st)
+    clamp_meeting_detail_scroll(mut st)
+    if !meetings_uses_list_scroll(st) { clamp_scroll_bottom(mut st, meetings_page_content_bottom(st)) }
+    st.dirty = true
+}
+
+priv fn draw_meetings_note(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, full: ui.Rect, pal: Palette) {
+    if meeting_note_rows(st) == 0 { return }
+    let top = st.height - DS_BODY_INSET - meeting_note_h(st)
+    let (x, w) = meeting_note_column(st)
+    let lines = ppv_wrap_clamped(st.status_note, w, DS_FONT_SUB, MEETING_NOTE_MAX_LINES)
+    draw_hairline(mut fb, DS_SIDEBAR_W + 0.5, top, hex_dsp.f32_max(st.width - DS_SIDEBAR_W - DS_BODY_INSET - 1.0, 0.0), full, pal.split_divider)
+    let _ = draw_meeting_wrapped_block(mut fb, mut tb, lines, x, top + DS_SPACE_3, w, MEETING_NOTE_LH, DS_FONT_SUB, ui.FACE_REGULAR, pal.label_secondary, full)
+}
+
 // --- Setup Mode Geometry & Paint -------------------------------------------------------------
 
 /// EventKit calendar access is only implemented on macOS; omit the row elsewhere.
@@ -292,7 +378,7 @@ priv fn meeting_offer_btn_rect(w_pt: f32, k: u64) -> ui.Rect {
 priv fn meeting_list_top(st: HistoryUiState) -> f32 { MEETING_SEARCH_Y + MEETING_SEARCH_H + MEETING_LIST_TOP_GAP + meeting_offer_offset(st) }
 
 @budget(max_heap_allocs: 0)
-priv fn meeting_card_bottom(st: HistoryUiState) -> f32 { hex_dsp.f32_max(st.height - DS_BODY_INSET - 1.0, MEETING_SEARCH_Y + MEETING_SEARCH_H + 40.0) }
+priv fn meeting_card_bottom(st: HistoryUiState) -> f32 { hex_dsp.f32_max(st.height - DS_BODY_INSET - meeting_note_h(st) - 1.0, MEETING_SEARCH_Y + MEETING_SEARCH_H + 40.0) }
 
 @budget(max_heap_allocs: 0)
 priv fn meeting_list_bottom(st: HistoryUiState) -> f32 { meeting_card_bottom(st) - DS_SPACE_2 }
@@ -304,7 +390,7 @@ priv fn meeting_list_viewport_rect(st: HistoryUiState) -> ui.Rect {
     let col_w = meeting_master_w(st.width)
     let top = MEETING_SEARCH_Y + MEETING_SEARCH_H + 1.0 + meeting_offer_offset(st)
     let sheet = page_body_rect(st.width, st.height)
-    ui.Rect.new(col_x, top, col_w, hex_dsp.f32_max(sheet.y + sheet.h - top - 1.0, 0.0))
+    ui.Rect.new(col_x, top, col_w, hex_dsp.f32_max(sheet.y + sheet.h - meeting_note_h(st) - top - 1.0, 0.0))
 }
 
 @budget(max_heap_allocs: 0)
@@ -391,12 +477,12 @@ priv fn meeting_hit_list_row(st: HistoryUiState, x: f32, y: f32) -> Option<u64> 
 
 priv fn meetings_page_content_bottom(st: HistoryUiState) -> f32 {
     if st.meetings.subview is .Settings {
-        return meeting_settings_bottom(st)
+        return meeting_settings_bottom(st) + meeting_note_h(st)
     }
     // The split panes scroll independently (`list_scroll_y` / `detail_scroll_y`).
     if meeting_split_active(st) { return 0.0 }
     if meeting_pushed_detail(st) && meeting_active_item_index(st) is .Some {
-        return MEETING_SEARCH_Y + meeting_detail_content_h(st) + 32.0
+        return MEETING_SEARCH_Y + meeting_detail_content_h(st) + 32.0 + meeting_note_h(st)
     }
     0.0
 }
@@ -578,6 +664,7 @@ priv fn draw_meetings_offer(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st:
 
 priv fn draw_meetings_pane(mut fb: ui.engine.FrameBuffers, mut tb: Vec<u8>, st: HistoryUiState, snap: SettingsSnap, now_ms: i64, full: ui.Rect, pal: Palette) {
     let w_pt = st.width
+    draw_meetings_note(mut fb, mut tb, st, full, pal)
     if meetings_is_setup_mode(st) {
         let tx = pane_content_x(w_pt)
         draw_pane_header_bounded(mut fb, mut tb, w_pt, tx, tx + pane_content_w(w_pt), full, WindowTab.Meetings, pal)

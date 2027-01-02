@@ -302,7 +302,6 @@ priv fn show_meeting_edit_error(mut st: HistoryUiState, index: u64, why: str) {
     st.meetings.items[index].edit_error = why.clone()
     st.meetings.detail_scroll_y = 0.0
     st.page_scroll = 0.0
-    st.status_note = why.clone()
     st.dirty = true
 }
 
@@ -314,6 +313,7 @@ priv fn apply_meeting_ui_action(
     mut db: bsqlite.Database,
 ) needs { ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.StatusHost, std.sys.Fs } {
     let now_ms = host_epoch_ms().to_u64()
+    clear_meeting_note(mut app.history, act)
     match act {
         MeetingUiAction.EnableMeetings => {
             let next = app.meetings.settings.clone()
