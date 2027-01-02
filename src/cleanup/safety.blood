@@ -376,6 +376,63 @@ priv fn cleanup_is_asking_tail(words: [str], start: u64, end: u64) -> bool {
     !(cleanup_norm_word(words[end - 1]) is "um" | "uh" | "er" | "erm")
 }
 
+/// Words `from..to` the way `known_split` reads them, after the few before them, which is as long as a command gets.
+priv struct CleanupHeard {
+    text: str = ""
+    words: Vec<HeardWord> = []
+    /// Where `from` is among `words`.
+    first: u64 = 0
+}
+
+priv fn CleanupHeard.of(words: [str], from: u64, to: u64) -> CleanupHeard {
+    let h = CleanupHeard {}
+    for i in from.saturating_sub(12)..to {
+        if i == from { h.first = known_split(h.text).len() }
+        h.text.push(words[i])
+        h.text.push(" ")
+    }
+    h.words = known_split(h.text)
+    h
+}
+
+/// Whether one of the words `from..to` is part of a command. "Grep use state" looks for a name in code.
+priv fn cleanup_has_typed(words: [str], from: u64, to: u64) -> bool {
+    // "Docker system" is a command when "prune" comes after it.
+    let h = CleanupHeard.of(words, from, std.num.min(to + 2, words.len()))
+    for k in h.first..CleanupHeard.of(words, from, to).words.len() {
+        if k > 0 && known_word(h.words, k - 1) is "grep" | "rg" { continue }
+        if known_is_argument(h.text, h.words, k) || known_is_told(h.text, h.words, k) || known_is_running(h.text, h.words, k) { return true }
+    }
+    false
+}
+
+/// Whether word `i` is a flag or what a program is told to do: "npm uninstall --save", "brew services restart". So is a
+/// program's name that is only an argument, as in "yarn --cwd node add" and "apt install go make".
+priv fn cleanup_is_typed(words: [str], i: u64) -> bool {
+    let w = words[i]
+    if w.len() > 1 && w.byte(0) == '-' && (std.text.is_ascii_alpha(w.byte(1)) || w.len() > 2 && w.byte(1) == '-') { return true }
+    let low = cleanup_norm_word(w)
+    if !known_is_verb(low) && !known_is_program(low) { return false }
+    let h = CleanupHeard.of(words, i, i + 1)
+    if h.first >= h.words.len() { return false }
+    let read = known_read(h.text, h.words, 0, h.first)
+    if known_is_program(low) && ((read.given && !read.over) || known_takes(read)) { return true }
+    // "Go get, go grab the keys" starts over.
+    known_teller(h.text, h.words, h.first) is .Some(at) && (!in_table(WORDY_PROGRAMS, known_word(h.words, at)) || known_is_run(h.words, at))
+}
+
+/// "Run cargo run" says it twice and means both.
+priv fn cleanup_runs_command(words: [str], i: u64) -> bool {
+    cleanup_norm_word(words[i]) is "run" | "type" | "enter" && i + 2 < words.len() && is_alnum(char_before(words[i], words[i].len()))
+        && known_is_program(words[i + 1]) && cleanup_is_typed(words, i + 2)
+}
+
+/// Whether the words `start..end` were taken back out loud: "npm install, no wait, npm uninstall". The "no" of "--no-save"
+/// takes nothing back, and the tagger knows speech and not commands: to it, "uninstall" is "install" started over.
+priv fn cleanup_is_taken_back(words: [str], start: u64, end: u64) -> bool {
+    words[start..end].any(|w| cleanup_norm_word(w) is "no" | "nope" | "wait" | "sorry" | "oops" | "actually" | "mean" | "rather" | "scratch")
+}
+
 /// Permanent safety vetoes (`safety.rs:enforce`): reverts any proposed deletion gap that would
 /// drop a protected word, negation, code token, quotative `"like"`, or the entire utterance.
 priv fn cleanup_safety_enforce(
@@ -397,8 +454,9 @@ priv fn cleanup_safety_enforce(
         let (from, to) = cleanup_to_pause(words, start, end)
         let needed = cleanup_ends_if_clause(words, from, to) || cleanup_compares(words, from, to) || cleanup_counts_on(words, from, to)
         let meant = needed || cleanup_is_asking_tail(words, start, end) || (end - start == 1 && (cleanup_is_said_twice(words, start) || cleanup_is_object(words, start) || cleanup_is_subject(words, start) || cleanup_is_comparing(words, start)))
+        let taken_back = cleanup_is_taken_back(words, start, end)
         let veto = meant || cleanup_emphatic_restart(words, actions, start, end, repeat_end == end) || for i in start..end {
-            if cleanup_is_told_to_wait(words, i)
+            if cleanup_is_told_to_wait(words, i) || (!taken_back && i >= repeat_end && (cleanup_is_typed(words, i) || cleanup_runs_command(words, i)))
                 || (actions[i] is .DeleteFiller && (cleanup_is_quotative(words, i) || word_in(COMMAND_NAMES, words[i]))) || cleanup_takes_flag(words, i) || cleanup_is_fair(words, i)
                 || (!paired[i] && i >= repeat_end && (cleanup_word_protected(words[i]) || cleanup_is_name(words, i) || cleanup_says_how_many(words, i, end)))
             {

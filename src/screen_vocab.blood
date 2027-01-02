@@ -1,6 +1,6 @@
 /// Zero-latency screen vocabulary extraction and phonetic/identifier snapping.
 /// Consumes the off-thread AX snapshot (focused window title + nearby text) captured at recording
-/// start and snaps near-miss ASR words (`"dot scope"` -> `DotScope`, `"hex dsp"` -> `hex_dsp`,
+/// start and snaps near-miss ASR words (`"Dot Scope"` -> `DotScope`, `"hex dsp"` -> `hex_dsp`,
 /// `"parakit"` -> `Parakeet`) in pure Blood (< 1 ms, zero cloud, zero OS imports).
 namespace hex
 
@@ -196,21 +196,24 @@ priv fn sv_opens(text: str, words: [SvWord], wi: u64) -> bool {
     false
 }
 
-/// Whether the words from `wi` that spell all `parts` of `term` are its name, and not what they say on their own. "Sign
-/// up" isn't SignUp. A capital on only one of them, or that TrueNAS doesn't have in "True Nas called", is someone's, as
-/// in "the Lang chain of hotels". Initials go with anything, as in "open GL accounts", so with those the speech model has
-/// to have taken all of it for a name, as in "we use Open GL".
+/// Whether the words from `wi` that spell all `parts` of `term` are its name, and not what they say on their own. "Need
+/// more" isn't needMore, and "sign up" isn't SignUp: everyday words in small letters stay, and "hex dsp" has one that
+/// isn't. A capital on only one of them, or that TrueNAS doesn't have in "True Nas called", is someone's, as in "the Lang
+/// chain of hotels". Initials go with anything, as in "open GL accounts", so with those the speech model has to have taken
+/// all of it for a name, as in "we use Open GL".
 priv fn sv_is_name(text: str, words: [SvWord], wi: u64, term: str, parts: [str]) -> bool {
     let initials = false
     let small = false
     let named = false
+    let plain = true
     for k in 0..parts.len() {
         if word_in(KNOWN_LITTLE_WORDS, parts[k]) { return false }
+        if !known_is_everyday(parts[k]) { plain = false }
         let said = text[words[wi + k].core.start..words[wi + k].core.end]
         if std.text.is_ascii_lower(known_first_letter(said)) { small = true } else if k > 0 && sv_has_lower(said) && known_capitals(term) > 0 && !term.contains(said) { return false }
         if known_is_initials(said) { initials = true } else if known_has_capital(said) && (k > 0 || !sv_opens(text, words, wi)) { named = true }
     }
-    if !initials { return !(small && named) }
+    if !initials { return !small || (!named && !plain) }
     !small && named && !known_is_someone_and(text[words[wi].core.start..words[wi + parts.len() - 1].core.end])
 }
 
@@ -223,9 +226,19 @@ priv fn sv_is_typed(text: str, w: SvWord, n: u64) -> bool {
     false
 }
 
+/// Whether `said` is a word of its own, and the name `term` in code only has the same letters: "the setup" isn't setUp, and
+/// "a timeout" isn't TimeOut. A capital counts, unless it `opens` a sentence. AirDrop, TypeScript, OAuth and WiFi are
+/// names of things, which are written that way in a sentence too.
+priv fn sv_is_other_word(said: str, opens: bool, term: str, parts: [str]) -> bool {
+    let low = std.text.lower(said)
+    if parts.len() < 2 || low is "oauth" | "wifi" || !known_is_everyday(low) { return false }
+    if said != low && !(opens && known_after_first(said) == known_after_first(low)) { return false }
+    !known_is_plain(low) || (std.text.is_ascii_lower(term.byte(0)) && parts[0].len() > 1) || parts.any(|p| p is "up" | "in" | "out" | "on" | "off" | "down" | "over")
+}
+
 /// Index of the best single-word snap for `core`: exact case-fold, or a near miss for terms of 5+ bytes. Names in code
 /// keep their letters.
-priv fn sv_single_match(core: str, terms: [str], prepared: [SvTerm]) -> Option<u64> {
+priv fn sv_single_match(core: str, opens: bool, terms: [str], prepared: [SvTerm]) -> Option<u64> {
     if core.len() < 4 || known_is_code(core) { return .None }
     let low = std.text.lower(core)
     if sv_is_stopword(low) { return .None }
@@ -234,7 +247,7 @@ priv fn sv_single_match(core: str, terms: [str], prepared: [SvTerm]) -> Option<u
     let best_d: u64 = 99
     for ti in 0..terms.len() {
         let tl = prepared[ti].low
-        if low == tl { return .Some(ti) }
+        if low == tl { return if sv_is_other_word(core, opens, terms[ti], prepared[ti].parts) { .None } else { .Some(ti) } }
         if digits != known_digits(tl) { continue }
         let tlen = terms[ti].len()
         if tlen >= 5 && low.len() >= 5 && low.byte(0) == tl.byte(0) {
@@ -288,7 +301,7 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
     while wi < words.len() {
         let w = words[wi]
         let core = text[w.core.start..w.core.end]
-        // Pass 1: multi-word spoken identifier collapse (`"dot scope"` -> `"DotScope"`).
+        // Pass 1: multi-word spoken identifier collapse (`"Dot Scope"` -> `"DotScope"`).
         let hit: Option<u64> = .None
         let used: u64 = 1
         // "An open ledger" is some ledger, not OpenLedger.
@@ -311,7 +324,7 @@ priv fn apply_screen_vocab(text: str, terms: [str]) -> str {
             }
         }
         // Pass 2: single-word exact case-fold or near-miss snap.
-        if hit.is_none() { hit = sv_single_match(core, terms, prepared.view_of()) }
+        if hit.is_none() { hit = sv_single_match(core, sv_opens(text, words.view_of(), wi), terms, prepared.view_of()) }
         if hit is .Some(ti) {
             let last = words[wi + used - 1]
             let repl = terms[ti]

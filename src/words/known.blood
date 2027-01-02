@@ -95,6 +95,15 @@ priv fn known_is_plain(word: str) -> bool {
     known_in_list(COMMON_STEMS, word_stem(low))
 }
 
+/// Software words that go with any other word, and aren't on the list of ordinary ones: "set timeout to five".
+priv const SOFTWARE_WORDS: str = " admin api app args async auth autoplay autosave backend bluetooth bool boolean callback cert certs changelog checkbox config cpu css dataset dns dropdown endpoint enum failover filename footer frontend fullscreen gpu hostname html http https init int ip json linter localhost metadata mfa middleware multiline namespace navbar oauth offline onboarding outbox param params payout popup preload readme reboot rebase refactor regex repo repos resize roadmap rollout runtime signup ssh ssl sso standup struct timeout tls todo todos tooltip uptime url usb uuid viewport vpn webpage whitespace wifi xml "
+
+/// Whether `word` comes up in ordinary sentences, also the ones about software.
+priv fn known_is_everyday(word: str) -> bool {
+    let low = std.text.lower(word)
+    known_is_plain(low) || word_in(SOFTWARE_WORDS, low) || (low.ends_with("s") && word_in(SOFTWARE_WORDS, low[..(low.len() - 1)]))
+}
+
 /// The first letter of `word` without its accent: "Ó" is "O".
 priv fn known_first_letter(word: str) -> u8 {
     if word.is_empty() || word.byte(0) < 0x80u8 { return if word.is_empty() { ' ' } else { word.byte(0) } }
@@ -456,59 +465,6 @@ priv fn known_is_code(word: str) -> bool {
     has_byte(word, '_') || (has_byte(word, '.') && word.split(".").any(|part| part.len() > 1)) || (std.text.is_ascii_lower(word.byte(0)) && known_has_hump(word))
 }
 
-/// Programs that install others and aren't in `COMMAND_NAMES` or `SIGN_TOOLS`. They count before a word of `COMMAND_VERBS`.
-priv const INSTALLERS: str = " apt-get dnf yum pacman zypper apk snap flatpak port winget choco scoop gem composer poetry pipx conda mamba corepack "
-
-/// What programs do with the names after it.
-priv const COMMAND_VERBS: str = "|add|create|dlx|exec|i|info|install|reinstall|remove|restart|rm|run|show|start|stop|uninstall|update|upgrade|"
-
-/// Whether `word` is a program that is typed in lowercase.
-priv fn known_is_command(word: str) -> bool { word_in(COMMAND_NAMES, word) || word_in(SIGN_TOOLS, word) }
-
-/// Whether word `i` and the next one are parts of one command: only spaces are between them, or the signs of a flag, a
-/// scope or a version.
-priv fn known_types_on(text: str, words: [HeardWord], i: u64) -> bool {
-    for k in words[i].end..words[i + 1].start { if !byte_in(text.byte(k), " -@/=^~") { return false } }
-    true
-}
-
-/// Whether word `i` is a flag, or the last part of one: "-D", "--save-dev".
-@budget(max_heap_allocs: 0)
-priv fn known_is_flag(text: str, words: [HeardWord], i: u64) -> bool { words[i].start > 0 && text.byte(words[i].start - 1) == '-' }
-
-/// Whether word `i` is part of a command, which takes names the way they are: "npm install typescript", "docker ps",
-/// "docker compose up" and "sudo apt install -y curl nodejs".
-priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
-    if word_in(SIGN_TOOLS, words[i].text) && known_runs_on(text, words, i) {
-        let next = known_word(words, i + 1)
-        if in_table("|build|down|exec|logs|ps|pull|push|restart|rm|run|start|stop|test|up|", if next == "compose" { known_word(words, i + 2) } else { next }) { return true }
-    }
-    if i > 0 && known_runs_on(text, words, i - 1) && word_in(COMMAND_NAMES, known_word(words, i - 1)) { return true }
-    let k = i
-    while k > 1 && i - k < 8 && known_types_on(text, words, k - 1) && known_types_on(text, words, k - 2) {
-        k -= 1
-        // The "it" of "docker run -it" is no little word.
-        if known_is_flag(text, words, k) { continue }
-        let low = known_word(words, k)
-        if in_table(COMMAND_VERBS, low) {
-            // "Brew services restart" has a word between, and "npm --silent --global install" has flags.
-            let at = k
-            let between: u64 = 0
-            while at > 0 && between < 2 && known_types_on(text, words, at - 1) {
-                at -= 1
-                if known_is_flag(text, words, at) { continue }
-                let name = known_word(words, at)
-                if known_is_command(name) || word_in(INSTALLERS, name) { return true }
-                if word_in(KNOWN_LITTLE_WORDS, name) { break }
-                between += 1
-            }
-        }
-        // "Npm install failed on nodejs" is about what happened.
-        if word_in(KNOWN_LITTLE_WORDS, low) { return false }
-    }
-    false
-}
-
 /// The words after the first that have a capital, where someone's name may start: "Gress" in "the post Gress wrote".
 /// Not in "package dot Jason", which is a file.
 priv fn known_inner_names(seg: [HeardWord]) -> Vec<str> {
@@ -591,16 +547,20 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
         // In "apt install nodejs" it's the name of a package, and "git status" isn't the gitStatus on the screen.
         let typed = t.source != .User && ((n == 1 || t.source == .Screen || std.text.eq_fold(t.text, base)) && known_is_argument(text, words, from)
             || (n > 1 && t.source == .Screen && known_is_command(seg[0].text)))
-        if t.text == base || capital || typed {
+        // "The timeout is too short" isn't about timeOut.
+        let other = n == 1 && t.source == .Screen && std.text.eq_fold(base, t.text) && sv_is_other_word(base, seg[0].first, t.text, split_identifier_parts(t.text))
+        if t.text == base || capital || typed || other {
             hits.push(KnownHit { rank: 1, from, to, term: said.clone(), sure: false })
             return
         }
         if (dashed && t.source != .User) || (n == 1 && named && t.alias && t.source == .Orphic) || t.is_cut_by(seg, inner) { return }
+        // With setTimeout on the screen, "set timeout to five" is still what was said.
+        let odd = kind.odd && (t.source != .Screen || !seg.all(|w| known_is_everyday(w.text)))
         // Without a capital it may be someone who works at the docks.
         let dockers = seg[0].text == "docker"
         // "Maria D.B." and "Maria d.b." are someone.
         let named_so = !t.alias && (t.source == .User || !known_is_someone_and(base))
-        let sure = (kind.caps && named_so) || (n == 1 && !kind.common) || (n > 1 && ((kind.odd && named_so && !dockers) || t.certain))
+        let sure = (kind.caps && named_so) || (n == 1 && !kind.common) || (n > 1 && ((odd && named_so && !dockers) || t.certain))
             || (guess && if n == 1 { known_is_tool(text, words, from) } else { known_has_room(text, words, t, from, to) || (n == 2 && known_fits(text, words, from, flat)) })
         hits.push(KnownHit { rank: if n > 1 { 0 } else { 2 }, from, to, term: "${t.text}${tail}", sure })
         return
@@ -639,7 +599,7 @@ priv fn known_match(text: str, words: [HeardWord], from: u64, n: u64, terms: Kno
     if n == 1 && known_is_form(std.text.lower(base), std.text.lower(t.text)) { return }
     // The speech model already had these letters from the screen to choose from, and heard others.
     if n == 1 && t.source == .Screen && !sv_has_lower(base) && !sv_has_lower(t.text) { return }
-    let sure = !(kind.plain || n > 2 || (kind.common && best > 5))
+    let sure = !(kind.plain || n > 2 || (kind.common && best > 5) || (n == 2 && t.source == .Screen && seg.all(|w| known_is_everyday(w.text))))
     hits.push(KnownHit { rank: 3 + best, from, to, term: "${t.text}${tail}", sure })
 }
 

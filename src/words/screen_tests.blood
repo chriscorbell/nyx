@@ -13,8 +13,61 @@ test "screen vocabulary preserves whitespace and separators byte-for-byte" {
         assert apply_screen_vocab(raw, terms.view_of()) == raw
     }
     // Matching inputs preserve leading/trailing spaces, double spaces, tabs, newlines, and punctuation.
-    let matched = apply_screen_vocab("   check  (dot scope),\tparakit\n\tin  hex dsp!  ", terms.view_of())
+    let matched = apply_screen_vocab("   check  (Dot Scope),\tparakit\n\tin  hex dsp!  ", terms.view_of())
     assert matched == "   check  (DotScope),\tParakeet\n\tin  hex_dsp!  "
     // Multi-word terms do not collapse across tabs or line breaks.
-    assert apply_screen_vocab("dot\nscope\tdot\tscope\r\nparakit", terms.view_of()) == "dot\nscope\tdot\tscope\r\nParakeet"
+    assert apply_screen_vocab("Dot\nScope\tDot\tScope\r\nparakit", terms.view_of()) == "Dot\nScope\tDot\tScope\r\nParakeet"
+}
+
+test "ordinary words stay when a name on the screen is made of them" {
+    for (same, screen) in [
+        ("We need more time.", "needMore"),
+        ("We need more time.", "needMoreTime"),
+        ("We need more.", "needMore"),
+        ("We get value from it.", "getValue"),
+        ("Please set timeout to five.", "setTimeout"),
+        ("Make sure to set a timeout.", "makeSure setTimeout"),
+        ("Make sure it works.", "makeSure"),
+        ("make sure it works", "MakeSure"),
+        ("It is a read only file.", "readOnly"),
+        ("Make sure the file is read only.", "makeSure readOnly isReadOnly"),
+        ("Put the dot scope back.", "DotScope"),
+        ("Let's get started.", "getStarted"),
+        ("Please check out the page.", "checkOut"),
+        ("Set up the repo, then log in.", "setUp logIn"),
+        ("Open the user settings page.", "UserSettingsPage userSettings"),
+        ("Check the user config file.", "userConfig"),
+        ("Open the api client tab.", "ApiClient apiClient"),
+        ("Create a new file for the unit tests.", "newFile unitTests createNew"),
+        ("Is the error message clear?", "error_message errorMessage"),
+        // One word, with a small letter or at the start, isn't two.
+        ("The setup is done. Setup took an hour.", "setUp"),
+        ("The checkout page is slow. Checkout failed.", "checkOut"),
+        ("Is he online now? My login is broken.", "onLine logIn"),
+        ("The timeout is too short. Timeouts are bad.", "timeOut"),
+        ("Open the filename field.", "FileName"),
+        ("The callback never fires.", "callBack"),
+    ] {
+        assert seen_as(same, extract_screen_terms(screen)) == same
+    }
+}
+
+test "names on the screen still come out as written there" {
+    for (heard, screen, want) in [
+        // The speech model took these for names.
+        ("Put the Dot Scope back.", "DotScope", "Put the DotScope back."),
+        ("Use Set Timeout here.", "setTimeout", "Use setTimeout here."),
+        ("Use the Get Value function.", "getValue", "Use the getValue function."),
+        ("Check the Read Only flag.", "readOnly", "Check the readOnly flag."),
+        ("Open User Settings Page now.", "UserSettingsPage", "Open UserSettingsPage now."),
+        // No one says these for anything else.
+        ("Call hex dsp from there.", "hex_dsp", "Call hex_dsp from there."),
+        ("Open the quillarix panel view.", "QuillarixPanel", "Open the QuillarixPanel view."),
+        ("Watch it on youtube.", "YouTube", "Watch it on YouTube."),
+        ("The iphone is here.", "iPhone", "The iPhone is here."),
+        ("Send it by airdrop.", "AirDrop", "Send it by AirDrop."),
+        ("We use oauth and wifi.", "OAuth WiFi", "We use OAuth and WiFi."),
+    ] {
+        assert seen_as(heard, extract_screen_terms(screen)) == want
+    }
 }

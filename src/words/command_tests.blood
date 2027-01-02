@@ -1,0 +1,169 @@
+/// Tests for finding dictated commands, whose words stay the way they were heard.
+namespace hex
+
+/// The words of `text` that `is` holds for, by their place.
+priv fn told_in(text: str) -> str {
+    let words = known_split(text)
+    let out: Vec<str> = []
+    for i in 0..words.len() { if known_is_told(text, words, i) { out.push(words[i].text.clone()) } }
+    std.text.join(out, " ")
+}
+
+priv fn arguments_in(text: str) -> str {
+    let words = known_split(text)
+    let out: Vec<str> = []
+    for i in 0..words.len() { if known_is_argument(text, words, i) { out.push(words[i].text.clone()) } }
+    std.text.join(out, " ")
+}
+
+test "commands: what a program is told to do, also past flags and what they are given" {
+    for (text, want) in [
+        ("Run npm uninstall --save typescript eslint.", "uninstall"),
+        ("Run npm --silent install typescript.", "install"),
+        ("Run npm --prefix ./app install nodejs.", "install"),
+        ("Run pnpm --filter web add typescript.", "add"),
+        ("Run yarn global remove typescript.", "remove"),
+        ("Run brew services restart nginx.", "restart"),
+        ("Run git revert --no-commit HEAD.", "revert"),
+        ("Run choco upgrade nodejs.", "upgrade"),
+        ("Run go build and type make clean.", "build clean"),
+        ("Go install nodejs.", "install"),
+        ("Let's go get lunch and make test cases.", ""),
+        ("The poetry show is on Friday.", ""),
+        // A switch is given nothing, and a clause ends the command.
+        ("Run npm install --silent and remove, add the file.", "install"),
+        ("Run npm install --prefix and remove the file.", "install"),
+        ("Run npm install --global then remove the file.", "install"),
+        ("Run npm install --save but remove the file.", "install"),
+        ("Run npm install --save-dev, remove the file.", "install"),
+        ("Run npm install --locked; remove the file.", "install"),
+        ("Run npm install -g so update the docs.", "install"),
+        ("Run npm install and then npm uninstall typescript.", "install uninstall"),
+        ("Run sudo apt-get -f install nginx.", "install"),
+        ("Run docker exec -it web npm install typescript.", "exec install"),
+        ("Please remove the file and update the docs.", ""),
+        ("I use npm. Remove the file.", ""),
+        ("With npm it will remove the file.", ""),
+        ("Time update for nodejs.", ""),
+        ("Run time test for nodejs.", ""),
+        ("Open github.com/npm install page.", ""),
+        ("Open https://example.com/git status page.", ""),
+    ] {
+        assert told_in(text) == want
+    }
+}
+
+test "commands: where the names after a program are" {
+    for (text, want) in [
+        ("Run npm remove typescript eslint.", "remove typescript eslint"),
+        ("Run npm i --save typescript eslint.", "i save typescript eslint"),
+        ("Run yarn global add typescript eslint.", "typescript eslint"),
+        ("Run npm install --prefix ./app nodejs.", "install prefix app nodejs"),
+        ("Run npm install --prefix . nodejs.", "install prefix nodejs"),
+        ("Run docker pull nodejs.", "docker nodejs"),
+        ("Run docker system prune.", "docker"),
+        ("Run npm --prefix go install nodejs.", "nodejs"),
+        ("Run sudo apt install make nodejs.", "apt install make nodejs"),
+        ("Run apt install go git node nodejs.", "install go git node nodejs"),
+        ("Run npm install make \"a b\" nodejs.", "install make nodejs"),
+        ("Run npm install make, go and nodejs.", "install make"),
+        ("Run docker kill --force typescript eslint.", "docker force typescript eslint"),
+        ("Run git fetch --all --prune typescript eslint.", "fetch all prune typescript eslint"),
+        ("Run npm install --silent and remove nodejs.", "install silent"),
+        // A sentence goes on after these.
+        ("The git merge broke nodejs.", "merge broke"),
+        ("Our docker builds use nodejs.", ""),
+        ("The docker system is down.", ""),
+        ("Install nodejs and remove typescript.", ""),
+    ] {
+        assert arguments_in(text) == want
+    }
+}
+
+test "commands: what a flag is given is no program" {
+    for (text, want) in [
+        ("git -C npm branch", "git"),
+        ("git -c npm branch", "git"),
+        ("git --git-dir npm --work-tree go branch", "git"),
+        ("npm --prefix go install", "npm"),
+        ("npm --prefix=go install", "npm"),
+        ("yarn --cwd docker add", "yarn"),
+        ("docker --context node build", "docker"),
+        ("kubectl -n git delete", "kubectl"),
+        // These are programs, which others run.
+        ("sudo apt install", "apt"),
+        ("sudo -u git npm install", "npm"),
+        ("python -m pip install", "pip"),
+        ("uv pip install", "pip"),
+        ("docker run --rm node npm install", "npm"),
+        ("npm install npm install", "npm"),
+        ("npm --silent git push", "git"),
+        ("/usr/bin/git -C npm branch", "git"),
+        ("git.exe -C npm branch", "git.exe"),
+        ("git -C \"my npm\" branch", "git"),
+        ("ssh host git push", "git"),
+        ("ssh node npm install", "npm"),
+        ("ssh host env A=1 npm install", "npm"),
+        ("kubectl exec web -c node -- npm install", "npm"),
+        ("ssh host \"git\" push", "git"),
+        ("npm exec -- \"git\" push", "git"),
+        ("docker run npm git push", "git"),
+        ("git -C ../.. push", "git"),
+        ("npm install && git push", "git"),
+        ("apt install make, git push", "git"),
+    ] {
+        let words = known_split(text)
+        assert known_teller(text, words, words.len() - 1) is .Some(at) && words[at].text == want
+    }
+}
+
+test "commands: the names after any verb stay, whatever is on the screen" {
+    for said in [
+        "Run npm uninstall --save typescript eslint.",
+        "Run npm remove typescript eslint.",
+        "Run npm rm typescript eslint.",
+        "Run npm un typescript eslint.",
+        "Run npm i --save typescript eslint.",
+        "Run npm update typescript eslint.",
+        "Run npm link typescript eslint.",
+        "Run npm install --prefix ./app typescript eslint.",
+        "Run npm --prefix ./app install typescript eslint.",
+        "Run yarn global add typescript eslint.",
+        "Run pnpm --filter web add typescript eslint.",
+    ] {
+        assert seen_as(said, []) == said
+        for term in ["typescriptEslint", "TypescriptEslint", "TypeScript", "ESLint", "typescript_eslint"] { assert seen_as(said, [term.clone()]) == said }
+    }
+    for said in [
+        "Run npm install --prefix ./app nodejs.",
+        "Run npm install --prefix . nodejs.",
+        "Run npm install --prefix /usr/local nodejs.",
+        "Run npm --prefix go install nodejs.",
+        "Run npm --prefix=go install nodejs.",
+        "Run npm --prefix make install nodejs.",
+        "Run pnpm -C go add nodejs.",
+        "Run yarn --cwd go add nodejs.",
+        "Run npm install --registry https://registry.npmjs.org nodejs.",
+        "Run docker pull nodejs.",
+        "Run choco downgrade nodejs.",
+        "Run sudo apt install make nodejs.",
+        "Run npm --prefix ../.. install nodejs.",
+        "Run npm --prefix=../.. install nodejs.",
+        "Run npm --prefix .. install nodejs.",
+        "Run npm install ../.. nodejs.",
+        "Run npm install \"../..\" nodejs.",
+        "Run ssh node npm install nodejs.",
+        "Run ssh host env A=1 npm install nodejs.",
+        "Run kubectl exec web -c node -- npm install nodejs.",
+        "Run ssh host \"npm\" install nodejs.",
+        "Run sudo apt install go make python cargo nodejs.",
+        "Run /usr/bin/apt install git nodejs.",
+        "Run npm install \"my app\" node nodejs.",
+    ] {
+        assert seen_as(said, []) == said
+        for term in ["Node.js", "NodeJS", "nodeJs", "AppNodejs"] { assert seen_as(said, [term.clone()]) == said }
+    }
+    // Names in a sentence are still written the way they are.
+    assert seen_as("Our docker build uses nodejs.", []) == "Our docker build uses Node.js."
+    assert seen_as("The git merge broke nodejs.", []) == "The git merge broke Node.js."
+}
