@@ -6,6 +6,8 @@
 #include "transcribe.h"
 #include "transcribe/parakeet.h"
 #include <aclapi.h>
+// Every check here is an assert, and zig cc defines NDEBUG when it optimizes.
+#undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,7 +49,7 @@ static int         g_stub_dummy_model = 1;
 static int         g_stub_dummy_session = 2;
 
 void transcribe_log_set(transcribe_log_callback cb, void *ud) { (void)cb; (void)ud; }
-const char *transcribe_status_string(transcribe_status st) { (void)st; return "stub error"; }
+const char *transcribe_status_string(int st) { (void)st; return "stub error"; }
 void transcribe_backend_init_params_init(struct transcribe_backend_init_params *p) {
     memset(p, 0, sizeof(*p));
     p->struct_size = sizeof(*p);
