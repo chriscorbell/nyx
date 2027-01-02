@@ -1,0 +1,151 @@
+/// Moving a meeting to the Trash: its folder, and the Markdown file it was exported to.
+namespace hex
+
+priv const TRASH_TEST_DIR: str = "/mem/meetings/m-old"
+
+/// A Trash at `/mem/trash`. It won't take the paths in `refused`, like files that another app holds open.
+priv layer TestTrash(move refused: Vec<str>): TrashIo needs { std.sys.Fs } {
+    fn take(path: str) -> bool {
+        if refused.contains(path) { return false }
+        try {
+            std.sys.Fs.make_dir_all("/mem/trash")?
+            std.sys.Fs.rename(path, "/mem/trash/${path_basename(path)}")?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+/// Can't tell whether `hidden` exists, like a file in a folder Orphic may not look into.
+priv layer HiddenFileFs(move hidden: str): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if path == hidden { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+        std.sys.Fs.exists(path)?
+    }
+    ..
+}
+
+/// Moves the meeting to the Trash and returns why that didn't work, or nothing.
+priv fn trash_test_move() -> str needs { std.sys.Fs, TrashIo } fails { std.sys.IoError } {
+    let .Ok(m) = meeting_load_dir(TRASH_TEST_DIR, false) else { return "no meeting" }
+    match trash_meeting(m) {
+        .Ok(id) => {
+            assert id == "m-old" && !std.sys.Fs.exists(TRASH_TEST_DIR)?
+            // Both can be taken out of the Trash again.
+            assert meeting_read_text("/mem/trash/m-old/manifest.json").contains("m-old")
+            ""
+        }
+        .Err(e) => e
+    }
+}
+
+test "meeting trash: the exported file goes with the folder, if it's still there" {
+    for has_file in [true, false] {
+        for has_path in [true, false] {
+            provide { std.sys.Fs = std.sys.MemFs } {
+                let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+                let export = "/mem/out${OLD_MEETING_EXPORT}"
+                let doc = meeting_read_text(export)
+                std.sys.write_text("/mem/out/notes.md", "Mine\n")?
+                if !has_file { std.sys.Fs.remove(export)? }
+                if !has_path { std.sys.write_text("${TRASH_TEST_DIR}/manifest.json", old_meeting_json("call", ""))? }
+                provide { TestTrash([]) } { assert trash_test_move()? == "" }
+                let went = has_file && has_path
+                assert meeting_read_text("/mem/trash${OLD_MEETING_EXPORT}") == (if went { doc.clone() } else { "" })
+                assert meeting_file_exists(export) == (has_file && !has_path) && meeting_read_text("/mem/out/notes.md") == "Mine\n"
+            }
+        }
+    }
+}
+
+test "meeting trash: nothing is deleted when the exported file can't go" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        let export = "/mem/out${OLD_MEETING_EXPORT}"
+        let before = old_meeting_files(TRASH_TEST_DIR, "/mem/out")?
+        provide { TestTrash([export.clone()]) } {
+            let e = trash_test_move()?
+            assert e.starts_with("Nothing was deleted, because this meeting's exported file") && e.ends_with(export)
+            // Nor when Orphic can't tell whether the file is there.
+            provide { HiddenFileFs(export.clone()) } { assert trash_test_move()? == e }
+        }
+        assert old_meeting_files(TRASH_TEST_DIR, "/mem/out")? == before && !meeting_file_exists("/mem/trash")
+
+        // Once the file is free, both go.
+        provide { TestTrash([]) } { assert trash_test_move()? == "" }
+        assert meeting_file_exists("/mem/trash${OLD_MEETING_EXPORT}") && !meeting_file_exists(export)
+    }
+}
+
+test "meeting trash: it says what was moved when the folder can't go, and a second try finishes" {
+    for has_file in [true, false] {
+        provide { std.sys.Fs = std.sys.MemFs } {
+            let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+            let export = "/mem/out${OLD_MEETING_EXPORT}"
+            if !has_file { std.sys.Fs.remove(export)? }
+            provide { TestTrash([TRASH_TEST_DIR.clone()]) } {
+                let e = trash_test_move()?
+                assert e.starts_with(if has_file { "Only this meeting's exported file was moved" } else { "Nothing was deleted" }) && e.ends_with(TRASH_TEST_DIR)
+            }
+            assert meeting_load_dir(TRASH_TEST_DIR, false) is .Ok(m) && m.lines.len() == 3
+            assert !meeting_file_exists(export) && meeting_file_exists("/mem/trash${OLD_MEETING_EXPORT}") == has_file
+            provide { TestTrash([]) } { assert trash_test_move()? == "" }
+        }
+    }
+}
+
+test "meeting trash: a file that got a new name since the list was loaded goes too" {
+    provide { std.sys.Fs = std.sys.MemFs } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        let .Ok(listed) = meeting_load_dir(TRASH_TEST_DIR, false) else {
+            assert false
+            return
+        }
+        // Another copy of Orphic, such as the command line, renames it.
+        assert meeting_rename_in_dir(TRASH_TEST_DIR, "Our new home", true) is .Ok
+        provide { TestTrash([]) } { assert trash_meeting(listed) == .Ok("m-old") }
+        assert std.sys.Fs.list("/mem/out")?.len() == 0 && std.sys.Fs.list("/mem/trash")?.len() == 2
+    }
+}
+
+// Nothing in these two is on the real disk, so the real Trash can't take any of it.
+
+test "meeting trash: the command line fails and says why" {
+    provide { std.sys.Fs = std.sys.MemFs, std.sys.SystemEnv, std.sys.Stdio.Capture, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        let before = old_meeting_files(TRASH_TEST_DIR, "/mem/out")?
+        let args: [str; 2] = ["delete", "m-old"]
+        assert cmd_meetings_cli(args, "/mem/history.db", "", MeetingCliFlags { use_gpu: false, no_model: true }) == 1
+        let why = std.sys.Stdio.Capture.stderr_text()?
+        assert why.starts_with("error: Nothing was deleted") && why.ends_with("${OLD_MEETING_EXPORT}\n")
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && old_meeting_files(TRASH_TEST_DIR, "/mem/out")? == before
+    }
+}
+
+test "meeting trash: the open meeting says why it's still there, and so does one past its time" {
+    provide { std.sys.Fs = std.sys.MemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.AsrHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let _ = write_old_meeting(TRASH_TEST_DIR, "/mem/out")?
+        let json = old_meeting_json("call", "/mem/out${OLD_MEETING_EXPORT}")
+        std.sys.write_text("${TRASH_TEST_DIR}/manifest.json", json.replace("\"status\"", "\"retention_applies\":true,\"status\""))?
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, "/mem")
+        app.meetings.meetings_root = "/mem/meetings"
+        app.meetings.settings.retention = .Some(.Forever)
+        refresh_meetings_ui(mut app, 0)
+        apply_meeting_ui_action(mut app, .AskTrash { index: 0 }, 0, mut db)
+        app.history.meetings.detail_scroll_y = 300.0
+        app.history.page_scroll = 300.0
+        apply_meeting_ui_action(mut app, .TrashMeeting { index: 0 }, 0, mut db)
+        let .Some(why) = meeting_detail_error_text(app.history.meetings.items[0]) else {
+            assert false
+            return
+        }
+        assert why.starts_with("Nothing was deleted") && why.ends_with(OLD_MEETING_EXPORT)
+        assert app.history.meetings.detail_scroll_y == 0.0 && app.history.page_scroll == 0.0 && meeting_detail_visible(app.history)
+
+        // Kept for a week, which is over.
+        app.meetings.settings.retention = .Some(.Week)
+        refresh_meetings_ui(mut app, 1_767_139_200_000 + 8 * 86_400_000)
+        assert app.history.meetings.items.len() == 1 && meeting_detail_error_text(app.history.meetings.items[0]) == .Some(why)
+    }
+}

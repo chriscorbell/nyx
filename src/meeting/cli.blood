@@ -100,18 +100,36 @@ priv fn format_meeting_search_human(hits: [MeetingSearchHit]) -> str {
     out
 }
 
-/// Moves a meeting folder (and its exported Markdown copy if present) to the macOS Trash.
+/// Where deleted meetings go.
+priv service TrashIo {
+    fn take(path: str) -> bool
+}
+
+priv layer LiveTrashIo: TrashIo needs { hex_host.PasteHost } {
+    fn take(path: str) -> bool { host_trash_path(path) }
+}
+
 priv fn trash_meeting_by_loaded(m: LoadedMeeting) -> Result<str, str> needs { std.sys.Fs, hex_host.PasteHost } {
+    provide { LiveTrashIo } { trash_meeting(m) }
+}
+
+/// Moves a meeting's exported Markdown file and its folder to the Trash. The file goes first: only the folder
+/// says where that file is, so whatever fails can be tried again. A file that's already gone is fine.
+priv fn trash_meeting(m: LoadedMeeting) -> Result<str, str> needs { std.sys.Fs, TrashIo } {
     let disk = read_meeting_manifest(m.dir)?
     if m.in_progress || m.manifest.status.is_active() || (disk.status.is_active() && meeting_writer_active(m.dir)) {
-        return .Err("stop the active recording before deleting it")
+        return .Err("Stop recording this meeting before deleting it")
     }
-    if !host_trash_path(m.dir) {
-        let bin = if std.os.windows() { "Recycle Bin" } else { "Trash" }
-        return .Err("could not move ${m.dir} to the ${bin}")
+    let bin = if std.os.windows() { "Recycle Bin" } else { "Trash" }
+    // A new title since `m` was loaded may have moved the file, so its path comes from the disk.
+    let export = disk.export_path ?? ""
+    let has_export = export.len() > 0 && (std.sys.Fs.exists(export) ?? true)
+    if has_export && !TrashIo.take(export) && (std.sys.Fs.exists(export) ?? true) {
+        return .Err("Nothing was deleted, because this meeting's exported file can't be moved to the ${bin}. Close it in other apps or move it, then try again: ${export}")
     }
-    if m.manifest.export_path is .Some(ep) && ep.len() > 0 && meeting_file_exists(ep) {
-        let _ = host_trash_path(ep)
+    if !TrashIo.take(m.dir) {
+        let what = if has_export { "Only this meeting's exported file was moved to the ${bin}, because its folder can't be." } else { "Nothing was deleted, because this meeting's folder can't be moved to the ${bin}." }
+        return .Err("${what} Close its files in other apps, then try again: ${m.dir}")
     }
     .Ok(m.manifest.id.clone())
 }

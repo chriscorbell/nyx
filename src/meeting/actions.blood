@@ -168,11 +168,15 @@ priv fn refresh_meetings_ui(mut app: LiveRuntime, now_u: u64) needs { std.sys.Fs
         for eid in expired { let _ = Map.put(mut exp_set, eid.clone(), true) }
         let kept: Vec<LoadedMeeting> = Vec.with_capacity(loaded.len())
         for m in loaded {
-            let drop = false
+            let item = m.clone()
             if Map.lookup_str(exp_set, m.manifest.id) is .Some {
-                if trash_meeting_by_loaded(m) is .Ok { drop = true }
+                match trash_meeting_by_loaded(m) {
+                    .Ok(_) => continue
+                    // It says so when opened, and the next sweep tries again.
+                    .Err(e) => item.edit_error = e
+                }
             }
-            if !drop { kept.push(m.clone()) }
+            kept.push(item)
         }
         loaded = move kept
     }
@@ -309,7 +313,7 @@ priv fn step_live_meeting_for_app(mut app: LiveRuntime, asr: u64, now_ns: u64, m
     }
 }
 
-/// Says above the transcript why a rename or line deletion didn't work, and scrolls there.
+/// Says above the transcript why a rename or deletion didn't work, and scrolls there.
 priv fn show_meeting_edit_error(mut st: HistoryUiState, index: u64, why: str) {
     st.meetings.items[index].edit_error = why.clone()
     st.meetings.detail_scroll_y = 0.0
@@ -520,8 +524,7 @@ priv fn apply_meeting_ui_action(
                         refresh_meetings_ui_with_tz(mut app, now_ms)
                     }
                     .Err(e) => {
-                        app.history.status_note = e
-                        app.history.dirty = true
+                        show_meeting_edit_error(mut app.history, index, e)
                     }
                 }
             }
