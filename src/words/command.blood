@@ -15,19 +15,23 @@ priv const COMMAND_STEPS: str = "|apply|audit|branch|build|checkout|ci|clone|com
 /// Programs that are everyday words first: "let's go get lunch", "the poetry show". They take being run, or the start.
 priv const WORDY_PROGRAMS: str = "|go|make|poetry|port|scoop|snap|"
 
+/// Programs that only run the command after them: "env A=1 npm install". They are ordinary words too, so they count where a
+/// command is, and never for what comes after them in a sentence.
+priv const PASS_ON: str = "|env|nohup|time|"
+
 /// Words that end a command, and may start the next one.
 priv const COMMAND_JOINS: str = "|and|but|or|so|then|"
 
 /// Flags that are given something: "--prefix ./app". All others are switches, such as "--silent", "--save" and "--global",
 /// and so are the ones that only some programs give something, such as "--user".
-priv const VALUE_FLAGS: str = "|access|add-host|arch|author|branch|cache|cache-dir|cache-folder|cap-add|channel|cluster|color|config|config-file|constraint|container|context|cpus|cwd|depth|device|dir|directory|entrypoint|env|env-file|exclude|exec-path|extra-index-url|features|file|filter|format|git-dir|globalconfig|gpus|host|hostname|include|index-url|jobs|kubeconfig|label|log-level|loglevel|manifest-path|memory|message|modules-folder|mount|name|namespace|network|omit|only|otp|out-dir|outdir|output|output-dir|package|platform|prefix|profile|project|project-directory|project-name|proxy|publish|python|registry|request|require|requirement|restart|root|scope|selector|server|shm-size|source|spec|store-dir|tag|target|timeout|token|toolchain|ulimit|url|userconfig|volume|work-tree|workdir|workspace|"
+priv const VALUE_FLAGS: str = "|access|add-host|arch|author|branch|cache|cache-dir|cache-folder|cap-add|channel|chdir|cluster|color|config|config-file|connect-timeout|constraint|container|context|cookie|cpus|cwd|data|data-binary|data-raw|data-urlencode|depth|device|dir|directory|entrypoint|env|env-file|exclude|exec-path|extra-index-url|features|file|filter|form|format|git-dir|globalconfig|gpus|header|host|hostname|image|include|index-url|jobs|kubeconfig|label|log-level|loglevel|manifest-path|max-time|memory|message|modules-folder|mount|name|namespace|network|omit|only|otp|out-dir|outdir|output|output-dir|package|platform|pod-running-timeout|prefix|profile|project|project-directory|project-name|proxy|publish|python|referer|registry|request|require|requirement|restart|retry|root|scope|selector|server|shm-size|source|spec|store-dir|tag|target|timeout|token|toolchain|ulimit|unset|upload-file|url|user-agent|userconfig|volume|work-tree|workdir|workspace|"
 
 /// The flags of one letter that `program` gives something. The same letter may be a switch to another: "apt-get -f install"
 /// has none, and the "pip" of "python -m pip" is a program.
 priv fn known_value_letters(program: str) -> str {
     match program {
         // Its "-c" is given a command: `npm exec -c "git branch"`.
-        "npm" => "Cw"
+        "npm" => "Cmw"
         "pnpm" => "CF"
         "yarn" | "bun" | "npx" | "brew" | "ls" | "rm" | "mkdir" | "chmod" | "chown" => ""
         "git" => "BCFbcm"
@@ -39,6 +43,8 @@ priv fn known_value_letters(program: str) -> str {
         "sudo" => "CDRTghpu"
         "docker" => "Hacefhlmnptuvw"
         "kubectl" => "cfklnos"
+        "env" => "Cu"
+        "time" => "fo"
         "curl" => "ADEFHKTXbcdehmoruwx"
         "ssh" => "BDEFIJLOPQRSWbceilmopw"
         _ => "CPcfmnoprt"
@@ -143,13 +149,22 @@ priv fn known_quotes_program(text: str, words: [HeardWord], k: u64, to: u64) -> 
     words[last].end == to && !known_program_at(text, words, last).is_empty() && (last == k || byte_in(text.byte(words[last].start - 1), "/\\"))
 }
 
-/// Whether there is a program between word `k` and the byte `to`.
-priv fn known_has_program(text: str, words: [HeardWord], k: u64, to: u64) -> bool {
+/// Whether the program `name`, or any one without it, is between word `k` and the byte `to`.
+priv fn known_has_program(text: str, words: [HeardWord], k: u64, to: u64, name: str = "") -> bool {
     for w in k..words.len() {
         if words[w].start >= to { break }
-        if !known_program_at(text, words, w).is_empty() { return true }
+        let program = known_program_at(text, words, w)
+        if !program.is_empty() && (name.is_empty() || program == name) { return true }
     }
     false
+}
+
+/// Whether "--" comes right before word `i`, or before the quote or the path it is in: `kubectl exec web -c node -- "git" log`.
+priv fn known_after_dashes(text: str, words: [HeardWord], i: u64) -> bool {
+    if i >= words.len() { return false }
+    let at = words[i].start
+    while at > 0 && text.byte(at - 1) > ' ' { at -= 1 }
+    text[..at].ends_with(" -- ")
 }
 
 /// Whether word `i` is a flag, or the last part of one: "-D", "--save-dev".
@@ -229,7 +244,7 @@ priv fn CommandRead.takes_place(r: CommandRead) -> bool {
 /// "git branch npm".
 priv fn CommandRead.hands_on(r: CommandRead, name: str) -> bool {
     match r.runs {
-        "sudo" | "npx" | "corepack" | "python" | "python3" => r.names == 0
+        "sudo" | "npx" | "corepack" | "python" | "python3" | "env" | "nohup" | "time" => r.names == 0
         "ssh" => r.names == 1
         "uv" => (r.names == 0 && !name.is_empty()) || (r.verb == "run" && r.since == 0)
         "poetry" | "pipx" | "conda" | "mamba" => r.verb == "run" && r.since == 0
@@ -239,11 +254,11 @@ priv fn CommandRead.hands_on(r: CommandRead, name: str) -> bool {
     }
 }
 
-/// The first word after program `k` that is no flag and isn't given to one.
-priv fn known_after_flags(text: str, words: [HeardWord], k: u64) -> u64 {
-    let next = k + 1
+/// The first word from `from` on that is no flag of `program` and isn't given to one.
+priv fn known_after_flags(text: str, words: [HeardWord], from: u64, program: str) -> u64 {
+    let next = from
     while next < words.len() && known_is_flag(text, words, next) {
-        let end = known_value_end(text, words, next, known_program_at(text, words, k))
+        let end = known_value_end(text, words, next, program)
         while next < words.len() && words[next].start < end { next += 1 }
     }
     next
@@ -257,10 +272,11 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
         r = CommandRead {}
         return
     }
-    let name = known_program_at(text, words, k)
     let going = r.program.is_some() && !r.over
+    let name = known_program_at(text, words, k)
+    if !bound && in_table(PASS_ON, low) && (if going { r.hands_on(low) } else { words[k].first || known_is_run(words, k) }) { name = low.clone() }
     // "Brew services restart" has a word between. In "npm rm" and "npm i", "rm" is no program and "i" isn't "I".
-    r.fresh = going && !bound && r.names < 2 && known_is_verb(low)
+    r.fresh = going && !bound && r.names < 2 && known_is_verb(low) && !in_table(PASS_ON, r.runs)
     let handed = going && r.hands_on(name)
     if handed && (r.fresh || name.is_empty()) && !word_in(KNOWN_LITTLE_WORDS, low) {
         // What comes has flags of its own, whatever it is: `ssh host sh -c "git branch"`.
@@ -269,13 +285,14 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
     }
     if bound && name.is_empty() { return }
     if !r.fresh && !name.is_empty() {
-        let next = known_word(words, known_after_flags(text, words, k))
+        let next = known_word(words, known_after_flags(text, words, k + 1, name))
         let wordy = !bound && in_table(WORDY_PROGRAMS, low) && !words[k].first && !known_is_run(words, k)
         if wordy && !going {
             r.over = true
             return
         }
-        if r.program is .None || r.ended {
+        // "Time to run npm install" runs nothing before npm.
+        if r.program is .None || r.ended || (r.over && in_table(PASS_ON, r.runs)) {
             r = CommandRead { program: .Some(k), runs: name.clone(), named: [name] }
             return
         }
@@ -310,11 +327,6 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
     }
 }
 
-/// Takes note of a "git" in quotes, which `yarn "git branch"` may run after all.
-priv fn CommandRead.quotes(mut r: CommandRead, text: str, words: [HeardWord], k: u64) {
-    if !r.named.contains("git") && known_program_at(text, words, k) == "git" { r.named.push("git") }
-}
-
 priv fn CommandRead.cross(mut r: CommandRead, gap: CommandGap) {
     match gap {
         .Typed => {}
@@ -342,7 +354,6 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
         r.given = start < skip && !quoted
         if start < skip {
             if quoted && k == i { r.over = true }
-            if quoted { r.quotes(text, words, k) }
             continue
         }
         let at = std.num.max(skip, if k > from { words[k - 1].end } else { start })
@@ -381,10 +392,13 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
             here = false
             at = end
         }
+        // `curl --json "git status"`: a quote right after a flag is what it's given, also when we don't know the flag.
+        let data = !here && k > from && at == words[k - 1].end && known_is_flag(text, words, k - 1)
+        let runner = r.runs is "npm" | "pnpm" | "yarn" | "bun"
         if known_quote(text, at, start, here) is .Some((open, end)) && end > start {
             let sign: u64 = if text.byte(open) < 0x80 { 1 } else { 3 }
             r.cross(known_gap(text, at, open))
-            if here || known_quotes_program(text, words, k, end - sign) {
+            if here || ((runner || !data) && known_quotes_program(text, words, k, end - sign)) {
                 // `ssh host "git" branch` is `ssh host git branch`.
                 at = open + sign
                 closing = end - sign
@@ -397,7 +411,8 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
                 r.names += 1
                 r.since += 1
                 if k == i { r.over = true }
-                r.quotes(text, words, k)
+                // `yarn "git branch"` may run git after all.
+                if runner && !data && known_has_program(text, words, k, end, "git") { r.named.push("git") }
                 continue
             }
         }
@@ -407,15 +422,21 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
             if r.program.is_some() {
                 skip = known_value_end(text, words, k, r.runs)
                 quoted = false
-                // "Ssh app-c git" may be written "ssh app -c git", and the command comes after the place anyway.
-                let placed = r.runs is "ssh" | "docker" | "kubectl" && r.hands_on("")
-                if placed && known_has_program(text, words, k + 1, skip) { skip = words[k].end }
+                // "Ssh app-c git" is written "ssh app -c git", so a program after the place is the command. Kubectl has flags there,
+                // and its command comes after "--": `kubectl exec web -c git -- npm install`.
+                let placed = r.runs is "ssh" | "docker" | "kubectl" && r.hands_on("") && words[k].text.len() == 1 && skip > words[k].end
+                if placed && known_has_program(text, words, k + 1, skip, if r.runs == "ssh" { "" } else { "git" })
+                    && !known_after_dashes(text, words, known_after_flags(text, words, k, r.runs)) { skip = words[k].end }
             }
             // No sentence goes on after "docker kill --force", so all that comes is names.
             if r.fresh && (r.since > 0 || r.verb.is_empty()) {
                 r.verb = known_word(words, k - 1)
                 r.since = 0
             }
+        } else if here && words[k].end < text.len() && text.byte(words[k].end) == '=' && byte_in(text.byte(start.saturating_sub(1)), " \"'") {
+            // The "A=1" of "env A=1 npm install".
+            skip = known_given_end(text, words[k].end + 1)
+            quoted = false
         } else {
             r.word(text, words, k)
         }
@@ -433,7 +454,7 @@ priv fn known_is_told(text: str, words: [HeardWord], i: u64) -> bool { known_tel
 priv fn known_teller(text: str, words: [HeardWord], i: u64) -> Option<u64> {
     if !known_is_verb(known_word(words, i)) { return .None }
     let r = known_read(text, words, i.saturating_sub(48), i)
-    if r.over || (r.names > 1 && !r.given) { .None } else { r.program }
+    if r.over || (r.names > 1 && !r.given) || in_table(PASS_ON, r.runs) { .None } else { r.program }
 }
 
 /// Whether word `i` is a program that is being told something: "choco upgrade nodejs".
