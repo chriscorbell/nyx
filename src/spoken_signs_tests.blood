@@ -28,6 +28,39 @@ test "spoken signs: paths, commands, flags and names" {
     }
 }
 
+test "spoken signs: a flag keeps its capital when the program has one" {
+    for (said, want) in [
+        ("npm install dash D typescript", "npm install -D typescript"),
+        ("Npm install dash D typescript.", "Npm install -D typescript."),
+        ("Run npm install dash D typescript eslint.", "Run npm install -D typescript eslint."),
+        ("Run npm install-D typescript.", "Run npm install -D typescript."),
+        ("Run npm install node dash D.", "Run npm install node -D."),
+        ("Run npm install dash E react.", "Run npm install -E react."),
+        ("Run yarn add dash P react.", "Run yarn add -P react."),
+        ("Run curl dash X post and then stop.", "Run curl -X post and then stop."),
+        ("Run curl dash L example.com.", "Run curl -L example.com."),
+        ("Run cargo build dash F serde.", "Run cargo build -F serde."),
+        ("Run pacman dash S nginx.", "Run pacman -S nginx."),
+        ("Run python dash V.", "Run python -V."),
+        ("Run git add dash A.", "Run git add -A."),
+        // Speech models write any letter on its own as a capital, and these are small ones.
+        ("Run git commit dash M.", "Run git commit -m."),
+        ("Run npm install dash G typescript.", "Run npm install -g typescript."),
+        ("Run npm install dash d typescript.", "Run npm install -d typescript."),
+        // "Git branch -D" throws work away, so it takes saying so.
+        ("Run git branch dash D old.", "Run git branch -d old."),
+        ("Run git branch dash capital D old.", "Run git branch -D old."),
+        ("npm install dash capital D typescript", "npm install -D typescript"),
+        ("npm install dash uppercase d typescript", "npm install -D typescript"),
+        ("npm install dash lowercase D typescript", "npm install -d typescript"),
+        ("Run npm install dash dash prefix dot slash app nodejs.", "Run npm install --prefix ./app nodejs."),
+        ("Run npm install dash dash prefix dot dot slash app nodejs.", "Run npm install --prefix ../app nodejs."),
+    ] {
+        assert spoken_signs(said) == want
+    }
+    for said in ["Plan dash D is ready.", "Write a dash capital D on it.", "Vitamin D is good for you."] { assert spoken_signs(said) == said }
+}
+
 test "spoken signs: websites, mail and messages" {
     for (said, want) in [
         ("Go to example dot com slash pricing and check the second plan.", "Go to example.com/pricing and check the second plan."),

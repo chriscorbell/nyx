@@ -329,6 +329,9 @@ test "the real cleanup model cleans whole sentences (when installed)" {
         ] {
             assert rt.clean(same, CleanupAsr.Parakeet, false) is .Ok(cleaned) && cleaned == same
         }
+        for (said, want) in typed_commands() {
+            assert rt.clean(said, CleanupAsr.Parakeet, false) is .Ok(cleaned) && cleaned == want
+        }
     }
 }
 
@@ -346,8 +349,8 @@ test "cleanup v3: flags between a command and its packages don't hide the comman
         ("--save typescript eslint", false),
         ("typescript eslint", false),
     ] {
-        let atoms = CleanupAtoms.split(said)
-        assert cleanup_is_installed(atoms.items, atoms.items.len() - 2) == want
+        let words = std.text.split_whitespace(said)
+        assert cleanup_is_command_part(words, words.len() - 2, words.len()) == want
     }
 }
 

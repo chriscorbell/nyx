@@ -1,0 +1,106 @@
+/// Tests for commands in Cleanup v3: the tagger was made for speech, and takes their words for fillers and false starts.
+namespace hex
+
+/// What the real cleanup model is given in `cleanup_tests.blood`, and what has to come out.
+priv fn typed_commands() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for same in [
+        "Run npm uninstall --save typescript eslint.",
+        "Run npm uninstall typescript eslint.",
+        "Run npm remove typescript eslint.",
+        "Run npm rm typescript eslint.",
+        "Run npm i --save typescript eslint.",
+        "Run npm update typescript eslint.",
+        "Run npm install -D typescript.",
+        "Run npm install --prefix ./app nodejs.",
+        "Run npm install --prefix ./app typescript eslint.",
+        "Run yarn global add typescript eslint.",
+        "Run yarn global remove typescript eslint.",
+        "Run pnpm remove typescript eslint.",
+        "Run cargo remove serde.",
+        "Run cargo run.",
+        "Run go run main.go.",
+        "Run pip uninstall -y numpy pandas.",
+        "Run brew uninstall --cask docker.",
+        "Run apt-get purge nginx.",
+        "Run git revert --no-commit HEAD.",
+        "Run git remote prune origin.",
+        "Run docker system prune -a.",
+        "Run kubectl delete pod web.",
+        "Run winget uninstall vscode.",
+        "Run choco downgrade nodejs.",
+    ] {
+        out.push((same.clone(), same.clone()))
+    }
+    for (said, want) in [
+        ("Run npm uh uninstall typescript.", "Run npm uninstall typescript."),
+        ("Run npm install, no wait, npm uninstall typescript.", "Run npm uninstall typescript."),
+        ("Run npm install npm install typescript.", "Run npm install typescript."),
+        // Go and make are words first.
+        ("I'll go get, I'll go pick up the kids.", "I'll go pick up the kids."),
+        ("Can you go run can you go walk the dog?", "Can you go walk the dog?"),
+    ] {
+        out.push((said.clone(), want.clone()))
+    }
+    out
+}
+
+test "commands: what a program is told to do is no false start" {
+    let spans: Vec<(str, u64, u64)> = [
+        ("Run npm uninstall --save typescript eslint", 2, 3),
+        ("Run npm uninstall --save typescript eslint", 3, 4),
+        ("npm --silent uninstall typescript", 2, 3),
+        ("npm --prefix ./app uninstall typescript", 3, 4),
+        ("yarn global remove typescript", 2, 3),
+        ("brew upgrade wget", 1, 2),
+        ("pip3 uninstall numpy", 1, 2),
+        ("apt-get purge nginx", 1, 2),
+        ("winget uninstall vscode", 1, 2),
+        ("git clean -fd", 1, 2),
+        ("docker system prune -a", 2, 3),
+        ("kubectl delete pod web", 1, 2),
+        ("Run cargo run", 0, 1),
+        ("Run go build", 2, 3),
+        ("Type make clean", 2, 3),
+    ]
+    for (text, from, to) in spans {
+        let n = text.split(" ").len()
+        for action in [CleanupAction.DeleteRestart, CleanupAction.DeleteFiller] { assert kept_when(text, from, to, action, false) == n }
+    }
+    // The tagger hears "no" in the flag and takes the verb for what was taken back.
+    assert kept_of("git revert --no-commit HEAD", 1, 3, .DeleteCorrection) == 4
+    assert kept_of("npm uninstall --no-save typescript", 1, 3, .DeleteCorrection) == 4
+}
+
+test "commands: what was taken back or said twice still goes" {
+    assert kept_of("Run npm install no wait npm uninstall typescript", 1, 5, .DeleteCorrection) == 4
+    assert kept_of("npm install sorry npm remove typescript", 0, 3, .DeleteCorrection) == 3
+    assert kept_when("npm install npm install typescript", 0, 2, .DeleteRestart, false) == 3
+    assert kept_when("npm uninstall uninstall typescript", 1, 2, .DeleteRestart, false) == 3
+    assert kept_when("npm uh uninstall typescript", 1, 2, .DeleteFiller, false) == 3
+    // Without a program these are words like any other.
+    assert kept_when("we clean we should clean the kitchen", 0, 2, .DeleteRestart, false) == 5
+    assert kept_when("I'll go get I'll go pick up the kids", 0, 3, .DeleteRestart, false) == 6
+    assert kept_when("Go get go grab the keys", 0, 2, .DeleteRestart, false) == 4
+}
+
+test "commands: packages aren't one name in code, and get no capitals" {
+    let spans: Vec<(str, u64, u64, bool)> = [
+        ("run npm remove typescript eslint", 3, 5, true),
+        ("run npm i --save typescript eslint", 4, 6, true),
+        ("run yarn global add typescript eslint", 4, 6, true),
+        ("run npm install --prefix ./app typescript eslint", 5, 7, true),
+        ("run docker system prune", 1, 3, true),
+        ("run npm ci now", 1, 3, true),
+        ("please install typescript eslint", 2, 4, true),
+        // Grep looks for a name in code.
+        ("run grep use state", 2, 4, false),
+        ("the docker system is down", 1, 3, false),
+        ("call use state here", 1, 3, false),
+    ]
+    for (said, from, to, want) in spans {
+        let words = std.text.split_whitespace(said)
+        assert cleanup_is_command_part(words, from, to) == want
+    }
+    for name in ["npm", "pnpm", "kubectl"] { assert !casing_fits(1, name, "") && !casing_fits(3, name, "") }
+}

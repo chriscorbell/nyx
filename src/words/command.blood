@@ -1,0 +1,100 @@
+/// Commands that were dictated: "npm uninstall --save typescript eslint". What is typed after a program stays the way it
+/// was heard, so this finds the program, what it's told to do and where its arguments are, for cleanup, known words and
+/// the names on the screen alike. Zero hex_host imports.
+namespace hex
+
+/// Programs that install others and aren't in `COMMAND_NAMES` or `SIGN_TOOLS`. They count before a word of `COMMAND_VERBS`.
+priv const INSTALLERS: str = " apt-get dnf yum pacman zypper apk snap flatpak port winget choco scoop gem composer poetry pipx conda mamba corepack "
+
+/// What programs do with the names after it.
+priv const COMMAND_VERBS: str = "|add|autoremove|clean|create|delete|dlx|downgrade|exec|i|info|install|link|prune|purge|reinstall|remove|restart|rm|rmi|run|show|start|stop|un|uninstall|unlink|update|upgrade|"
+
+/// What else programs do, with one name at most. Then it's a sentence again: "our docker build uses Node.js".
+priv const COMMAND_STEPS: str = "|apply|audit|branch|build|checkout|ci|clone|commit|cp|dedupe|deploy|diff|drain|fetch|get|init|inspect|kill|list|log|logs|ls|merge|outdated|ps|publish|pull|push|rebase|reset|restore|revert|scale|stash|status|sync|test|"
+
+/// Programs that are everyday words first: "let's go get lunch", "the poetry show". They take being run, or the start.
+priv const WORDY_PROGRAMS: str = "|go|make|poetry|port|scoop|snap|"
+
+/// Whether `word` is a program that is typed in lowercase.
+priv fn known_is_command(word: str) -> bool { word_in(COMMAND_NAMES, word) || word_in(SIGN_TOOLS, word) }
+
+priv fn known_is_program(word: str) -> bool { known_is_command(word) || word_in(INSTALLERS, word) }
+
+/// Whether word `i` and the next one are parts of one command: only spaces are between them, or the signs of a flag, a
+/// path, a scope or a version. The dots of "./app" and ". " on its own are a path, and the one of "app. " ends a sentence.
+priv fn known_types_on(text: str, words: [HeardWord], i: u64) -> bool {
+    for k in words[i].end..words[i + 1].start {
+        let b = text.byte(k)
+        if byte_in(b, ".:") {
+            if text.byte(k + 1) <= ' ' && (b == ':' || text.byte(k - 1) != ' ') { return false }
+        } else if !byte_in(b, " -@/=^~\\") {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether word `i` is a flag, or the last part of one: "-D", "--save-dev".
+@budget(max_heap_allocs: 0)
+priv fn known_is_flag(text: str, words: [HeardWord], i: u64) -> bool { words[i].start > 0 && text.byte(words[i].start - 1) == '-' }
+
+/// Whether the words before `at` say that a command comes: "run go build", "type make clean".
+priv fn known_is_run(words: [HeardWord], at: u64) -> bool { at > 0 && in_table("|command|enter|execute|run|sudo|type|", known_word(words, at - 1)) }
+
+/// Whether word `i` is what a program is told to do.
+priv fn known_is_told(text: str, words: [HeardWord], i: u64) -> bool { known_teller(text, words, i) is .Some(_) }
+
+/// The program that word `i` tells what to do: "npm install", "npm --silent install", "npm --prefix ./app install" and
+/// "brew services restart", with a word between.
+priv fn known_teller(text: str, words: [HeardWord], i: u64) -> Option<u64> {
+    let low = known_word(words, i)
+    if !in_table(COMMAND_VERBS, low) && !in_table(COMMAND_STEPS, low) { return .None }
+    let at = i
+    let between: u64 = 0
+    while at > 0 && between < 2 && known_types_on(text, words, at - 1) {
+        at -= 1
+        // Flags and paths, and what a flag is given.
+        if words[at].bound { continue }
+        let name = known_word(words, at)
+        if known_is_program(name) { return if in_table(WORDY_PROGRAMS, name) && !words[at].first && !known_is_run(words, at) { .None } else { .Some(at) } }
+        if at > 0 && known_is_flag(text, words, at - 1) { continue }
+        if word_in(KNOWN_LITTLE_WORDS, name) { return .None }
+        between += 1
+    }
+    .None
+}
+
+/// Whether word `i` is a program that is being told something: "choco upgrade nodejs".
+priv fn known_is_running(text: str, words: [HeardWord], i: u64) -> bool {
+    i + 1 < words.len() && known_is_program(known_word(words, i)) && known_runs_on(text, words, i) && known_is_told(text, words, i + 1)
+}
+
+/// Whether the tool at word `i` is being typed: "docker ps", "docker compose up", "docker system prune".
+priv fn known_is_typed_tool(text: str, words: [HeardWord], i: u64) -> bool {
+    if !word_in(SIGN_TOOLS, words[i].text) || !known_runs_on(text, words, i) { return false }
+    let next = known_word(words, i + 1)
+    let after = known_word(words, i + 2)
+    if in_table("|builder|container|image|network|system|volume|", next) { return in_table("|inspect|ls|prune|rm|", after) }
+    in_table("|build|down|exec|inspect|kill|logs|prune|ps|pull|push|restart|rm|rmi|run|start|stop|test|up|", if next == "compose" { after } else { next })
+}
+
+/// Whether word `i` is part of a command, which takes names the way they are: "npm install typescript", "docker ps",
+/// "npm install --prefix ./app nodejs" and "sudo apt install -y curl nodejs".
+priv fn known_is_argument(text: str, words: [HeardWord], i: u64) -> bool {
+    if known_is_typed_tool(text, words, i) { return true }
+    if i > 0 && known_runs_on(text, words, i - 1) && word_in(COMMAND_NAMES, known_word(words, i - 1)) { return true }
+    let k = i
+    let names: u64 = 0
+    while k > 1 && names < 8 && known_types_on(text, words, k - 1) && known_types_on(text, words, k - 2) {
+        k -= 1
+        // The "it" of "docker run -it" and the "go" of "./go/app" are no little words.
+        if words[k].bound { continue }
+        let low = known_word(words, k)
+        if (names == 0 || in_table(COMMAND_VERBS, low)) && known_is_told(text, words, k) { return true }
+        if known_is_flag(text, words, k - 1) { continue }
+        // "Npm install failed on nodejs" is about what happened.
+        if word_in(KNOWN_LITTLE_WORDS, low) { return false }
+        names += 1
+    }
+    false
+}

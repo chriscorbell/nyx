@@ -1,0 +1,91 @@
+/// Tests for finding dictated commands, whose words stay the way they were heard.
+namespace hex
+
+/// The words of `text` that `is` holds for, by their place.
+priv fn told_in(text: str) -> str {
+    let words = known_split(text)
+    let out: Vec<str> = []
+    for i in 0..words.len() { if known_is_told(text, words, i) { out.push(words[i].text.clone()) } }
+    std.text.join(out, " ")
+}
+
+priv fn arguments_in(text: str) -> str {
+    let words = known_split(text)
+    let out: Vec<str> = []
+    for i in 0..words.len() { if known_is_argument(text, words, i) { out.push(words[i].text.clone()) } }
+    std.text.join(out, " ")
+}
+
+test "commands: what a program is told to do, also past flags and what they are given" {
+    for (text, want) in [
+        ("Run npm uninstall --save typescript eslint.", "uninstall"),
+        ("Run npm --silent install typescript.", "install"),
+        ("Run npm --prefix ./app install nodejs.", "install"),
+        ("Run pnpm --filter web add typescript.", "add"),
+        ("Run yarn global remove typescript.", "remove"),
+        ("Run brew services restart nginx.", "restart"),
+        ("Run git revert --no-commit HEAD.", "revert"),
+        ("Run choco upgrade nodejs.", "upgrade"),
+        ("Run go build and type make clean.", "build clean"),
+        ("Go install nodejs.", "install"),
+        ("Let's go get lunch and make test cases.", ""),
+        ("The poetry show is on Friday.", ""),
+        ("Please remove the file and update the docs.", ""),
+        ("I use npm. Remove the file.", ""),
+        ("With npm it will remove the file.", ""),
+    ] {
+        assert told_in(text) == want
+    }
+}
+
+test "commands: where the names after a program are" {
+    for (text, want) in [
+        ("Run npm remove typescript eslint.", "remove typescript eslint"),
+        ("Run npm i --save typescript eslint.", "i save typescript eslint"),
+        ("Run yarn global add typescript eslint.", "typescript eslint"),
+        ("Run npm install --prefix ./app nodejs.", "install prefix app nodejs"),
+        ("Run npm install --prefix . nodejs.", "install prefix nodejs"),
+        ("Run docker pull nodejs.", "docker nodejs"),
+        ("Run docker system prune.", "docker"),
+        // A sentence goes on after these.
+        ("The git merge broke nodejs.", "merge broke"),
+        ("Our docker builds use nodejs.", ""),
+        ("The docker system is down.", ""),
+        ("Install nodejs and remove typescript.", ""),
+    ] {
+        assert arguments_in(text) == want
+    }
+}
+
+test "commands: the names after any verb stay, whatever is on the screen" {
+    for said in [
+        "Run npm uninstall --save typescript eslint.",
+        "Run npm remove typescript eslint.",
+        "Run npm rm typescript eslint.",
+        "Run npm un typescript eslint.",
+        "Run npm i --save typescript eslint.",
+        "Run npm update typescript eslint.",
+        "Run npm link typescript eslint.",
+        "Run npm install --prefix ./app typescript eslint.",
+        "Run npm --prefix ./app install typescript eslint.",
+        "Run yarn global add typescript eslint.",
+        "Run pnpm --filter web add typescript eslint.",
+    ] {
+        assert seen_as(said, []) == said
+        for term in ["typescriptEslint", "TypescriptEslint", "TypeScript", "ESLint", "typescript_eslint"] { assert seen_as(said, [term.clone()]) == said }
+    }
+    for said in [
+        "Run npm install --prefix ./app nodejs.",
+        "Run npm install --prefix . nodejs.",
+        "Run npm install --prefix /usr/local nodejs.",
+        "Run npm install --registry https://registry.npmjs.org nodejs.",
+        "Run docker pull nodejs.",
+        "Run choco downgrade nodejs.",
+    ] {
+        assert seen_as(said, []) == said
+        for term in ["Node.js", "NodeJS", "nodeJs", "AppNodejs"] { assert seen_as(said, [term.clone()]) == said }
+    }
+    // Names in a sentence are still written the way they are.
+    assert seen_as("Our docker build uses nodejs.", []) == "Our docker build uses Node.js."
+    assert seen_as("The git merge broke nodejs.", []) == "The git merge broke Node.js."
+}

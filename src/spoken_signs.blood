@@ -91,6 +91,9 @@ priv fn sign_is_name(core: str) -> bool {
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '/' || b == '~' || b == '_' || b == '-' || b == '*' || b >= 0x80u8
 }
 
+@budget(max_heap_allocs: 0)
+priv fn sign_is_letter(core: str) -> bool { core.len() == 1 && ascii_letter(core.byte(0)) }
+
 /// Reads the words from left to right and writes them out with the signs in place.
 priv struct SignReader {
     words: Vec<SignWord>
@@ -235,6 +238,51 @@ priv fn SignReader.underscore(mut r: SignReader, i: u64) -> u64 {
     2
 }
 
+/// The flags that a program has as a capital and hardly ever as a small letter. What `git` has depends on what it's told.
+priv fn sign_capitals(program: str, told: str) -> str {
+    match program {
+        "npm" => "DEOPS"
+        "pnpm" => "CDEOP"
+        "yarn" => "DEOPTW"
+        "bun" => "E"
+        "pip" | "pip3" | "uv" => "U"
+        "cargo" => "FZ"
+        "git" => if told == "add" { "A" } else if told == "log" { "GLS" } else { "" }
+        "curl" => "AGHLTX"
+        "wget" => "OP"
+        "grep" => "ABEFP"
+        "rg" => "ABFP"
+        "ssh" => "DJLN"
+        "scp" => "JP"
+        "rsync" => "P"
+        "chmod" | "chown" => "R"
+        "make" => "BC"
+        "cmake" => "BDGS"
+        "psql" => "UW"
+        "python" | "python3" => "V"
+        "kubectl" => "A"
+        "pacman" => "DFQRSTU"
+        _ => ""
+    }
+}
+
+/// `letter` the way the program before it has that flag: "D" in "npm install dash D", and "m" in "git commit dash M".
+/// Speech models write any letter said on its own as a capital, so a capital alone says nothing.
+priv fn SignReader.flag(r: SignReader, letter: str) -> str {
+    let k = r.out.len()
+    while k > 0 && std.text.is_ascii_upper(letter.byte(0)) {
+        k -= 1
+        let name = r.out[k].low()
+        if name is "and" | "or" | "then" || sign_ends_sentence(r.out[k].trail) { break }
+        if !known_is_program(name) { continue }
+        let told = if k + 1 < r.out.len() { r.out[k + 1].low() } else { "" }
+        if sign_capitals(name, told).contains(letter) { return letter.clone() }
+        // "Npm install node" names a package.
+        if k == 0 || r.out[k - 1].trail.len() > 0 || !in_table(COMMAND_VERBS, r.out[k - 1].low()) { break }
+    }
+    std.text.lower(letter)
+}
+
 priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {
     if r.low(i + 1) == r.low(i) && i + 2 < r.words.len() && r.words[i + 2].core.len() > 0 {
         r.prefix("--", r.words[i + 2].clone())
@@ -244,9 +292,16 @@ priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {
     let next = r.words[i + 1].clone()
     let before = r.before()
     let tool = word_in(SIGN_TOOLS, before)
-    let letter = next.core.len() == 1 && ascii_letter(next.core.byte(0))
-    if (letter && r.shell && !word_in(SIGN_ARTICLES, before)) || (tool && sign_is_name(next.core)) {
-        r.prefix("-", SignWord { core: std.text.lower(next.core), trail: next.trail })
+    let typed = tool || (r.shell && !word_in(SIGN_ARTICLES, before))
+    // "Dash capital D" is the one way to say which it is.
+    if typed && next.low() is "capital" | "uppercase" | "lowercase" && next.trail.len() == 0 && i + 2 < r.words.len() && sign_is_letter(r.words[i + 2].core) {
+        let said = r.words[i + 2].clone()
+        r.prefix("-", SignWord { core: if next.low() == "lowercase" { said.low() } else { std.text.upper(said.core) }, trail: said.trail })
+        return 3
+    }
+    let letter = sign_is_letter(next.core)
+    if (letter && typed) || (tool && sign_is_name(next.core)) {
+        r.prefix("-", SignWord { core: if letter { r.flag(next.core) } else { next.low() }, trail: next.trail })
         return 2
     }
     if !r.open_end() || !sign_is_name(next.core) { return 0 }
@@ -391,14 +446,21 @@ priv fn SignReader.half_written(mut r: SignReader, i: u64) -> u64 {
     // "git commit-m" is a flag.
     let n = w.core.len()
     if n > 2 && w.core.byte(n - 2) == '-' && ascii_letter(w.core.byte(n - 1)) && word_in(SIGN_TOOLS, r.before()) {
+        let letter = w.core[(n - 1)..n].clone()
         r.out.push(SignWord { lead: w.lead, core: w.core[0..(n - 2)].clone() })
-        r.out.push(SignWord { core: std.text.lower(w.core[(n - 2)..n]), trail: w.trail })
+        r.out.push(SignWord { core: "-${r.flag(letter)}", trail: w.trail })
         return 1
     }
     0
 }
 
 priv fn SignReader.dot(mut r: SignReader, i: u64) -> u64 {
+    // "Dot slash app" and "dot dot slash app" start from a folder.
+    let at = if r.low(i + 1) == "dot" { i + 2 } else { i + 1 }
+    if r.low(at) == "slash" && !word_in(SIGN_ARTICLES, r.before()) && !r.words[i..(at + 1)].any(|w| w.trail.len() > 0) && r.name_at(at + 1) is .Some((name, used)) {
+        r.prefix(if at > i + 1 { "../" } else { "./" }, name)
+        return at + 1 - i + used
+    }
     // "src/words dot blood" and ".env dot example": inside a path or a file's name a dot is always a dot.
     let inside = r.open_end() && (r.out[r.out.len() - 1].core.contains("/") || r.out[r.out.len() - 1].core.contains("\\") || r.out[r.out.len() - 1].core.starts_with("."))
     if inside && i + 1 < r.words.len() && sign_is_name(r.words[i + 1].core) {
