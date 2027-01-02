@@ -78,24 +78,30 @@ priv struct CliDbRequest {
     ask: CliDbAsk
 }
 
-/// What a command line prints, one entry per line, and its exit code.
+/// What a command line prints, one entry per line, and its exit code. Nothing here has a default, because JSON
+/// that left a field out would then read as an answer.
 @derive(std.Json)
 priv struct CliDbReply {
-    code: u64 = 0
-    out: Vec<str> = []
-    err: Vec<str> = []
+    code: u64
+    out: Vec<str>
+    err: Vec<str>
 }
 
-/// `CliDbRequest` as JSON, so nothing in a query or a value can end the request early or start another.
+/// `CliDbRequest` as JSON, so nothing in a query or a value can end the request early or start another. What each
+/// `op` needs is in `parse_cli_request`, which turns down a request without it.
 @derive(std.Json)
 priv struct CliDbWire {
     op: str
     db: str
     shown: str
-    query: str = ""
-    id: i64 = 0
-    key: str = ""
-    val: str = ""
+    @std.Json(omit_empty)
+    query: Option<str> = .None
+    @std.Json(omit_empty)
+    id: Option<i64> = .None
+    @std.Json(omit_empty)
+    key: Option<str> = .None
+    @std.Json(omit_empty)
+    val: Option<str> = .None
 }
 
 /// Orphic's answer to a request about a database it isn't using.
@@ -106,36 +112,37 @@ priv fn cli_request_line(req: CliDbRequest) -> str {
     match req.ask {
         .History { query } => {
             w.op = "history"
-            w.query = query.clone()
+            w.query = .Some(query.clone())
         }
         .Delete { id } => {
             w.op = "delete"
-            w.id = id
+            w.id = .Some(id)
         }
         .GetSetting { key } => {
             w.op = "get"
-            w.key = key.clone()
+            w.key = .Some(key.clone())
         }
         .SetSetting { key, val } => {
             w.op = "set"
-            w.key = key.clone()
-            w.val = val.clone()
+            w.key = .Some(key.clone())
+            w.val = .Some(val.clone())
         }
     }
     "cli ${std.json.encode(w)}"
 }
 
-/// Reads what `cli_request_line` wrote after `cli `.
+/// Reads what `cli_request_line` wrote after `cli `. `.None` when anything the request needs is missing: a value
+/// that was left out must never be saved as an empty one.
 priv fn parse_cli_request(body: str) -> Option<CliDbRequest> {
     let .Ok(w) = try std.json.decode<CliDbWire>(body) else { return .None }
-    let ask: CliDbAsk = if w.op == "history" {
-        .History { query: w.query.clone() }
-    } else if w.op == "delete" && w.id > 0 {
-        .Delete { id: w.id }
-    } else if w.op == "get" {
-        .GetSetting { key: w.key.clone() }
-    } else if w.op == "set" {
-        .SetSetting { key: w.key.clone(), val: w.val.clone() }
+    let ask: CliDbAsk = if w.op == "history" && w.query is .Some(query) {
+        .History { query: query.clone() }
+    } else if w.op == "delete" && w.id is .Some(id) && id > 0 {
+        .Delete { id }
+    } else if w.op == "get" && w.key is .Some(key) {
+        .GetSetting { key: key.clone() }
+    } else if w.op == "set" && w.key is .Some(key) && w.val is .Some(val) {
+        .SetSetting { key: key.clone(), val: val.clone() }
     } else {
         return .None
     }

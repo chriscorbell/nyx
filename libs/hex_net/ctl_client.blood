@@ -18,7 +18,8 @@ pub enum CtlSendStatus {
     Unreachable
     /// Command written and at least one reply byte received before deadline (code `1`).
     Replied
-    /// Connected, but write/reply timed out, closed with EOF, or failed (code `2`).
+    /// Something listens there, but it had no room for another client, write/reply timed out, closed with EOF, or
+    /// failed (code `2`).
     NoReply
     /// The app answered with `err` (code `3`).
     Refused
@@ -38,6 +39,8 @@ pub fn CtlSendStatus.code(s: CtlSendStatus) -> u64 {
 pub enum CtlAnswer {
     /// Invalid input or no reachable listener at `path`. The command was not delivered.
     Unreachable
+    /// Something listens at `path`, but never had room for another client. The command was not delivered.
+    Busy
     /// Delivered at least in part, but no whole answer came in time. The app may still act on it.
     NoReply
     /// Everything the app wrote before it closed the connection.
@@ -123,10 +126,10 @@ priv fn ctl_do_ask(path: str, cmd: [u8], timeout_ms: u64, whole: bool) -> CtlAns
     if std.os.target() is .Windows {
         return ctl_win_ask(path, cmd, deadline_ns, whole)
     }
-    let conn = try std.sys.Unix.connect(path)
+    let conn = try dial_until(path, deadline_ns)
     let fd = match move conn {
         .Ok(f) => f
-        .Err(_) => return .Unreachable
+        .Err(e) => return if dial_queue_full(e) { .Busy } else { .Unreachable }
     }
     defer std.sys.Net.close_quiet(move fd)
     if (try std.sys.Net.set_nonblocking(fd, true)) is .Err {
@@ -147,7 +150,7 @@ priv fn ctl_do_send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus
 {
     match ctl_do_ask(path, cmd, timeout_ms, false) {
         .Unreachable => .Unreachable
-        .NoReply => .NoReply
+        .Busy | .NoReply => .NoReply
         .Reply { bytes } => ctl_reply_status(bytes.view_of())
     }
 }

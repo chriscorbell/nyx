@@ -99,7 +99,57 @@ priv enum LiveSettingError {
     NotSaved { why: str }
 }
 
-/// Checks a setting, saves it and puts it to use right away. Returns the value it saved.
+/// Shows that a setting couldn't be saved, and passes on why.
+priv fn live_not_saved(mut history: HistoryUiState, why: str) -> LiveSettingError {
+    history.status_note = "Could not save setting: ${why}"
+    history.dirty = true
+    .NotSaved { why: why.clone() }
+}
+
+/// Makes the save `live_set_setting` began final, or takes it back and says why it couldn't.
+priv fn live_finish_save(mut db: bsqlite.Database) -> Result<(), str> needs { std.sys.Fs } {
+    try {
+        let _ = db.exec("COMMIT")?
+        .Ok(())
+    } catch {
+        err => {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            .Err(bsqlite.error_text(err))
+        }
+    }
+}
+
+/// Moves the speech model to `device` and makes the save of that choice final. If either fails, the model, the
+/// setting in use and the saved one all stay as they were.
+priv fn live_set_compute_device(
+    device: ComputeDevice,
+    mut models: WarmModelPool,
+    mut settings: LiveSettings,
+    mut history: HistoryUiState,
+    mut db: bsqlite.Database,
+) -> Result<(), LiveSettingError> needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
+    let before = settings.compute_device
+    let model = settings.model_path.clone()
+    let moves = before != device && model.len() > 0
+    settings.compute_device = device
+    if moves && !stage_model_swap(model, mut models, mut settings, mut history) {
+        settings.compute_device = before
+        let _ = history_try_exec(mut db, "ROLLBACK")
+        return .Err(.Refused { why: "the speech model couldn't be loaded, so it stays on ${before.slug()}" })
+    }
+    if live_finish_save(mut db) is .Err(why) {
+        settings.compute_device = before
+        if moves {
+            let staged = models.clear_staging()
+            if staged != 0 { host_asr_free(staged) }
+        }
+        return .Err(live_not_saved(mut history, why))
+    }
+    .Ok(())
+}
+
+/// Checks a setting, saves it and puts it to use right away. Returns the value it saved. When that fails, both the
+/// saved value and the one in use are what they were.
 priv fn live_set_setting(
     mut app: LiveRuntime,
     given_key: str,
@@ -114,14 +164,16 @@ priv fn live_set_setting(
         .Ok(c) => c
     }
     let key = if given_key == "scope" { "scope_style" } else { given_key.clone() }
+    // Putting these to use can fail, so their save isn't final until that's done.
+    let can_fail = key == "compute_device" || key.starts_with("meetings_")
     let save_err = try {
+        if can_fail { let _ = db.exec("BEGIN IMMEDIATE")? }
         history_set_setting(mut db, setting_db_key(key), canon)?
         ""
     } catch { err => bsqlite.error_text(err) }
     if save_err.len() > 0 {
-        app.history.status_note = "Could not save setting: ${save_err}"
-        app.history.dirty = true
-        return .Err(.NotSaved { why: save_err })
+        if can_fail { let _ = history_try_exec(mut db, "ROLLBACK") }
+        return .Err(live_not_saved(mut app.history, save_err))
     }
     if key == "hotkey" {
         if HotkeyBinding.from_preset(canon) is .Some(b) {
@@ -143,11 +195,17 @@ priv fn live_set_setting(
     } else if key == "while_dictating_media" {
         if MediaPolicy.from_slug(canon) is .Some(mp) { app.settings.media_policy = mp }
     } else if key == "compute_device" {
-        if ComputeDevice.from_slug(canon) is .Some(cd) && app.settings.compute_device != cd {
-            app.settings.compute_device = cd
-            if app.settings.model_path.len() > 0 {
-                let _ = stage_model_swap(app.settings.model_path, mut app.models, mut app.settings, mut app.history)
-            }
+        live_set_compute_device(ComputeDevice.from_slug(canon) ?? .Auto, mut app.models, mut app.settings, mut app.history, mut db)?
+    } else if key.starts_with("meetings_") {
+        let before = app.meetings.settings.clone()
+        if sync_meeting_setting_from_ctl(mut app, key, mut db, app.settings.paths.db_path) is .Err(why) {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            return .Err(live_not_saved(mut app.history, why))
+        }
+        if live_finish_save(mut db) is .Err(why) {
+            app.meetings.settings = before
+            publish_meeting_settings(mut app)
+            return .Err(live_not_saved(mut app.history, why))
         }
     } else if key == "model_lang" {
         app.settings.model_lang = canon.clone()
@@ -160,6 +218,7 @@ priv fn live_set_setting(
         app.settings.retention = HistoryRetention.from_slug(canon)
         app.history.list.trouble.pruned(prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir))
         app.archive.note_history_pruned(mut db)
+        close_stale_paste_picker(mut app.paste_picker, mut db)
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
     } else if key == "scope_style" {
         if ScopeStyle.from_str(canon) is .Some(ss) { app.hud.scope_style = ss }
@@ -176,10 +235,6 @@ priv fn live_set_setting(
             app.history.theme_mode = tm
             app.history.system_dark = host_system_is_dark()
             let _ = app.companion.set_theme(companion_ui_theme(app.history))
-        }
-    } else if key.starts_with("meetings_") {
-        if sync_meeting_setting_from_ctl(mut app, key, mut db, app.settings.paths.db_path) is .Err(err) {
-            return .Err(.Refused { why: "sync meeting settings: ${err}" })
         }
     } else if key == "anchor" {
         app.hud.anchor_pref = normalize_anchor_for_os(HudAnchor.from_setting(canon))
@@ -209,7 +264,7 @@ priv fn ctl_cli_db(
     mut db: bsqlite.Database,
     mut reload_rules: bool,
 ) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
-    if !cli_same_db(req.db, app.settings.paths.db_path) { return CTL_OTHER_DB }
+    if !cli_same_db(std.path.host_flavor(), req.db, app.settings.paths.db_file) { return CTL_OTHER_DB }
     let reply = match req.ask {
         .Delete { id } => match ctl_delete_history(mut app, id, mut db) {
             .Ok(outcome) => cli_delete_reply(id, outcome)
@@ -225,7 +280,7 @@ priv fn ctl_cli_db(
     cli_reply_line(reply)
 }
 
-priv fn ctl_delete_history(mut app: LiveRuntime, id: i64, mut db: bsqlite.Database) -> Result<HistoryRemoveOutcome, bsqlite.Error> needs { hex_host.AudioHost, std.sys.Fs, std.sys.Stdio } {
+priv fn ctl_delete_history(mut app: LiveRuntime, id: i64, mut db: bsqlite.Database) -> Result<HistoryRemoveOutcome, bsqlite.Error> needs { ui.WindowHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
     if app.history.list.playing_id == .Some(id) {
         host_play_stop()
         app.history.list.playing_id = .None
@@ -235,11 +290,12 @@ priv fn ctl_delete_history(mut app: LiveRuntime, id: i64, mut db: bsqlite.Databa
         app.archive.note_row_deleted(id)
         app.menu.last_refresh_ns = 0
     }
+    close_stale_paste_picker(mut app.paste_picker, mut db)
     if app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
     r
 }
 
-priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str needs { hex_host.AudioHost, std.sys.Fs, std.sys.Stdio } {
+priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str needs { ui.WindowHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
     if app.history.list.playing_id is .Some {
         host_play_stop()
         app.history.list.playing_id = .None
@@ -254,6 +310,7 @@ priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str
     // History is cleared in batches, so a failure can still leave some rows gone.
     if cleared { app.archive.note_history_cleared() } else { app.archive.note_history_pruned(mut db) }
     app.menu.last_refresh_ns = 0
+    close_stale_paste_picker(mut app.paste_picker, mut db)
     if app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
     r
 }
@@ -374,19 +431,18 @@ priv fn ctl_import_hex(
     }
 }
 
-priv fn ctl_play_audio(
-    app: LiveRuntime,
-    id: i64,
-    mut db: bsqlite.Database,
-) -> str needs { hex_host.AudioHost, std.sys.Fs } {
+/// Plays one dictation's recording and remembers which, so the History window shows it and deleting it stops it.
+priv fn ctl_play_audio(mut history: HistoryUiState, silent_gate: bool, id: i64, mut db: bsqlite.Database) -> str needs { ClipIo, std.sys.Fs } {
     try {
         match history_get(mut db, id)? {
             .Some(row) => {
                 if row.audio_path.len() == 0 {
                     "err no audio archived for #${id}\n"
-                } else if app.settings.host.silent_gate {
+                } else if silent_gate {
                     "ok silent-gate #${id}\n"
-                } else if history_load_audio_clip(row.audio_path) is .Some(clip) && host_play_pcm_f32(clip.samples.view_of(), clip.sample_rate) {
+                } else if history_load_audio_clip(row.audio_path) is .Some(clip) && ClipIo.play(clip.samples.view_of(), clip.sample_rate) {
+                    history.list.playing_id = .Some(id)
+                    history.dirty = true
                     "ok playing #${id}\n"
                 } else {
                     "err playback failed\n"

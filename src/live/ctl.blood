@@ -301,9 +301,13 @@ priv fn eval_live_ctl_outcome(
                 err => "err sqlite: ${bsqlite.error_text(err)}\n"
             }
         }
-        CtlCommand.PlayAudio { id } => ctl_play_audio(app, id, mut db)
+        CtlCommand.PlayAudio { id } => {
+            provide { LiveClipIo } { ctl_play_audio(mut app.history, app.settings.host.silent_gate, id, mut db) }
+        }
         CtlCommand.StopAudio => {
             host_play_stop()
+            app.history.list.playing_id = .None
+            app.history.dirty = true
             "ok stopped\n"
         }
         CtlCommand.DiffEntry { id } => {

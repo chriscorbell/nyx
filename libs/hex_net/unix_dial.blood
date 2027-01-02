@@ -1,0 +1,43 @@
+/// Connecting to a control socket without waiting on the process that owns it.
+namespace hex_net
+
+/// How long `Ctl` waits before it tries a listener with a full queue again. Linux has no way to tell when there's room.
+priv const DIAL_RETRY_NS: u64 = 10_000_000
+
+/// `std.sys.Unix` with a `connect` that never waits. It gives back a non-blocking socket, or fails `WouldBlock` while
+/// the listener's queue is full, where `std.sys.Unix.Live` would wait on Linux until there's room, however long that
+/// takes. Everything else goes to the `std.sys.Unix` around it. It needs the C library, which only a binary's `main`
+/// (or a test) can hand out, so `cmd/hex` puts it under `Live`.
+pub layer UnixNonblocking: std.sys.Unix needs { std.sys.Unix, std.os.Libc } {
+    fn connect(path: str) -> std.os.Fd fails { std.sys.IoError } {
+        try {
+            std.os.unix_connect_nonblocking(path)?
+        } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, path)
+        }
+    }
+    ..
+}
+
+/// Whether a connect failed only because a live listener has no room for it right now.
+priv fn dial_queue_full(e: std.sys.IoError) -> bool {
+    match e.kind {
+        .WouldBlock => true
+        .Other { code } => code == std.os.EINPROGRESS
+        _ => false
+    }
+}
+
+/// Connects to the listener at `path`, trying again until `deadline_ns` while its queue is full.
+priv fn dial_until(path: str, deadline_ns: u64) -> std.os.Fd needs { std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
+    loop {
+        match try std.sys.Unix.connect(path) {
+            .Ok(fd) => return fd
+            .Err(e) => {
+                let left = remaining_ns(deadline_ns)
+                if !dial_queue_full(e) || left == 0 { fail e }
+                std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left, DIAL_RETRY_NS).to_i64() })
+            }
+        }
+    }
+}

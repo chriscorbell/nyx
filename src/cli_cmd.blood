@@ -191,8 +191,10 @@ priv fn setting_db_key(key: str) -> str {
 }
 
 /// Checks a setting before it's saved and returns the value to save, for `--setting` and `ctl set` alike.
-/// Adds the keys `validate_setting_kv` leaves out to the ones it knows.
+/// Adds the keys `validate_setting_kv` leaves out to the ones it knows. A key with spaces around it isn't one of
+/// them: saved like that, nothing would ever read it.
 priv fn check_setting(key: str, val: str) -> Result<str, str> {
+    if key.trim() != key { return .Err("unknown setting key") }
     let v = val.trim()
     if key == "scope" {
         return match ScopeStyle.from_str(v) {
@@ -223,11 +225,11 @@ priv fn check_setting(key: str, val: str) -> Result<str, str> {
 }
 
 priv fn cli_done(line: str) -> CliDbReply {
-    CliDbReply { out: [line.clone()] }
+    CliDbReply { code: 0, out: [line.clone()], err: [] }
 }
 
 priv fn cli_refused(line: str) -> CliDbReply {
-    CliDbReply { code: 1, err: [line.clone()] }
+    CliDbReply { code: 1, out: [], err: [line.clone()] }
 }
 
 priv fn cli_setting_refused(key: str, why: str) -> CliDbReply {
@@ -250,7 +252,7 @@ priv fn cli_delete_reply(id: i64, outcome: HistoryRemoveOutcome) -> CliDbReply {
     for p in outcome.cleanup.skipped {
         lines.push("warning: deleted #${id}, but left a recording outside Orphic's folder: ${p}")
     }
-    if lines.len() > 0 { return CliDbReply { code: 1, err: lines } }
+    if lines.len() > 0 { return CliDbReply { code: 1, out: [], err: lines } }
     cli_done("deleted #${id}")
 }
 
@@ -267,7 +269,7 @@ priv fn cli_db_run(ask: CliDbAsk, shown: str, recordings_dir: str, mut db: bsqli
                 for r in rows {
                     lines.push("  #${r.id} [${r.app_bundle}] ${r.word_count}w ${r.duration_ms}ms->${r.asr_ms}ms | ${r.final_text}")
                 }
-                CliDbReply { out: lines }
+                CliDbReply { code: 0, out: lines, err: [] }
             }
             .Delete { id } => cli_delete_reply(id, history_remove_audio_checked(mut db, id, recordings_dir)?)
             .GetSetting { key } => {
@@ -287,15 +289,29 @@ priv fn cli_db_run(ask: CliDbAsk, shown: str, recordings_dir: str, mut db: bsqli
     }
 }
 
-/// Whether the database a command asked about is the one at `mine`, which this Orphic has open. Goes by the
-/// file itself, since one file can have many names, and says no when that can't be told.
-priv fn cli_same_db(asked: str, mine: str) -> bool needs { std.sys.Fs } {
-    // A relative path means something else to the command that sent it.
-    if !std.path.is_abs_in(std.path.host_flavor(), asked) { return false }
-    let (a, b) = try {
-        (std.sys.Fs.stat(asked)?.file_id(), std.sys.Fs.stat(mine)?.file_id())
-    } catch { std.sys.IoError { .. } => return false }
-    a is .Some && a == b
+/// The file of a database that was just opened at `db_path`, or `.None` when it's only in memory. Taken once, right
+/// after it opens, since the path can come to mean another file while Orphic still has this one.
+priv fn opened_db_file(db_path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    if db_path.len() == 0 || db_path == ":memory:" { return .None }
+    try { std.sys.Fs.stat(db_path)?.file_id() } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether `p` is a full path on this computer. Anything else means something different to the command that sent
+/// it (`x`, and on Windows also `\x` and `C:x`), or isn't a plain file here: a share on another computer
+/// (`\\server\x`, `//server/x`) can keep whoever looks at it waiting, and a device path can be anything.
+priv fn cli_path_is_local(flavor: std.path.PathFlavor, p: str) -> bool {
+    match flavor {
+        .Windows => std.path.parse_win_prefix(p).kind is .DriveAbs
+        .Posix => p.starts_with("/") && !p.starts_with("//")
+    }
+}
+
+/// Whether the database a command asked about is `opened`, the file this Orphic has open. Goes by the file itself,
+/// since one file can have many names, and says no when that can't be told. Runs where Orphic draws, so it turns
+/// a path down by its looks before it touches the disk.
+priv fn cli_same_db(flavor: std.path.PathFlavor, asked: str, opened: Option<std.sys.FileId>) -> bool needs { std.sys.Fs } {
+    if opened is .None || !cli_path_is_local(flavor, asked) { return false }
+    opened_db_file(asked) == opened
 }
 
 /// Asks the Orphic at `sock_path` to do it, because something has `db_path` open and it may be that one.
@@ -311,11 +327,8 @@ priv fn cli_ask_running(ask: CliDbAsk, db_path: str, sock_path: str) -> CliDbRep
     let advice = match host_ctl_request(sock_path, line, CLI_ASK_TIMEOUT_MS) {
         .Gone => CLI_LOCKED_ADVICE
         .TooLong => "This is too long to hand to a running Orphic. Quit Orphic and try again."
-        .Silent => if changes {
-            "Orphic has it open and was asked to make the change, but didn't answer. It may still make it."
-        } else {
-            "Orphic has it open and didn't answer. Try again, or quit Orphic first."
-        }
+        .Silent if changes => "Orphic has it open and was asked to make the change, but didn't answer. It may still make it."
+        .Busy | .Silent => "Orphic has it open and didn't answer. Try again, or quit Orphic first."
         .Said { text } => {
             if parse_cli_reply(text) is .Some(reply) { return reply }
             if text == CTL_OTHER_DB { CLI_LOCKED_ADVICE } else { "Orphic has it open and is a version that can't do this while it runs. Quit Orphic and try again." }

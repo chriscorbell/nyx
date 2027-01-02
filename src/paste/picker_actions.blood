@@ -51,6 +51,17 @@ priv fn close_live_paste_picker(mut rt: LivePastePickerRuntime) needs { ui.Windo
     rt.rows = []
 }
 
+/// Closes the picker when a dictation it lists is gone from History, or might be. What it shows and pastes is a
+/// copy, so a deleted dictation would stay there until it closed by itself.
+priv fn close_stale_paste_picker(mut rt: LivePastePickerRuntime, mut db: bsqlite.Database) needs { ui.WindowHost, hex_host.StatusHost, std.sys.Fs } {
+    let stale = false
+    for row in rt.rows {
+        let kept = parse_i64_checked(row.id) is .Some(id) && (try history_get(mut db, id)) is .Ok(.Some(_))
+        if !kept { stale = true }
+    }
+    if stale { close_live_paste_picker(mut rt) }
+}
+
 @derive(Copy)
 priv struct LiveModeEntry {
     matched: bool = false

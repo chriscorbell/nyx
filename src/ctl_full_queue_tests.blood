@@ -1,0 +1,36 @@
+/// A command meets an Orphic that's too busy to take it, over a real socket. Only `hex`, not `hex_net`, may use the
+/// C library in its tests, so this one is here.
+namespace hex
+
+test "a command gives up in time on an Orphic whose socket has no room" {
+    // Only Linux keeps a client waiting for room. A Mac refuses it at once, and Windows uses a loopback port.
+    if !std.os.linux() { return }
+    provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, hex_net.WakeNoop } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-full-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let sock = path_join(tmp.path(), "ctl.sock")
+        let listener = std.sys.Unix.listen(sock, 0)?
+        defer std.sys.Net.close_quiet(move listener)
+        provide { std.sys.Unix = hex_net.UnixNonblocking, hex_net.Live } {
+            // Nobody takes this client in, so it fills the queue.
+            let waiting = std.sys.Unix.connect(sock)?
+            defer std.sys.Net.close_quiet(move waiting)
+            let (more, full) = match try std.sys.Unix.connect(sock) {
+                .Ok(fd) => {
+                    std.sys.Net.close_quiet(move fd)
+                    (true, false)
+                }
+                .Err(e) => (false, e.kind is .WouldBlock)
+            }
+            assert !more && full
+
+            let t0 = std.sys.Clock.now()
+            assert host_ctl_request(sock, "state", 150) is .Busy
+            assert hex_net.ctl_send_str(sock, "state\n", 150) == .NoReply
+            // One that's starting sees that another has the socket, without waiting for it either.
+            assert host_ctl_open(sock) == 0 && std.sys.Fs.exists(sock)?
+            let took = std.sys.Clock.now() - t0
+            assert took >= 300_000_000 && took < 5_000_000_000
+        }
+    }
+}

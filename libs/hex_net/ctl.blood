@@ -8,11 +8,10 @@
 ///   with an exclusive sibling `Fs.Lock` and an `orphic-ctl 1` endpoint/token file at `path`,
 ///   requiring a constant-time-verified `AUTH <64hex>\n` first line on every connection.
 /// - Wasm: unsupported (`open` returns `0`, `send` returns `.Unreachable`).
-/// - `std.sys.Unix.connect` has no timeout or non-blocking variant in `v0.0.23`: stale sockets
-///   return `ECONNREFUSED` immediately and missing sockets return `NotFound`, while `send` switches
-///   the connected socket to non-blocking and enforces `timeout_ms` via `std.sys.Poll`. On Linux,
-///   a live server with a completely full listen backlog (8) can block inside `Unix.connect` until
-///   `std.sys.Unix.connect_start` / `connect_nonblocking` lands.
+/// - `std.sys.Unix.connect` can't be given a deadline: stale sockets return `ECONNREFUSED` immediately and missing
+///   sockets return `NotFound`, but on Linux a live server with a completely full listen backlog (8) makes it wait
+///   until there's room. `UnixNonblocking` (`unix_dial.blood`) fails `WouldBlock` instead, so `send` and `ask` can try
+///   again within `timeout_ms`, and `open` takes the socket for a live one.
 /// - `std.sys.Net` does not expose `SO_SNDBUF`; `flush_reply` still writes at most `CTL_TX_CHUNK`
 ///   (64 KiB) per tick and handles `WouldBlock` without blocking the UI loop.
 namespace hex_net
