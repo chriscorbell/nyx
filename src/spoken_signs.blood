@@ -277,7 +277,7 @@ priv fn sign_capitals(program: str, told: str) -> str {
 
 /// `letter` the way the program before it has that flag: "D" in "npm install dash D", and "m" in "git commit dash M".
 /// Speech models write any letter said on its own as a capital, so a capital alone says nothing. It takes every program that
-/// the command names: "npm install git branch dash D" may be two commands, and git's "-D" throws a branch away.
+/// the command may run: "npm install git branch dash D" may be two commands, and git's "-D" throws a branch away.
 priv fn SignReader.flag(r: SignReader, letter: str) -> str {
     let low = std.text.lower(letter)
     if low == letter { return low }
@@ -287,7 +287,7 @@ priv fn SignReader.flag(r: SignReader, letter: str) -> str {
     text.push("-${letter}")
     let words = known_split(text)
     let read = known_read(text, words, 0, words.len() - 1)
-    if !read.named.is_empty() && read.named.all(|program| sign_capitals(program, read.told).contains(letter)) { letter.clone() } else { low }
+    if !read.maybe_git && !read.named.is_empty() && read.named.all(|program| sign_capitals(program, read.told).contains(letter)) { letter.clone() } else { low }
 }
 
 priv fn SignReader.dash(mut r: SignReader, i: u64) -> u64 {

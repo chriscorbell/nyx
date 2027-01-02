@@ -12,8 +12,17 @@ priv const COMMAND_VERBS: str = "|add|autoremove|clean|create|delete|dlx|downgra
 /// What else programs do, with one name at most. Then it's a sentence again: "our docker build uses Node.js".
 priv const COMMAND_STEPS: str = "|apply|audit|branch|build|checkout|ci|clone|commit|cp|dedupe|deploy|diff|drain|fetch|get|init|inspect|kill|list|log|logs|ls|merge|outdated|ps|publish|pull|push|rebase|reset|restore|revert|scale|stash|status|sync|test|"
 
+/// What only git does, next to `COMMAND_STEPS`.
+priv const GIT_STEPS: str = "|bisect|blame|cherry-pick|config|describe|mv|notes|reflog|remote|submodule|switch|tag|worktree|"
+
 /// Programs that are everyday words first: "let's go get lunch", "the poetry show". They take being run, or the start.
 priv const WORDY_PROGRAMS: str = "|go|make|poetry|port|scoop|snap|"
+
+/// Programs that run nothing. Another one in what they are given is only text: `grep "git"`, `curl --data "git status"`.
+priv const TEXT_TOOLS: str = "|awk|chmod|chown|cp|curl|grep|ls|mkdir|mv|psql|rg|rm|rmdir|rsync|scp|sed|tar|wget|"
+
+/// What programs do with packages. Another one after it is only a package: "npm install git".
+priv const PACKAGE_STEPS: str = "|add|ci|i|install|link|remove|rm|un|uninstall|unlink|update|upgrade|"
 
 /// Programs that only run the command after them: "env A=1 npm install". They are ordinary words too, so they count where a
 /// command is, and never for what comes after them in a sentence.
@@ -24,7 +33,7 @@ priv const COMMAND_JOINS: str = "|and|but|or|so|then|"
 
 /// Flags that are given something: "--prefix ./app". All others are switches, such as "--silent", "--save" and "--global",
 /// and so are the ones that only some programs give something, such as "--user".
-priv const VALUE_FLAGS: str = "|access|add-host|arch|author|branch|cache|cache-dir|cache-folder|cap-add|channel|chdir|cluster|color|config|config-file|connect-timeout|constraint|container|context|cookie|cpus|cwd|data|data-binary|data-raw|data-urlencode|depth|device|dir|directory|entrypoint|env|env-file|exclude|exec-path|extra-index-url|features|file|filter|form|format|git-dir|globalconfig|gpus|header|host|hostname|image|include|index-url|jobs|kubeconfig|label|log-level|loglevel|manifest-path|max-time|memory|message|modules-folder|mount|name|namespace|network|omit|only|otp|out-dir|outdir|output|output-dir|package|platform|pod-running-timeout|prefix|profile|project|project-directory|project-name|proxy|publish|python|referer|registry|request|require|requirement|restart|retry|root|scope|selector|server|shm-size|source|spec|store-dir|tag|target|timeout|token|toolchain|ulimit|unset|upload-file|url|user-agent|userconfig|volume|work-tree|workdir|workspace|"
+priv const VALUE_FLAGS: str = "|access|add-host|arch|author|branch|cache|cache-dir|cache-folder|cap-add|channel|chdir|cluster|color|config|config-file|connect-timeout|constraint|container|context|cookie|cpus|cwd|data|data-binary|data-raw|data-urlencode|depth|device|dir|directory|entrypoint|env|env-file|exclude|exclude-dir|exec-path|extra-index-url|features|file|filter|form|format|git-dir|globalconfig|gpus|header|host|hostname|image|include|index-url|jobs|kubeconfig|label|log-level|loglevel|logs-dir|manifest-path|max-time|memory|message|modules-folder|mount|name|namespace|network|omit|only|otp|out-dir|outdir|output|output-dir|package|platform|pod-running-timeout|prefix|profile|project|project-directory|project-name|proxy|publish|python|referer|registry|request|require|requirement|restart|retry|root|scope|selector|server|shm-size|source|spec|store-dir|tag|target|timeout|token|toolchain|ulimit|unset|upload-file|url|user-agent|userconfig|volume|work-tree|workdir|workspace|"
 
 /// The flags of one letter that `program` gives something. The same letter may be a switch to another: "apt-get -f install"
 /// has none, and the "pip" of "python -m pip" is a program.
@@ -45,6 +54,8 @@ priv fn known_value_letters(program: str) -> str {
         "kubectl" => "cfklnos"
         "env" => "Cu"
         "time" => "fo"
+        "grep" => "ABCefm"
+        "rg" => "ABCTefgjmrt"
         "curl" => "ADEFHKTXbcdehmoruwx"
         "ssh" => "BDEFIJLOPQRSWbceilmopw"
         _ => "CPcfmnoprt"
@@ -168,6 +179,14 @@ priv fn known_has_program(text: str, words: [HeardWord], k: u64, to: u64, name: 
     false
 }
 
+/// The first word from `k` on that starts at the byte `at` or after it.
+@budget(max_heap_allocs: 0)
+priv fn known_word_from(words: [HeardWord], k: u64, at: u64) -> u64 {
+    let w = k
+    while w < words.len() && words[w].start < at { w += 1 }
+    w
+}
+
 /// Whether "--" comes right before word `i`, or before the quote or the path it is in: `kubectl exec web -c node -- "git" log`.
 priv fn known_after_dashes(text: str, words: [HeardWord], i: u64) -> bool {
     if i >= words.len() { return false }
@@ -219,8 +238,12 @@ priv struct CommandRead {
     lead: u64 = 0
     /// The program the command started with, and the ones in it that may run too.
     named: Vec<str> = []
-    /// The first word after the first program and its flags: "branch" in "git -C app branch".
+    /// The first word after the program and its flags: "branch" in "git -C app branch".
     told: str = ""
+    /// Whether it was told to install or to remove something, so that what comes are packages.
+    packages: bool = false
+    /// Whether git came up where it may be what the program runs: `yarn --silent "my git"`.
+    maybe_git: bool = false
     /// How many words there are after the program, without flags and what they are given.
     names: u64 = 0
     /// The last thing the program was told that takes names, and how many words there are after it.
@@ -238,6 +261,12 @@ priv struct CommandRead {
 
 /// Whether the next word is one of the names a program is told something about: "nodejs" in "apt install make nodejs".
 priv fn known_takes(r: CommandRead) -> bool { r.program.is_some() && !r.over && (r.fresh || (r.verb.len() > 0 && r.since < 8)) }
+
+/// Whether all that comes is text to the program.
+priv fn CommandRead.takes_text(r: CommandRead) -> bool { r.lead < r.named.len() && in_table(TEXT_TOOLS, r.named[r.lead]) }
+
+/// Whether an argument may be a script or a program to run: "npm run git", `yarn "git branch"`. In "npm install git" it's a package.
+priv fn CommandRead.runs_scripts(r: CommandRead) -> bool { !r.packages && r.runs is "npm" | "pnpm" | "yarn" | "bun" }
 
 /// Whether the next word says where a command runs, and isn't the command: the "node" of "ssh node curl" and "docker run node npm".
 priv fn CommandRead.takes_place(r: CommandRead) -> bool {
@@ -294,7 +323,8 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
     }
     if bound && name.is_empty() { return }
     if !r.fresh && !name.is_empty() {
-        let next = known_word(words, known_after_flags(text, words, k + 1, name))
+        let after = known_after_flags(text, words, k + 1, name)
+        let next = known_word(words, after)
         let wordy = !bound && in_table(WORDY_PROGRAMS, low) && !words[k].first && !known_is_run(words, k)
         if wordy && !going {
             r.over = true
@@ -305,13 +335,16 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
             r = CommandRead { program: .Some(k), runs: name.clone(), named: [name] }
             return
         }
-        let told = !wordy && known_is_verb(next)
-        if handed {
-            r.named.truncate(r.lead)
-            if r.lead == 0 { r.told = "" }
-        }
-        if handed || r.over || told || name == "git" { r.named.push(name.clone()) }
+        // Git installs nothing: the "git" of "npm --tmp git install" is a folder.
+        let told = !wordy && known_is_verb(next) && !(name == "git" && in_table(PACKAGE_STEPS, next) && !(next is "add" | "rm"))
+        if handed { r.named.truncate(r.lead) } else if r.maybe_git && (r.over || told) { r.named.push("git") }
+        // Git may be a command that was said without a pause: "npm install git worktree prune", "npm install git --bogus branch".
+        let starts = name == "git" && after < words.len() && (after > k + 1 || in_table(GIT_STEPS, next))
+        if handed || (!r.takes_text() && (r.over || told || starts)) { r.named.push(name.clone()) }
         if handed || r.over || told {
+            r.told = ""
+            r.packages = false
+            r.maybe_git = false
             r.verb = if r.over { "" } else { r.verb.clone() }
             r.since = if r.over { 0 } else { r.since + 1 }
             r.program = .Some(k)
@@ -319,6 +352,12 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
             r.lead = r.named.len() - 1
             r.names = 0
             r.over = false
+            return
+        }
+        if name == "git" && r.runs_scripts() {
+            r.maybe_git = true
+            r.names += 1
+            r.since += 1
             return
         }
         if bound { return }
@@ -330,6 +369,10 @@ priv fn CommandRead.word(mut r: CommandRead, text: str, words: [HeardWord], k: u
     if r.told.is_empty() { r.told = low.clone() }
     r.names += 1
     r.since += 1
+    if r.fresh && in_table(PACKAGE_STEPS, low) && !(r.told is "run" | "run-script" | "exec" | "dlx" | "x") {
+        r.packages = true
+        r.maybe_git = false
+    }
     if r.fresh && in_table(COMMAND_VERBS, low) {
         r.verb = low
         r.since = 0
@@ -401,12 +444,12 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
             here = false
             at = end
         }
-        // Curl runs nothing, so a quote right after any flag of it is data: `curl --json "git"`. After a switch of a program that
-        // may run git, as in `yarn --silent "git" branch`, it may be the command.
-        let data = r.runs is "curl" | "wget" && k > from && at == words[k - 1].end && known_is_flag(text, words, k - 1)
         if known_quote(text, at, start, here) is .Some((open, end)) && end > start {
             let sign: u64 = if text.byte(open) < 0x80 { 1 } else { 3 }
             r.cross(known_gap(text, at, open))
+            // After a flag that isn't listed, it's what the flag is given when a package step comes next: `npm --tmp "git" install`.
+            let flagged = k > from && at == words[k - 1].end && known_is_flag(text, words, k - 1)
+            let data = r.takes_text() || (flagged && in_table(PACKAGE_STEPS, known_word(words, known_word_from(words, k, end))))
             if here || (!data && known_quotes_program(text, words, k, end - sign)) {
                 // `ssh host "git" branch` is `ssh host git branch`.
                 at = open + sign
@@ -417,12 +460,12 @@ priv fn known_read(text: str, words: [HeardWord], from: u64, i: u64) -> CommandR
                 skip = end
                 quoted = true
                 r.fresh = false
-                r.names += 1
-                r.since += 1
+                if !flagged {
+                    r.names += 1
+                    r.since += 1
+                }
                 if k == i { r.over = true }
-                // `yarn "git branch"` may run git after all.
-                let runner = r.runs is "npm" | "pnpm" | "yarn" | "bun"
-                if runner && known_has_program(text, words, k, end, "git") { r.named.push("git") }
+                if r.runs_scripts() && known_has_program(text, words, k, end, "git") { r.maybe_git = true }
                 continue
             }
         }
