@@ -1,0 +1,48 @@
+/// Decoding names and passages that Orphic didn't write itself.
+namespace hex
+
+test "meeting utf8: a whole character decodes to its scalar and the byte after it" {
+    let cases: [(str, u32); 12] = [
+        ("A", 0x41), ("\u{7f}", 0x7f), ("\u{80}", 0x80), ("é", 0xe9), ("\u{7ff}", 0x7ff), ("\u{800}", 0x800),
+        ("€", 0x20ac), ("\u{d7ff}", 0xd7ff), ("\u{e000}", 0xe000), ("\u{10000}", 0x10000), ("😀", 0x1f600), ("\u{10ffff}", 0x10ffff),
+    ]
+    for (c, want) in cases {
+        assert decode_utf8_at("x${c}y", 1) == (want, 1 + c.len())
+        let bytes = std.bytes.of_str(c)
+        // Cut short, it isn't a character, and neither is its middle.
+        for n in 1..c.len() {
+            assert decode_utf8_at(bytes.slice(0, n), 0) == (0xfffd, 1)
+            assert decode_utf8_at(bytes, n) == (0xfffd, n + 1)
+        }
+    }
+}
+
+test "meeting utf8: bytes that spell no character are skipped, and never what follows them" {
+    let bad: Vec<Vec<u8>> = [
+        // A continuation byte alone, and lead bytes UTF-8 doesn't have.
+        [0x80], [0xbf], [0xc0], [0xc1], [0xf5], [0xff],
+        // Cut off by the "A" that follows.
+        [0xc3], [0xe2], [0xe2, 0x82], [0xf0], [0xf0, 0x9f], [0xf0, 0x9f, 0x98],
+        // Overlong: "/" in two, three and four bytes, and the last scalar that fits in one byte less.
+        [0xc0, 0xaf], [0xe0, 0x80, 0xaf], [0xf0, 0x80, 0x80, 0xaf], [0xc1, 0xbf], [0xe0, 0x9f, 0xbf], [0xf0, 0x8f, 0xbf, 0xbf],
+        // The first and the last surrogate, and the first scalar past U+10FFFF.
+        [0xed, 0xa0, 0x80], [0xed, 0xbf, 0xbf], [0xf4, 0x90, 0x80, 0x80],
+    ]
+    for bytes in bad {
+        let text = bytes.clone()
+        text.push('A')
+        for at in 0..bytes.len() { assert decode_utf8_at(text, at) == (0xfffd, at + 1) }
+        assert decode_utf8_at(text, bytes.len()) == (0x41, text.len())
+    }
+}
+
+test "meeting utf8: a name loses what can't be seen and keeps every letter" {
+    for hidden in ["\u{ad}", "\u{200b}", "\u{200d}", "\u{202e}", "\u{2060}", "\u{feff}", "\u{fe0f}", "\u{7f}", "\u{85}", "\u{fffd}"] {
+        assert SpeakerName.parse("${hidden}Zo${hidden}ë 李😀${hidden}") is .Some(n) && n.text == "Zoë 李😀"
+        assert SpeakerName.parse(hidden) is .None
+    }
+}
+
+test "meeting utf8: a search marks words between characters of any length" {
+    assert mmcp_highlight("Zoë met 李 and 😀 zoë", "and zoë") == "**Zoë** met 李 **and** 😀 **zoë**"
+}

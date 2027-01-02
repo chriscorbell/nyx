@@ -237,37 +237,17 @@ priv fn is_markup_byte(b: u8) -> bool {
     b == '*' || b == '`' || b == '[' || b == ']' || b == '<' || b == '>' || b == '\\'
 }
 
+/// Decodes one UTF-8 scalar at `i` and returns `(cp, next_i)`. Where the bytes don't spell one (cut off, overlong,
+/// a surrogate, past U+10FFFF), it returns `0xfffd` and skips only that byte, so what follows is never lost.
 @budget(max_heap_allocs: 0)
-priv fn utf8_seq_len(b0: u8) -> u64 {
-    if b0 < 0x80u8 { 1 }
-    else if (b0 & 0xe0u8) == 0xc0u8 { 2 }
-    else if (b0 & 0xf0u8) == 0xe0u8 { 3 }
-    else if (b0 & 0xf8u8) == 0xf0u8 { 4 }
-    else { 1 }
-}
-
-/// Decodes one UTF-8 scalar at `i` (or `0xfffd` on malformed sequence) and returns `(cp, next_i)`.
-@budget(max_heap_allocs: 0)
-priv fn decode_utf8_at(s: str, i: u64) -> (u32, u64) {
-    let b0 = s.byte(i)
-    if b0 < 0x80u8 { return (b0.to_u32(), i + 1) }
-    let n = utf8_seq_len(b0)
-    if i + n > s.len() { return (0xfffdu32, i + 1) }
-    if n == 2 {
-        let cp = ((b0 & 0x1fu8).to_u32() << 6) | (s.byte(i + 1) & 0x3fu8).to_u32()
-        return (cp, i + 2)
+priv fn decode_utf8_at(bytes: [u8], i: u64) -> (u32, u64) {
+    try {
+        let d = std.bytes.decode_utf8_at(bytes, i)?
+        let cp: u32 = d.c
+        (cp, i + d.len)
+    } catch {
+        std.Malformed { .. } => (0xfffd, i + 1)
     }
-    if n == 3 {
-        let cp = ((b0 & 0x0fu8).to_u32() << 12)
-            | ((s.byte(i + 1) & 0x3fu8).to_u32() << 6)
-            | (s.byte(i + 2) & 0x3fu8).to_u32()
-        return (cp, i + 3)
-    }
-    let cp = ((b0 & 0x07u8).to_u32() << 18)
-        | ((s.byte(i + 1) & 0x3fu8).to_u32() << 12)
-        | ((s.byte(i + 2) & 0x3fu8).to_u32() << 6)
-        | (s.byte(i + 3) & 0x3fu8).to_u32()
-    (cp, i + 4)
 }
 
 @budget(max_heap_allocs: 0)
