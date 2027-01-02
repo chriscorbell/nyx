@@ -460,6 +460,7 @@ pub fn run_main() -> u8
             return 1u8
         }
     }
+    let ctl_path = opts.sock_path.clone() ?? path_join(path_dirname(db_path), "ctl.sock")
     if opts.daemon {
         let sp = match opts.sock_path {
             .Some(s) => s
@@ -470,7 +471,7 @@ pub fn run_main() -> u8
         }
         cmd_headless_daemon(sp, model_path, db_path, opts.preload, opts.use_gpu)
     } else if opts.run_quit {
-        cmd_quit(opts.sock_path ?? path_join(path_dirname(db_path), "ctl.sock"))
+        cmd_quit(ctl_path)
     } else if opts.run_vocab_cli > 0 {
         cmd_vocab_modes_cli(opts.vocab_args.view_of(), db_path, opts.run_vocab_cli == 2u8)
     } else if opts.run_mcp {
@@ -479,7 +480,7 @@ pub fn run_main() -> u8
     } else if opts.run_meetings_cli {
         cmd_meetings_cli(opts.meetings_args.view_of(), db_path, model_path, MeetingCliFlags { use_gpu: opts.use_gpu, no_model: opts.no_model })
     } else if opts.setting_key is .Some(sk) {
-        cmd_setting(db_path, sk, opts.setting_val)
+        cmd_setting(db_path, ctl_path, sk, opts.setting_val)
     } else if opts.import_hex {
         let import_dir: Option<str> = match opts.import_hex_dir {
             .Some(d) => .Some(d)
@@ -490,18 +491,14 @@ pub fn run_main() -> u8
         }
         cmd_import_hex(db_path, std.sys.home_dir() ?? "", import_dir)
     } else if opts.show_history {
-        cmd_history(db_path, opts.hist_query, opts.delete_id)
+        cmd_history(db_path, ctl_path, opts.hist_query, opts.delete_id)
     } else {
-        let default_sock: Option<str> = match opts.sock_path {
-            .Some(s) => .Some(s)
-            .None => .Some(path_join(path_dirname(db_path), "ctl.sock"))
-        }
         run_live_app(LiveLaunchOptions {
             model_pinned,
             home_dir: std.sys.home_dir() ?? "",
             model_path,
             db_path,
-            sock_path: default_sock,
+            sock_path: .Some(ctl_path),
             no_model: opts.no_model,
             cli_hotkey: opts.cli_hotkey,
             cli_scope: opts.cli_scope,

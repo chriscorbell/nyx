@@ -176,6 +176,20 @@ priv fn headless_compute_device(mut db: bsqlite.Database, cli_use_gpu: bool) -> 
     }
 }
 
+/// Takes up a setting that was just saved, as far as `--headless-daemon` uses it.
+priv fn headless_take_setting(
+    key: str,
+    cli_use_gpu: bool,
+    mut rules: Vec<Replacement>,
+    mut style: ScopeStyle,
+    mut device: ComputeDevice,
+    mut db: bsqlite.Database,
+) needs { std.sys.Fs } {
+    if key == "replacements" { rules = history_load_replacements(mut db) }
+    if setting_db_key(key) == "scope" { style = load_scope_style(mut db, .None) }
+    if key == "compute_device" { device = headless_compute_device(mut db, cli_use_gpu) }
+}
+
 priv fn cmd_headless_daemon(
     sock_path: str,
     model_path: str,
@@ -192,6 +206,7 @@ priv fn cmd_headless_daemon(
         }
     }
     defer { bsqlite.Database.close(move db) }
+    let db_file = db_file_id(db_path)
 
     let ctl = host_ctl_open(sock_path)
     if ctl == 0 {
@@ -342,6 +357,23 @@ priv fn cmd_headless_daemon(
                     }
                     CtlCommand.History { query } => format_history_ctl(mut db, query)
                     CtlCommand.Delete { id } => delete_history_ctl(mut db, id, resolve_recordings_dir_for_db(db_path))
+                    CtlCommand.CliDb { req } => {
+                        if db_file == .Some(req.file) {
+                            let r = cli_db_run(req.ask, req.shown, resolve_recordings_dir_for_db(db_path), mut db)
+                            if req.ask is .SetSetting { key, .. } && r.code == 0 {
+                                let was = device
+                                headless_take_setting(key, cli_use_gpu, mut rules, mut cur_style, mut device, mut db)
+                                if device != was && asr != 0 {
+                                    // The next `transcribe` loads the model again, on the new device.
+                                    host_asr_free(asr)
+                                    asr = 0
+                                }
+                            }
+                            cli_reply_line(r)
+                        } else {
+                            CTL_OTHER_DB
+                        }
+                    }
                     CtlCommand.ReloadShaders { path } => {
                         let resources = host_bundle_resources_dir() ?? ""
                         let ok = reload_hud_shader(mut sh, path, resources)

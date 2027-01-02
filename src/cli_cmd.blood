@@ -137,6 +137,9 @@ priv fn cmd_transcribe_wav(
         } catch {
             err => {
                 eprintln("warning: failed to record transcript into ${dp}: ${bsqlite.error_text(err)}")
+                if err is .Busy {
+                    eprintln("Another program, most likely Orphic, has this database open. The transcript wasn't saved to History and your word replacements weren't applied.")
+                }
             }
         }
     }
@@ -176,64 +179,188 @@ priv fn print_transcribe_summary(
     println("meta: backend=${backend_tag} mode=${mode_tag} src=${orig_sr}Hz/${orig_ch}ch audio_ms=${dur_ms} peak_db=${db_val} mel_frames=${mel_frames} wav_us=${wav_us} dsp_us=${dsp_us} load_ms=${load_ms} asr_ms=${asr_ms}")
 }
 
-priv fn cmd_history(db_path: str, query: str, delete_id: Option<i64>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+/// How long a command waits for a running Orphic to answer.
+priv const CLI_ASK_TIMEOUT_MS: u64 = 10_000
+
+/// What to do when something other than a cooperative Orphic has the database open.
+priv const CLI_LOCKED_ADVICE: str = "Another program has this database open. Close it and try again."
+
+/// Where a setting is stored. `scope_style` is saved as `scope`.
+priv fn setting_db_key(key: str) -> str {
+    if key == "scope_style" { "scope" } else { key.clone() }
+}
+
+/// Checks a setting before it's saved and returns the value to save, for `--setting` and `ctl set` alike.
+/// Adds the keys `validate_setting_kv` leaves out to the ones it knows. A key with spaces around it isn't one of
+/// them: saved like that, nothing would ever read it.
+priv fn check_setting(key: str, val: str) -> Result<str, str> {
+    if key.trim() != key { return .Err("unknown setting key") }
+    let v = val.trim()
+    if key == "scope" {
+        return match ScopeStyle.from_str(v) {
+            .Some(s) => .Ok(s.slug())
+            .None => .Err("expected hex-pearl|hex-ember|ghost-matrix|silk-braid|horizon-line")
+        }
+    }
+    if key == "anchor" {
+        if v == "auto" { return .Ok("auto") }
+        return match HudAnchor.from_setting(v) {
+            .Some(a) => .Ok(a.slug())
+            .None => .Err("expected auto|bottom_center|top_center|notch")
+        }
+    }
+    if key == "typing_wpm" {
+        return match parse_u64_opt(v) {
+            .Some(n) if n >= 10 && n <= MAX_TYPING_WPM => .Ok("${n}")
+            _ => .Err("expected a number from 10 to ${MAX_TYPING_WPM}")
+        }
+    }
+    if key == "haptics" || key == "onboarding_done" || key == "first_launch_done" {
+        return match parse_bool_flag(v) {
+            .Some(b) => .Ok(if b { "1" } else { "0" })
+            .None => .Err("expected true|false|1|0")
+        }
+    }
+    validate_setting_kv(key, val)
+}
+
+priv fn cli_done(line: str) -> CliDbReply {
+    CliDbReply { code: 0, out: [line.clone()], err: [] }
+}
+
+priv fn cli_refused(line: str) -> CliDbReply {
+    CliDbReply { code: 1, out: [], err: [line.clone()] }
+}
+
+priv fn cli_setting_refused(key: str, why: str) -> CliDbReply {
+    cli_refused("error: could not set ${key}: ${why}")
+}
+
+/// What a command says when the database failed it.
+priv fn cli_db_failed(ask: CliDbAsk, shown: str, why: str) -> CliDbReply {
+    let what = if ask is .GetSetting || ask is .SetSetting { "settings in ${shown}" } else { shown.clone() }
+    cli_refused("error: failed to access ${what}: ${why}")
+}
+
+/// What `--history --delete` says about a delete that went through.
+priv fn cli_delete_reply(id: i64, outcome: HistoryRemoveOutcome) -> CliDbReply {
+    if !outcome.removed { return cli_refused("error: transcript #${id} not found") }
+    let lines: Vec<str> = []
+    for p in outcome.cleanup.failed {
+        lines.push("warning: deleted #${id}, but could not remove its recording: ${p} (will retry)")
+    }
+    for p in outcome.cleanup.skipped {
+        lines.push("warning: deleted #${id}, but left a recording outside Orphic's folder: ${p}")
+    }
+    if lines.len() > 0 { return CliDbReply { code: 1, out: [], err: lines } }
+    cli_done("deleted #${id}")
+}
+
+/// Does what a command asked with an open database. A running Orphic answers with this too, so the
+/// command prints the same either way.
+priv fn cli_db_run(ask: CliDbAsk, shown: str, recordings_dir: str, mut db: bsqlite.Database) -> CliDbReply needs { std.sys.Fs } {
     try {
-        let db = history_open(db_path)?
-        defer { bsqlite.Database.close(move db) }
-        let rec_dir = resolve_recordings_dir_for_db(db_path)
-        if delete_id is .Some(id) {
-            let outcome = history_remove_audio_checked(mut db, id, rec_dir)?
-            if !outcome.removed {
-                eprintln("error: transcript #${id} not found")
-                return 1u8
+        match ask {
+            .History { query } => {
+                let _ = drain_pending_audio_deletes(mut db, recordings_dir)
+                let rows = history_search(mut db, query, 25)?
+                let st = history_stats(mut db)?
+                let lines: Vec<str> = ["Orphic history: ${st.0} dictations, ${st.1} words (${shown})"]
+                for r in rows {
+                    lines.push("  #${r.id} [${r.app_bundle}] ${r.word_count}w ${r.duration_ms}ms->${r.asr_ms}ms | ${r.final_text}")
+                }
+                CliDbReply { code: 0, out: lines, err: [] }
             }
-            for p in outcome.cleanup.failed {
-                eprintln("warning: deleted #${id}, but could not remove its recording: ${p} (will retry)")
+            .Delete { id } => cli_delete_reply(id, history_remove_audio_checked(mut db, id, recordings_dir)?)
+            .GetSetting { key } => {
+                let saved = history_get_setting(mut db, setting_db_key(key))?
+                cli_done("${key}=${saved ?? "(unset)"}")
             }
-            for p in outcome.cleanup.skipped {
-                eprintln("warning: deleted #${id}, but left a recording outside Orphic's folder: ${p}")
+            .SetSetting { key, val } => match check_setting(key, val) {
+                .Ok(canon) => {
+                    history_set_setting(mut db, setting_db_key(key), canon)?
+                    cli_done("${key}=${canon}")
+                }
+                .Err(why) => cli_setting_refused(key, why)
             }
-            if outcome.cleanup.failed.len() > 0 || outcome.cleanup.skipped.len() > 0 { return 1u8 }
-            println("deleted #${id}")
-            return 0u8
         }
-        let _ = drain_pending_audio_deletes(mut db, rec_dir)
-        let rows = history_search(mut db, query, 25)?
-        let st = history_stats(mut db)?
-        println("Orphic history: ${st.0} dictations, ${st.1} words (${db_path})")
-        for r in rows {
-            println("  #${r.id} [${r.app_bundle}] ${r.word_count}w ${r.duration_ms}ms->${r.asr_ms}ms | ${r.final_text}")
-        }
-        0u8
     } catch {
-        err => {
-            eprintln("error: failed to access ${db_path}: ${bsqlite.error_text(err)}")
-            1u8
-        }
+        err => cli_db_failed(ask, shown, bsqlite.error_text(err))
     }
 }
 
-priv fn cmd_setting(db_path: str, key: str, value: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    try {
-        let db = history_open(db_path)?
-        defer { bsqlite.Database.close(move db) }
-        match value {
-            .Some(v) => {
-                history_set_setting(mut db, key, v)?
-                println("${key}=${v}")
-            }
-            .None => match history_get_setting(mut db, key)? {
-                .Some(v) => println("${key}=${v}")
-                .None => println("${key}=(unset)")
-            }
-        }
-        0u8
-    } catch {
-        err => {
-            eprintln("error: failed to access settings in ${db_path}: ${bsqlite.error_text(err)}")
-            1u8
+/// The file of the database at `db_path`, or `.None` when it's only in memory or can't be looked up. A command and the
+/// Orphic it asks each look up their own, and Orphic does so once, right after it opens the database: its path can
+/// come to mean another file later. One file can have many names, so only this tells whether two are the same.
+priv fn db_file_id(db_path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    if db_path.len() == 0 || db_path == ":memory:" { return .None }
+    try { std.sys.Fs.stat(db_path)?.file_id() } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Asks the Orphic at `sock_path` to do it, because something has `db_path` open and it may be that one.
+/// Orphic compares the file with its own first, so it never answers for another. The file is looked up here, since the
+/// path may lead to a computer that doesn't answer, and Orphic can't wait for that.
+priv fn cli_ask_running(ask: CliDbAsk, db_path: str, sock_path: str) -> CliDbReply needs { std.sys.Fs, hex_net.Ctl } {
+    let locked = cli_db_failed(ask, db_path, bsqlite.error_text(.Busy))
+    let .Some(file) = db_file_id(db_path) else {
+        locked.err.push(CLI_LOCKED_ADVICE.clone())
+        return locked
+    }
+    let changes = ask is .Delete || ask is .SetSetting
+    let line = cli_request_line(CliDbRequest { file, shown: db_path.clone(), ask: ask.clone() })
+    let advice = match host_ctl_request(sock_path, line, CLI_ASK_TIMEOUT_MS) {
+        .Gone => CLI_LOCKED_ADVICE
+        .TooLong => "This is too long to hand to a running Orphic. Quit Orphic and try again."
+        .Silent if changes => "Orphic has it open and was asked to make the change, but didn't answer. It may still make it."
+        .Busy | .Silent => "Orphic has it open and didn't answer. Try again, or quit Orphic first."
+        .Said { text } => {
+            if parse_cli_reply(text) is .Some(reply) { return reply }
+            if text == CTL_OTHER_DB { CLI_LOCKED_ADVICE } else { "Orphic has it open and is a version that can't do this while it runs. Quit Orphic and try again." }
         }
     }
+    locked.err.push(advice.clone())
+    locked
+}
+
+/// Runs a command on the database, or has the Orphic that's using it do so. On Windows a database can't be
+/// opened twice, so there every command meets a lock while Orphic runs.
+priv fn cmd_cli_db(ask: CliDbAsk, db_path: str, sock_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, hex_net.Ctl } {
+    let reply = try {
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        cli_db_run(ask, db_path, resolve_recordings_dir_for_db(db_path), mut db)
+    } catch {
+        err => if err is .Busy { cli_ask_running(ask, db_path, sock_path) } else { cli_db_failed(ask, db_path, bsqlite.error_text(err)) }
+    }
+    for line in reply.err { eprintln(line) }
+    for line in reply.out { println(line) }
+    if reply.code == 0 { 0u8 } else { 1u8 }
+}
+
+priv fn cmd_history(db_path: str, sock_path: str, query: str, delete_id: Option<i64>) -> u8 needs { std.sys.Fs, std.sys.Stdio, hex_net.Ctl } {
+    let ask: CliDbAsk = match delete_id {
+        .Some(id) => .Delete { id }
+        .None => .History { query: query.clone() }
+    }
+    cmd_cli_db(ask, db_path, sock_path)
+}
+
+/// Prints a saved setting, or checks and saves one. Any key can be read, and one that was never saved (or
+/// isn't a setting) reads `(unset)`. Only known keys with a valid value can be saved.
+priv fn cmd_setting(db_path: str, sock_path: str, key: str, value: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, hex_net.Ctl } {
+    let k = key.trim().clone()
+    let ask: CliDbAsk = match value {
+        .Some(val) => {
+            // Checked here too, so a typo doesn't create a database or bother a running Orphic.
+            if check_setting(k, val) is .Err(why) {
+                eprintln("error: could not set ${k}: ${why}")
+                return 1u8
+            }
+            .SetSetting { key: k, val: val.clone() }
+        }
+        .None => .GetSetting { key: k }
+    }
+    cmd_cli_db(ask, db_path, sock_path)
 }
 
 priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
@@ -312,6 +439,7 @@ priv fn cmd_import_hex(db_path: str, home_dir: str, from_dir: Option<str>) -> u8
     } catch {
         err => {
             eprintln("error: failed to access ${db_path}: ${bsqlite.error_text(err)}")
+            if err is .Busy { eprintln("Another program, most likely Orphic, has this database open. Quit it and try the import again.") }
             1u8
         }
     }

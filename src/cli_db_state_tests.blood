@@ -1,0 +1,365 @@
+/// What a running Orphic has in use after `--setting`, `--history --delete` or a control command: the same as what's
+/// saved, also when something goes wrong, and nothing of a dictation that was deleted.
+namespace hex
+
+/// Sends `ask` to `app` the way the command line does.
+priv fn cli_send(mut app: LiveRuntime, ask: CliDbAsk, mut db: bsqlite.Database) -> CliRun
+    needs {
+        std.sys.Fs, std.sys.Stdio, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost,
+        hex_host.PasteHost, hex_host.StatusHost
+    }
+{
+    let events: Vec<Event> = []
+    let .Some(file) = app.settings.paths.db_file else { return CliRun { code: 98, out: "no database file", err: "" } }
+    let line = cli_request_line(CliDbRequest { file, shown: "h.sqlite", ask: ask.clone() })
+    let answer = eval_live_ctl_raw(mut app, line, 0, 1, mut db, mut events) ?? "nothing"
+    match parse_cli_reply(answer) {
+        .Some(r) => CliRun { code: r.code, out: std.text.join(r.out, "\n"), err: std.text.join(r.err, "\n") }
+        .None => CliRun { code: 99, out: answer, err: "" }
+    }
+}
+
+/// A disk that stops taking what's written to it.
+priv layer FailingDiskFs: std.sys.Fs needs { std.sys.Fs } {
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, "") }
+    ..
+}
+
+test "a device the speech model can't move to is neither used nor saved" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let broken = path_join(tmp.path(), "broken.gguf")
+        std.sys.write_text(broken, "not a model")?
+        let events: Vec<Event> = []
+        assert app.settings.compute_device == .Auto
+
+        // Without a model there's nothing to move.
+        assert cli_send(mut app, .SetSetting { key: "compute_device", val: "metal" }, mut db) == CliRun { code: 0, out: "compute_device=metal", err: "" }
+        assert app.settings.compute_device == .Metal && history_get_setting(mut db, "compute_device")? == .Some("metal")
+
+        app.settings.model_path = broken.clone()
+        let why = "the speech model couldn't be loaded, so it stays on metal"
+        assert cli_send(mut app, .SetSetting { key: "compute_device", val: "cpu" }, mut db) == CliRun { code: 1, out: "", err: "error: could not set compute_device: ${why}" }
+        assert eval_live_ctl_raw(mut app, "set compute_device cpu", 0, 1, mut db, mut events) == .Some("err ${why}\n")
+        assert app.settings.compute_device == .Metal && history_get_setting(mut db, "compute_device")? == .Some("metal") && !app.models.is_warming()
+        // The one in use already is no move, and the database takes changes again.
+        assert cli_send(mut app, .SetSetting { key: "compute_device", val: "metal" }, mut db).code == 0
+        assert cli_send(mut app, .SetSetting { key: "haptics", val: "on" }, mut db).code == 0
+    }
+}
+
+/// Lets a staged model finish loading, as the event loop does.
+priv fn finish_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    while app.models.is_warming() {
+        assert std.sys.Clock.now() - t0 < 20_000_000_000
+        std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+        poll_model_swap(mut app, mut db)
+    }
+}
+
+test "a device no model loads on is given up, and choosing it again tries it again" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        // Looks like a speech model until something tries to run it.
+        let model = path_join(tmp.path(), "parakeet-Q8_0.gguf")
+        let hdr = cmt_build_gguf(3u32, .Some("parakeet"), .Some("Parakeet Unified EN 0.6B"), .Some(true))
+        cmt_write_gguf_file(model, hdr.view_of(), 1_048_576)?
+        app.settings.model_path = model.clone()
+        history_set_setting(mut db, "compute_device", "metal")?
+        app.settings.compute_device = .Metal
+        let to_cpu = CliDbAsk.SetSetting { key: "compute_device", val: "cpu" }
+
+        for _ in 0..2 {
+            // The load only starts here, so the command can't know yet.
+            assert cli_send(mut app, to_cpu, mut db) == CliRun { code: 0, out: "compute_device=cpu", err: "" }
+            assert app.models.is_warming() && app.models.staging_device() == .Cpu && app.settings.compute_device == .Cpu
+            finish_swap(mut app, mut db)
+            assert app.settings.compute_device == .Metal && history_get_setting(mut db, "compute_device")? == .Some("metal")
+            assert app.history.status_note == "Model load failed"
+        }
+
+        // A model that's switched to while the new device is untried fails for the same reason.
+        assert cli_send(mut app, to_cpu, mut db).code == 0
+        assert stage_model_swap(model, mut app.models, mut app.settings, mut app.history)
+        finish_swap(mut app, mut db)
+        assert app.settings.compute_device == .Metal && history_get_setting(mut db, "compute_device")? == .Some("metal")
+        // Without a new device, a model that doesn't load changes nothing about it.
+        app.settings.compute_device = .Cpu
+        history_set_setting(mut db, "compute_device", "cpu")?
+        assert stage_model_swap(model, mut app.models, mut app.settings, mut app.history) && app.models.staging_device() == .Cpu
+        finish_swap(mut app, mut db)
+        assert app.settings.compute_device == .Cpu && history_get_setting(mut db, "compute_device")? == .Some("cpu")
+    }
+}
+
+test "the device to go back to is the last one a model loaded on" {
+    let m = WarmModelPool.new(7, "/models/a.gguf", .Metal, "auto")
+    // Nothing is being tried.
+    m.try_device(.Metal)
+    assert m.take_device_before() is .None
+    // Two new choices in a row, neither of which loads.
+    let _ = m.begin_stage(8, "/models/a.gguf", .Cpu)
+    m.try_device(.Metal)
+    let _ = m.begin_stage(9, "/models/a.gguf", .Auto)
+    m.try_device(.Cpu)
+    assert m.poll_stage(.Failed, "no", true) is .RetryCpu
+    let _ = m.begin_cpu_retry(10)
+    assert m.poll_stage(.Failed, "no", true) is .Failed && m.clear_staging() == 10
+    assert m.take_device_before() == .Some(.Metal) && m.take_device_before() is .None
+    // One that loads is there to stay.
+    let _ = m.begin_stage(11, "/models/a.gguf", .Cpu)
+    m.try_device(.Metal)
+    assert m.poll_stage(.Ready, "", true) is .Promoted && m.take_device_before() is .None
+}
+
+test "a meeting setting that can't be read back is neither used nor saved" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        assert !app.meetings.settings.enabled && app.meetings.settings.default_policy == .Ask
+        for (key, val) in [("meetings_enabled", "on"), ("meetings_policy", "always_record"), ("meetings_speaker_names", "off")] {
+            assert cli_send(mut app, .SetSetting { key: key.clone(), val: val.clone() }, mut db).code == 0
+        }
+        assert app.meetings.settings.enabled && app.meetings.settings.default_policy == .AlwaysRecord && !app.meetings.settings.speaker_names
+        assert app.history.meetings.settings.enabled && !app.history.meetings.settings.speaker_names
+
+        // One of the other meeting settings no longer reads as text.
+        let _ = db.exec("INSERT OR REPLACE INTO settings(key, value) VALUES ('meetings_retention', x'ff')")?
+        for (key, val) in [("meetings_enabled", "off"), ("meetings_policy", "ask"), ("meetings_speaker_names", "on")] {
+            let before = history_get_setting(mut db, key)?
+            let r = cli_send(mut app, .SetSetting { key: key.clone(), val: val.clone() }, mut db)
+            assert r.code == 1 && r.out == "" && r.err.starts_with("error: failed to access settings in h.sqlite: ")
+            assert history_get_setting(mut db, key)? == before
+        }
+        assert app.meetings.settings.enabled && app.meetings.settings.default_policy == .AlwaysRecord && !app.meetings.settings.speaker_names
+        assert app.history.meetings.settings.enabled && !app.history.meetings.settings.speaker_names
+    }
+}
+
+test "a save the disk refuses leaves the setting in use alone" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for (key, val) in [("meetings_enabled", "on"), ("compute_device", "cpu"), ("haptics", "on")] {
+            let db_path = path_join(tmp.path(), "${key}.sqlite")
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            // Every save then waits for the disk.
+            let _ = db.exec("PRAGMA synchronous = FULL")?
+            let app = cli_test_app(mut db, tmp.path(), db_path)
+            provide { FailingDiskFs } {
+                let r = cli_send(mut app, .SetSetting { key: key.clone(), val: val.clone() }, mut db)
+                assert r.code == 1 && r.out == "" && r.err.starts_with("error: failed to access settings in h.sqlite: ")
+            }
+            assert !app.meetings.settings.enabled && !app.history.meetings.settings.enabled
+            assert app.settings.compute_device == .Auto && !app.hud.haptics_enabled
+            assert app.history.status_note.starts_with("Could not save setting: ")
+        }
+    }
+}
+
+/// Whether the recording is set to stop by itself, as it was when the call ended.
+priv fn stop_still_armed(app: LiveRuntime) -> bool {
+    app.meetings.call_ended.deadline_ns() == .Some(5_000) && app.meetings.call_ended.app_label() == "Zoom"
+        && app.meetings.settings.stop_when_call_ends && app.history.meetings.settings.stop_when_call_ends
+}
+
+test "a recording still stops by itself after a meeting setting that couldn't be saved" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for trouble in ["disk", "unreadable", ""] {
+            let db_path = path_join(tmp.path(), "history${trouble}.sqlite")
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            let app = cli_test_app(mut db, tmp.path(), db_path)
+            app.meetings.call_ended = .Countdown { app_label: "Zoom", deadline_ns: 5_000 }
+            app.meetings.settings.stop_when_call_ends = true
+            publish_meeting_settings(mut app)
+            assert stop_still_armed(app)
+            let turn_off = CliDbAsk.SetSetting { key: "meetings_stop_on_end", val: "off" }
+
+            if trouble == "disk" {
+                let _ = db.exec("PRAGMA synchronous = FULL")?
+                provide { FailingDiskFs } { assert cli_send(mut app, turn_off, mut db).code == 1 }
+                assert stop_still_armed(app)
+            } else if trouble == "unreadable" {
+                let _ = db.exec("INSERT INTO settings(key, value) VALUES ('meetings_retention', x'ff')")?
+                assert cli_send(mut app, turn_off, mut db).code == 1 && stop_still_armed(app)
+                assert history_get_setting(mut db, "meetings_stop_on_end")? is .None
+            } else {
+                // Saved, it does call the stop off.
+                assert cli_send(mut app, turn_off, mut db).code == 0
+                assert app.meetings.call_ended.deadline_ns() is .None && app.meetings.call_ended.app_label() == "Zoom"
+                assert !app.meetings.settings.stop_when_call_ends && !app.history.meetings.settings.stop_when_call_ends
+                assert history_get_setting(mut db, "meetings_stop_on_end")? == .Some("0")
+            }
+        }
+    }
+}
+
+test "the headless daemon takes up a saved device" {
+    provide { std.sys.Host } {
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let rules: Vec<Replacement> = []
+        let (style, device) = (ScopeStyle.HexPearl, ComputeDevice.Auto)
+        for (key, val) in [("compute_device", "cpu"), ("replacements", "teh=>the"), ("scope", "ghost-matrix")] {
+            assert cli_db_run(.SetSetting { key: key.clone(), val: val.clone() }, "x", "", mut db).code == 0
+            headless_take_setting(key, true, mut rules, mut style, mut device, mut db)
+        }
+        assert device == .Cpu && rules.len() == 1 && style == .GhostMatrix
+        // `--no-gpu` still wins.
+        assert cli_db_run(.SetSetting { key: "compute_device", val: "metal" }, "x", "", mut db).code == 0
+        headless_take_setting("compute_device", false, mut rules, mut style, mut device, mut db)
+        assert device == .Cpu
+        headless_take_setting("compute_device", true, mut rules, mut style, mut device, mut db)
+        assert device == .Metal
+    }
+}
+
+priv fn cli_saved_count(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.query_params("SELECT key FROM settings", [])?.len()
+}
+
+test "a key with spaces around it is never saved" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let before = cli_saved_count(mut db)?
+        for key in [" cleanup_enabled", "cleanup_enabled ", "\tcleanup_enabled\n", " scope ", "haptics ", " meetings_enabled", "compute_device "] {
+            let set = CliDbAsk.SetSetting { key: key.clone(), val: "1" }
+            let want = CliRun { code: 1, out: "", err: "error: could not set ${key}: unknown setting key" }
+            assert cli_send(mut app, set, mut db) == want
+            let r = cli_db_run(set, "h.sqlite", "", mut db)
+            assert r.code == 1 && r.out.is_empty() && r.err == [want.err]
+        }
+        assert cli_saved_count(mut db)? == before
+        // Nothing was left half done either.
+        assert history_try_exec(mut db, "BEGIN IMMEDIATE") && history_try_exec(mut db, "ROLLBACK")
+    }
+}
+
+/// Plays anything, silently.
+priv layer MuteClipIo: ClipIo {
+    fn play(pcm: [f32], _sample_rate: u32) -> bool { pcm.len() > 0 }
+    fn stop() {}
+}
+
+/// Counts how often a recording was stopped.
+priv layer CountedClipIo(move stops: std.sync.Shared<std.sync.Mutex<u64>>): ClipIo {
+    defer release_looks(move stops)
+    fn play(_pcm: [f32], _sample_rate: u32) -> bool { true }
+    fn stop() { std.sync.Shared.with_mutex(stops) { mut n => n += 1 } }
+}
+
+test "a recording stops when its dictation is too old to keep" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let events: Vec<Event> = []
+        let old = cli_test_row(mut db, "old", "")?
+        let new = history_record(mut db, HistoryInsert { created_ms: host_epoch_ms(), raw_text: "new", final_text: "new", app_bundle: "app", model_name: "m", duration_ms: 1_000, asr_ms: 10 })?
+
+        // One that stays keeps playing, and so does any while nothing is thrown out.
+        for (playing, keep, still) in [(old, "forever", true), (old, "24h", false), (new, "7d", true)] {
+            app.history.list.playing_id = .Some(playing)
+            assert (eval_live_ctl_raw(mut app, "set history_retention ${keep}", 0, 1, mut db, mut events) ?? "").starts_with("ok")
+            assert app.history.list.playing_id is .Some == still
+        }
+        assert history_get(mut db, old)? is .None && history_get(mut db, new)? is .Some
+
+        let stops = std.sync.Shared.new_mutex(0u64)
+        defer release_looks(move stops)
+        provide { CountedClipIo(stops.share()) } {
+            app.history.list.playing_id = .Some(new)
+            stop_stale_playback(mut app.history, mut db)
+            assert app.history.list.playing_id == .Some(new) && take_looks(stops) == 0
+            app.history.list.playing_id = .Some(old)
+            stop_stale_playback(mut app.history, mut db)
+            assert app.history.list.playing_id is .None && take_looks(stops) == 1
+            // Nothing plays, so there's nothing to stop.
+            stop_stale_playback(mut app.history, mut db)
+            assert take_looks(stops) == 0
+        }
+    }
+}
+
+test "deleting a dictation stops its recording and takes it out of the open paste picker" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clist-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let rec_dir = resolve_recordings_dir_for_db(db_path)
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let events: Vec<Event> = []
+        let ids: Vec<i64> = []
+        for i in 1..=4 {
+            let wav = path_join(rec_dir, "rec-${i}.wav")
+            let pcm = Vec.filled<f32>(160, 0.1)
+            std.sys.Fs.write(wav, wav_encode_pcm16(pcm.view_of(), 16_000))?
+            ids.push(cli_test_row(mut db, "text ${i}", wav)?)
+        }
+
+        provide { MuteClipIo } {
+            assert ctl_play_audio(mut app.history, false, ids[0], mut db) == "ok playing #${ids[0]}\n"
+            assert app.history.list.playing_id == .Some(ids[0]) && app.history.dirty
+            // Nothing plays without sound, and nothing that isn't there does.
+            assert ctl_play_audio(mut app.history, true, ids[1], mut db) == "ok silent-gate #${ids[1]}\n"
+            assert ctl_play_audio(mut app.history, false, 9_999, mut db) == "err not found\n"
+            assert app.history.list.playing_id == .Some(ids[0])
+        }
+        assert eval_live_ctl_raw(mut app, "play stop", 0, 1, mut db, mut events) == .Some("ok stopped\n")
+        assert app.history.list.playing_id is .None
+        provide { MuteClipIo } { assert ctl_play_audio(mut app.history, false, ids[0], mut db).starts_with("ok playing") }
+
+        // The picker lists the two newest.
+        let recent = history_recent(mut db, 2)?
+        assert recent[0].id != ids[0] && recent[1].id != ids[0]
+        app.paste_picker.rows = build_paste_picker_rows(recent.view_of(), 1_700_000_600_000, 2)
+        app.paste_picker.open = true
+        assert app.paste_picker.rows.len() == 2
+        assert cli_send(mut app, .Delete { id: ids[0] }, mut db).code == 0
+        assert app.history.list.playing_id is .None && app.paste_picker.open && app.paste_picker.rows.len() == 2
+        assert cli_send(mut app, .Delete { id: recent[1].id }, mut db).code == 0
+        assert !app.paste_picker.open && app.paste_picker.rows.is_empty()
+
+        // So do the other ways to delete over the socket.
+        for cmd in ["delete ${recent[0].id}", "clear-history", "set history_retention 24h"] {
+            let id = cli_test_row(mut db, "once more", "")?
+            let now = history_recent(mut db, 32)?
+            app.paste_picker.rows = build_paste_picker_rows(now.view_of(), 1_700_000_600_000, 32)
+            app.paste_picker.open = true
+            let said = eval_live_ctl_raw(mut app, cmd, 0, 1, mut db, mut events) ?? ""
+            assert said.starts_with("ok")
+            assert !app.paste_picker.open && app.paste_picker.rows.is_empty()
+            assert cmd.starts_with("delete") || history_get(mut db, id)? is .None
+        }
+    }
+}

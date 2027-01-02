@@ -56,7 +56,120 @@ priv enum CtlCommand {
     MeetingList { json: bool }
     MeetingShow { target: str, json: bool }
     MeetingSearch { query: str, json: bool }
+    /// A `--history` or `--setting` command that couldn't open the database this Orphic is using.
+    CliDb { req: CliDbRequest }
     Invalid { message: str }
+}
+
+/// What a command line wants from History or the saved settings.
+priv enum CliDbAsk {
+    History { query: str }
+    Delete { id: i64 }
+    GetSetting { key: str }
+    SetSetting { key: str, val: str }
+}
+
+/// A command line's request to the Orphic that has the database open.
+priv struct CliDbRequest {
+    /// The file the command line found the database in. Orphic answers only when it's the one it has open. There's no
+    /// path to go with it, so that Orphic never has to look one up.
+    file: std.sys.FileId
+    /// The path as it was given, for the answer to repeat.
+    shown: str
+    ask: CliDbAsk
+}
+
+/// What a command line prints, one entry per line, and its exit code. Nothing here has a default, because JSON
+/// that left a field out would then read as an answer.
+@derive(std.Json)
+priv struct CliDbReply {
+    code: u64
+    out: Vec<str>
+    err: Vec<str>
+}
+
+/// A `std.sys.FileId` as JSON. Every part has to be there.
+@derive(std.Json, Copy)
+priv struct CliDbFile {
+    dev: u64
+    low: u64
+    high: u64
+}
+
+/// `CliDbRequest` as JSON, so nothing in a query or a value can end the request early or start another. What each
+/// `op` needs is in `parse_cli_request`, which turns down a request without it.
+@derive(std.Json)
+priv struct CliDbWire {
+    op: str
+    file: CliDbFile
+    shown: str
+    @std.Json(omit_empty)
+    query: Option<str> = .None
+    @std.Json(omit_empty)
+    id: Option<i64> = .None
+    @std.Json(omit_empty)
+    key: Option<str> = .None
+    @std.Json(omit_empty)
+    val: Option<str> = .None
+}
+
+/// Orphic's answer to a request about a database it isn't using.
+priv const CTL_OTHER_DB: str = "err other database\n"
+
+priv fn cli_request_line(req: CliDbRequest) -> str {
+    let file = CliDbFile { dev: req.file.dev, low: req.file.low, high: req.file.high }
+    let w = CliDbWire { op: "", file, shown: req.shown.clone() }
+    match req.ask {
+        .History { query } => {
+            w.op = "history"
+            w.query = .Some(query.clone())
+        }
+        .Delete { id } => {
+            w.op = "delete"
+            w.id = .Some(id)
+        }
+        .GetSetting { key } => {
+            w.op = "get"
+            w.key = .Some(key.clone())
+        }
+        .SetSetting { key, val } => {
+            w.op = "set"
+            w.key = .Some(key.clone())
+            w.val = .Some(val.clone())
+        }
+    }
+    "cli ${std.json.encode(w)}"
+}
+
+/// Reads what `cli_request_line` wrote after `cli `. `.None` when anything the request needs is missing: a value
+/// that was left out must never be saved as an empty one.
+priv fn parse_cli_request(body: str) -> Option<CliDbRequest> {
+    let .Ok(w) = try std.json.decode<CliDbWire>(body) else { return .None }
+    let ask: CliDbAsk = if w.op == "history" && w.query is .Some(query) {
+        .History { query: query.clone() }
+    } else if w.op == "delete" && w.id is .Some(id) && id > 0 {
+        .Delete { id }
+    } else if w.op == "get" && w.key is .Some(key) {
+        .GetSetting { key: key.clone() }
+    } else if w.op == "set" && w.key is .Some(key) && w.val is .Some(val) {
+        .SetSetting { key: key.clone(), val: val.clone() }
+    } else {
+        return .None
+    }
+    let file = std.sys.FileId { dev: w.file.dev, low: w.file.low, high: w.file.high }
+    .Some(CliDbRequest { file, shown: w.shown.clone(), ask })
+}
+
+priv fn cli_reply_line(reply: CliDbReply) -> str {
+    "${std.json.encode(reply)}\n"
+}
+
+/// Reads what `cli_reply_line` wrote. `.None` for an `err ...` line, or an answer that was cut off.
+priv fn parse_cli_reply(raw: str) -> Option<CliDbReply> {
+    match try std.json.decode<CliDbReply>(raw) {
+        .Ok(r) => .Some(r)
+        .Err(_) => .None
+    }
 }
 
 /// Parses a HUD mode token strictly (returns `.None` on unrecognized strings).
@@ -311,6 +424,12 @@ priv fn parse_ctl_command(raw: str) -> CtlCommand {
     if req.starts_with("model ") {
         let q = req[6..req.len()].trim()
         return if q.len() > 0 { .SelectModel { query: q.clone() } } else { .Invalid { message: "err missing model query\n" } }
+    }
+    if req.starts_with("cli ") {
+        return match parse_cli_request(req[4..req.len()]) {
+            .Some(r) => .CliDb { req: r }
+            .None => .Invalid { message: "err bad cli request\n" }
+        }
     }
     if req == "history" { return .History { query: "" } }
     if req.starts_with("history ") {

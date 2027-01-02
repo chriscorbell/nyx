@@ -44,6 +44,8 @@ pub struct WarmModelPool {
     priv active_lang: str = "auto"
 
     priv staging: StagingSlot = StagingSlot.Empty
+    /// The device choice to go back to if nothing loads on the new one. Only set until something has.
+    priv device_before: Option<ComputeDevice> = Option<ComputeDevice>.None
     priv last_error: str = ""
 
     /// Optional background Parakeet streaming draft handle used when `live_preview` is ON
@@ -253,6 +255,7 @@ pub fn WarmModelPool.poll_stage(
             m.active_family = family
             m.active_streams = streams
             m.active_device = if retried_cpu { ComputeDevice.Cpu } else { device }
+            m.device_before = .None
             m.unloaded_idle = false
             m.last_error = ""
             if m.draft is .Failed { m.draft = .Empty }
@@ -267,6 +270,17 @@ pub fn WarmModelPool.poll_stage(
             if can_retry { .RetryCpu } else { .Failed }
         }
     }
+}
+
+/// Notes that the staged model is there to try a newly chosen device, and that the choice was `before`. When an
+/// earlier new choice is still being tried, the one before that stays the one to go back to.
+pub fn WarmModelPool.try_device(mut m: WarmModelPool, before: ComputeDevice) {
+    if m.is_warming() && m.device_before is .None { m.device_before = .Some(before) }
+}
+
+/// The device choice to go back to now that the staged model is gone, if a new one was being tried.
+pub fn WarmModelPool.take_device_before(mut m: WarmModelPool) -> Option<ComputeDevice> {
+    std.mem.replace(mut m.device_before, .None)
 }
 
 /// Clears failed staging handle and returns it for caller to free while keeping `active_handle` live.
@@ -313,10 +327,12 @@ pub fn WarmModelPool.reset_draft_failure(mut m: WarmModelPool) {
     if m.draft is .Failed { m.draft = .Empty }
 }
 
-/// Installs a newly reloaded active handle after idle unload and re-arms draft loading.
+/// Installs an active handle that's loading again on `device` after idle unload, and re-arms draft loading. That can be
+/// another device than before, when the model had fallen back to the processor.
 @budget(max_heap_allocs: 0)
-pub fn WarmModelPool.finish_idle_reload(mut m: WarmModelPool, handle: u64) {
+pub fn WarmModelPool.finish_idle_reload(mut m: WarmModelPool, handle: u64, device: ComputeDevice) {
     m.active_handle = handle
+    m.active_device = device
     m.unloaded_idle = false
     if m.draft is .Failed { m.draft = .Empty }
 }

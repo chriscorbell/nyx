@@ -216,6 +216,7 @@ priv fn eval_live_ctl_outcome(
     }
     let reply_raw_ok = false
     let reply_explicit_err = false
+    let for_cli = cmd is CtlCommand.CliDb
     let resp = match cmd {
         CtlCommand.Quit => ctl_quit_reply(!request_live_quit(mut app, events.view_of()))
         CtlCommand.QuitUnlessMeeting => if !live_activity(app, events.view_of()).blocks_installer_quit() {
@@ -274,7 +275,11 @@ priv fn eval_live_ctl_outcome(
             "ok preview\n"
         }
         CtlCommand.History { query } => format_history_ctl(mut db, query)
-        CtlCommand.Delete { id } => ctl_delete_history(mut app, id, mut db)
+        CtlCommand.Delete { id } => match ctl_delete_history(mut app, id, mut db) {
+            .Ok(outcome) => format_delete_history_ctl(id, outcome)
+            .Err(e) => "err sqlite: ${bsqlite.error_text(e)}\n"
+        }
+        CtlCommand.CliDb { req } => ctl_cli_db(mut app, req, active, asr, mut db, mut reload_rules)
         CtlCommand.ClearHistory => ctl_clear_history(mut app, mut db)
         CtlCommand.Screenshot { path } => {
             if (app.history_open && app.companion.screenshot(path)) || app.panel.screenshot(path) {
@@ -296,9 +301,13 @@ priv fn eval_live_ctl_outcome(
                 err => "err sqlite: ${bsqlite.error_text(err)}\n"
             }
         }
-        CtlCommand.PlayAudio { id } => ctl_play_audio(app, id, mut db)
+        CtlCommand.PlayAudio { id } => {
+            provide { LiveClipIo } { ctl_play_audio(mut app.history, app.settings.host.silent_gate, id, mut db) }
+        }
         CtlCommand.StopAudio => {
             host_play_stop()
+            app.history.list.playing_id = .None
+            app.history.dirty = true
             "ok stopped\n"
         }
         CtlCommand.DiffEntry { id } => {
@@ -339,7 +348,11 @@ priv fn eval_live_ctl_outcome(
     if reload_rules {
         if vocab_reload_from_db(mut app, mut db) is .Err(e) {
             std.sys.Stdio.eprintln("warning: failed to reload replacements after ctl set: ${e}")
-            resp = "err reload replacements: ${e}\n"
+            resp = if for_cli {
+                cli_reply_line(cli_refused("error: saved replacements, but the running Orphic could not load them: ${e}"))
+            } else {
+                "err reload replacements: ${e}\n"
+            }
             reply_raw_ok = false
         }
     }

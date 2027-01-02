@@ -8,11 +8,10 @@
 ///   with an exclusive sibling `Fs.Lock` and an `orphic-ctl 1` endpoint/token file at `path`,
 ///   requiring a constant-time-verified `AUTH <64hex>\n` first line on every connection.
 /// - Wasm: unsupported (`open` returns `0`, `send` returns `.Unreachable`).
-/// - `std.sys.Unix.connect` has no timeout or non-blocking variant in `v0.0.23`: stale sockets
-///   return `ECONNREFUSED` immediately and missing sockets return `NotFound`, while `send` switches
-///   the connected socket to non-blocking and enforces `timeout_ms` via `std.sys.Poll`. On Linux,
-///   a live server with a completely full listen backlog (8) can block inside `Unix.connect` until
-///   `std.sys.Unix.connect_start` / `connect_nonblocking` lands.
+/// - `std.sys.Unix.connect` can't be given a deadline: stale sockets return `ECONNREFUSED` immediately and missing
+///   sockets return `NotFound`, but on Linux a live server with a completely full listen backlog (8) makes it wait
+///   until there's room. `UnixNonblocking` (`unix_dial.blood`) fails `WouldBlock` instead, so `send` and `ask` can try
+///   again within `timeout_ms`, and `open` takes the socket for a live one.
 /// - `std.sys.Net` does not expose `SO_SNDBUF`; `flush_reply` still writes at most `CTL_TX_CHUNK`
 ///   (64 KiB) per tick and handles `WouldBlock` without blocking the UI loop.
 namespace hex_net
@@ -29,35 +28,6 @@ pub const CTL_CLIENT_TIMEOUT_NS: u64 = 2_000_000_000
 /// Kernel listen backlog for the control socket.
 pub const CTL_BACKLOG: i32 = 8
 
-/// Default timeout for `Ctl.send` when `timeout_ms == 0`.
-pub const CTL_DEFAULT_SEND_TIMEOUT_MS: u64 = 250
-
-/// Maximum single `Poll.wait` slice in `Ctl.send` (60 s, matching `ctl_mac.m`).
-priv const CTL_MAX_POLL_SLICE_NS: u64 = 60_000_000_000
-
-/// Outcome of `Ctl.send` (matches `hex_mac_ctl_send` codes `0`, `1`, `2`).
-@derive(Copy, Eq, Show)
-pub enum CtlSendStatus {
-    /// Invalid input, unsupported target, or no reachable listener at `path` (code `0`).
-    Unreachable
-    /// Command written and at least one reply byte received before deadline (code `1`).
-    Replied
-    /// Connected, but write/reply timed out, closed with EOF, or failed (code `2`).
-    NoReply
-    /// The app answered with `err` (code `3`).
-    Refused
-}
-
-/// Converts a `CtlSendStatus` to the legacy `hex_mac_ctl_send` integer code (`0`, `1`, `2`).
-pub fn CtlSendStatus.code(s: CtlSendStatus) -> u64 {
-    match s {
-        .Unreachable => 0
-        .Replied => 1
-        .NoReply => 2
-        .Refused => 3
-    }
-}
-
 /// Narrow Unix-domain control socket service. Handles are monotonic nonzero `u64` IDs (never raw
 /// pointers), so stale handles safely fail closed.
 pub service Ctl {
@@ -67,6 +37,8 @@ pub service Ctl {
     fn open(path: str) -> u64
     /// Sends `cmd` to an existing control socket at `path` and waits for at least one reply byte.
     fn send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus
+    /// Sends `cmd` to an existing control socket at `path` and returns the whole answer.
+    fn ask(path: str, cmd: [u8], timeout_ms: u64) -> CtlAnswer
     /// Non-blocking poll for one newline-terminated (or EOF-terminated) request line, up to
     /// `min(max_bytes, CTL_RX_CAP)`. If a previous reply is still draining, performs at most one
     /// non-blocking write chunk and returns `.None`. If still awaiting a reply, drops that client.
@@ -80,11 +52,6 @@ pub service Ctl {
     fn close(handle: u64) -> bool
     /// Total UI wakes emitted by the listener readiness watcher.
     fn wake_count() -> u64
-}
-
-/// What the start of a reply says about how the command went.
-priv fn ctl_reply_status(reply: [u8]) -> CtlSendStatus {
-    if reply.len() >= 3 && reply[0] == 'e' && reply[1] == 'r' && reply[2] == 'r' { .Refused } else { .Replied }
 }
 
 /// Convenience wrapper matching `hex_host.ctl_poll`: polls up to `CTL_RX_CAP` bytes and decodes
@@ -110,12 +77,6 @@ pub fn ctl_reply(handle: u64, resp: str) -> bool needs { Ctl } {
     }
     let bytes = std.bytes.of_str(resp)
     Ctl.reply(handle, bytes.view_of())
-}
-
-/// Convenience wrapper for `Ctl.send` taking a `str` command.
-pub fn ctl_send_str(path: str, cmd: str, timeout_ms: u64) -> CtlSendStatus needs { Ctl } {
-    let bytes = std.bytes.of_str(cmd)
-    Ctl.send(path, bytes.view_of(), timeout_ms)
 }
 
 priv linear struct CtlServer {
@@ -679,66 +640,6 @@ priv fn ctl_do_wake_count(tbl: view std.sync.Mutex<CtlTable>) -> u64 {
     }
 }
 
-/// Stateless client implementation of `Ctl.send`.
-priv fn ctl_do_send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process }
-{
-    if !ctl_path_valid(path) || cmd.len() == 0 || cmd.len() > CTL_RX_CAP {
-        return .Unreachable
-    }
-    let tmo_ms = if timeout_ms > 0 { timeout_ms } else { CTL_DEFAULT_SEND_TIMEOUT_MS }
-    let deadline_ns = deadline_after_ns(ms_to_ns_sat(tmo_ms))
-    if std.os.target() is .Windows {
-        return ctl_win_send(path, cmd, deadline_ns)
-    }
-    let conn = try std.sys.Unix.connect(path)
-    let fd = match move conn {
-        .Ok(f) => f
-        .Err(_) => return .Unreachable
-    }
-    defer std.sys.Net.close_quiet(move fd)
-    if (try std.sys.Net.set_nonblocking(fd, true)) is .Err {
-        return .Unreachable
-    }
-    let p_res = try std.sys.Poll.open()
-    let p = match move p_res {
-        .Ok(poller) => poller
-        .Err(_) => return .NoReply
-    }
-    defer close_poller_quiet(mut p)
-    let evs: Vec<std.sys.PollEvent> = Vec.with_capacity(2)
-    let no_stop = std.sync.Shared.new_atomic<bool>(false)
-    defer std.sync.Shared.release_atomic(move no_stop)
-    let sent = send_all_until(
-        mut p,
-        mut evs,
-        fd,
-        IO_TOKEN_RAW,
-        cmd,
-        deadline_ns,
-        CTL_MAX_POLL_SLICE_NS,
-        false,
-        no_stop,
-    )
-    if !sent {
-        return .NoReply
-    }
-    let buf = std.bytes.Bytes.with_capacity(256)
-    let got = recv_some_until(
-        mut p,
-        mut evs,
-        fd,
-        IO_TOKEN_RAW,
-        mut buf,
-        256,
-        deadline_ns,
-        CTL_MAX_POLL_SLICE_NS,
-        false,
-        no_stop,
-    )
-    if got is .Bytes { ctl_reply_status(buf.view_of()) } else { .NoReply }
-}
-
 /// Live `Ctl` provider using the standard 2 s client stall timeout.
 pub layer CtlLive: Ctl
     needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Threads, Wake }
@@ -748,6 +649,7 @@ pub layer CtlLive: Ctl
 
     fn open(path: str) -> u64 { ctl_do_open(tbl, path) }
     fn send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus { ctl_do_send(path, cmd, timeout_ms) }
+    fn ask(path: str, cmd: [u8], timeout_ms: u64) -> CtlAnswer { ctl_do_ask(path, cmd, timeout_ms, true) }
     fn poll_bytes(handle: u64, max_bytes: u64) -> Option<Vec<u8>> { ctl_do_poll(tbl, handle, max_bytes) }
     fn reply(handle: u64, resp: [u8]) -> bool { ctl_do_reply(tbl, handle, resp) }
     fn busy(handle: u64) -> bool { ctl_do_busy(tbl, handle) }

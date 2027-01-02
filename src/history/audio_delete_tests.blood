@@ -181,8 +181,8 @@ test "unremovable safe WAV is reported, queued for retry, and drained once remov
 
         // Simulate wav2 held open via CLI: cmd_history exits 1 and queues rec-92.wav,
         // while draining the now-unlocked rec-91.wav.
-        let rc_locked = provide { DenyRemoveFs(wav2.clone()), std.sys.Stdio.Null } {
-            cmd_history(db_path, "", .Some(id2))
+        let rc_locked = provide { DenyRemoveFs(wav2.clone()), std.sys.Stdio.Null, CtlSays("gone") } {
+            cmd_history(db_path, "", "", .Some(id2))
         }
         assert rc_locked == 1u8
         assert !std.sys.Fs.exists(wav1)?
@@ -196,8 +196,8 @@ test "unremovable safe WAV is reported, queued for retry, and drained once remov
         }
 
         // Once wav2 is released, reopening via cmd_history drains and clears pending_audio_deletes.
-        let rc_list = provide { std.sys.Stdio.Null } {
-            cmd_history(db_path, "", .None)
+        let rc_list = provide { std.sys.Stdio.Null, CtlSays("gone") } {
+            cmd_history(db_path, "", "", .None)
         }
         assert rc_list == 0u8
         assert !std.sys.Fs.exists(wav2)?

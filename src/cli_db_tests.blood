@@ -1,0 +1,634 @@
+/// `--history` and `--setting` from a second process: what they check, what they print, and how they go
+/// through a running Orphic when it has the database to itself (as it always does on Windows).
+namespace hex
+
+@derive(Eq, Show)
+priv struct CliRun {
+    code: u64
+    out: str
+    err: str
+}
+
+/// One command line.
+priv struct CliCall {
+    db_path: str
+    sock: str
+    ask: CliDbAsk
+}
+
+priv fn cli_run(call: CliCall) -> CliRun needs { std.sys.Fs, hex_net.Ctl } {
+    provide { std.sys.Stdio.Capture } {
+        let code = match call.ask {
+            .History { query } => cmd_history(call.db_path, call.sock, query, .None)
+            .Delete { id } => cmd_history(call.db_path, call.sock, "", .Some(id))
+            .GetSetting { key } => cmd_setting(call.db_path, call.sock, key, .None)
+            .SetSetting { key, val } => cmd_setting(call.db_path, call.sock, key, .Some(val.clone()))
+        }
+        CliRun {
+            code: code.to_u64(),
+            out: std.sys.Stdio.Capture.stdout_text() ?? "?",
+            err: std.sys.Stdio.Capture.stderr_text() ?? "?",
+        }
+    }
+}
+
+priv fn cli_set(db_path: str, key: str, val: str) -> CliRun needs { std.sys.Fs, hex_net.Ctl } {
+    cli_run(CliCall { db_path: db_path.clone(), sock: "", ask: .SetSetting { key: key.clone(), val: val.clone() } })
+}
+
+priv fn cli_get(db_path: str, key: str) -> CliRun needs { std.sys.Fs, hex_net.Ctl } {
+    cli_run(CliCall { db_path: db_path.clone(), sock: "", ask: .GetSetting { key: key.clone() } })
+}
+
+/// Keeps every other connection out, as an open database does on Windows.
+priv fn hold_db(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if std.os.windows() { return }
+    let _ = db.exec("PRAGMA locking_mode = EXCLUSIVE")?
+    history_set_setting(mut db, "test_hold", "1")?
+}
+
+priv fn cli_test_row(mut db: bsqlite.Database, text: str, audio_path: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = history_record(mut db, HistoryInsert {
+        created_ms: 1_700_000_500_000,
+        raw_text: text.clone(),
+        final_text: text.clone(),
+        app_bundle: "app",
+        model_name: "m",
+        duration_ms: 1_000,
+        asr_ms: 10,
+    })?
+    if audio_path.len() > 0 { history_set_audio(mut db, id, audio_path, 4, 0)? }
+    id
+}
+
+/// A control socket that gives every request the same answer: `gone`, `busy`, `silent`, or the text itself.
+priv layer CtlSays(move said: str): hex_net.Ctl {
+    fn open(_path: str) -> u64 { 0 }
+    fn send(_path: str, _cmd: [u8], _timeout_ms: u64) -> hex_net.CtlSendStatus { .Unreachable }
+    fn ask(_path: str, _cmd: [u8], _timeout_ms: u64) -> hex_net.CtlAnswer {
+        if said == "gone" { return .Unreachable }
+        if said == "silent" { return .NoReply }
+        if said == "busy" { return .Busy }
+        .Reply { bytes: std.bytes.of_str(said) }
+    }
+    fn poll_bytes(_handle: u64, _max_bytes: u64) -> Option<Vec<u8>> { .None }
+    fn reply(_handle: u64, _resp: [u8]) -> bool { false }
+    fn busy(_handle: u64) -> bool { false }
+    fn close(_handle: u64) -> bool { false }
+    fn wake_count() -> u64 { 0 }
+}
+
+priv fn release_ctl_last(move last: std.sync.Shared<std.sync.Mutex<str>>) {
+    std.sync.Shared.release_mutex(move last)
+}
+
+/// Keeps the last request and never answers it.
+priv layer CtlKeeps(move last: std.sync.Shared<std.sync.Mutex<str>>): hex_net.Ctl {
+    defer release_ctl_last(move last)
+    fn open(_path: str) -> u64 { 0 }
+    fn send(_path: str, _cmd: [u8], _timeout_ms: u64) -> hex_net.CtlSendStatus { .Unreachable }
+    fn ask(_path: str, cmd: [u8], _timeout_ms: u64) -> hex_net.CtlAnswer {
+        let line = std.text.from_utf8_slice(cmd) ?? "?"
+        std.sync.Shared.with_mutex(last) { mut l =>
+            l = line.clone()
+        }
+        .NoReply
+    }
+    fn poll_bytes(_handle: u64, _max_bytes: u64) -> Option<Vec<u8>> { .None }
+    fn reply(_handle: u64, _resp: [u8]) -> bool { false }
+    fn busy(_handle: u64) -> bool { false }
+    fn close(_handle: u64) -> bool { false }
+    fn wake_count() -> u64 { 0 }
+}
+
+/// An app that has the database at `db_path` open.
+priv fn cli_test_app(mut db: bsqlite.Database, home: str, db_path: str) -> LiveRuntime needs { hex_host.AsrHost, std.sys.Fs, std.sys.Env } {
+    let app = new_test_app(mut db, home)
+    app.settings.paths.db_path = db_path.clone()
+    app.settings.paths.db_file = db_file_id(db_path)
+    app.settings.paths.recordings_dir = resolve_recordings_dir_for_db(db_path)
+    app
+}
+
+/// Has `app` answer the request `call` sends, and returns what `call` prints with that answer. `libs/hex_net`
+/// tests the socket in between.
+priv fn cli_through_app(mut app: LiveRuntime, call: CliCall, mut db: bsqlite.Database) -> CliRun
+    needs {
+        std.sys.Fs, std.sys.Stdio, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost,
+        hex_host.PasteHost, hex_host.StatusHost
+    }
+{
+    let last = std.sync.Shared.new_mutex("")
+    provide { CtlKeeps(last.share()) } { let _ = cli_run(call) }
+    let sent = std.sync.Shared.with_mutex(last) { l => l.clone() }
+    std.sync.Shared.release_mutex(move last)
+    assert sent.starts_with("cli {") && sent.ends_with("}\n")
+    let events: Vec<Event> = []
+    let answer = eval_live_ctl_raw(mut app, sent, 0, 1, mut db, mut events) ?? "gone"
+    provide { CtlSays(answer) } { cli_run(call) }
+}
+
+test "--setting saves the checked value and turns away unknown keys and bad values" {
+    provide { std.sys.Host, CtlSays("gone") } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+
+        // A typo is caught before a database is even made.
+        assert cli_set(db_path, "nope", "1") == CliRun { code: 1, out: "", err: "error: could not set nope: unknown setting key\n" }
+        assert cli_set(db_path, "hud_height", "99") == CliRun { code: 1, out: "", err: "error: could not set hud_height: expected 26|28|30\n" }
+        assert !std.sys.Fs.exists(db_path)?
+        // Orphic's own bookkeeping isn't a setting.
+        for internal in ["pending_audio_deletes", "model_path", "mic_uid", "dictation_modes", "words_declined", ""] {
+            assert cli_set(db_path, internal, "1").code == 1
+        }
+
+        for (key, val, want) in [
+            ("cleanup_enabled", "off", "0"),
+            ("  cleanup_enabled ", " TRUE ", "1"),
+            ("history_retention", "7D", "7d"),
+            ("hotkey", "right-option-auto", "right-option-auto"),
+            ("cancel_hotkey", "", "none"),
+            ("replacements", "", ""),
+            ("scope", "ghost-matrix", "ghost-matrix"),
+            ("scope_style", "silk-braid", "silk-braid"),
+            ("anchor", "auto", "auto"),
+            ("anchor", "top", "top_center"),
+            ("haptics", "false", "0"),
+            ("typing_wpm", "55", "55"),
+            ("onboarding_done", "1", "1"),
+            ("first_launch_done", "yes", "1"),
+        ] {
+            let k = key.trim()
+            assert cli_set(db_path, key, val) == CliRun { code: 0, out: "${k}=${want}\n", err: "" }
+            assert cli_get(db_path, key) == CliRun { code: 0, out: "${k}=${want}\n", err: "" }
+        }
+        for (key, val) in [("scope", "laser"), ("anchor", "left"), ("haptics", "maybe"), ("typing_wpm", "9"), ("typing_wpm", "10001"), ("typing_wpm", "-5"), ("first_launch_done", "2")] {
+            let r = cli_set(db_path, key, val)
+            assert r.code == 1 && r.out == "" && r.err.starts_with("error: could not set ${key}: expected ")
+        }
+        // Both names of the pill's look are one setting, and a refused value changed nothing.
+        assert cli_get(db_path, "scope").out == "scope=silk-braid\n"
+        assert cli_get(db_path, "typing_wpm").out == "typing_wpm=55\n"
+
+        // Reading stays forgiving.
+        assert cli_get(db_path, "sfx_preset") == CliRun { code: 0, out: "sfx_preset=(unset)\n", err: "" }
+        assert cli_get(db_path, "nope") == CliRun { code: 0, out: "nope=(unset)\n", err: "" }
+    }
+}
+
+test "check_setting gives every other key to validate_setting_kv" {
+    for spec in all_bool_setting_specs() {
+        assert check_setting(spec.key, "on") == .Ok("1") && check_setting(spec.key, "maybe") is .Err
+    }
+    for (key, val) in [("sfx_preset", "thock"), ("sfx_preset", "laser"), ("paste_mode", "copy"), ("scope_style", "nope"), ("meetings_retention", "30d"), ("zzz", "1")] {
+        assert check_setting(key, val) == validate_setting_kv(key, val)
+    }
+}
+
+test "a cli request is one line whatever it carries, and comes back whole" {
+    let nasty = "two\nlines\tand a\r\ntab \"quoted\" \\ back\u{0}\u{1b} naïve 🔥\ndelete 1"
+    // The numbers of a file can be as big as they get on Windows.
+    let file = std.sys.FileId { dev: std.u64.MAX, low: std.u64.MAX - 1, high: 9_007_199_254_740_993 }
+    for ask in [
+        CliDbAsk.History { query: nasty.clone() },
+        CliDbAsk.Delete { id: 42 },
+        CliDbAsk.GetSetting { key: nasty.clone() },
+        CliDbAsk.SetSetting { key: "replacements", val: nasty.clone() },
+    ] {
+        let line = cli_request_line(CliDbRequest { file, shown: "b\nhistory.sqlite", ask: ask.clone() })
+        for i in 0..line.len() { assert line.byte(i) >= ' ' }
+        let CtlCommand.CliDb { req } = parse_ctl_command("${line}\n") else {
+            assert false
+            return
+        }
+        assert req.file == file && req.shown == "b\nhistory.sqlite"
+        let same = match (req.ask, ask) {
+            (.History { query: a }, .History { query: b }) => a == b
+            (.Delete { id: a }, .Delete { id: b }) => a == b
+            (.GetSetting { key: a }, .GetSetting { key: b }) => a == b
+            (.SetSetting { key: a, val: av }, .SetSetting { key: b, val: bv }) => a == b && av == bv
+            _ => false
+        }
+        assert same
+    }
+    let one = "\"file\":{\"dev\":1,\"low\":2,\"high\":3},\"shown\":\"x\""
+    for bad in [
+        "", "{}", "nonsense", "{${one},\"op\":\"drop\"}", "{${one},\"op\":\"delete\",\"id\":0}", "{${one},\"op\":\"delete\",\"id\":-4}",
+    ] {
+        assert parse_ctl_command("cli ${bad}") is .Invalid
+    }
+    // Nor does one that doesn't say exactly which file it means.
+    let get = "\"shown\":\"x\",\"op\":\"get\",\"key\":\"scope\""
+    for bad in [
+        "", "\"db\":\"/x\",", "\"file\":null,", "\"file\":{},", "\"file\":\"/x\",", "\"file\":{\"dev\":1,\"low\":2},", "\"file\":{\"low\":2,\"high\":3},",
+        "\"file\":{\"dev\":1,\"low\":2,\"high\":null},", "\"file\":{\"dev\":1,\"low\":-2,\"high\":3},", "\"file\":{\"dev\":1,\"low\":\"2\",\"high\":3},",
+    ] {
+        assert parse_ctl_command("cli {${bad}${get}}") is .Invalid
+    }
+    assert parse_ctl_command("cli {${one},\"op\":\"get\",\"key\":\"scope\"}") is .CliDb
+    // A request without everything it needs does nothing. Read as an empty value, it would clear the setting.
+    for bad in [
+        "\"op\":\"history\"", "\"op\":\"history\",\"query\":null", "\"op\":\"history\",\"query\":1",
+        "\"op\":\"delete\"", "\"op\":\"delete\",\"id\":null", "\"op\":\"delete\",\"id\":\"5\"", "\"op\":\"delete\",\"id\":5.5", "\"op\":\"delete\",\"id\":true",
+        "\"op\":\"get\"", "\"op\":\"get\",\"key\":7", "\"op\":\"set\"", "\"op\":\"set\",\"val\":\"x\"",
+        "\"op\":\"set\",\"key\":\"replacements\"", "\"op\":\"set\",\"key\":\"replacements\",\"val\":null",
+        "\"op\":\"set\",\"key\":\"replacements\",\"val\":0", "\"op\":\"set\",\"key\":\"replacements\",\"value\":\"a=>b\"",
+    ] {
+        assert parse_ctl_command("cli {${one},${bad}}") is .Invalid
+    }
+    assert parse_ctl_command("cli {${one},\"op\":\"set\",\"key\":\"replacements\",\"val\":\"\"}") is .CliDb
+
+    let reply = CliDbReply { code: 1, out: ["a\nb"], err: ["\"c\""] }
+    let .Some(back) = parse_cli_reply(cli_reply_line(reply)) else {
+        assert false
+        return
+    }
+    assert back.code == 1 && back.out == ["a\nb"] && back.err == ["\"c\""]
+    let whole = cli_reply_line(reply)
+    assert parse_cli_reply(whole[0..(whole.len() - 3)]) is .None
+    assert parse_cli_reply(CTL_HELP_ERR) is .None && parse_cli_reply(CTL_OTHER_DB) is .None
+    for bad in ["{}", "{\"out\":[\"x\"],\"err\":[]}", "{\"code\":null,\"out\":[],\"err\":[]}", "{\"code\":\"0\",\"out\":[],\"err\":[]}", "{\"code\":0}", "{\"code\":0,\"out\":[]}"] {
+        assert parse_cli_reply(bad) is .None
+    }
+}
+
+test "a command with the database to itself never asks a running Orphic" {
+    // This one would answer everything with the same words.
+    provide { std.sys.Host, CtlSays("{\"code\":0,\"out\":[\"asked\"],\"err\":[]}\n") } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let id = {
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            cli_test_row(mut db, "hello there", "")?
+        }
+        let list = cli_run(CliCall { db_path: db_path.clone(), sock: "s", ask: .History { query: "" } })
+        assert list == CliRun { code: 0, out: "Orphic history: 1 dictations, 2 words (${db_path})\n  #${id} [app] 2w 1000ms->10ms | hello there\n", err: "" }
+        let gone = cli_run(CliCall { db_path: db_path.clone(), sock: "s", ask: .Delete { id } })
+        assert gone == CliRun { code: 0, out: "deleted #${id}\n", err: "" }
+        let again = cli_run(CliCall { db_path: db_path.clone(), sock: "s", ask: .Delete { id } })
+        assert again == CliRun { code: 1, out: "", err: "error: transcript #${id} not found\n" }
+
+        // Only a lock is a reason to ask. Any other trouble is the command's own.
+        let broken = path_join(tmp.path(), "broken.sqlite")
+        std.sys.write_text(broken, "this is not a database, and it is long enough to have a header to look at, more than a hundred bytes of it")?
+        let r = cli_run(CliCall { db_path: broken.clone(), sock: "s", ask: .History { query: "" } })
+        assert r.code == 1 && r.out == "" && r.err.starts_with("error: failed to access ${broken}: ") && !r.err.contains("locked")
+    }
+}
+
+test "a locked database with no usable answer says what to do" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let id = cli_test_row(mut db, "keep me", "")?
+        hold_db(mut db)?
+
+        let list_err = "error: failed to access ${db_path}: database is locked\n"
+        let set_err = "error: failed to access settings in ${db_path}: database is locked\n"
+        for (said, advice) in [
+            ("gone", CLI_LOCKED_ADVICE),
+            (CTL_OTHER_DB, CLI_LOCKED_ADVICE),
+            ("silent", "Orphic has it open and didn't answer. Try again, or quit Orphic first."),
+            (CTL_HELP_ERR, "Orphic has it open and is a version that can't do this while it runs. Quit Orphic and try again."),
+            ("busy", "Orphic has it open and didn't answer. Try again, or quit Orphic first."),
+            ("{}\n", "Orphic has it open and is a version that can't do this while it runs. Quit Orphic and try again."),
+            ("{\"code\":0,\"out\":[\"cut o", "Orphic has it open and is a version that can't do this while it runs. Quit Orphic and try again."),
+        ] {
+            provide { CtlSays(said.clone()) } {
+                assert cli_run(CliCall { db_path: db_path.clone(), sock: "s", ask: .History { query: "" } }) == CliRun { code: 1, out: "", err: "${list_err}${advice}\n" }
+                assert cli_get(db_path, "scope") == CliRun { code: 1, out: "", err: "${set_err}${advice}\n" }
+            }
+        }
+        provide { CtlSays("silent") } {
+            // The request got there, so it may still happen.
+            let maybe = "Orphic has it open and was asked to make the change, but didn't answer. It may still make it."
+            assert cli_set(db_path, "scope", "ghost-matrix") == CliRun { code: 1, out: "", err: "${set_err}${maybe}\n" }
+            assert cli_run(CliCall { db_path: db_path.clone(), sock: "s", ask: .Delete { id } }) == CliRun { code: 1, out: "", err: "${list_err}${maybe}\n" }
+        }
+        provide { CtlSays("busy") } {
+            // This one never did.
+            assert cli_set(db_path, "scope", "ghost-matrix").err == "${set_err}Orphic has it open and didn't answer. Try again, or quit Orphic first.\n"
+        }
+        provide { CtlSays("{\"code\":0,\"out\":[\"asked\"],\"err\":[]}\n") } {
+            // Too long for the socket, so it's never sent. A bad value isn't either.
+            let long = "a=>b;"
+            while long.len() < hex_net.CTL_RX_CAP { long = "${long}${long}" }
+            let r = cli_set(db_path, "replacements", long)
+            assert r == CliRun { code: 1, out: "", err: "${set_err}This is too long to hand to a running Orphic. Quit Orphic and try again.\n" }
+            assert cli_set(db_path, "scope", "laser").err.starts_with("error: could not set scope: ")
+            assert cli_get(db_path, "scope").out == "asked\n"
+        }
+        assert history_get(mut db, id)? is .Some
+
+        let from = path_join(tmp.path(), "hex")
+        std.sys.Fs.make_dir_all(from)?
+        provide { std.sys.Stdio.Capture } {
+            assert cmd_import_hex(db_path, "", .Some(from)) == 1u8
+            assert std.sys.Stdio.Capture.stderr_text()? == "${list_err}Another program, most likely Orphic, has this database open. Quit it and try the import again.\n"
+        }
+    }
+}
+
+test "a running Orphic does what a command asks and the command prints the same" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let rec_dir = resolve_recordings_dir_for_db(db_path)
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let wav = path_join(rec_dir, "rec-7.wav")
+        std.sys.Fs.write(wav, [1u8, 2u8, 3u8, 4u8])?
+        let asks: Vec<CliDbAsk> = [
+            CliDbAsk.History { query: "" },
+            CliDbAsk.History { query: "second\nline" },
+            CliDbAsk.History { query: "\"; delete 1" },
+            CliDbAsk.GetSetting { key: "sfx_preset" },
+            CliDbAsk.GetSetting { key: "nope" },
+            CliDbAsk.Delete { id: 9_999 },
+        ]
+
+        // With nothing running, as on any system.
+        let want: Vec<CliRun> = []
+        let (first, second) = {
+            let db = history_open(db_path)?
+            defer { bsqlite.Database.close(move db) }
+            (cli_test_row(mut db, "first\tone \"quoted\"", wav)?, cli_test_row(mut db, "second\nline — naïve 🔥", "")?)
+        }
+        provide { CtlSays("gone") } {
+            for ask in asks { want.push(cli_run(CliCall { db_path: db_path.clone(), sock: "", ask: ask.clone() })) }
+        }
+        assert want[0].code == 0 && want[0].out.contains("first\tone \"quoted\"\n") && want[0].out.contains("second\nline — naïve 🔥\n")
+        assert want[3].out == "sfx_preset=(unset)\n" && want[5].code == 1
+
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        hold_db(mut db)?
+        // Changes are checked, saved and put to use at once, and a delete stops the recording it plays.
+        assert app.hud.scope_style != ScopeStyle.GhostMatrix && app.settings.cleanup_enabled
+        app.history.list.playing_id = .Some(first)
+        for (key, val, out) in [
+            ("scope", "ghost-matrix", "scope=ghost-matrix\n"), ("cleanup_enabled", "off", "cleanup_enabled=0\n"),
+            ("haptics", "on", "haptics=1\n"), ("typing_wpm", "70", "typing_wpm=70\n"), ("anchor", "top", "anchor=top_center\n"),
+            ("onboarding_done", "1", "onboarding_done=1\n"), ("replacements", "teh=>the", "replacements=teh=>the\n"),
+        ] {
+            asks.push(.SetSetting { key: key.clone(), val: val.clone() })
+            want.push(CliRun { code: 0, out: out.clone(), err: "" })
+        }
+        asks.push(.Delete { id: first })
+        want.push(CliRun { code: 0, out: "deleted #${first}\n", err: "" })
+
+        for i in 0..asks.len() {
+            assert cli_through_app(mut app, CliCall { db_path: db_path.clone(), sock: "s", ask: asks[i].clone() }, mut db) == want[i]
+        }
+        assert app.hud.scope_style == ScopeStyle.GhostMatrix && !app.settings.cleanup_enabled && app.hud.haptics_enabled
+        assert app.settings.typing_wpm == 70 && app.hud.anchor_pref == .Some(HudAnchor.TopCenter) && app.history.dirty
+        assert app.vocab.clone_rules().len() == 1
+        assert history_get_setting(mut db, "scope")? == .Some("ghost-matrix")
+        assert history_get_setting(mut db, "scope_style")? is .None
+
+        assert app.history.list.playing_id is .None && history_get(mut db, first)? is .None && !std.sys.Fs.exists(wav)?
+        assert history_get(mut db, second)? is .Some
+    }
+}
+
+test "a recording that can't be removed yet is reported and queued through a running Orphic too" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let rec_dir = resolve_recordings_dir_for_db(db_path)
+        std.sys.Fs.make_dir_all(rec_dir)?
+        let wav = path_join(rec_dir, "rec-8.wav")
+        std.sys.Fs.write(wav, [1u8])?
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let id = cli_test_row(mut db, "held", wav)?
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let events: Vec<Event> = []
+
+        let .Some(file) = db_file_id(db_path) else {
+            assert false
+            return
+        }
+        let del = cli_request_line(CliDbRequest { file, shown: "h.sqlite", ask: .Delete { id } })
+        let held = provide { DenyRemoveFs(wav.clone()) } { eval_live_ctl_raw(mut app, del, 0, 1, mut db, mut events) ?? "" }
+        let .Some(r) = parse_cli_reply(held) else {
+            assert false
+            return
+        }
+        assert r.code == 1 && r.out.is_empty() && r.err.len() == 1
+        assert r.err[0].starts_with("warning: deleted #${id}, but could not remove its recording: ") && r.err[0].ends_with(" (will retry)")
+        assert history_get(mut db, id)? is .None && std.sys.Fs.exists(wav)?
+        assert history_get_setting(mut db, PENDING_AUDIO_DELETES_KEY)? == .Some("rec-8.wav")
+
+        // Listing tries again, the way it does without a running Orphic.
+        let list = cli_request_line(CliDbRequest { file, shown: "h.sqlite", ask: .History { query: "" } })
+        let listed = eval_live_ctl_raw(mut app, list, 0, 1, mut db, mut events) ?? ""
+        assert listed == "{\"code\":0,\"out\":[\"Orphic history: 0 dictations, 0 words (h.sqlite)\"],\"err\":[]}\n"
+        assert !std.sys.Fs.exists(wav)?
+    }
+}
+
+test "a running Orphic never answers for another database" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        // In the same folder, so it even shares the app's default socket.
+        let other_path = path_join(tmp.path(), "other.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let id = cli_test_row(mut db, "mine", "")?
+        let other = history_open(other_path)?
+        defer { bsqlite.Database.close(move other) }
+        assert cli_test_row(mut other, "theirs", "")? == id
+        hold_db(mut other)?
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let asks: Vec<CliDbAsk> = [
+            CliDbAsk.History { query: "" },
+            CliDbAsk.Delete { id },
+            CliDbAsk.GetSetting { key: "scope" },
+            CliDbAsk.SetSetting { key: "scope", val: "ghost-matrix" },
+        ]
+        for ask in asks {
+            let r = cli_through_app(mut app, CliCall { db_path: other_path.clone(), sock: "s", ask: ask.clone() }, mut db)
+            assert r.code == 1 && r.out == "" && r.err.ends_with("${other_path}: database is locked\n${CLI_LOCKED_ADVICE}\n")
+        }
+        assert history_get(mut db, id)? is .Some && history_get(mut other, id)? is .Some
+        assert app.hud.scope_style != ScopeStyle.GhostMatrix && history_get_setting(mut db, "scope")? is .None
+
+        // Any name for the same file will do.
+        assert app.settings.paths.db_file is .Some && db_file_id(db_path) != db_file_id(other_path)
+        hold_db(mut db)?
+        let names: Vec<str> = [path_join(path_join(tmp.path(), "."), "history.sqlite")]
+        if !std.os.windows() {
+            let link = path_join(tmp.path(), "link")
+            std.sys.Fs.symlink(tmp.path(), link)?
+            names.push(path_join(link, "history.sqlite"))
+        }
+        for name in names {
+            assert db_file_id(name) == app.settings.paths.db_file
+            let r = cli_through_app(mut app, CliCall { db_path: name.clone(), sock: "s", ask: .GetSetting { key: "scope" } }, mut db)
+            assert r == CliRun { code: 0, out: "scope=(unset)\n", err: "" }
+        }
+    }
+}
+
+test "a command doesn't ask about a database it can't find the file of" {
+    // Anyone it asked would answer.
+    provide { std.sys.Host, CtlSays(cli_reply_line(cli_done("answered"))) } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let ask = CliDbAsk.GetSetting { key: "scope" }
+        for nowhere in [db_path.clone(), ":memory:", ""] {
+            assert db_file_id(nowhere) is .None
+            let r = cli_ask_running(ask, nowhere, "s")
+            assert r.code == 1 && r.out.is_empty() && r.err.len() == 2 && r.err[1] == CLI_LOCKED_ADVICE
+        }
+        std.sys.write_text(db_path, "x")?
+        assert cli_ask_running(ask, db_path, "s").out == ["answered"]
+    }
+}
+
+test "a running Orphic knows its database by the file it opened, not by where that was" {
+    // Windows doesn't let a database be moved while it's open.
+    if std.os.windows() { return }
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let moved = path_join(tmp.path(), "moved.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let id = cli_test_row(mut db, "mine", "")?
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        // Moved away, it's still the one this Orphic has, and nothing is where it was.
+        std.sys.Fs.rename(db_path, moved)?
+        assert db_file_id(db_path) is .None && db_file_id(moved) == app.settings.paths.db_file
+        // Another database in its place is another database.
+        std.sys.write_text(db_path, "another one")?
+        let .Some(file) = db_file_id(db_path) else {
+            assert false
+            return
+        }
+        let events: Vec<Event> = []
+        let ask = cli_request_line(CliDbRequest { file, shown: "h.sqlite", ask: .Delete { id } })
+        assert eval_live_ctl_raw(mut app, ask, 0, 1, mut db, mut events) == .Some(CTL_OTHER_DB.clone())
+        assert history_get(mut db, id)? is .Some
+    }
+}
+
+priv fn release_looks(move looks: std.sync.Shared<std.sync.Mutex<u64>>) {
+    std.sync.Shared.release_mutex(move looks)
+}
+
+/// How often something was counted since the last time this was called.
+priv fn take_looks(looks: std.sync.Shared<std.sync.Mutex<u64>>) -> u64 {
+    std.sync.Shared.with_mutex(looks) { mut n => std.mem.replace(mut n, 0) }
+}
+
+priv fn release_seen(move seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>) {
+    std.sync.Shared.release_mutex(move seen)
+}
+
+/// The paths `SeenFs` was asked about since the last time this was called, one per line.
+priv fn take_seen(seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> str {
+    std.text.join(std.sync.Shared.with_mutex(seen) { mut v => std.mem.replace(mut v, []) }, "\n")
+}
+
+/// The real files, noting each path that's looked up or opened.
+priv layer SeenFs(move seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    defer release_seen(move seen)
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(seen) { mut v => v.push(path.clone()) }
+        std.sys.Fs.stat(path)?
+    }
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(seen) { mut v => v.push(path.clone()) }
+        std.sys.Fs.resolve(path)?
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(seen) { mut v => v.push(path.clone()) }
+        std.sys.Fs.exists(path)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(seen) { mut v => v.push(path.clone()) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "a running Orphic never looks at the disk to tell whose database a command means" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = path_join(tmp.path(), "history.sqlite")
+        let db = history_open(db_path)?
+        defer { bsqlite.Database.close(move db) }
+        let id = cli_test_row(mut db, "mine", "")?
+        let app = cli_test_app(mut db, tmp.path(), db_path)
+        let events: Vec<Event> = []
+        let .Some(mine) = app.settings.paths.db_file else {
+            assert false
+            return
+        }
+        let seen = std.sync.Shared.new_mutex(Vec.new<str>())
+        defer release_seen(move seen)
+        provide { SeenFs(seen.share()) } {
+            assert db_file_id(db_path) == .Some(mine) && take_seen(seen) == db_path
+            assert db_file_id(":memory:") is .None && db_file_id("") is .None && take_seen(seen) == ""
+            // The last one is what an Orphic with its database only in memory has open.
+            for opened in [Option<std.sys.FileId>.Some(mine), .None] {
+                app.settings.paths.db_file = opened
+                for ask in [
+                    CliDbAsk.GetSetting { key: "scope" }, CliDbAsk.SetSetting { key: "scope", val: "ghost-matrix" }, CliDbAsk.SetSetting { key: "meetings_enabled", val: "on" },
+                    CliDbAsk.History { query: "" }, CliDbAsk.Delete { id },
+                ] {
+                    for file in [
+                        std.sys.FileId { dev: mine.dev ^ 1, low: mine.low, high: mine.high }, std.sys.FileId { dev: mine.dev, low: mine.low ^ 1, high: mine.high },
+                        std.sys.FileId { dev: mine.dev, low: mine.low, high: mine.high ^ 1 }, std.sys.FileId { dev: 0, low: 0, high: 0 },
+                    ] {
+                        let line = cli_request_line(CliDbRequest { file, shown: "h.sqlite", ask: ask.clone() })
+                        assert eval_live_ctl_raw(mut app, line, 0, 1, mut db, mut events) == .Some(CTL_OTHER_DB.clone())
+                        assert take_seen(seen) == ""
+                    }
+                    let line = cli_request_line(CliDbRequest { file: mine, shown: "h.sqlite", ask: ask.clone() })
+                    let said = eval_live_ctl_raw(mut app, line, 0, 1, mut db, mut events) ?? ""
+                    let looked_at = take_seen(seen)
+                    if opened is .Some { assert said.starts_with("{\"code\":0,") } else { assert said == CTL_OTHER_DB && looked_at == "" }
+                    // On Windows the database checks its own files every time it's used.
+                    assert looked_at == "" || std.os.windows()
+                    for path in looked_at.lines() { assert path.starts_with(db_path) || path == "" }
+                }
+            }
+        }
+        assert history_get(mut db, id)? is .None && app.hud.scope_style == ScopeStyle.GhostMatrix
+    }
+}
+
+test "ctl set takes the same keys and values as --setting" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.Threads.Live, hex_net.WakeNoop, hex_net.Live, ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.HotkeyHost, hex_host.PasteHost, hex_host.CleanupNone, hex_host.ArchiveNone, hex_host.StatusHost } {
+        let tmp = std.r#test.TempDir.with_prefix("bh-clidb-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = history_open_memory()?
+        defer { bsqlite.Database.close(move db) }
+        let app = new_test_app(mut db, tmp.path())
+        let events: Vec<Event> = []
+        for (req, want) in [
+            ("set scope ghost-matrix", "ok scope=ghost-matrix\n"), ("set anchor bottom", "ok anchor=bottom_center\n"),
+            ("set haptics yes", "ok haptics=1\n"), ("set typing_wpm 5", "err expected a number from 10 to 10000\n"),
+            ("set nope 1", "err unknown setting key\n"), ("delete 5", "err not found\n"),
+        ] {
+            assert eval_live_ctl_raw(mut app, req, 0, 1, mut db, mut events) == .Some(want.clone())
+        }
+        assert app.hud.scope_style == ScopeStyle.GhostMatrix && app.hud.haptics_enabled && app.hud.anchor_pref == .Some(HudAnchor.BottomCenter)
+    }
+}

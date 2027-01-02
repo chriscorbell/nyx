@@ -54,7 +54,11 @@ priv fn ctl_format_state_or_settings_json(app: LiveRuntime, asr: u64, audio_sr: 
     if is_state { format_state_json(ji) } else { format_settings_json(ji) }
 }
 
-priv fn ctl_get_setting(app: LiveRuntime, key: str, mut db: bsqlite.Database) -> str needs { std.sys.Fs } {
+priv fn ctl_get_setting(
+    app: LiveRuntime,
+    key: str,
+    mut db: bsqlite.Database,
+) -> str needs { std.sys.Fs } {
     let v = if key == "hotkey" { app.settings.binding.slug() }
         else if key == "paste_last_hotkey" { format_paste_last_setting(app.settings.shortcuts.paste_last_binding) }
         else if key == "cancel_hotkey" { format_cancel_hotkey_setting(app.settings.shortcuts.cancel_binding, app.settings.shortcuts.cancel_uses_escape) }
@@ -82,18 +86,107 @@ priv fn ctl_set_setting(
     mut db: bsqlite.Database,
     mut reload_rules: bool,
 ) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
-    let canon = match validate_setting_kv(key, val) {
-        .Err(e) => return "err ${e}\n"
+    match live_set_setting(mut app, key, val, active, asr, mut db, mut reload_rules) {
+        .Ok(canon) => "ok ${key}=${canon}\n"
+        .Err(.Refused { why }) => "err ${why}\n"
+        .Err(.NotSaved { why }) => "err failed to save setting: ${why}\n"
+    }
+}
+
+/// Why a running Orphic didn't change a setting.
+priv enum LiveSettingError {
+    Refused { why: str }
+    NotSaved { why: str }
+}
+
+/// Shows that a setting couldn't be saved, and passes on why.
+priv fn live_not_saved(mut history: HistoryUiState, why: str) -> LiveSettingError {
+    history.status_note = "Could not save setting: ${why}"
+    history.dirty = true
+    .NotSaved { why: why.clone() }
+}
+
+/// Makes the save `live_set_setting` began final, or takes it back and says why it couldn't.
+priv fn live_finish_save(mut db: bsqlite.Database) -> Result<(), str> needs { std.sys.Fs } {
+    try {
+        let _ = db.exec("COMMIT")?
+        .Ok(())
+    } catch {
+        err => {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            .Err(bsqlite.error_text(err))
+        }
+    }
+}
+
+/// Starts moving the speech model to `device` and makes the save of that choice final. If either fails, the model,
+/// the setting in use and the saved one all stay as they were. `poll_model_swap` goes back when the model turns out
+/// not to load there.
+priv fn live_set_compute_device(
+    device: ComputeDevice,
+    mut models: WarmModelPool,
+    mut settings: LiveSettings,
+    mut history: HistoryUiState,
+    mut db: bsqlite.Database,
+) -> Result<(), LiveSettingError> needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
+    let before = settings.compute_device
+    let model = model_to_move(device, models, settings)
+    let moves = model.len() > 0
+    settings.compute_device = device
+    if moves && !stage_model_swap(model, mut models, mut settings, mut history) {
+        settings.compute_device = before
+        let _ = history_try_exec(mut db, "ROLLBACK")
+        return .Err(.Refused { why: "the speech model couldn't be loaded, so it stays on ${before.slug()}" })
+    }
+    if live_finish_save(mut db) is .Err(why) {
+        settings.compute_device = before
+        if moves {
+            let staged = models.clear_staging()
+            if staged != 0 { host_asr_free(staged) }
+            let _ = give_up_on_device(mut models, mut settings, mut db)
+            load_pending_model(model, mut models, mut settings, mut history)
+        }
+        return .Err(live_not_saved(mut history, why))
+    }
+    if moves { models.try_device(before) }
+    .Ok(())
+}
+
+/// Stops the recording that's playing when its dictation is gone from History, or might be.
+priv fn stop_stale_playback(mut history: HistoryUiState, mut db: bsqlite.Database) needs { ClipIo, std.sys.Fs } {
+    if history.list.playing_id is .Some(id) && !((try history_get(mut db, id)) is .Ok(.Some(_))) {
+        ClipIo.stop()
+        history.list.playing_id = .None
+        history.dirty = true
+    }
+}
+
+/// Checks a setting, saves it and puts it to use right away. Returns the value it saved. When that fails, both the
+/// saved value and the one in use are what they were.
+priv fn live_set_setting(
+    mut app: LiveRuntime,
+    given_key: str,
+    val: str,
+    active: bool,
+    asr: u64,
+    mut db: bsqlite.Database,
+    mut reload_rules: bool,
+) -> Result<str, LiveSettingError> needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
+    let canon = match check_setting(given_key, val) {
+        .Err(why) => return .Err(.Refused { why })
         .Ok(c) => c
     }
+    let key = if given_key == "scope" { "scope_style" } else { given_key.clone() }
+    // Putting these to use can fail, so their save isn't final until that's done.
+    let can_fail = key == "compute_device" || key.starts_with("meetings_")
     let save_err = try {
-        history_set_setting(mut db, if key == "scope_style" { "scope" } else { key }, canon)?
+        if can_fail { let _ = db.exec("BEGIN IMMEDIATE")? }
+        history_set_setting(mut db, setting_db_key(key), canon)?
         ""
     } catch { err => bsqlite.error_text(err) }
     if save_err.len() > 0 {
-        app.history.status_note = "Could not save setting: ${save_err}"
-        app.history.dirty = true
-        return "err failed to save setting: ${save_err}\n"
+        if can_fail { let _ = history_try_exec(mut db, "ROLLBACK") }
+        return .Err(live_not_saved(mut app.history, save_err))
     }
     if key == "hotkey" {
         if HotkeyBinding.from_preset(canon) is .Some(b) {
@@ -115,11 +208,17 @@ priv fn ctl_set_setting(
     } else if key == "while_dictating_media" {
         if MediaPolicy.from_slug(canon) is .Some(mp) { app.settings.media_policy = mp }
     } else if key == "compute_device" {
-        if ComputeDevice.from_slug(canon) is .Some(cd) && app.settings.compute_device != cd {
-            app.settings.compute_device = cd
-            if app.settings.model_path.len() > 0 {
-                let _ = stage_model_swap(app.settings.model_path, mut app.models, mut app.settings, mut app.history)
-            }
+        live_set_compute_device(ComputeDevice.from_slug(canon) ?? .Auto, mut app.models, mut app.settings, mut app.history, mut db)?
+    } else if key.starts_with("meetings_") {
+        // Using them can call off a recording's automatic stop, which can't be taken back, so that comes last.
+        if load_meeting_settings_checked(mut db, app.settings.paths.db_path) is .Err(why) {
+            let _ = history_try_exec(mut db, "ROLLBACK")
+            return .Err(live_not_saved(mut app.history, why))
+        }
+        if live_finish_save(mut db) is .Err(why) { return .Err(live_not_saved(mut app.history, why)) }
+        if sync_meeting_setting_from_ctl(mut app, key, mut db, app.settings.paths.db_path) is .Err(why) {
+            // They could be read a moment ago, so this is all but impossible.
+            return .Err(.Refused { why: "it's saved, but only takes effect when Orphic starts again: ${why}" })
         }
     } else if key == "model_lang" {
         app.settings.model_lang = canon.clone()
@@ -132,6 +231,8 @@ priv fn ctl_set_setting(
         app.settings.retention = HistoryRetention.from_slug(canon)
         app.history.list.trouble.pruned(prune_history(mut db, app.settings.retention, app.settings.paths.recordings_dir))
         app.archive.note_history_pruned(mut db)
+        close_stale_paste_picker(mut app.paste_picker, mut db)
+        provide { LiveClipIo } { stop_stale_playback(mut app.history, mut db) }
         refresh_history_state(mut app.history, mut db, app.settings.typing_wpm)
     } else if key == "scope_style" {
         if ScopeStyle.from_str(canon) is .Some(ss) { app.hud.scope_style = ss }
@@ -149,38 +250,67 @@ priv fn ctl_set_setting(
             app.history.system_dark = host_system_is_dark()
             let _ = app.companion.set_theme(companion_ui_theme(app.history))
         }
-    } else if key.starts_with("meetings_") {
-        if sync_meeting_setting_from_ctl(mut app, key, mut db, app.settings.paths.db_path) is .Err(err) {
-            return "err sync meeting settings: ${err}\n"
-        }
+    } else if key == "anchor" {
+        app.hud.anchor_pref = normalize_anchor_for_os(HudAnchor.from_setting(canon))
+        app.hud.screen_follow.request_poll()
+    } else if key == "haptics" {
+        app.hud.haptics_enabled = canon == "1"
+    } else if key == "typing_wpm" {
+        app.settings.typing_wpm = load_typing_wpm(mut db)
+        if app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
+    } else if key == "onboarding_done" || key == "first_launch_done" {
+        // Only looked at when Orphic starts.
+        ()
     } else {
-        return "err unhandled setting key: ${key}\n"
+        return .Err(.Refused { why: "unhandled setting key: ${key}" })
     }
     app.history.dirty = true
-    "ok ${key}=${canon}\n"
+    .Ok(canon)
 }
 
-priv fn ctl_delete_history(mut app: LiveRuntime, id: i64, mut db: bsqlite.Database) -> str needs { hex_host.AudioHost, std.sys.Fs, std.sys.Stdio } {
+/// Does what a `--history` or `--setting` command asked. Answers in the command's own words, so it prints
+/// what it would have with the database to itself.
+priv fn ctl_cli_db(
+    mut app: LiveRuntime,
+    req: CliDbRequest,
+    active: bool,
+    asr: u64,
+    mut db: bsqlite.Database,
+    mut reload_rules: bool,
+) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
+    // This runs where Orphic draws, so it compares what it's given and never looks at the disk for it.
+    if app.settings.paths.db_file != .Some(req.file) { return CTL_OTHER_DB }
+    let reply = match req.ask {
+        .Delete { id } => match ctl_delete_history(mut app, id, mut db) {
+            .Ok(outcome) => cli_delete_reply(id, outcome)
+            .Err(e) => cli_db_failed(req.ask, req.shown, bsqlite.error_text(e))
+        }
+        .SetSetting { key, val } => match live_set_setting(mut app, key, val, active, asr, mut db, mut reload_rules) {
+            .Ok(canon) => cli_done("${key}=${canon}")
+            .Err(.Refused { why }) => cli_setting_refused(key, why)
+            .Err(.NotSaved { why }) => cli_db_failed(req.ask, req.shown, why)
+        }
+        .History | .GetSetting => cli_db_run(req.ask, req.shown, app.settings.paths.recordings_dir, mut db)
+    }
+    cli_reply_line(reply)
+}
+
+priv fn ctl_delete_history(mut app: LiveRuntime, id: i64, mut db: bsqlite.Database) -> Result<HistoryRemoveOutcome, bsqlite.Error> needs { ui.WindowHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
     if app.history.list.playing_id == .Some(id) {
         host_play_stop()
         app.history.list.playing_id = .None
     }
-    // A row can be gone while its recording is still in use, which answers with an error.
-    let (removed, r) = try {
-        let outcome = history_remove_audio_checked(mut db, id, app.settings.paths.recordings_dir)?
-        (outcome.removed, format_delete_history_ctl(id, outcome))
-    } catch {
-        err => (false, "err sqlite: ${bsqlite.error_text(err)}\n")
-    }
-    if removed {
+    let r = try history_remove_audio_checked(mut db, id, app.settings.paths.recordings_dir)
+    if r is .Ok(outcome) && outcome.removed {
         app.archive.note_row_deleted(id)
         app.menu.last_refresh_ns = 0
     }
+    close_stale_paste_picker(mut app.paste_picker, mut db)
     if app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
     r
 }
 
-priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str needs { hex_host.AudioHost, std.sys.Fs, std.sys.Stdio } {
+priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str needs { ui.WindowHost, hex_host.AudioHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
     if app.history.list.playing_id is .Some {
         host_play_stop()
         app.history.list.playing_id = .None
@@ -195,6 +325,7 @@ priv fn ctl_clear_history(mut app: LiveRuntime, mut db: bsqlite.Database) -> str
     // History is cleared in batches, so a failure can still leave some rows gone.
     if cleared { app.archive.note_history_cleared() } else { app.archive.note_history_pruned(mut db) }
     app.menu.last_refresh_ns = 0
+    close_stale_paste_picker(mut app.paste_picker, mut db)
     if app.history_open { refresh_history_state(mut app.history, mut db, app.settings.typing_wpm) }
     r
 }
@@ -315,15 +446,18 @@ priv fn ctl_import_hex(
     }
 }
 
-priv fn ctl_play_audio(app: LiveRuntime, id: i64, mut db: bsqlite.Database) -> str needs { hex_host.AudioHost, std.sys.Fs } {
+/// Plays one dictation's recording and remembers which, so the History window shows it and deleting it stops it.
+priv fn ctl_play_audio(mut history: HistoryUiState, silent_gate: bool, id: i64, mut db: bsqlite.Database) -> str needs { ClipIo, std.sys.Fs } {
     try {
         match history_get(mut db, id)? {
             .Some(row) => {
                 if row.audio_path.len() == 0 {
                     "err no audio archived for #${id}\n"
-                } else if app.settings.host.silent_gate {
+                } else if silent_gate {
                     "ok silent-gate #${id}\n"
-                } else if history_load_audio_clip(row.audio_path) is .Some(clip) && host_play_pcm_f32(clip.samples.view_of(), clip.sample_rate) {
+                } else if history_load_audio_clip(row.audio_path) is .Some(clip) && ClipIo.play(clip.samples.view_of(), clip.sample_rate) {
+                    history.list.playing_id = .Some(id)
+                    history.dirty = true
                     "ok playing #${id}\n"
                 } else {
                     "err playback failed\n"

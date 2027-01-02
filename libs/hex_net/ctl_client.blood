@@ -1,0 +1,156 @@
+/// Client half of `hex_net.Ctl`: sends one command to the Orphic that owns a control socket and reads what it
+/// answers. Stateless, so any thread may use it. `ctl.blood` has the server half.
+namespace hex_net
+
+/// Default timeout for `Ctl.send` when `timeout_ms == 0`.
+pub const CTL_DEFAULT_SEND_TIMEOUT_MS: u64 = 250
+
+/// Maximum single `Poll.wait` slice in `Ctl.send` (60 s, matching `ctl_mac.m`).
+priv const CTL_MAX_POLL_SLICE_NS: u64 = 60_000_000_000
+
+/// Longest answer `Ctl.ask` takes in (16 MiB), so a peer that never stops writing can't fill the memory.
+priv const CTL_ASK_MAX: u64 = 16_777_216
+
+/// Outcome of `Ctl.send` (matches `hex_mac_ctl_send` codes `0`, `1`, `2`).
+@derive(Copy, Eq, Show)
+pub enum CtlSendStatus {
+    /// Invalid input, unsupported target, or no reachable listener at `path` (code `0`).
+    Unreachable
+    /// Command written and at least one reply byte received before deadline (code `1`).
+    Replied
+    /// Something listens there, but it had no room for another client, write/reply timed out, closed with EOF, or
+    /// failed (code `2`).
+    NoReply
+    /// The app answered with `err` (code `3`).
+    Refused
+}
+
+/// Converts a `CtlSendStatus` to the legacy `hex_mac_ctl_send` integer code (`0`, `1`, `2`).
+pub fn CtlSendStatus.code(s: CtlSendStatus) -> u64 {
+    match s {
+        .Unreachable => 0
+        .Replied => 1
+        .NoReply => 2
+        .Refused => 3
+    }
+}
+
+/// What came back for one command sent with `Ctl.ask`.
+pub enum CtlAnswer {
+    /// Invalid input or no reachable listener at `path`. The command was not delivered.
+    Unreachable
+    /// Something listens at `path`, but never had room for another client. The command was not delivered.
+    Busy
+    /// Delivered at least in part, but no whole answer came in time. The app may still act on it.
+    NoReply
+    /// Everything the app wrote before it closed the connection.
+    Reply { bytes: Vec<u8> }
+}
+
+/// What the start of a reply says about how the command went.
+priv fn ctl_reply_status(reply: [u8]) -> CtlSendStatus {
+    if reply.len() >= 3 && reply[0] == 'e' && reply[1] == 'r' && reply[2] == 'r' { .Refused } else { .Replied }
+}
+
+/// Convenience wrapper for `Ctl.send` taking a `str` command.
+pub fn ctl_send_str(path: str, cmd: str, timeout_ms: u64) -> CtlSendStatus needs { Ctl } {
+    let bytes = std.bytes.of_str(cmd)
+    Ctl.send(path, bytes.view_of(), timeout_ms)
+}
+
+/// Sends `wire` on the connected, non-blocking `fd` and reads the answer: all of it when `whole`, or whatever
+/// arrives first.
+priv fn ctl_exchange(
+    mut p: std.sys.Poller,
+    mut evs: Vec<std.sys.PollEvent>,
+    fd: std.os.Fd,
+    wire: [u8],
+    deadline_ns: u64,
+    whole: bool,
+) -> CtlAnswer needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let no_stop = std.sync.Shared.new_atomic<bool>(false)
+    defer std.sync.Shared.release_atomic(move no_stop)
+    let sent = send_all_until(
+        mut p,
+        mut evs,
+        fd,
+        IO_TOKEN_RAW,
+        wire,
+        deadline_ns,
+        CTL_MAX_POLL_SLICE_NS,
+        false,
+        no_stop,
+    )
+    if !sent {
+        return .NoReply
+    }
+    let buf = std.bytes.Bytes.with_capacity(256)
+    let step = if whole { RECV_STEP_CAP } else { 256 }
+    loop {
+        let got = recv_some_until(
+            mut p,
+            mut evs,
+            fd,
+            IO_TOKEN_RAW,
+            mut buf,
+            step,
+            deadline_ns,
+            CTL_MAX_POLL_SLICE_NS,
+            false,
+            no_stop,
+        )
+        match got {
+            .Bytes { .. } => {
+                if !whole {
+                    break
+                }
+                if buf.len() > CTL_ASK_MAX {
+                    return .NoReply
+                }
+            }
+            .Eof => break
+            .TimedOut | .Failed => return .NoReply
+        }
+    }
+    if buf.is_empty() { .NoReply } else { .Reply { bytes: std.bytes.Bytes.into_vec(move buf) } }
+}
+
+priv fn ctl_do_ask(path: str, cmd: [u8], timeout_ms: u64, whole: bool) -> CtlAnswer
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    if !ctl_path_valid(path) || cmd.len() == 0 || cmd.len() > CTL_RX_CAP {
+        return .Unreachable
+    }
+    let tmo_ms = if timeout_ms > 0 { timeout_ms } else { CTL_DEFAULT_SEND_TIMEOUT_MS }
+    let deadline_ns = deadline_after_ns(ms_to_ns_sat(tmo_ms))
+    if std.os.target() is .Windows {
+        return ctl_win_ask(path, cmd, deadline_ns, whole)
+    }
+    let conn = try dial_until(path, deadline_ns)
+    let fd = match move conn {
+        .Ok(f) => f
+        .Err(e) => return if dial_queue_full(e) { .Busy } else { .Unreachable }
+    }
+    defer std.sys.Net.close_quiet(move fd)
+    if (try std.sys.Net.set_nonblocking(fd, true)) is .Err {
+        return .Unreachable
+    }
+    let p_res = try std.sys.Poll.open()
+    let p = match move p_res {
+        .Ok(poller) => poller
+        .Err(_) => return .NoReply
+    }
+    defer close_poller_quiet(mut p)
+    let evs: Vec<std.sys.PollEvent> = Vec.with_capacity(2)
+    ctl_exchange(mut p, mut evs, fd, cmd, deadline_ns, whole)
+}
+
+priv fn ctl_do_send(path: str, cmd: [u8], timeout_ms: u64) -> CtlSendStatus
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process }
+{
+    match ctl_do_ask(path, cmd, timeout_ms, false) {
+        .Unreachable => .Unreachable
+        .Busy | .NoReply => .NoReply
+        .Reply { bytes } => ctl_reply_status(bytes.view_of())
+    }
+}

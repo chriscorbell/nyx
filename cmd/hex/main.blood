@@ -1,7 +1,7 @@
 /// Binary entry point for Orphic.
 /// Provides `std.sys.Host`, `std.sys.Threads.Live`, OS/UI/release services, a stateless
-/// `hex_net.Wake` layer forwarding to `hex_host.WakeHost`, and `hex_net.Live`, then calls
-/// `hex.run_main()` so `src/` stays strictly `.Net`-free.
+/// `hex_net.Wake` layer forwarding to `hex_host.WakeHost`, and `hex_net.Live` over sockets that
+/// never wait to connect, then calls `hex.run_main()` so `src/` stays strictly `.Net`-free.
 namespace hex_cmd
 
 /// Stateless `hex_net.Wake` provider forwarding background-thread wakes to the OS UI loop.
@@ -33,8 +33,9 @@ pub fn main() -> u8 {
         hex_host.CleanupLive,
         hex_host.ArchiveLive,
         HostWake,
-        hex_net.Live,
     } {
-        hex.run_main()
+        provide { std.sys.Unix = hex_net.UnixNonblocking, hex_net.Live } {
+            hex.run_main()
+        }
     }
 }
