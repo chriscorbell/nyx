@@ -29,7 +29,7 @@
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="docs/preview/demo-still-dark.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview/demo-still-light.webp">
     <source media="(prefers-color-scheme: dark)" srcset="docs/preview/demo-dark.webp">
-    <img src="docs/preview/demo-light.webp" width="840" alt="You say: um so can you tell marta the new office opens on march first no wait april twelfth and uh the movers come on the ninth so she should have her desk packed by friday. Orphic types: Tell Marta the new office opens on April 12. The movers come on the 9th, so she should have her desk packed by Friday.">
+    <img src="docs/preview/demo-light.webp" width="840" alt="You say: um can you tell marta that the new office opens on march first no wait april twelfth and uh the movers come on the ninth so she should have her desk packed by friday. Orphic types: Can you tell Marta that the new office opens on April 12th, and the movers come on the 9th, so she should have her desk packed by Friday.">
   </picture>
 </p>
 
