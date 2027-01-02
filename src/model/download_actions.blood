@@ -48,19 +48,52 @@ priv fn retry_swap_on_cpu(mut swap: WarmModelPool, mut hist_st: HistoryUiState, 
     hist_st.dirty = true
 }
 
+/// The speech model that has to load again for `device` to be the one in use, or "" when none does: the model in use,
+/// or the first one while it's still loading. Goes by where a model is or is headed, since the one that was chosen for
+/// it may not have worked.
+priv fn model_to_move(device: ComputeDevice, swap: WarmModelPool, ls: LiveSettings) -> str {
+    let path = if ls.model_path.len() > 0 { ls.model_path.clone() } else { swap.staging_path() }
+    let place = if swap.is_warming() {
+        swap.staging_device()
+    } else if swap.active_handle != 0 {
+        swap.active_device
+    } else {
+        ls.compute_device
+    }
+    if place != device { path } else { "" }
+}
+
+/// Makes `device` the chosen one again, in use and saved. Returns why it couldn't be saved, or "". It's in use even then,
+/// so that choosing the one that's still saved counts as a change.
+priv fn put_device_back(device: ComputeDevice, mut ls: LiveSettings, mut db: bsqlite.Database) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    ls.compute_device = device
+    let why = try {
+        history_set_setting(mut db, "compute_device", device.slug())?
+        ""
+    } catch { err => bsqlite.error_text(err) }
+    if why.len() > 0 { std.sys.Stdio.eprintln("error: could not save compute_device=${device.slug()} again: ${why}") }
+    why
+}
+
 /// Goes back to the device that was chosen before a new one that no model loaded on, so the saved choice is the one
-/// in use and choosing the new one again tries it again.
-priv fn give_up_on_device(mut swap: WarmModelPool, mut ls: LiveSettings, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Stdio } {
-    let .Some(before) = swap.take_device_before() else { return }
-    if before == ls.compute_device { return }
+/// in use and choosing the new one again tries it again. Returns why that couldn't be saved, or "".
+priv fn give_up_on_device(mut swap: WarmModelPool, mut ls: LiveSettings, mut db: bsqlite.Database) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(before) = swap.take_device_before() else { return "" }
+    if before == ls.compute_device { return "" }
     std.sys.Stdio.eprintln("warning: no speech model loaded on ${ls.compute_device.slug()}; going back to ${before.slug()}")
-    ls.compute_device = before
-    save_setting_quiet(mut db, "compute_device", before.slug())
+    put_device_back(before, mut ls, mut db)
+}
+
+/// Loads the first speech model at `path` on the device that was gone back to. Trying another one took the place of
+/// that load, and there's no model in use to go on with.
+priv fn load_first_model(path: str, mut swap: WarmModelPool, mut ls: LiveSettings, mut hist_st: HistoryUiState) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
+    if ls.model_path.len() == 0 && !swap.is_warming() { let _ = stage_model_swap(path, mut swap, mut ls, mut hist_st) }
 }
 
 /// Polls any background model swap, promoting when idle or auto-retrying on CPU if Metal fails.
 priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
     if !app.models.is_warming() { return }
+    let path = app.models.staging_path()
     let st = host_asr_ready_state(app.models.staging_handle())
     let err = if st is .Failed { host_asr_last_error() } else { "" }
     let no_evs: Vec<Event> = []
@@ -96,7 +129,14 @@ priv fn poll_model_swap(mut app: LiveRuntime, mut db: bsqlite.Database) needs { 
             app.history.dirty = true
         }
     }
-    if !app.models.is_warming() { give_up_on_device(mut app.models, mut app.settings, mut db) }
+    if app.models.is_warming() { return }
+    let tried = app.settings.compute_device
+    let unsaved = give_up_on_device(mut app.models, mut app.settings, mut db)
+    if app.settings.compute_device != tried { load_first_model(path, mut app.models, mut app.settings, mut app.history) }
+    if unsaved.len() > 0 {
+        app.history.status_note = "Could not save setting: ${unsaved}"
+        app.history.dirty = true
+    }
 }
 
 @derive(Copy, Eq, Show)

@@ -552,16 +552,15 @@ priv fn sync_live_hex_import_preview(
     let swap_warn = false
     if preview.compute_device is .Some(cd) {
         let prev_cd = app.settings.compute_device
-        let mp = app.settings.model_path.clone()
-        let warming_target = app.models.is_warming() && app.models.staging_path() == mp && app.models.staging_device() == cd
-        let needs_swap = mp.len() > 0 && !warming_target && (prev_cd != cd || (app.models.active_handle != 0 && app.models.active_device != cd))
+        let model = model_to_move(cd, app.models, app.settings)
         app.settings.compute_device = cd
-        if needs_swap && !stage_model_swap(mp, mut app.models, mut app.settings, mut app.history) {
-            app.settings.compute_device = prev_cd
-            save_setting_quiet(mut db, "compute_device", prev_cd.slug())
-            swap_warn = true
-        } else if needs_swap {
-            app.models.try_device(prev_cd)
+        if model.len() > 0 {
+            if stage_model_swap(model, mut app.models, mut app.settings, mut app.history) {
+                app.models.try_device(prev_cd)
+            } else {
+                let _ = put_device_back(prev_cd, mut app.settings, mut db)
+                swap_warn = true
+            }
         }
     }
     app.history.dirty = true

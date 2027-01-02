@@ -130,8 +130,8 @@ priv fn live_set_compute_device(
     mut db: bsqlite.Database,
 ) -> Result<(), LiveSettingError> needs { hex_host.AsrHost, std.sys.Fs, std.sys.Stdio } {
     let before = settings.compute_device
-    let model = settings.model_path.clone()
-    let moves = before != device && model.len() > 0
+    let model = model_to_move(device, models, settings)
+    let moves = model.len() > 0
     settings.compute_device = device
     if moves && !stage_model_swap(model, mut models, mut settings, mut history) {
         settings.compute_device = before
@@ -143,7 +143,8 @@ priv fn live_set_compute_device(
         if moves {
             let staged = models.clear_staging()
             if staged != 0 { host_asr_free(staged) }
-            give_up_on_device(mut models, mut settings, mut db)
+            let _ = give_up_on_device(mut models, mut settings, mut db)
+            load_first_model(model, mut models, mut settings, mut history)
         }
         return .Err(live_not_saved(mut history, why))
     }
@@ -277,7 +278,8 @@ priv fn ctl_cli_db(
     mut db: bsqlite.Database,
     mut reload_rules: bool,
 ) -> str needs { ui.WindowHost, hex_host.AsrHost, hex_host.AudioHost, hex_host.PasteHost, hex_host.StatusHost, std.sys.Fs, std.sys.Stdio } {
-    if !cli_same_db(std.path.host_flavor(), req.db, app.settings.paths.opened_db) { return CTL_OTHER_DB }
+    // This runs where Orphic draws, so it compares what it's given and never looks at the disk for it.
+    if app.settings.paths.db_file != .Some(req.file) { return CTL_OTHER_DB }
     let reply = match req.ask {
         .Delete { id } => match ctl_delete_history(mut app, id, mut db) {
             .Ok(outcome) => cli_delete_reply(id, outcome)

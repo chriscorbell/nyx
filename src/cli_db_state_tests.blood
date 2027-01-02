@@ -10,7 +10,8 @@ priv fn cli_send(mut app: LiveRuntime, ask: CliDbAsk, mut db: bsqlite.Database) 
     }
 {
     let events: Vec<Event> = []
-    let line = cli_request_line(CliDbRequest { db: app.settings.paths.db_path.clone(), shown: "h.sqlite", ask: ask.clone() })
+    let .Some(file) = app.settings.paths.db_file else { return CliRun { code: 98, out: "no database file", err: "" } }
+    let line = cli_request_line(CliDbRequest { file, shown: "h.sqlite", ask: ask.clone() })
     let answer = eval_live_ctl_raw(mut app, line, 0, 1, mut db, mut events) ?? "nothing"
     match parse_cli_reply(answer) {
         .Some(r) => CliRun { code: r.code, out: std.text.join(r.out, "\n"), err: std.text.join(r.err, "\n") }

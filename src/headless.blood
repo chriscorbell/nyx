@@ -206,7 +206,7 @@ priv fn cmd_headless_daemon(
         }
     }
     defer { bsqlite.Database.close(move db) }
-    let opened = opened_db(db_path)
+    let db_file = db_file_id(db_path)
 
     let ctl = host_ctl_open(sock_path)
     if ctl == 0 {
@@ -358,7 +358,7 @@ priv fn cmd_headless_daemon(
                     CtlCommand.History { query } => format_history_ctl(mut db, query)
                     CtlCommand.Delete { id } => delete_history_ctl(mut db, id, resolve_recordings_dir_for_db(db_path))
                     CtlCommand.CliDb { req } => {
-                        if cli_same_db(std.path.host_flavor(), req.db, opened) {
+                        if db_file == .Some(req.file) {
                             let r = cli_db_run(req.ask, req.shown, resolve_recordings_dir_for_db(db_path), mut db)
                             if req.ask is .SetSetting { key, .. } && r.code == 0 {
                                 let was = device

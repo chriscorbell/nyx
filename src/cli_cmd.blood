@@ -289,59 +289,25 @@ priv fn cli_db_run(ask: CliDbAsk, shown: str, recordings_dir: str, mut db: bsqli
     }
 }
 
-/// A database this Orphic has open: the file, and on Windows the letter of the drive it's on (`0` elsewhere, and for
-/// a file that isn't on a drive).
-@derive(Copy)
-priv struct OpenedDb {
-    id: std.sys.FileId
-    drive: u8 = 0
-}
-
-/// The database that was just opened at `db_path`, or `.None` when it's only in memory. Taken once, right after it
-/// opens, since the path can come to mean another file while Orphic still has this one.
-priv fn opened_db(db_path: str) -> Option<OpenedDb> needs { std.sys.Fs } {
+/// The file of the database at `db_path`, or `.None` when it's only in memory or can't be looked up. A command and the
+/// Orphic it asks each look up their own, and Orphic does so once, right after it opens the database: its path can
+/// come to mean another file later. One file can have many names, so only this tells whether two are the same.
+priv fn db_file_id(db_path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     if db_path.len() == 0 || db_path == ":memory:" { return .None }
-    try {
-        let .Some(id) = std.sys.Fs.stat(db_path)?.file_id() else { return .None }
-        // The command that asks sends its path resolved too.
-        let drive = if std.os.windows() { std.path.parse_win_prefix(std.path.resolve(db_path)?).drive } else { 0 }
-        .Some(OpenedDb { id, drive })
-    } catch { std.sys.IoError { .. } => .None }
-}
-
-/// Whether `p` is a full path on this computer that could lead to `mine`. Anything else means something different
-/// to the command that sent it (`x`, and on Windows also `\x` and `C:x`), or isn't a plain file here: a share on
-/// another computer (`\\server\x`, `//server/x`) can keep whoever looks at it waiting, and so can another drive,
-/// which may be such a share. A device path can be anything.
-priv fn cli_path_could_be(flavor: std.path.PathFlavor, p: str, mine: OpenedDb) -> bool {
-    match flavor {
-        .Windows => {
-            let start = std.path.parse_win_prefix(p)
-            start.kind is .DriveAbs && start.drive == mine.drive
-        }
-        .Posix => p.starts_with("/") && !p.starts_with("//")
-    }
-}
-
-/// Whether the database a command asked about is `opened`, the one this Orphic has open. Goes by the file itself,
-/// since one file can have many names, and says no when that can't be told. Runs where Orphic draws, so it turns
-/// a path down by its looks before it touches the disk.
-priv fn cli_same_db(flavor: std.path.PathFlavor, asked: str, opened: Option<OpenedDb>) -> bool needs { std.sys.Fs } {
-    let .Some(mine) = opened else { return false }
-    if !cli_path_could_be(flavor, asked, mine) { return false }
-    try { std.sys.Fs.stat(asked)?.file_id() == .Some(mine.id) } catch { std.sys.IoError { .. } => false }
+    try { std.sys.Fs.stat(db_path)?.file_id() } catch { std.sys.IoError { .. } => .None }
 }
 
 /// Asks the Orphic at `sock_path` to do it, because something has `db_path` open and it may be that one.
-/// Orphic compares the database with its own first, so it never answers for another.
+/// Orphic compares the file with its own first, so it never answers for another. The file is looked up here, since the
+/// path may lead to a computer that doesn't answer, and Orphic can't wait for that.
 priv fn cli_ask_running(ask: CliDbAsk, db_path: str, sock_path: str) -> CliDbReply needs { std.sys.Fs, hex_net.Ctl } {
     let locked = cli_db_failed(ask, db_path, bsqlite.error_text(.Busy))
-    let .Ok(full) = try std.path.resolve(db_path) else {
+    let .Some(file) = db_file_id(db_path) else {
         locked.err.push(CLI_LOCKED_ADVICE.clone())
         return locked
     }
     let changes = ask is .Delete || ask is .SetSetting
-    let line = cli_request_line(CliDbRequest { db: full, shown: db_path.clone(), ask: ask.clone() })
+    let line = cli_request_line(CliDbRequest { file, shown: db_path.clone(), ask: ask.clone() })
     let advice = match host_ctl_request(sock_path, line, CLI_ASK_TIMEOUT_MS) {
         .Gone => CLI_LOCKED_ADVICE
         .TooLong => "This is too long to hand to a running Orphic. Quit Orphic and try again."
