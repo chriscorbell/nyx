@@ -342,6 +342,18 @@ priv fn cmd_headless_daemon(
                     }
                     CtlCommand.History { query } => format_history_ctl(mut db, query)
                     CtlCommand.Delete { id } => delete_history_ctl(mut db, id, resolve_recordings_dir_for_db(db_path))
+                    CtlCommand.CliDb { req } => {
+                        if cli_same_db(req.db, db_path) {
+                            let r = cli_db_run(req.ask, req.shown, resolve_recordings_dir_for_db(db_path), mut db)
+                            if req.ask is .SetSetting { key, .. } && r.code == 0 {
+                                if key == "replacements" { rules = history_load_replacements(mut db) }
+                                if setting_db_key(key) == "scope" { cur_style = load_scope_style(mut db, .None) }
+                            }
+                            cli_reply_line(r)
+                        } else {
+                            CTL_OTHER_DB
+                        }
+                    }
                     CtlCommand.ReloadShaders { path } => {
                         let resources = host_bundle_resources_dir() ?? ""
                         let ok = reload_hud_shader(mut sh, path, resources)

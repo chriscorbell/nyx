@@ -685,6 +685,28 @@ priv fn host_ctl_ask(path: str, cmd: str, timeout_ms: u64) -> u64 needs { hex_ne
     hex_net.ctl_send_str(path, "${cmd}\n", timeout_ms).code()
 }
 
+/// What came of a request to the Orphic that owns a control socket.
+priv enum HostCtlAnswer {
+    /// None is running there.
+    Gone
+    /// More than the socket takes in one request. Nothing was sent.
+    TooLong
+    /// It got the request, but gave no whole answer in time. It may still act on it.
+    Silent
+    Said { text: str }
+}
+
+/// Sends one command to the Orphic that owns `path` and returns everything it answered.
+priv fn host_ctl_request(path: str, cmd: str, timeout_ms: u64) -> HostCtlAnswer needs { hex_net.Ctl } {
+    let line = std.bytes.of_str("${cmd}\n")
+    if line.len() > hex_net.CTL_RX_CAP { return .TooLong }
+    match hex_net.Ctl.ask(path, line.view_of(), timeout_ms) {
+        .Unreachable => .Gone
+        .NoReply => .Silent
+        .Reply { bytes } => .Said { text: std.text.from_utf8(bytes) ?? "" }
+    }
+}
+
 priv fn host_ctl_poll(h: u64) -> Option<str> needs { hex_net.Ctl } {
     hex_net.ctl_poll(h)
 }

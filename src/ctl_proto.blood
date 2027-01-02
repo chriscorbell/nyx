@@ -56,7 +56,102 @@ priv enum CtlCommand {
     MeetingList { json: bool }
     MeetingShow { target: str, json: bool }
     MeetingSearch { query: str, json: bool }
+    /// A `--history` or `--setting` command that couldn't open the database this Orphic is using.
+    CliDb { req: CliDbRequest }
     Invalid { message: str }
+}
+
+/// What a command line wants from History or the saved settings.
+priv enum CliDbAsk {
+    History { query: str }
+    Delete { id: i64 }
+    GetSetting { key: str }
+    SetSetting { key: str, val: str }
+}
+
+/// A command line's request to the Orphic that has the database open.
+priv struct CliDbRequest {
+    /// Full path of the database. Orphic answers only when it's the one it uses itself.
+    db: str
+    /// The path as it was given, for the answer to repeat.
+    shown: str
+    ask: CliDbAsk
+}
+
+/// What a command line prints, one entry per line, and its exit code.
+@derive(std.Json)
+priv struct CliDbReply {
+    code: u64 = 0
+    out: Vec<str> = []
+    err: Vec<str> = []
+}
+
+/// `CliDbRequest` as JSON, so nothing in a query or a value can end the request early or start another.
+@derive(std.Json)
+priv struct CliDbWire {
+    op: str
+    db: str
+    shown: str
+    query: str = ""
+    id: i64 = 0
+    key: str = ""
+    val: str = ""
+}
+
+/// Orphic's answer to a request about a database it isn't using.
+priv const CTL_OTHER_DB: str = "err other database\n"
+
+priv fn cli_request_line(req: CliDbRequest) -> str {
+    let w = CliDbWire { op: "", db: req.db.clone(), shown: req.shown.clone() }
+    match req.ask {
+        .History { query } => {
+            w.op = "history"
+            w.query = query.clone()
+        }
+        .Delete { id } => {
+            w.op = "delete"
+            w.id = id
+        }
+        .GetSetting { key } => {
+            w.op = "get"
+            w.key = key.clone()
+        }
+        .SetSetting { key, val } => {
+            w.op = "set"
+            w.key = key.clone()
+            w.val = val.clone()
+        }
+    }
+    "cli ${std.json.encode(w)}"
+}
+
+/// Reads what `cli_request_line` wrote after `cli `.
+priv fn parse_cli_request(body: str) -> Option<CliDbRequest> {
+    let .Ok(w) = try std.json.decode<CliDbWire>(body) else { return .None }
+    let ask: CliDbAsk = if w.op == "history" {
+        .History { query: w.query.clone() }
+    } else if w.op == "delete" && w.id > 0 {
+        .Delete { id: w.id }
+    } else if w.op == "get" {
+        .GetSetting { key: w.key.clone() }
+    } else if w.op == "set" {
+        .SetSetting { key: w.key.clone(), val: w.val.clone() }
+    } else {
+        return .None
+    }
+    .Some(CliDbRequest { db: w.db.clone(), shown: w.shown.clone(), ask })
+}
+
+priv fn cli_reply_line(reply: CliDbReply) -> str {
+    "${std.json.encode(reply)}\n"
+}
+
+/// Reads what `cli_reply_line` wrote. `.None` for an `err ...` line, or an answer that was cut off.
+priv fn parse_cli_reply(raw: str) -> Option<CliDbReply> {
+    match try std.json.decode<CliDbReply>(raw) {
+        .Ok(r) => .Some(r)
+        .Err(_) => .None
+    }
 }
 
 /// Parses a HUD mode token strictly (returns `.None` on unrecognized strings).
@@ -311,6 +406,12 @@ priv fn parse_ctl_command(raw: str) -> CtlCommand {
     if req.starts_with("model ") {
         let q = req[6..req.len()].trim()
         return if q.len() > 0 { .SelectModel { query: q.clone() } } else { .Invalid { message: "err missing model query\n" } }
+    }
+    if req.starts_with("cli ") {
+        return match parse_cli_request(req[4..req.len()]) {
+            .Some(r) => .CliDb { req: r }
+            .None => .Invalid { message: "err bad cli request\n" }
+        }
     }
     if req == "history" { return .History { query: "" } }
     if req.starts_with("history ") {
